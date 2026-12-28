@@ -1,13 +1,13 @@
-// `opendesign mcp`: the stdio bridge an agent launches, which relays MCP to the open app's HTTP
+// `agentdesign mcp`: the stdio bridge an agent launches, which relays MCP to the open app's HTTP
 // server. A Node entry: `scripts/build.ts` bundles it into `dist/mcp.mjs`.
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { DEFAULT_MCP_URL, serveBridge } from "./stdio.ts";
 
-const USAGE = `Usage: opendesign mcp [--url <url>] [--headers <file>]
+const USAGE = `Usage: agentdesign mcp [--url <url>] [--headers <file>]
 
-Serves MCP over stdio and relays it to the opendesign app that is open.
+Serves MCP over stdio and relays it to the agentdesign app that is open.
   --url <url>  The app's MCP endpoint (default ${DEFAULT_MCP_URL}).
   --headers <file>
                What is sent with each request, one "Name: value" a line: the token of a
@@ -20,7 +20,7 @@ console.info = console.error;
 console.debug = console.error;
 
 function log(message: string): void {
-  console.error(`opendesign mcp: ${message}`);
+  console.error(`agentdesign mcp: ${message}`);
 }
 
 /** The endpoint to relay to, or `undefined` once the command line has been answered on stderr. */

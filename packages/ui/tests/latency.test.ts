@@ -164,7 +164,7 @@ function hands(window: Window, container: HTMLElement) {
 
 async function remote() {
   const { window, container } = page();
-  window.happyDOM.setURL(`http://127.0.0.1:7421/#${encodeURIComponent(PATH)}`);
+  window.happyDOM.setURL(`http://127.0.0.1:7431/#${encodeURIComponent(PATH)}`);
   opened.push(window);
   const start = sample();
   const clock = manualTimers();

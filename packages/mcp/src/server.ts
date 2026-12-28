@@ -16,7 +16,7 @@ export { DEFAULT_PORT, MCP_PATH };
 /** The only address the server listens on. */
 const LOOPBACK = "127.0.0.1";
 
-const SERVER_INFO = { name: "opendesign", version: "0.0.0" };
+const SERVER_INFO = { name: "agentdesign", version: "0.0.0" };
 
 export type McpServerOptions = {
   /** Told of every tool call. */
@@ -101,7 +101,7 @@ export type StartMcpServerOptions = {
 };
 
 export type RunningMcpServer = {
-  /** The endpoint, e.g. `http://127.0.0.1:7421/mcp`. */
+  /** The endpoint, e.g. `http://127.0.0.1:7431/mcp`. */
   url: string;
   /** Stops accepting requests, ends the open ones and frees the port. */
   close(): Promise<void>;
@@ -211,7 +211,7 @@ function refuse(
       status: 403,
       message:
         "Forbidden: a proxy forwarded this request, and this server is for programs of its own " +
-        "machine. `opendesign serve --remote` serves others.",
+        "machine. `agentdesign serve --remote` serves others.",
     };
   }
   const origin = req.headers.origin;
@@ -261,7 +261,7 @@ function reply(res: ServerResponse, status: number, message: string): void {
   res.end(body);
 }
 
-/** Listens on 127.0.0.1, the only address any server of opendesign has: what is beyond is a proxy's. */
+/** Listens on 127.0.0.1, the only address any server of agentdesign has: what is beyond is a proxy's. */
 export function listenLocally(
   http: ReturnType<typeof createServer>,
   port: number,

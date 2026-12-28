@@ -25,17 +25,17 @@ import {
 } from "./host-protocol.ts";
 
 /**
- * What asks an opendesign server (`host-http.ts`) for a program: the app's own server, one of this
+ * What asks an agentdesign server (`host-http.ts`) for a program: the app's own server, one of this
  * machine it joined, or a project of one elsewhere (`remote-client.ts`). The server is trusted as far as its own files go, not further: what it answers is shown,
  * never run.
  */
 export type HostClient = {
   /**
-   * What its addresses begin with, e.g. `http://127.0.0.1:7421`, or
+   * What its addresses begin with, e.g. `http://127.0.0.1:7431`, or
    * `https://design.example.com/projects/<id>`.
    */
   readonly address: string;
-  /** Which server is there now, or why that is no opendesign. */
+  /** Which server is there now, or why that is no agentdesign. */
   identity(timeoutMs?: number): Promise<{ ok: true; identity: HostIdentity } | NotThere>;
   /** Runs an action. `null`: this server has no such one. Throws when it failed to answer. */
   act<A extends HostAction>(action: A, input: ActionInput<A>): Promise<ActionOutput<A> | null>;
@@ -54,7 +54,7 @@ export type HostClient = {
 };
 
 /**
- * `nothing`: no server answers there now. `other`: a program does, and is no opendesign server. Of
+ * `nothing`: no server answers there now. `other`: a program does, and is no agentdesign server. Of
  * one elsewhere alone: `signed-out`, the credential is not valid, or there is none; `no-access`, it
  * opens nothing there; `elsewhere`, what is in front of the server asks for its own sign-in.
  */
@@ -152,7 +152,7 @@ export function createHostClient(address: string, options: HostClientOptions = {
         const identity = statusCode === 200 ? readIdentity(parsed(body)) : undefined;
         if (identity !== undefined) return { ok: true, identity };
         if (far !== undefined) return whyRefused(address, statusCode, body);
-        return other(`${address} is not an opendesign server.`);
+        return other(`${address} is not an agentdesign server.`);
       } catch (error) {
         const { code } = error as NodeJS.ErrnoException;
         if (far !== undefined) {
@@ -275,7 +275,7 @@ function whyRefused(address: string, status: number, body: string): NotThere {
   if (status >= 500 || status === 408 || status === 429) {
     return refused("nothing", `${address} does not answer: ${said ?? `HTTP ${status}.`}`);
   }
-  return other(`${address} is not a project of an opendesign server.`);
+  return other(`${address} is not a project of an agentdesign server.`);
 }
 
 const other = (message: string): NotThere => ({ ok: false, reason: "other", message });

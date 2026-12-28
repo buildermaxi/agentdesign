@@ -1,4 +1,4 @@
-// `opendesign access <data folder> …`: who may reach the projects of a remote server (#269). A Node
+// `agentdesign access <data folder> …`: who may reach the projects of a remote server (#269). A Node
 // entry: `scripts/build.ts` bundles it into `dist/access.mjs`. Whoever can write in the data folder
 // is its owner: nothing here is asked over the network.
 

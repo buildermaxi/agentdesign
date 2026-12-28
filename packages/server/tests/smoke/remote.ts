@@ -23,7 +23,7 @@ let proxy: Awaited<ReturnType<typeof startProxy>>;
 let child: Bun.Subprocess<"ignore", "pipe", "inherit"> | undefined;
 
 const access = (...args: string[]) => accessTo(data, ...args);
-/** `opendesign access`, in a process of its own: what it says. */
+/** `agentdesign access`, in a process of its own: what it says. */
 async function accessTo(stored: string, ...args: string[]): Promise<string> {
   const command = Bun.spawn(["node", join(DIST, "access.mjs"), stored, ...args], {
     stdout: "pipe",
@@ -300,7 +300,7 @@ async function startServer(stored: string, front: { url: string; to(port: number
   return started;
 }
 
-/** `opendesign mcp` as an agent runs it: a line of JSON for each message. */
+/** `agentdesign mcp` as an agent runs it: a line of JSON for each message. */
 function startBridge(args: string[]) {
   const bridge = Bun.spawn(["node", join(DIST, "mcp.mjs"), ...args], {
     stdin: "pipe",

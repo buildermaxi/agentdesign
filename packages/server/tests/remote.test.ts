@@ -1273,7 +1273,7 @@ describe("images and fonts", () => {
       `${pictures.url}/away`,
       "http://10.0.0.7/a.png",
       "http://169.254.169.254/latest/meta-data",
-      "http://[::1]:7421/mcp",
+      "http://[::1]:7431/mcp",
       file,
       pathToFileURL(file).href,
     ];
@@ -1400,7 +1400,7 @@ describe("the browser and the proxy", () => {
     expect(signed.status).toBe(200);
     const [set = ""] = signed.headers.getSetCookie();
     expect(set).toMatch(
-      /^__Host-opendesign=[\w-]{43}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/,
+      /^__Host-agentdesign=[\w-]{43}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/,
     );
     expect(await signed.text()).not.toContain(ann.token);
     const cookie = { cookie: set.split(";")[0] ?? "" };

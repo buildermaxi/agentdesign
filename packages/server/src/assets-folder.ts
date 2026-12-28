@@ -5,14 +5,15 @@ import { recordKind, USAGE_FILE } from "./asset-usage.ts";
 import { INDEX_FILE, indexKind } from "./image-library.ts";
 
 /**
- * The app's data folder's name. Electron gives its own to an app run unpackaged, as this one is until
- * #68. The app's smoke test checks that both lead to the same library.
+ * The app's data folder's name, which the app gives Electron: unpackaged, it would share the one of
+ * every such app, opendesign (this one's former name) among them. The app's smoke test checks that
+ * both lead to the same library.
  */
-const APP_DATA = "Electron";
+export const APP_DATA = "agentdesign";
 
 type Env = Readonly<Record<string, string | undefined>>;
 
-/** The app's image library on this machine: `opendesign serve` shares it (#263). */
+/** The app's image library on this machine: `agentdesign serve` shares it (#263). */
 export function defaultAssetsFolder(
   platform: NodeJS.Platform = process.platform,
   env: Env = process.env,
@@ -21,7 +22,7 @@ export function defaultAssetsFolder(
   return join(appData(platform, env, home), APP_DATA, "assets");
 }
 
-/** The app's downloaded fonts on this machine, which `opendesign serve` reads (#264). */
+/** The app's downloaded fonts on this machine, which `agentdesign serve` reads (#264). */
 export function defaultFontsFolder(
   platform: NodeJS.Platform = process.platform,
   env: Env = process.env,

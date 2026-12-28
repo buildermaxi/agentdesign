@@ -174,7 +174,7 @@ machine, against these values, one run at a time: two at once distort each other
 ## The document service
 
 `createDocumentService` (`packages/server/src/document-service.ts`, #262) holds the documents of one environment, for
-any host: `opendesign serve`, and the server of the desktop app (#268), which has no other path. It has no file system,
+any host: `agentdesign serve`, and the server of the desktop app (#268), which has no other path. It has no file system,
 no network and no window: a host gives it what it read, and the functions that read and save a file.
 
 - **One session and one queue a document** (`document.ts`). Agents' calls, a person's (`human`) and the saves run one
@@ -206,7 +206,7 @@ no network and no window: a host gives it what it read, and the functions that r
 A view of a document that lives on a host (#265). The messages, their validators and the addresses are in
 `packages/core/src/sync-protocol.ts`, the client in `sync-client.ts` beside it, the same in Electron, in a browser and in
 tests: `connectDocument` (`packages/ui/src/sync.ts`) gives it the network of a page. The host's side is
-`packages/server/src/sync-hub.ts`, its sockets and HTTP answers `sync-http.ts`. `opendesign serve` has it, on the port
+`packages/server/src/sync-hub.ts`, its sockets and HTTP answers `sync-http.ts`. `agentdesign serve` has it, on the port
 and behind the `Host` and `Origin` checks of the MCP. The page in a browser uses it, and so do the app's pages, over the
 IPC of their window (both below).
 
@@ -244,7 +244,7 @@ IPC of their window (both below).
 - **A link that is dead** is noticed by both sides from `beat`, every 15 s. One that carries something long is not: what
   the host receives counts, and the client asks again only for what has left. A view that lets 64 MB wait is cut, and
   resumes.
-- **Who asks** is the host's to say (`SyncCaller`): any program of this machine for `opendesign serve`, a verified person
+- **Who asks** is the host's to say (`SyncCaller`): any program of this machine for `agentdesign serve`, a verified person
   for a remote one, whose views and resources are then its own. Its access is asked again before each message, each way.
 
 - **One view edits at a time**, and `take-over` makes it another; the rest only follow. What the person does shows before
@@ -255,7 +255,7 @@ IPC of their window (both below).
 
 ## The server with no window
 
-`opendesign serve <folder>` (#260, `packages/server`) is a prototype: one folder, loopback only, no Electron.
+`agentdesign serve <folder>` (#260, `packages/server`) is a prototype: one folder, loopback only, no Electron.
 
 ```sh
 bun run install-browser      # once per machine: headless Chromium, about 300 MB, in Playwright's cache
@@ -318,7 +318,7 @@ the library, the fonts, Home's list, is on a server. There is no other path: the
 ```
 Electron main ── starts, private channel ──► dist/app-server.mjs   (Node, utilityProcess)
      │                                            │ HTTP and WebSocket on 127.0.0.1
-     └─ IPC ── pages (sandboxed, app://renderer)  └─ agents: 127.0.0.1:7421/mcp
+     └─ IPC ── pages (sandboxed, app://renderer)  └─ agents: 127.0.0.1:7431/mcp
 ```
 
 | File | Role |
@@ -344,7 +344,7 @@ Electron main ── starts, private channel ──► dist/app-server.mjs   (No
   | There | The window |
   |---|---|
   | nothing | has a server of its own, where agents reach it |
-  | `opendesign serve` it understands | asks the person: join it, or go on without agents |
+  | `agentdesign serve` it understands | asks the person: join it, or go on without agents |
   | one of another version, or format | has a server of its own that no agent reaches, and says why |
   | another program, or another window's server | the same |
 
@@ -379,11 +379,11 @@ One process writes a design at a time. `release` on the server that has it, then
    has handed the design away only takes ownership again once it successfully opens the design.
 
 ```sh
-bun run rehearse ~/designs/shop.opendesign    # on a copy: the app's server → opendesign serve → the app's
+bun run rehearse ~/designs/shop.opendesign    # on a copy: the app's server → agentdesign serve → the app's
 ```
 
 It writes at each step, tries to write where it must be refused, changes the file in between once, and compares the
-design at the end with the first. The smoke test does it with the real window and the built `opendesign serve`.
+design at the end with the first. The smoke test does it with the real window and the built `agentdesign serve`.
 
 **To the former app.** Neither the file, the library nor Home's record changed of format, so going back to the build before
 #268 is closing this one and starting the other on the same files. Done by hand on 2026-12-27 with the build of
@@ -395,11 +395,11 @@ rendered it and wrote it, and this one had it again with every change.
 `dist/app-server.mjs` is one file with no native module, run by `utilityProcess.fork` on Electron's own Node: a packaged app
 needs no other Node, the fuse that turns off `ELECTRON_RUN_AS_NODE` does not concern it, and it can be read
 from the ASAR. It gets every folder from the main process (`AppHostSettings`), so moving the app's data means changing
-`packages/desktop/src/app.ts`, and `assets-folder.ts` for `opendesign serve`. The version it tells is the desktop package's.
+`packages/desktop/src/app.ts`, and `assets-folder.ts` for `agentdesign serve`. The version it tells is the desktop package's.
 
 ## The remote server
 
-`opendesign serve --remote <data folder> --url https://design.example.com` (#269) serves projects to agents and people of
+`agentdesign serve --remote <data folder> --url https://design.example.com` (#269) serves projects to agents and people of
 other machines. It is off unless started so, listens on 127.0.0.1 only, and leaves the TLS to a proxy on the machine
 (Tailscale, Cloudflare: [self-hosting.md](self-hosting.md) installs it, with backups, upgrades and the move of a project).
 `packages/server/src/serve-remote.ts` has the rules, `remote.test.ts` what each must refuse.
@@ -465,12 +465,12 @@ one identity for each person in the history, which says "human" for all.
 
 ## Files: what is guaranteed
 
-The app and `opendesign serve` save through the same code (#263, `packages/server/src/save-design.ts`). The
+The app and `agentdesign serve` save through the same code (#263, `packages/server/src/save-design.ts`). The
 `.opendesign` file is the only copy that counts: no database, no second writable copy.
 
 - **A file is always complete.** The new text is written and flushed beside it, then renamed over it. A crash at any
   moment leaves the previous version or the new one.
-- **Two processes of opendesign take turns.** Each holds a lock file (`.opendesign-<hash>.lock`, beside the design)
+- **Two processes of agentdesign take turns.** Each holds a lock file (`.opendesign-<hash>.lock`, beside the design)
   from its last look at the file to the rename. The second then sees what the first wrote, and gets a conflict. A lock
   left by a crash is taken over after 4 s: the file opens then. A move holds the locks of both paths.
 - **A conflict keeps both versions.** The file stays the other program's. The app keeps its own in the window (Save a
@@ -496,7 +496,7 @@ What no file system operation available in Node can give, and so is **not** guar
   rename. What an editor, `git` or a sync tool writes between that read and the rename is lost: they do not know the
   lock. The same goes for a link swapped in at that instant.
 - **A process suspended in that same instant.** One stopped for more than 4 s exactly between that read and the
-  rename, then resumed, writes over what another process of opendesign saved meanwhile. Suspended at any other moment
+  rename, then resumed, writes over what another process of agentdesign saved meanwhile. Suspended at any other moment
   of its save, it finds out and is refused. Node has no lock that lasts as long as its process.
 - **Power loss.** The text is flushed before the rename, and the folder after it. A failure to flush the folder is not
   reported: the new text is in place, but a power loss could bring the previous version back.
@@ -562,7 +562,7 @@ owner's approval **before** it is written.
 |---|---|---|
 | `packages/core` | unchanged | nothing |
 | `packages/mcp` | tools, transports, the shared trace | `core`, Node |
-| `packages/server` | document service, files, `opendesign serve` | `core`, `mcp`, Node, `playwright-core`, `ws`, never Electron |
+| `packages/server` | document service, files, `agentdesign serve` | `core`, `mcp`, Node, `playwright-core`, `ws`, never Electron |
 | `packages/desktop` | native shell that starts or joins the server | `core`, `mcp`, the server package, Node, Electron |
 | `packages/ui` | the one editor, in Electron and in a browser | `core`, DOM |
 

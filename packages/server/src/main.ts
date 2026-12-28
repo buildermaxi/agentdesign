@@ -1,4 +1,4 @@
-// `opendesign serve <folder>`: the MCP server with no Electron and no window, for the programs of this
+// `agentdesign serve <folder>`: the MCP server with no Electron and no window, for the programs of this
 // machine. `--remote <data folder>`: for agents and people elsewhere, who prove who they are. A Node entry:
 // `scripts/build.ts` bundles it into `dist/serve.mjs`.
 
@@ -9,20 +9,20 @@ import { defaultAssetsFolder, defaultFontsFolder } from "./assets-folder.ts";
 import { serve } from "./serve.ts";
 import { serveRemote } from "./serve-remote.ts";
 
-const USAGE = `Usage: opendesign serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]
+const USAGE = `Usage: agentdesign serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]
 
 Serves the .opendesign files of <folder> to agents, over MCP on 127.0.0.1, with no window. A browser
 of this machine shows them at the same address, read-only, as the agents change them.
   --port <port>  The port to listen on, 0 for any free one (default ${DEFAULT_PORT}).
   --assets <folder>
-                 The image library (default the opendesign app's: ${defaultAssetsFolder()}).
+                 The image library (default the agentdesign app's: ${defaultAssetsFolder()}).
   --fonts <folder>
                  The downloaded fonts, only read (default the app's: ${defaultFontsFolder()}).
 
-       opendesign serve --remote <data folder> --url <https URL>... [--port <port>]
+       agentdesign serve --remote <data folder> --url <https URL>... [--port <port>]
 
 Serves the projects of <data folder> to agents and people of other machines, through a proxy on this
-one that has the TLS. People open the same address in a browser and sign in with their token. \`opendesign access <data folder>\` says which projects, and who may reach them.
+one that has the TLS. People open the same address in a browser and sign in with their token. \`agentdesign access <data folder>\` says which projects, and who may reach them.
   --url <https URL>
                  The address it is reached at. Every other is refused, and so is every other site.`;
 
@@ -93,7 +93,7 @@ function readArgs(): Args | number {
 }
 
 function refuse(message: string): number {
-  console.error(`opendesign serve: ${message}\n${USAGE}`);
+  console.error(`agentdesign serve: ${message}\n${USAGE}`);
   return 2;
 }
 
@@ -129,7 +129,7 @@ else {
       process.on(signal, () => void service.close());
     }
   } else {
-    console.error(`opendesign serve: ${service.message}`);
+    console.error(`agentdesign serve: ${service.message}`);
     process.exitCode = 1;
   }
 }

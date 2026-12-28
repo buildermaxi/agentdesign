@@ -94,7 +94,7 @@ function whyNot(identity: HostIdentity, folder: string | null): string | null {
   const why = incompatibility(identity);
   if (why !== undefined) return why;
   if (identity.kind !== "folder") {
-    return "it is the one of another opendesign window, and ends with it.";
+    return "it is the one of another agentdesign window, and ends with it.";
   }
   if (folder !== null && identity.folder !== folder) {
     return `it serves another folder, ${identity.folder}, not ${folder}.`;
@@ -225,7 +225,7 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
     if (!outcome.ok) {
       if (channel === own) channel = null;
       child.kill();
-      return fail(`opendesign could not start its server: ${outcome.message}`);
+      return fail(`agentdesign could not start its server: ${outcome.message}`);
     }
     started = true;
     if (fonts !== null) own.installedFonts(fonts);
@@ -243,12 +243,12 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
     const recent = restarts.filter((at) => Date.now() - at < RESTARTS_WITHIN_MS);
     if (recent.length >= MAX_RESTARTS) {
       return fail(
-        "opendesign's server keeps stopping: restart opendesign. What is on disk is there.",
+        "agentdesign's server keeps stopping: restart agentdesign. What is on disk is there.",
       );
     }
     restarts = [...recent, Date.now()];
     options.report(
-      "opendesign's server stopped by itself and was started again: what was done before cannot be " +
+      "agentdesign's server stopped by itself and was started again: what was done before cannot be " +
         "undone.",
     );
     void startOwn(off);
@@ -268,7 +268,7 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
         const origin = localOrigin(options.join);
         const why =
           origin === null
-            ? `${options.join} is not the address of a server of this machine, as http://127.0.0.1:7421.`
+            ? `${options.join} is not the address of a server of this machine, as http://127.0.0.1:7431.`
             : await join(createHostClient(origin), null);
         if (why === null) return;
         options.report(`${why} This window has a server of its own.`);
@@ -283,7 +283,7 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
       const why = incompatibility(there.identity);
       if (why !== undefined) {
         return startOwn(
-          `The MCP server is off: the opendesign server at ${client.address} cannot be joined, as ${why}`,
+          `The MCP server is off: the agentdesign server at ${client.address} cannot be joined, as ${why}`,
         );
       }
       if (!(await options.askToJoin(there.identity, client.address))) return startOwn();

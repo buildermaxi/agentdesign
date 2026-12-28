@@ -24,7 +24,7 @@ export const SERVER_VERSION = "0.1.0";
 export type ServeOptions = {
   /** The one folder read and written. It must exist. */
   folder: string;
-  /** `0` lets the system pick a free port. Defaults to the app's, 7421. */
+  /** `0` lets the system pick a free port. Defaults to the app's, 7431. */
   port?: number;
   /** The image library. Defaults to the app's on this machine. */
   assets?: string;
@@ -91,7 +91,7 @@ export async function serve(
   });
   const routes = createHostRoutes({
     identity: {
-      name: "opendesign",
+      name: "agentdesign",
       version: SERVER_VERSION,
       protocols: [...SYNC_PROTOCOLS],
       schema: SCHEMA_VERSION,

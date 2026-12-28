@@ -12,11 +12,11 @@ import { settle } from "./helpers.ts";
 import { editorOn } from "./renderer.ts";
 
 const URL_ON = "http://127.0.0.1:50123/mcp";
-const BRIDGE = "/opt/opendesign/mcp.mjs";
+const BRIDGE = "/opt/agentdesign/mcp.mjs";
 const OFF = {
   state: "off",
   reason: "port-taken",
-  message: "The MCP server is off: port 7421 on 127.0.0.1 is already in use.",
+  message: "The MCP server is off: port 7431 on 127.0.0.1 is already in use.",
 } as const;
 const call = (partial: Partial<AgentCall> = {}): AgentCall => ({
   id: 1,

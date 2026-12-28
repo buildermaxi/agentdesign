@@ -1,4 +1,4 @@
-// The views of `opendesign serve` over real sockets (#265): who gets in, what each may read, and the
+// The views of `agentdesign serve` over real sockets (#265): who gets in, what each may read, and the
 // same document at both ends. What the messages do is in `sync-hub.test.ts`; the build on Node, in
 // `smoke/sync.ts`.
 

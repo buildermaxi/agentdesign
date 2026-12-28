@@ -15,7 +15,7 @@ const MODEL = "claude-opus-5-6";
 const init = (status = "connected") => ({
   type: "system",
   subtype: "init",
-  mcp_servers: [{ name: "opendesign", status }],
+  mcp_servers: [{ name: "agentdesign", status }],
 });
 const says = (content: unknown[], model = MODEL) => ({
   type: "assistant",
@@ -41,7 +41,7 @@ describe("what Claude Code printed", () => {
   test("gives the calls by the names of our tools, which failed, and the answer", () => {
     const run = read(
       init(),
-      says([uses("a", "mcp__opendesign__get_tree"), uses("b", "ToolSearch", { query: "x" })]),
+      says([uses("a", "mcp__agentdesign__get_tree"), uses("b", "ToolSearch", { query: "x" })]),
       answers("b"),
       answers("a", true),
       says([{ type: "text", text: "Done." }]),

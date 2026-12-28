@@ -20,7 +20,7 @@ export const PROMPTS: readonly {
     description:
       "Checks the selected artboards, or the ones the agent worked on, and fixes what it finds.",
     request:
-      "Review my design in opendesign: what I have selected (get_selection), or, when nothing is " +
+      "Review my design in agentdesign: what I have selected (get_selection), or, when nothing is " +
       "selected, the artboards you worked on. Follow the guide below, fix what you find, then " +
       "tell me what you changed and what you left.",
     topic: "review",
@@ -28,9 +28,9 @@ export const PROMPTS: readonly {
   {
     name: "port-a-screen",
     title: "Port a screen from another tool",
-    description: "Rebuilds in opendesign a screen exported as HTML or JSX by another tool.",
+    description: "Rebuilds in agentdesign a screen exported as HTML or JSX by another tool.",
     request:
-      "Port a screen from another tool into opendesign: the HTML or JSX I give you, which you ask " +
+      "Port a screen from another tool into agentdesign: the HTML or JSX I give you, which you ask " +
       "me for if you do not have it. Call get_guide first if you have not yet, then follow the " +
       "guide below.",
     topic: "import",

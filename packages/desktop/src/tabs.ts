@@ -365,7 +365,7 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       files,
       failure === null
         ? lossWarning(outcome.unsaved)
-        : `opendesign's server did not end well: ${failure}\nRepeat the action to quit all the same.`,
+        : `agentdesign's server did not end well: ${failure}\nRepeat the action to quit all the same.`,
     );
     return false;
   }

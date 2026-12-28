@@ -46,9 +46,9 @@ const CHANGED = "it changed on disk since it was last read or saved here, and is
 
 /**
  * Replaces a design's text, which must still be `known`: the one save path of the app and of
- * `opendesign serve` (#263). Held to:
+ * `agentdesign serve` (#263). Held to:
  *
- * - **Between processes of opendesign**, the check and the replacement are one step: each holds the
+ * - **Between processes of agentdesign**, the check and the replacement are one step: each holds the
  *   design's lock (`withDesignLock`), so the second to save finds what the first wrote.
  * - **Another program** is seen by the check, then again once the new text is on disk beside the
  *   file. What it writes after that second look, before the rename that follows, is lost.
@@ -66,7 +66,7 @@ export async function saveDesign(save: SaveDesign): Promise<SaveResult> {
     if (found.ok && !ours.includes(found.text)) return CONFLICT;
     let changed = false;
     const guard = async () => {
-      if (!(await stillHeld())) return "another process of opendesign took its turn to save.";
+      if (!(await stillHeld())) return "another process of agentdesign took its turn to save.";
       const now = await save.read();
       if (!now.ok && now.missing !== true) return unreadable(now.message);
       changed = found.ok ? !now.ok || now.text !== found.text : now.ok;

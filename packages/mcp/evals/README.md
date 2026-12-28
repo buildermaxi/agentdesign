@@ -13,7 +13,7 @@ bun run evals --baseline <folder>               # compared with the results of a
 **When:** by hand, before and after a change to a tool's description, the instructions, the guide or a tool's shape.
 Never in `check` or CI: it calls a model, and its answer varies.
 
-**What runs:** Claude Code (`claude`, signed in, or with an API key) with no window, on `opendesign serve` and a new
+**What runs:** Claude Code (`claude`, signed in, or with an API key) with no window, on `agentdesign serve` and a new
 folder for each run. It gets our MCP and nothing else: no tool of its own, none of this machine's settings, memory or
 skills. `bun run install-browser` is needed once.
 

@@ -157,12 +157,12 @@ const MAYBE_RESTARTED =
 
 /** Why nothing is done to the file at `path`, for a person. */
 export const awayMessage = (path: string) =>
-  `${basename(path)} was handed over to another opendesign server, which alone writes it now.`;
+  `${basename(path)} was handed over to another agentdesign server, which alone writes it now.`;
 
 const elsewhere = (path: string) =>
   fileFailure(
     "read-failed",
-    `\`${path}\` was handed over to another opendesign server, which alone writes it now: ` +
+    `\`${path}\` was handed over to another agentdesign server, which alone writes it now: ` +
       "open it there.",
   );
 

@@ -513,7 +513,7 @@ function parseRecord(text: string): RecordFile | null {
   return { complete, files: entries };
 }
 
-/** What is at `path`: a record of opendesign, another program's JSON, or neither. */
+/** What is at `path`: a record of agentdesign, another program's JSON, or neither. */
 export async function recordKind(path: string): Promise<"ours" | "foreign" | "none"> {
   const text = await fs.readFile(path, "utf8").catch(() => "");
   if (parseRecord(text) !== null) return "ours";

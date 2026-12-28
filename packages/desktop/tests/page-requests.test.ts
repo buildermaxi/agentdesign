@@ -115,7 +115,7 @@ describe("Home", () => {
       await h.ask({ type: "projects-open", path });
     }
     expect(h.opened).toEqual(["/d/a.opendesign", "/d/a.opendesign.zip"]);
-    expect(said(h.home).at(-1)).toBe("a.opendesign is not an opendesign file or bundle.");
+    expect(said(h.home).at(-1)).toBe("a.opendesign is not an agentdesign file or bundle.");
   });
 
   test("a list that makes no sense keeps the last; with none, the person is told", async () => {
@@ -123,7 +123,7 @@ describe("Home", () => {
     h.server.files = { projects: "all" };
     h.requests.listHome();
     await Bun.sleep(1);
-    expect([h.home, h.reports]).toEqual([[], ["opendesign's server does not answer."]]);
+    expect([h.home, h.reports]).toEqual([[], ["agentdesign's server does not answer."]]);
     h.server.files = FILES;
     await h.ask({ type: "projects-read" });
     h.server.files = null;
@@ -152,8 +152,8 @@ describe("a server without it, or that fails", () => {
     await none.ask({ type: "choose-image", id: 3 });
     expect([...h.page, ...none.page]).toEqual([
       { type: "image-chosen", id: 1, result: failed("The image is too large.") },
-      { type: "image-chosen", id: 2, result: failed("opendesign's server does not answer.") },
-      { type: "image-chosen", id: 3, result: failed("opendesign's server does not answer.") },
+      { type: "image-chosen", id: 2, result: failed("agentdesign's server does not answer.") },
+      { type: "image-chosen", id: 3, result: failed("agentdesign's server does not answer.") },
     ] as never);
   });
 
@@ -194,7 +194,7 @@ describe("a server without it, or that fails", () => {
     expect(h.asked).toEqual([["leave", { document: "d", discard: null }]]);
     expect(await harness({}, false).requests.leave("d", null)).toEqual({
       ok: false,
-      message: "opendesign's server does not answer.",
+      message: "agentdesign's server does not answer.",
       change: null,
     });
   });

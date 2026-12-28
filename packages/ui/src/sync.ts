@@ -7,7 +7,7 @@ import {
 } from "@opendesign/core";
 
 /**
- * Follows a document of the host at `base` (`http://127.0.0.1:7421`, or a project of a remote one,
+ * Follows a document of the host at `base` (`http://127.0.0.1:7431`, or a project of a remote one,
  * `https://design.example.com/projects/<id>`, signed in there) with the network of the page,
  * the same in Electron and in a browser. What the client does is `core`'s (`sync-client.ts`).
  */

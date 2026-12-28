@@ -1,4 +1,4 @@
-# opendesign
+# agentdesign
 
 Agent-first interface design tool, close to Paper: Electron desktop app, TypeScript end to end, Chromium as the rendering engine, very capable MCP.
 
@@ -21,12 +21,28 @@ bun run dev                                  # opens with no document: File → 
 bun run dev -- path/to/file.opendesign       # opens that file
 ```
 
+### Beside opendesign, its former version
+
+agentdesign was named opendesign. The two can be installed and run together: agentdesign has its own port (7431, not
+7421), data folder (`agentdesign`, not `Electron`), projects folder (`~/Documents/agentdesign`) and name in the agents'
+configuration. Designs are still `.opendesign` files, which both open.
+
+The images of a design are in the data folder of the app that made it, so agentdesign shows them as missing until it has a
+copy. With agentdesign closed, and before it has images of its own (this replaces its index of them):
+
+```bash
+# Linux
+mkdir -p ~/.config/agentdesign && cp -R ~/.config/Electron/{assets,fonts} ~/.config/agentdesign/
+# Mac
+cd ~/Library/Application\ Support && mkdir -p agentdesign && cp -R Electron/{assets,fonts} agentdesign/
+```
+
 ## Connect an agent
 
 **Agents**, at the end of the tab bar, shows whether the MCP server runs, gives the exact command or configuration
 to copy for Claude Code, Codex, Cursor or any MCP client, and lists the agents that called it with their last calls.
 
-While the app runs, it serves its MCP over HTTP at `http://127.0.0.1:7421/mcp` (menu **MCP → Copy MCP
+While the app runs, it serves its MCP over HTTP at `http://127.0.0.1:7431/mcp` (menu **MCP → Copy MCP
 URL**). Tools write to the files open in the window, one per tab: open or create a file first (from
 the menu, or with `open_file` and `create_file`). Every change shows on the canvas, is saved, and can be undone with Edit → Undo.
 Images an agent places (a URL, a `data:` URL, or a local file through `add_image`) are copied into a
@@ -35,17 +51,17 @@ local library, `assets/` in the app's data folder, so a design never depends on 
 Claude Code:
 
 ```bash
-claude mcp add --transport http opendesign http://127.0.0.1:7421/mcp
+claude mcp add --transport http agentdesign http://127.0.0.1:7431/mcp
 ```
 
 Other MCP clients that take a JSON configuration:
 
 ```json
-{ "mcpServers": { "opendesign": { "type": "http", "url": "http://127.0.0.1:7421/mcp" } } }
+{ "mcpServers": { "agentdesign": { "type": "http", "url": "http://127.0.0.1:7431/mcp" } } }
 ```
 
-If port 7421 is taken (by another opendesign window, say), the window says so and agents cannot reach it: close the
-program using the port, then restart opendesign. If it is an `opendesign serve` (below), the app asks whether to join it:
+If port 7431 is taken (by another agentdesign window, say), the window says so and agents cannot reach it: close the
+program using the port, then restart agentdesign. If it is an `agentdesign serve` (below), the app asks whether to join it:
 the window then shows that server's designs, and the server and its agents go on once the window closes.
 
 ### Agents that only speak stdio
@@ -54,19 +70,19 @@ the window then shows that server's designs, and the server and its agents go on
 HTTP). From a clone, after `bun install`, the agent launches it with the clone's path:
 
 ```bash
-claude mcp add opendesign -- bun run --cwd /path/to/opendesign mcp
+claude mcp add agentdesign -- bun run --cwd /path/to/agentdesign mcp
 ```
 
 ```json
 {
   "mcpServers": {
-    "opendesign": { "command": "bun", "args": ["run", "--cwd", "/path/to/opendesign", "mcp"] }
+    "agentdesign": { "command": "bun", "args": ["run", "--cwd", "/path/to/agentdesign", "mcp"] }
   }
 }
 ```
 
 Add `--url http://127.0.0.1:<port>/mcp` after `mcp` for an app on another port. The bridge can start
-before the app: until the app is open, it lists no tools and every call answers that opendesign is
+before the app: until the app is open, it lists no tools and every call answers that agentdesign is
 not running; the agent is told when the tools appear. For a server elsewhere, `--headers <file>` gives the agent's token.
 `bun run build` also bundles it into `dist/mcp.mjs`, which runs on Node (`node dist/mcp.mjs`).
 
@@ -80,7 +96,7 @@ bun run install-browser                      # once: the headless Chromium that 
 mkdir -p ~/designs && bun run serve ~/designs
 ```
 
-A relative folder counts from the root of this repository. It prints its address, by default the app's (`http://127.0.0.1:7421/mcp`): close the app first, or pass `--port`. The app started after it can join
+A relative folder counts from the root of this repository. It prints its address, by default the app's (`http://127.0.0.1:7431/mcp`): close the app first, or pass `--port`. The app started after it can join
 it. An
 agent connects as above, creates or opens files of that folder, and nothing outside it. Every write is on disk
 before it is answered; one that cannot be saved fails and changes nothing, and the version with it is kept in
@@ -89,7 +105,7 @@ changes. Images come from the app's library, or from `--assets <folder>` (an emp
 downloaded fonts from the app's, or from `--fonts <folder>`. Ctrl+C stops it. Not there yet: adding images or fonts,
 and telling an agent of a missing font.
 
-To watch and edit, open that address without `/mcp` (`http://127.0.0.1:7421/`) in a browser on the same machine: the
+To watch and edit, open that address without `/mcp` (`http://127.0.0.1:7431/`) in a browser on the same machine: the
 designs of the folder, each in its tab, followed live as an agent works, with the canvas and the panels of the app. One
 page edits a design at a time, and another takes over with "Edit here". It cannot add images or download fonts yet, nor
 create, rename or delete a design: an agent can create one.
@@ -98,17 +114,17 @@ It is for the programs of this machine: put no proxy in front of it. For agents 
 runs with `--remote`, gives each project to those you name, and needs a proxy with TLS on this machine:
 
 ```bash
-bun run access ~/opendesign-data project add Shop ~/designs
-bun run access ~/opendesign-data agent add claude
-bun run access ~/opendesign-data grant claude Shop write
-bun run access ~/opendesign-data token claude        # its token, shown once
-bun run serve --remote ~/opendesign-data --url https://design.example.com
+bun run access ~/agentdesign-data project add Shop ~/designs
+bun run access ~/agentdesign-data agent add claude
+bun run access ~/agentdesign-data grant claude Shop write
+bun run access ~/agentdesign-data token claude        # its token, shown once
+bun run serve --remote ~/agentdesign-data --url https://design.example.com
 ```
 
 The agent connects to `https://design.example.com/projects/<project ID>/mcp` with the header
 `Authorization: Bearer <token>`. A person (`person add`) opens the same address without `/mcp`, in a browser or in the app
 (`bun run dev -- --join=<that address>`), and signs in with a token of their own.
-`bun run access ~/opendesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.
+`bun run access ~/agentdesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.
 [docs/self-hosting.md](docs/self-hosting.md) sets it up on a server behind Tailscale or Cloudflare, with backups, upgrades and
 the move of a project; `docs/server-migration.md` says what is checked, and what is not there yet.
 
@@ -116,7 +132,7 @@ the move of a project; `docs/server-migration.md` says what is checked, and what
 
 | Tool | Does |
 |---|---|
-| `get_guide` | How to work in opendesign and the exact supported CSS, or one `topic`: `workflow`, `css`, `review`, `devices`, `import` (needs no open document) |
+| `get_guide` | How to work in agentdesign and the exact supported CSS, or one `topic`: `workflow`, `css`, `review`, `devices`, `import` (needs no open document) |
 | `get_document_info` | The open files and the one you look at, a file's pages, counts and last save, and the app's version (needs no open document) |
 | `open_file`, `create_file` | Opens a `.opendesign` file, or creates one with an empty page (never over an existing file), in a tab of the window |
 | `get_tree` | Pages and artboards, or one subtree, without styles |

@@ -103,7 +103,7 @@ describe("access", () => {
   test("listens on 127.0.0.1, path /mcp, with a fixed default port", async () => {
     const { server, port } = await serve();
     expect(server.url).toBe(`http://127.0.0.1:${port}/mcp`);
-    expect(DEFAULT_PORT).toBe(7421);
+    expect(DEFAULT_PORT).toBe(7431);
   });
 
   test("accepts `Host` 127.0.0.1:<port> and localhost:<port>", async () => {

@@ -23,7 +23,7 @@ type Bundle = {
   format: "esm" | "cjs";
 };
 
-/** `opendesign serve`: one file that runs on Node, apart from the app, `playwright-core` included. */
+/** `agentdesign serve`: one file that runs on Node, apart from the app, `playwright-core` included. */
 const SERVE: Bundle = {
   entry: join(server, "src/main.ts"),
   outdir: DIST,
@@ -31,13 +31,13 @@ const SERVE: Bundle = {
   target: "node",
   format: "esm",
 };
-/** `opendesign access`, which says who may reach a remote one. */
+/** `agentdesign access`, which says who may reach a remote one. */
 const ACCESS: Bundle = { ...SERVE, entry: join(server, "src/access-main.ts"), name: "access.mjs" };
 
-/** `opendesign mcp`, which an agent launches: one file that runs on Node, apart from the app. */
+/** `agentdesign mcp`, which an agent launches: one file that runs on Node, apart from the app. */
 const BRIDGE: Bundle = { ...SERVE, entry: join(mcp, "src/stdio-main.ts"), name: "mcp.mjs" };
 
-/** The renderer: the app's window, and the page `opendesign serve` gives a browser. */
+/** The renderer: the app's window, and the page `agentdesign serve` gives a browser. */
 const RENDERER: Bundle = {
   entry: join(ui, "src/main.ts"),
   outdir: join(DIST, "renderer"),

@@ -34,7 +34,7 @@ const COPY_INSTEAD: ReadonlySet<string> = new Set([
 /**
  * Moves the file at `from` to `to`: complete at one of them at any time, and never left at both
  * unless the old name cannot be removed and neither can the new one. Without `replace`, whatever is
- * at `to` stays and the move is refused, even when it appeared meanwhile. No process of opendesign
+ * at `to` stays and the move is refused, even when it appeared meanwhile. No process of agentdesign
  * saves at either path meanwhile (`withDesignLock`). Never throws.
  */
 export async function moveFile(

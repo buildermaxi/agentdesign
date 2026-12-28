@@ -1,6 +1,6 @@
 /**
  * The service `screenshot` captures and `get_computed_styles` measures through: in the app, the
- * hidden render window of the main process; in `opendesign serve`, a headless Chromium; in the
+ * hidden render window of the main process; in `agentdesign serve`, a headless Chromium; in the
  * tests of this package, a fake.
  */
 

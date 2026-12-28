@@ -180,7 +180,7 @@ export async function fileChecks(running: RunningApp, folder: string): Promise<v
           true,
           "the page was loaded again",
         );
-        assertEqual(running.window.getTitle(), "Landing page 2.opendesign — opendesign", "title");
+        assertEqual(running.window.getTitle(), "Landing page 2.opendesign — agentdesign", "title");
         // The path the agent has still reaches it, and it learns the new one.
         const info = output<{ document: { path: string } }>(
           await agent.call("get_document_info", { file }),

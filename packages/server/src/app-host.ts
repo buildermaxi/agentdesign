@@ -368,7 +368,7 @@ export async function startAppHost(
       } finally {
         if (released?.ok !== true) native.resume(was);
       }
-      if (released.ok) native.closed(was, `${name} was handed over to another opendesign server.`);
+      if (released.ok) native.closed(was, `${name} was handed over to another agentdesign server.`);
       return released;
     },
     take: handover.take,
@@ -390,7 +390,7 @@ export async function startAppHost(
   }
 
   const identity: HostIdentity = {
-    name: "opendesign",
+    name: "agentdesign",
     version,
     protocols: [...SYNC_PROTOCOLS],
     schema: SCHEMA_VERSION,
@@ -502,8 +502,8 @@ async function listen(
   const taken = first.reason === "port-in-use";
   const message = taken
     ? `The MCP server is off: port ${port} on 127.0.0.1 is already in use, maybe by another ` +
-      "opendesign window. Agents cannot reach this window. To connect them, close the " +
-      "program using the port, then restart opendesign."
+      "agentdesign window. Agents cannot reach this window. To connect them, close the " +
+      "program using the port, then restart agentdesign."
     : `The MCP server is off: ${first.message}`;
   const server = await startMcpServer({ ...options, port: 0 });
   if (!server.ok) throw new Error(server.message);

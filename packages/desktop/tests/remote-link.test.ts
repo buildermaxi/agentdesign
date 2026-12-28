@@ -66,7 +66,7 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   give(
     200,
     JSON.stringify({
-      name: "opendesign",
+      name: "agentdesign",
       version: "0.1.0",
       protocols: SYNC_PROTOCOLS,
       schema: state.schema,
@@ -257,7 +257,7 @@ test("one of another version, or no address of a project, is not used", async ()
 
 test("an address is a project's, over https unless it is of this machine", () => {
   const base = "https://design.example.com/projects/5a0b";
-  expect(readRemoteAddress(`${base}/#opendesign%3A`)).toEqual({
+  expect(readRemoteAddress(`${base}/#agentdesign%3A`)).toEqual({
     origin: "https://design.example.com",
     place: "design.example.com",
     base,

@@ -11,18 +11,18 @@ import { type CachedFace, readFace } from "./font-cache.ts";
 /**
  * What a program of this machine asks the server of its documents, beside the views and the MCP
  * (#268): which server it is, and what the app's menus and dialogs do to files. The same for the
- * server the app starts and for `opendesign serve`, which has not all of it. A project of a remote
+ * server the app starts and for `agentdesign serve`, which has not all of it. A project of a remote
  * server has `open` and `new` alone, for the app of a person it let in. Never for a page of a browser.
  */
 
 /**
- * `app`: the server of an opendesign window, which ends with it. `folder`: `opendesign serve`, which
+ * `app`: the server of an agentdesign window, which ends with it. `folder`: `agentdesign serve`, which
  * no window owns. `project`: one project of a remote server.
  */
 export type HostKind = "app" | "folder" | "project";
 
 export type HostIdentity = {
-  name: "opendesign";
+  name: "agentdesign";
   version: string;
   protocols: number[];
   /** The document format it reads and writes. */
@@ -34,11 +34,11 @@ export type HostIdentity = {
   folder: string;
 };
 
-/** What answered at a server's address, or `undefined` when that is no opendesign. */
+/** What answered at a server's address, or `undefined` when that is no agentdesign. */
 export function readIdentity(value: unknown): HostIdentity | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const { name, version, protocols, schema, environment, kind, folder } = value as HostIdentity;
-  if (name !== "opendesign" || typeof version !== "string") return undefined;
+  if (name !== "agentdesign" || typeof version !== "string") return undefined;
   if (!Array.isArray(protocols) || !protocols.every(Number.isSafeInteger)) return undefined;
   if (!Number.isSafeInteger(schema) || typeof environment !== "string") return undefined;
   if (kind !== "app" && kind !== "folder" && kind !== "project") return undefined;

@@ -53,7 +53,7 @@ export async function betweenSaves<T>(
   }));
   if (locked.ok) return locked;
   if (locked.held !== true) return { ok: true, value: await run() };
-  return { ok: false, message: "it is being saved by another process of opendesign. Try again." };
+  return { ok: false, message: "it is being saved by another process of agentdesign. Try again." };
 }
 
 /** The lock file of the design at `path`, in its folder. */

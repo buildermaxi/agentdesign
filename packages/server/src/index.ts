@@ -1,4 +1,4 @@
-// The document service: files on disk and MCP with no Electron (`opendesign serve`). May depend on
+// The document service: files on disk and MCP with no Electron (`agentdesign serve`). May depend on
 // `@opendesign/core`, `@opendesign/mcp`, Node, `playwright-core` and `ws`. The command's entry is `main.ts`.
 // What `desktop` shares comes from here: nothing that loads `playwright-core`, which would end up in
 // the app's bundle.
@@ -22,7 +22,7 @@ export type {
   Unsaved,
 } from "./app-host.ts";
 export { type AssetUsage } from "./asset-usage.ts";
-export { defaultAssetsFolder } from "./assets-folder.ts";
+export { APP_DATA, defaultAssetsFolder } from "./assets-folder.ts";
 export {
   type AtomicWriteOps,
   type CreateFileOps,

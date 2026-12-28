@@ -1,5 +1,5 @@
-// The files behind `opendesign serve` when things go wrong (#263): crashes, other programs, other
-// processes of opendesign, a disk that fails, images others clean up. Real files, a real MCP client.
+// The files behind `agentdesign serve` when things go wrong (#263): crashes, other programs, other
+// processes of agentdesign, a disk that fails, images others clean up. Real files, a real MCP client.
 
 import { getPages, openDocument } from "@opendesign/core";
 import { type Agent, connectAgent, type ToolResult } from "@opendesign/mcp/testing";
@@ -354,7 +354,7 @@ describe("a write whose outcome is unknown", () => {
   });
 });
 
-describe("another program, or another process of opendesign", () => {
+describe("another program, or another process of agentdesign", () => {
   test("two servers on one file: neither writes over the other, and both versions stay", async () => {
     const [one, two] = [await start(), await start()];
     await one.call("create_file", { path });

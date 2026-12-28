@@ -12,7 +12,7 @@ import {
   WrongDesign,
 } from "./case.ts";
 
-/** Where the product under test is: `opendesign serve`, built by `bun run evals`. */
+/** Where the product under test is: `agentdesign serve`, built by `bun run evals`. */
 const SERVER = join(import.meta.dir, "../../../dist/serve.mjs");
 
 /** What does the work of a case. `folder`: an empty one of its own, to run in. */

@@ -20,6 +20,7 @@ import {
 } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import {
+  APP_DATA,
   type HostIdentity,
   isBundlePath,
   libraryFiles,
@@ -116,6 +117,8 @@ export type AppOptions = {
   startServer?: () => UtilityProcess;
   /** See `SETTLE_TIMEOUT_MS`. */
   settleTimeoutMs?: number;
+  /** The app's data folder: its own, `APP_DATA`, among those of the system unless given (tests). */
+  dataDir?: string;
   /** The MCP server's port, `DEFAULT_PORT` unless given. `0` lets the system pick one (tests). */
   mcpPort?: number;
   /**
@@ -154,7 +157,7 @@ export type AppOptions = {
    */
   chooseFilePath?: (suggested: string, title: string) => Promise<string | null>;
   /**
-   * Home's projects folder until another is picked (#166): `~/Documents/opendesign` unless given.
+   * Home's projects folder until another is picked (#166): `~/Documents/agentdesign` unless given.
    * Tests give a temporary one.
    */
   projectsDir?: string;
@@ -174,7 +177,7 @@ export type AppOptions = {
 };
 
 /** What a bundle is saved as. */
-const BUNDLE_FILTERS = [{ name: "opendesign bundle", extensions: ["zip"] }];
+const BUNDLE_FILTERS = [{ name: "agentdesign bundle", extensions: ["zip"] }];
 
 /** The image types the Replace dialog offers: those the library accepts. */
 const IMAGE_FILTERS = [
@@ -241,6 +244,9 @@ const data = (name: string) => join(app.getPath("userData"), name);
  * renderer's scheme, which Electron only accepts then.
  */
 export async function startApp(options: AppOptions): Promise<RunningApp> {
+  // Before anything reads them. The name is also that of the keychain's entry on a Mac.
+  app.setName("agentdesign");
+  app.setPath("userData", options.dataDir ?? join(app.getPath("appData"), APP_DATA));
   // Each is standard, so its pages have an origin of their own: what they load is `'self'`. The
   // renderer's reads of a view go to its own origin too, with `fetch` (`rendererHandler`).
   protocol.registerSchemesAsPrivileged([
@@ -298,7 +304,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     width: 1280,
     height: 800,
     enableLargerThanScreen: options.largerThanScreen ?? false,
-    title: "opendesign",
+    title: "agentdesign",
     icon,
     // Shown until the page paints. The page itself follows the system on its own.
     backgroundColor: windowColor(),
@@ -610,7 +616,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         ...(options.googleFonts === undefined ? {} : { googleFonts: options.googleFonts }),
         thumbnails: options.thumbnailsDir ?? data("thumbnails"),
         record: options.projectsRecord ?? data("projects.json"),
-        folder: options.projectsDir ?? join(app.getPath("documents"), "opendesign"),
+        folder: options.projectsDir ?? join(app.getPath("documents"), "agentdesign"),
       },
       native: {
         renderer,
@@ -627,7 +633,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         const child =
           options.startServer?.() ??
           utilityProcess.fork(join(options.distDir, "app-server.mjs"), [], {
-            serviceName: "opendesign server",
+            serviceName: "agentdesign server",
             stdio: "inherit",
           });
         return {
@@ -665,7 +671,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     else if (owned) told.notice = null;
     else {
       told.notice =
-        `This window is on the opendesign server at ${client.address}, which goes on once the ` +
+        `This window is on the agentdesign server at ${client.address}, which goes on once the ` +
         "window closes.";
       // Home says whose project it is.
       if (link.remote) told.notice = null;
@@ -880,7 +886,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (agents === undefined) {
       const message =
         told.notice ??
-        (link.remote ? "The server does not answer now." : "opendesign's server is starting.");
+        (link.remote ? "The server does not answer now." : "agentdesign's server is starting.");
       return { state: "off", reason: "failed", message };
     }
     return agents.on
@@ -964,7 +970,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     });
     return chosen.canceled || !chosen.filePath ? null : chosen.filePath;
   };
-  const design = [{ name: "opendesign", extensions: ["opendesign"] }];
+  const design = [{ name: "agentdesign", extensions: ["opendesign"] }];
   const fileActions: FileActions = createFileActions({
     tabs,
     act: requests.act,
@@ -1066,7 +1072,7 @@ async function askToJoin(
 ): Promise<boolean> {
   const { response } = await dialog.showMessageBox(window, {
     type: "question",
-    message: "An opendesign server is running already. Join it?",
+    message: "An agentdesign server is running already. Join it?",
     detail:
       `It is at ${origin}, on the designs of ${folder}.\n\nJoined, this window shows those designs ` +
       "with the agents that work there, and the server goes on once the window closes. Without it, " +
@@ -1080,7 +1086,7 @@ async function askToJoin(
 
 /** The window's title, the tab shown being `tab` (`null`: Home). */
 function titleOf(tab: Tab | null): string {
-  return tab === null ? "opendesign" : `${basename(tab.path)} — opendesign`;
+  return tab === null ? "agentdesign" : `${basename(tab.path)} — agentdesign`;
 }
 
 /** The window's color in the system's appearance now. */
@@ -1169,7 +1175,7 @@ function setUpMenu(
   },
 ): MenuControl {
   // A filter matches the last extension only: `.opendesign.zip` is offered as `zip`.
-  const openFilters = [{ name: "opendesign", extensions: ["opendesign", "zip"] }];
+  const openFilters = [{ name: "agentdesign", extensions: ["opendesign", "zip"] }];
 
   const openFile = async () => {
     const chosen = await dialog.showOpenDialog(window, {

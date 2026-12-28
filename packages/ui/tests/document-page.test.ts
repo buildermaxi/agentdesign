@@ -173,7 +173,7 @@ describe("the page of a document in the app", () => {
 
   test("what the app says stays when the document is shown again: its server was started again", async () => {
     const p = await opened();
-    const said = "opendesign's server was started again: what was done before cannot be undone.";
+    const said = "agentdesign's server was started again: what was done before cannot be undone.";
     p.deliver({ type: "status", message: said });
     p.following().show();
     await p.pass();
