@@ -544,6 +544,7 @@ export {
   type AgentsActivity,
   type AgentsReport,
   type AgentsStatus,
+  AGENT_TOKEN,
   connectSnippet,
   isRemoteServer,
   MAX_AGENT_CALLS,

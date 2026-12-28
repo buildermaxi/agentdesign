@@ -5,6 +5,10 @@ The same designs from a browser, from the app and by agents, on a machine that i
 Tunnel, on the same machine, gives it an address with TLS. Who may reach what is in
 [server-migration.md](server-migration.md#the-remote-server).
 
+**[remote-access.md](remote-access.md) does this with one command**, and is where to start. This guide is the same by hand: from a
+clone, as a service of the system with a user of its own. Its parts on Cloudflare, on connecting, and on moving a project
+hold for both.
+
 Everything in `<…>` is to replace. The addresses below use `design.example.com`.
 
 - [What it needs](#what-it-needs)

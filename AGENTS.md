@@ -58,6 +58,9 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run serve --remote <data folder> --url <https URL>`: the same for agents and people of other machines, who
   authenticate; `bun run access <data folder> …` says who they are. The rules: `docs/server-migration.md`. On a server of
   one's own: `docs/self-hosting.md`, and `bun run build:serve`, which builds that alone.
+- `bun run release <version> [--arch=x64]`: what `scripts/install.sh` installs on a server, into `out/release`; a tag `v<version>`
+  publishes it (`release.yml`). `docs/remote-access.md` is its guide, `packages/server/src/installed-command.ts` its `agentdesign`
+  command. `scripts/smoke-install.sh out/release` runs it all, on a machine to throw away: CI does.
 - `bun run smoke:serve`: that server end to end, with a real MCP client and that Chromium, the page included. A gate when
   `packages/server`, `packages/ui` or `packages/mcp/evals` changes, and CI runs it.
 - `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a

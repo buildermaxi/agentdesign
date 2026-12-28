@@ -1,0 +1,614 @@
+import { AGENT_TOKEN, connectSnippet } from "@opendesign/core";
+import { DEFAULT_PORT } from "@opendesign/mcp";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+import { accessCommand } from "./access-command.ts";
+import {
+  type AccessStore,
+  checkPrincipalName,
+  DEFAULT_CREDENTIAL_DAYS,
+  MAX_CREDENTIAL_DAYS,
+  openAccessStore,
+  type Principal,
+  type Project,
+  type Role,
+} from "./access-store.ts";
+import { errorMessage } from "./atomic-write.ts";
+import type { InstalledSystem } from "./installed-system.ts";
+import { catalogueProject, checkProjectFolder } from "./project-folder.ts";
+import { readPublicUrl } from "./serve-remote.ts";
+import { closeRoute, findRoute, openRoute } from "./tailscale.ts";
+
+const RELEASES = "https://github.com/buildermaxi/agentdesign/releases";
+const GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/remote-access.md";
+
+const USAGE = `Usage: agentdesign <command>
+
+  up [--url <https URL>] [--port <port>] [--folder <folder>]
+                    Starts the server in the background, now and with the machine, and gives it an
+                    address. Again, it repairs or changes that. Without --url: a private address of
+                    your tailnet, through Tailscale. With it: the address of your own proxy.
+                    --folder is where the first designs go (default ~/designs).
+                    --tailscale goes back from --url to Tailscale.
+  status            Whether it runs, where, and what is missing.
+  invite <name> [--agent] [--read] [--project <project>] [--days <days>]
+                    A token for a person, or for an agent, and how to use it. Again, a new token.
+  access <command>  Projects, people, agents and tokens, one by one (\`agentdesign access --help\`).
+  setup-browser     Installs what the browser of the screenshots needs. Asks for your password.
+  update [<version>]
+                    Installs the latest release, or that one, and restarts the server.
+  uninstall         Removes the server and this command. Your designs and accesses stay.
+  serve <folder>    The server for the programs of this machine alone, in this terminal.
+  mcp               The bridge of an agent that only speaks stdio.
+
+${GUIDE}`;
+
+const UNIT = "agentdesign.service";
+/** How long a server may take to answer once started. */
+const START_MS = 20_000;
+/** How long its address may take: Tailscale asks for the certificate at the first request. */
+const REACH_MS = 45_000;
+/** What systemd, AppArmor and a shell all read as it is. */
+const PLAIN_PATH = /^\/[\p{L}\p{N}_/.@+-]+$/u;
+
+/** What `up` was told, for the next time. `httpsPort`: Tailscale's, or `null` for a proxy of one's own. */
+type Setup = { url: string; port: number; httpsPort: number | null };
+
+/** What was asked cannot be, or did not work: told as it is, with no stack. */
+class Stop extends Error {
+  readonly code: number;
+  constructor(message: string, code = 1) {
+    super(message);
+    this.code = code;
+  }
+}
+
+/** Runs one command line of an installed agentdesign, and gives the exit code. */
+export async function installedCommand(
+  args: readonly string[],
+  system: InstalledSystem,
+): Promise<number> {
+  const [command = "help", ...rest] = args;
+  try {
+    switch (command) {
+      case "up":
+        await up(system, rest);
+        return 0;
+      case "status":
+        options(rest, {}, 0);
+        return (await status(system)) ? 0 : 1;
+      case "invite":
+        await invite(system, rest);
+        return 0;
+      case "access":
+        return await accessCommand(
+          rest.includes("--help") || rest.includes("-h") ? ["--help"] : [dataOf(system), ...rest],
+          system,
+        );
+      case "setup-browser":
+        options(rest, {}, 0);
+        await setupBrowser(system);
+        return 0;
+      case "update":
+        await update(system, options(rest, {}, 1).positionals[0]);
+        return 0;
+      case "uninstall":
+        options(rest, {}, 0);
+        await uninstall(system);
+        return 0;
+      case "--version":
+      case "version":
+        system.say(await versionOf(system));
+        return 0;
+      case "help":
+      case "--help":
+      case "-h":
+        system.say(USAGE);
+        return 0;
+      default:
+        throw new Stop(`Unknown command \`${command}\`.\n${USAGE}`, 2);
+    }
+  } catch (error) {
+    system.fail(`agentdesign ${command}: ${errorMessage(error)}`);
+    return error instanceof Stop ? error.code : 1;
+  }
+}
+
+async function up(system: InstalledSystem, args: readonly string[]): Promise<void> {
+  const { values } = options(
+    args,
+    {
+      url: { type: "string" },
+      port: { type: "string" },
+      folder: { type: "string" },
+      tailscale: { type: "boolean" },
+    },
+    0,
+  );
+  const { home, user, run, say } = system;
+  if (user.root) throw new Stop(ROOT);
+  if (!PLAIN_PATH.test(home)) {
+    throw new Stop(
+      `${home} has a character systemd reads otherwise: install it in another folder.`,
+    );
+  }
+  if (values.url !== undefined && values.tailscale === true) {
+    throw new Stop("Give `--url` or `--tailscale`, not both.", 2);
+  }
+  if ((await run("systemctl", ["--user", "show-environment"])).code !== 0) {
+    throw new Stop(
+      "The server runs under systemd, and `systemctl --user` does not answer. Sign in to the machine as " +
+        `${user.name} itself (over SSH, not with \`sudo\`), or see ${GUIDE}#other-machines.`,
+    );
+  }
+  const before = await readSetup(system);
+  const port = portOf(values.port) ?? before?.port ?? DEFAULT_PORT;
+
+  // Asked before anything changes: what is missing is said on a machine left as it was.
+  const active = (await run("systemctl", ["--user", "is-active", UNIT])).code === 0;
+  if (!(active && before?.port === port) && (await system.listens("127.0.0.1", port))) {
+    throw new Stop(
+      `Another program uses the port ${port} (the agentdesign app, perhaps): close it, or give another ` +
+        "with `--port`.",
+    );
+  }
+  const setup = await addressOf(system, values, before, port);
+
+  const project = await firstProject(system, values.folder);
+  await installBrowser(system);
+
+  say(`Starting the server for ${setup.url}`);
+  await fs.writeFile(setupFile(system), `${JSON.stringify(setup, null, 2)}\n`, { mode: 0o600 });
+  await fs.mkdir(system.units, { recursive: true });
+  await fs.writeFile(join(system.units, UNIT), unitText(home, setup));
+  await systemctl(system, "daemon-reload");
+  await systemctl(system, "enable", UNIT);
+  await systemctl(system, "restart", UNIT);
+  await linger(system);
+  if (!(await system.serves(port, setup.url, START_MS))) {
+    const log = await run("journalctl", ["--user", "-u", UNIT, "-n", "15", "--no-pager"]);
+    throw new Stop(`The server did not start. Its log:\n${log.out}`);
+  }
+  if (before !== undefined && before.httpsPort !== null) {
+    if (before.port !== port || setup.httpsPort === null) await closeRoute(run, before.port);
+  }
+  if (setup.httpsPort !== null && !(await openRoute(run, port, setup.httpsPort))) {
+    throw new Stop(
+      "Tailscale did not take the address. If it says access is denied, let your user change it, once: " +
+        `\`sudo tailscale set --operator=${user.name}\`. Then run \`agentdesign up\` again.`,
+    );
+  }
+  const reached = await system.reaches(setup.url, REACH_MS);
+
+  say(`\nagentdesign runs at ${setup.url}`);
+  if (!reached) say(notReached(setup));
+  withStore(system, (store) => {
+    if (someoneSignsIn(store)) {
+      say("\nThe accesses are as they were. Another: `agentdesign invite <name>`.");
+      return;
+    }
+    const name = checkPrincipalName(user.name) === undefined ? user.name : "Owner";
+    say(
+      `\nOpen it from any device${setup.httpsPort === null ? "" : " of your tailnet"}, and sign in with this token:`,
+    );
+    const { token, until } = issue(store, principal(store, "person", name), [project], undefined);
+    say(`\n  ${token}\n\nIt is ${name}'s until ${until}, and is not shown again.`);
+    say("Then connect an agent: `agentdesign invite claude --agent`.");
+  });
+}
+
+/** The address the server will have: the one asked, the one it had, or one of the tailnet. */
+async function addressOf(
+  { run, listens }: InstalledSystem,
+  asked: { url?: string; tailscale?: boolean },
+  before: Setup | undefined,
+  port: number,
+): Promise<Setup> {
+  const own = asked.url ?? (before?.httpsPort === null ? before.url : undefined);
+  if (own !== undefined && asked.tailscale !== true) {
+    const url = readPublicUrl(own);
+    if (typeof url === "string") throw new Stop(url, 2);
+    return { url: url.origin, port, httpsPort: null };
+  }
+  // One that was given is kept, whatever port the server listens on now: people have its address.
+  const route = await findRoute(run, before?.port ?? port, listens);
+  if (!route.ok) throw new Stop(route.message);
+  return { url: route.url, port, httpsPort: route.httpsPort };
+}
+
+const ROOT =
+  "Not as root: Chromium's sandbox refuses it, and the server needs no such right. Make a user for it, " +
+  "then install and run agentdesign as that user:\n\n" +
+  "  adduser design && usermod -aG sudo design && loginctl enable-linger design && su - design\n";
+
+function notReached({ url, port, httpsPort }: Setup): string {
+  return httpsPort === null
+    ? `It does not answer there yet: lead ${url} to http://127.0.0.1:${port} in your proxy, with the ` +
+        `\`Host\` left as it is (${GUIDE}#cloudflare-tunnel-or-your-own-proxy).`
+    : "It does not answer there yet. A first certificate can take a minute: `agentdesign status` says when it does.";
+}
+
+/** The project a first `up` makes, or the one there is. */
+async function firstProject(system: InstalledSystem, asked: string | undefined): Promise<Project> {
+  const data = dataOf(system);
+  const store = openAccessStore(data, { create: true });
+  try {
+    const [known] = store.projects();
+    if (known !== undefined) {
+      if (asked === undefined) return known;
+      throw new Stop(
+        "`--folder` is for the first time. Another folder is another project: " +
+          `\`agentdesign access project add <name> ${asked}\`.`,
+        2,
+      );
+    }
+    const folder = asked === undefined ? join(system.user.home, "designs") : resolve(asked);
+    await fs.mkdir(folder, { recursive: true });
+    const checked = await checkProjectFolder(folder, data, []);
+    if (!checked.ok) throw new Stop(checked.message);
+    const project = store.addProject("Designs", checked.folder);
+    await catalogueProject(store, project);
+    system.say(`The designs are in ${checked.folder}`);
+    return project;
+  } finally {
+    store.close();
+  }
+}
+
+/** The browser of the screenshots. Without it all the rest works, so what fails is only said. */
+async function installBrowser(system: InstalledSystem): Promise<void> {
+  const { run, release, say } = system;
+  if ((await system.checkBrowser()) === undefined) return;
+  say("Installing the browser that takes the screenshots");
+  const cli = join(release, "node_modules/playwright-core/cli.js");
+  const args = [cli, "install", "--only-shell", "chromium"];
+  const installed = await run(join(release, "node"), args, { show: true });
+  const missing = installed.code === 0 ? await system.checkBrowser() : "It was not downloaded.";
+  if (missing === undefined) return;
+  say(
+    "The browser does not start yet, so agents cannot take screenshots. Run `agentdesign setup-browser`, " +
+      "which installs what it needs and asks for your password.",
+  );
+}
+
+async function setupBrowser(system: InstalledSystem): Promise<void> {
+  const { run, release, home, say } = system;
+  if (system.user.root) throw new Stop(ROOT);
+  const node = join(release, "node");
+  const cli = join(release, "node_modules/playwright-core/cli.js");
+  const install = await run(node, [cli, "install", "--only-shell", "chromium"], { show: true });
+  if (install.code !== 0) throw new Stop("The browser was not downloaded.");
+  if (system.sandboxRestricted()) {
+    say("Letting this browser, and no other program, make the sandbox Ubuntu restricts");
+    // What `sudo` runs is fixed: the profile goes through its input, never through a shell.
+    const wrote = await run("sudo", ["tee", APPARMOR_PROFILE], {
+      show: true,
+      input: apparmorText(home),
+    });
+    const read =
+      wrote.code === 0 &&
+      (await run("sudo", ["apparmor_parser", "-r", APPARMOR_PROFILE], { show: true })).code === 0;
+    if (!read) throw new Stop(`The AppArmor profile ${APPARMOR_PROFILE} was not installed.`);
+  }
+  if ((await system.checkBrowser()) !== undefined) {
+    say("Installing the system libraries the browser needs");
+    // It asks for the password itself. On a system it does not know, it says so.
+    await run(node, [cli, "install-deps", "chromium-headless-shell"], { show: true });
+  }
+  const missing = await system.checkBrowser();
+  if (missing !== undefined) throw new Stop(`The browser still does not start: ${missing}`);
+  say("The browser starts: agents can take screenshots.");
+}
+
+const APPARMOR_PROFILE = "/etc/apparmor.d/agentdesign-chromium";
+
+const apparmorText = (
+  home: string,
+) => `# Lets the browser of agentdesign's screenshots make its sandbox. Written by \`agentdesign setup-browser\`.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile agentdesign-chromium ${home}/browsers/**/{chrome-headless-shell,headless_shell} flags=(unconfined) {
+  userns,
+}
+`;
+
+const unitText = (
+  home: string,
+  { url, port }: Setup,
+) => `# Written by \`agentdesign up\`, and again each time.
+[Unit]
+Description=agentdesign server
+
+[Service]
+Environment=AGENTDESIGN_HOME=${home}
+Environment=PLAYWRIGHT_BROWSERS_PATH=${home}/browsers
+ExecStart=${home}/current/node ${home}/current/serve.mjs --remote ${home}/data --url ${url} --port ${port}
+Restart=always
+RestartSec=3
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
+`;
+
+/** Has the server start with the machine and stay once the person signs out. */
+async function linger({ run, user, say }: InstalledSystem): Promise<void> {
+  if (await lingers({ run, user })) return;
+  await run("loginctl", ["--no-ask-password", "enable-linger"]);
+  if (await lingers({ run, user })) return;
+  say(
+    "The server stops when you sign out of this machine. To keep it, once: " +
+      `\`sudo loginctl enable-linger ${user.name}\`.`,
+  );
+}
+
+async function lingers({ run, user }: Pick<InstalledSystem, "run" | "user">): Promise<boolean> {
+  const { out } = await run("loginctl", ["show-user", user.name, "--property=Linger"]);
+  return out.trim() === "Linger=yes";
+}
+
+/** Says how the server is, and gives whether all is well. */
+async function status(system: InstalledSystem): Promise<boolean> {
+  const { run, say } = system;
+  const setup = await readSetup(system);
+  say(`agentdesign ${await versionOf(system)}`);
+  if (setup === undefined) {
+    say("Not set up yet: `agentdesign up`.");
+    return false;
+  }
+  const { url, port } = setup;
+  const checks: [string, boolean, string][] = [
+    [
+      `Server on 127.0.0.1:${port}`,
+      await system.serves(port, url, 0),
+      `\`agentdesign up\` starts it. Its log: \`journalctl --user -u ${UNIT}\`.`,
+    ],
+    [`Address ${url}`, await system.reaches(url, 5000), notReached(setup)],
+    [
+      "Starts with the machine",
+      await lingers(system),
+      `\`sudo loginctl enable-linger ${system.user.name}\`.`,
+    ],
+    ["Screenshots", (await system.checkBrowser()) === undefined, "`agentdesign setup-browser`."],
+  ];
+  for (const [what, well, advice] of checks)
+    say(`  ${well ? "ok" : "NO"}  ${what}${well ? "" : `\n      ${advice}`}`);
+  if (setup.httpsPort !== null && !checks[1]?.[1]) {
+    const { code } = await run("tailscale", ["status"]);
+    if (code !== 0) say("      Tailscale is not connected: `sudo tailscale up`.");
+  }
+  return checks.every(([, well]) => well);
+}
+
+async function invite(system: InstalledSystem, args: readonly string[]): Promise<void> {
+  const { values, positionals } = options(
+    args,
+    {
+      agent: { type: "boolean" },
+      read: { type: "boolean" },
+      project: { type: "string" },
+      days: { type: "string" },
+    },
+    1,
+  );
+  const [name] = positionals;
+  if (name === undefined) throw new Stop("Say who: `agentdesign invite <name>`.", 2);
+  const refused = checkPrincipalName(name);
+  if (refused !== undefined) throw new Stop(refused, 2);
+  const days = Number(values.days ?? DEFAULT_CREDENTIAL_DAYS);
+  if (!Number.isInteger(days) || days < 1 || days > MAX_CREDENTIAL_DAYS) {
+    throw new Stop(`\`--days\` is a whole number from 1 to ${MAX_CREDENTIAL_DAYS}.`, 2);
+  }
+  const setup = await readSetup(system);
+  if (setup === undefined) throw new Stop("There is no server yet: run `agentdesign up` first.");
+  withStore(system, (store) => {
+    const project = projectAsked(store, values.project);
+    const kind = values.agent === true ? "agent" : "person";
+    const who = principal(store, kind, name);
+    const given = issue(store, who, [project], values.read === true ? "read" : undefined, days);
+    const may = `${name} may ${given.role} the project ${project.name}, until ${given.until}.`;
+    const again = "It is not shown again.";
+    if (kind === "person") {
+      system.say(
+        `${may}\n\n  Open   ${setup.url}/projects/${project.id}\n  Token  ${given.token}\n\n${again}`,
+      );
+      return;
+    }
+    const at = { url: `${setup.url}/projects/${project.id}/mcp`, bridge: "" };
+    const claude = connectSnippet("claude-code", "http", at).replace(AGENT_TOKEN, given.token);
+    system.say(
+      `${may} On the machine of the agent, for Claude Code:\n\n  ${claude}\n\n` +
+        `For any other: the MCP server ${at.url}, with the header\n\n` +
+        `  Authorization: Bearer ${given.token}\n\n${again}`,
+    );
+  });
+}
+
+function projectAsked(store: AccessStore, asked: string | undefined): Project {
+  const all = store.projects();
+  const found = all.filter(({ id, name }) => asked === undefined || id === asked || name === asked);
+  const [only] = found;
+  if (only !== undefined && found.length === 1) return only;
+  const names = all.map(({ id, name }) => `${name} (${id})`).join(", ");
+  throw new Stop(
+    all.length === 0
+      ? "There is no project: `agentdesign access project add <name> <folder>`."
+      : `Say which project, with \`--project\`: ${names}.`,
+    2,
+  );
+}
+
+/** The one of that name, or a new one. */
+function principal(store: AccessStore, kind: Principal["kind"], name: string): Principal {
+  const known = store.principals().filter((each) => each.kind === kind && each.name === name);
+  if (known.length > 1) {
+    throw new Stop(`Several have the name ${name}: use \`agentdesign access token <ID>\`.`);
+  }
+  return known[0] ?? store.addPrincipal(kind, name);
+}
+
+/**
+ * A new token for `who`, who may now reach `projects`. With no `role` asked, what they could do there
+ * stays: a token renewed gives no more than the former. Else they can write.
+ */
+function issue(
+  store: AccessStore,
+  who: Principal,
+  projects: readonly Project[],
+  role: Role | undefined,
+  days = DEFAULT_CREDENTIAL_DAYS,
+): { token: string; until: string; role: Role } {
+  let given: Role = role ?? "write";
+  for (const { id } of projects) {
+    const had = store.grants().find((g) => g.principalId === who.id && g.projectId === id)?.role;
+    given = role ?? had ?? "write";
+    if (given !== had) store.grant(who.id, id, given);
+  }
+  const { token, expiresAt } = store.issue(who.id, days);
+  return { token, until: new Date(expiresAt).toISOString().slice(0, 10), role: given };
+}
+
+/** Whether a person has a token that is still valid: `up` then gives none. */
+function someoneSignsIn(store: AccessStore): boolean {
+  const people = new Set(
+    store.principals().flatMap(({ id, kind }) => (kind === "person" ? [id] : [])),
+  );
+  return store
+    .credentials()
+    .some((c) => people.has(c.principalId) && c.revokedAt === null && c.expiresAt > Date.now());
+}
+
+async function update(system: InstalledSystem, version: string | undefined): Promise<void> {
+  const { home, release, run, say } = system;
+  if (version !== undefined && !/^\d+\.\d+\.\d+[\w.-]*$/.test(version)) {
+    throw new Stop(`\`${version}\` is not a version, such as 0.2.0.`, 2);
+  }
+  const releases = process.env.AGENTDESIGN_RELEASES_URL ?? RELEASES;
+  const from =
+    version === undefined ? `${releases}/latest/download` : `${releases}/download/v${version}`;
+  const response = await fetch(`${from}/install.sh`);
+  if (!response.ok) throw new Stop(`${from}/install.sh answered ${response.status}.`);
+  const folder = await fs.mkdtemp(join(tmpdir(), "agentdesign-update-"));
+  try {
+    const script = join(folder, "install.sh");
+    await fs.writeFile(script, await response.text());
+    const env = [`AGENTDESIGN_HOME=${home}`, `AGENTDESIGN_VERSION=${version ?? ""}`];
+    const installed = await run("env", [...env, "sh", script], { show: true });
+    if (installed.code !== 0) throw new Stop("Nothing changed: the former version still runs.");
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+  if ((await readSetup(system)) === undefined) return;
+  // The new version sets itself up: its browser and its service may differ.
+  const started = await run(join(home, "current/agentdesign"), ["up"], { show: true });
+  const former = await versionOf(system);
+  if (started.code !== 0) {
+    throw new Stop(`The new version did not start. To go back: \`agentdesign update ${former}\`.`);
+  }
+  const now = await fs.realpath(join(home, "current"));
+  const versions = join(home, "versions");
+  const old = (await fs.readdir(versions))
+    .map((name) => join(versions, name))
+    .filter((path) => path !== now && path !== release);
+  await Promise.all(old.map((path) => fs.rm(path, { recursive: true, force: true })));
+  if (now !== release) say(`${former} is kept, to go back: \`agentdesign update ${former}\`.`);
+}
+
+async function uninstall(system: InstalledSystem): Promise<void> {
+  const { home, user, run, say, units } = system;
+  const setup = await readSetup(system);
+  if (setup !== undefined) {
+    if (setup.httpsPort !== null) await closeRoute(run, setup.port);
+    await run("systemctl", ["--user", "disable", "--now", UNIT]);
+    await fs.rm(join(units, UNIT), { force: true });
+    await run("systemctl", ["--user", "daemon-reload"]);
+  }
+  const projects = await fs
+    .access(join(dataOf(system), "access.sqlite"))
+    .then(() => withStore(system, (store) => store.projects()))
+    .catch(() => []);
+  const launcher = join(
+    process.env.AGENTDESIGN_BIN_DIR ?? join(user.home, ".local/bin"),
+    "agentdesign",
+  );
+  const target = await fs.readlink(launcher).catch(() => null);
+  if (target === join(home, "current/agentdesign")) await fs.rm(launcher);
+  await Promise.all(
+    ["versions", "current", "browsers", "setup.json"].map((name) =>
+      fs.rm(join(home, name), { recursive: true, force: true }),
+    ),
+  );
+  say("agentdesign is removed. What stays, to delete by hand once you no longer need it:");
+  say(`  ${dataOf(system)}: the accesses, and the images of the designs`);
+  for (const { folder } of projects) say(`  ${folder}: designs`);
+  if (system.sandboxRestricted()) say(`  ${APPARMOR_PROFILE}, if you ran setup-browser`);
+}
+
+const dataOf = ({ home }: InstalledSystem) => join(home, "data");
+const setupFile = ({ home }: InstalledSystem) => join(home, "setup.json");
+const versionOf = async ({ release }: InstalledSystem) =>
+  (await fs.readFile(join(release, "VERSION"), "utf8")).trim();
+
+function withStore<T>(system: InstalledSystem, use: (store: AccessStore) => T): T {
+  const store = openAccessStore(dataOf(system));
+  try {
+    return use(store);
+  } finally {
+    store.close();
+  }
+}
+
+async function readSetup(system: InstalledSystem): Promise<Setup | undefined> {
+  const file = setupFile(system);
+  const text = await fs.readFile(file, "utf8").catch(() => undefined);
+  if (text === undefined) return undefined;
+  try {
+    const { url, port, httpsPort } = JSON.parse(text) as Record<string, unknown>;
+    if (
+      typeof url === "string" &&
+      typeof readPublicUrl(url) !== "string" &&
+      typeof port === "number" &&
+      (httpsPort === null || typeof httpsPort === "number")
+    ) {
+      return { url, port, httpsPort };
+    }
+  } catch {
+    // Said below, as any other text that is not a setup.
+  }
+  throw new Stop(`${file} cannot be read: delete it, then run \`agentdesign up\` again.`);
+}
+
+async function systemctl({ run }: InstalledSystem, ...args: string[]): Promise<void> {
+  const { code, err } = await run("systemctl", ["--user", ...args]);
+  if (code !== 0) throw new Stop(`\`systemctl --user ${args.join(" ")}\` failed: ${err.trim()}`);
+}
+
+function portOf(given: string | undefined): number | undefined {
+  if (given === undefined) return undefined;
+  const port = Number(given);
+  if (/^\d{1,5}$/.test(given) && port >= 1024 && port <= 65_535) return port;
+  throw new Stop(`\`--port\` is a number from 1024 to 65535; got ${given}.`, 2);
+}
+
+type OptionTypes = Record<string, { type: "string" | "boolean" }>;
+
+/** The options of a command, and `most` words beside them at most. */
+function options<const T extends OptionTypes>(args: readonly string[], types: T, most: number) {
+  try {
+    const read = parseArgs({
+      args: [...args],
+      options: types,
+      allowPositionals: true,
+      strict: true,
+    });
+    if (read.positionals.length <= most) return read;
+  } catch (error) {
+    throw new Stop(`${errorMessage(error)}\n${USAGE}`, 2);
+  }
+  throw new Stop(`Too many words.\n${USAGE}`, 2);
+}

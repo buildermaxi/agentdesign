@@ -1,0 +1,26 @@
+# Publishes what `scripts/install.sh` installs, from a tag such as `v0.2.0` on a commit of `main`:
+# CI has tested that commit. `releases/latest/download/install.sh` then gives this one.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run release "${TAG#v}"
+      - run: gh release create "$TAG" out/release/* --verify-tag --generate-notes

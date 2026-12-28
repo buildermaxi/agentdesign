@@ -672,7 +672,7 @@ function checkPage(req: IncomingMessage, { by }: Pick<Asker, "by">, changes: boo
 }
 
 /** The URL people reach the server at, or why it cannot be one. */
-function readPublicUrl(given: string): URL | string {
+export function readPublicUrl(given: string): URL | string {
   let url: URL;
   try {
     url = new URL(given);

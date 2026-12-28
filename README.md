@@ -37,6 +37,18 @@ mkdir -p ~/.config/agentdesign && cp -R ~/.config/Electron/{assets,fonts} ~/.con
 cd ~/Library/Application\ Support && mkdir -p agentdesign && cp -R Electron/{assets,fonts} agentdesign/
 ```
 
+## On a server, from your other devices
+
+On a Linux machine that is always on, as a normal user:
+
+```bash
+curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh
+agentdesign up
+```
+
+`up` runs it in the background, gives it a private HTTPS address through Tailscale, and prints the token to sign in with.
+[docs/remote-access.md](docs/remote-access.md) has the rest: your own domain, more people and agents, updates.
+
 ## Connect an agent
 
 **Agents**, at the end of the tab bar, shows whether the MCP server runs, gives the exact command or configuration
@@ -125,8 +137,8 @@ The agent connects to `https://design.example.com/projects/<project ID>/mcp` wit
 `Authorization: Bearer <token>`. A person (`person add`) opens the same address without `/mcp`, in a browser or in the app
 (`bun run dev -- --join=<that address>`), and signs in with a token of their own.
 `bun run access ~/agentdesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.
-[docs/self-hosting.md](docs/self-hosting.md) sets it up on a server behind Tailscale or Cloudflare, with backups, upgrades and
-the move of a project; `docs/server-migration.md` says what is checked, and what is not there yet.
+[docs/remote-access.md](docs/remote-access.md) does all of this with one command; [docs/self-hosting.md](docs/self-hosting.md) does it
+by hand, from a clone, and has backups and the move of a project; `docs/server-migration.md` says what is checked, and what is not there yet.
 
 ### Tools
 

@@ -40,6 +40,19 @@ jobs:
       - run: bun run install-browser
       - run: bun run ${{ matrix.run }}
 
+  # What `scripts/install.sh` installs, on an Ubuntu as it comes: a real systemd, and the restriction
+  # on user namespaces left on, which `agentdesign setup-browser` must deal with.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run release 0.0.1 --arch=x64
+      - run: sudo loginctl enable-linger "$USER"
+      - run: scripts/smoke-install.sh out/release
+
   # Not a required check of `main`: `smoke` needs a visible window that has the focus, which a hosted
   # runner may not always give. A failure still shows in red, and is to be read.
   # `smoke:serve` and `parity` stay on Linux: the server runs there, and the tolerances of `parity`
@@ -65,7 +78,7 @@ jobs:
   # `always()`: a job that is skipped counts as passed for `main`, so this one never is.
   check:
     if: always()
-    needs: [test, browser]
+    needs: [test, browser, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

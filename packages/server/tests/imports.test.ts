@@ -5,7 +5,7 @@ import { SERVER_VERSION } from "../src/serve.ts";
 
 const SOURCES = join(import.meta.dir, "../src");
 /** The only modules `packages/server/src` may import: no Electron, no DOM, no other package's path. */
-const ALLOWED = /^(\.\/[a-z-]+\.ts|node:[a-z/]+|@opendesign\/(core|mcp)|playwright-core|ws)$/;
+const ALLOWED = /^(\.\/[a-z-]+\.ts|node:[a-z_/]+|@opendesign\/(core|mcp)|playwright-core|ws)$/;
 
 async function sources(): Promise<Map<string, string>> {
   const found = new Map<string, string>();
