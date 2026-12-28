@@ -1,0 +1,39 @@
+{
+  "$schema": "./node_modules/knip/schema.json",
+  // `bun run lint:unused`: code nothing uses. An entry is a file something starts by its path, which Knip
+  // cannot see: the bundles of `scripts/build.ts`, and the programs tests spawn.
+  "ignoreExportsUsedInFile": true,
+  // Two names of one value may be two limits that happen to be equal (`bridge.ts`).
+  "exclude": ["duplicates"],
+  "workspaces": {
+    ".": {
+      "entry": ["scripts/*.ts"],
+      "project": ["scripts/**/*.ts"],
+      // `scripts/electron.ts` requires it from `packages/desktop`, which declares it.
+      "ignoreDependencies": ["electron"],
+    },
+    "packages/core": {
+      "entry": ["tests/*.test.ts"],
+      "project": ["{src,tests}/**/*.ts"],
+    },
+    "packages/mcp": {
+      "entry": ["tests/*.test.ts", "evals/{run,smoke}.ts"],
+      "project": ["{src,tests,evals}/**/*.ts"],
+    },
+    "packages/server": {
+      "entry": [
+        "src/{main,app-main,access-main}.ts",
+        "tests/{*.test,rehearse,smoke/*,fixtures/*}.ts",
+      ],
+      "project": ["{src,tests}/**/*.ts"],
+    },
+    "packages/desktop": {
+      "entry": ["src/{main,preload}.ts", "tests/{*.test,driven-server,*/main}.ts"],
+      "project": ["{src,tests}/**/*.ts"],
+    },
+    "packages/ui": {
+      "entry": ["src/main.ts", "tests/{*.test,latency/page}.ts"],
+      "project": ["{src,tests}/**/*.{ts,tsx}"],
+    },
+  },
+}

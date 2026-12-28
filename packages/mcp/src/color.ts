@@ -6,7 +6,6 @@
 /** A color in sRGB, each channel from 0 to 1 (gamma-encoded, as CSS writes it), with its alpha. */
 export type Rgba = { r: number; g: number; b: number; a: number };
 
-export const WHITE: Rgba = { r: 1, g: 1, b: 1, a: 1 };
 export const TRANSPARENT: Rgba = { r: 0, g: 0, b: 0, a: 0 };
 
 const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low, value));
@@ -122,11 +121,6 @@ export function sameColor(one: Rgba, other: Rgba): boolean {
   return (["r", "g", "b", "a"] as const).every(
     (channel) => Math.abs(one[channel] - other[channel]) <= 0.5 / 255,
   );
-}
-
-/** `color` with its alpha multiplied by `opacity`. */
-export function fade(color: Rgba, opacity: number): Rgba {
-  return { ...color, a: color.a * clamp(opacity) };
 }
 
 /** sRGB gamma decoding of a channel, as WCAG 2 writes it. */

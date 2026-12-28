@@ -4,7 +4,6 @@ import {
   type RichText,
   type Styles,
   type Tag,
-  type TextRange,
   textSegments,
 } from "@opendesign/core";
 import { type Node as ProseMirrorNode, Schema } from "prosemirror-model";
@@ -80,7 +79,6 @@ export function docToText(doc: ProseMirrorNode, tag: Tag, preserve = false): str
 
 /** A run `[from, to)` of a text. */
 export type TextRange_ = { from: number; to: number };
-export type { TextRange_ as TextSpan };
 
 /** HTML whitespace that collapses into a space (a line break is not one). */
 const SPACES: ReadonlySet<string> = new Set([" ", "\t", "\f"]);
@@ -347,5 +345,3 @@ export function layerCss(styles: Readonly<Styles>): string {
     .map((property) => `${property}: ${styles[property]}`)
     .join("; ");
 }
-
-export type { TextRange };

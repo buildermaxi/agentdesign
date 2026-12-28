@@ -8,6 +8,9 @@ perf-report.json
 # `bun run latency`'s
 latency-report.json
 
+# `bun run evals`' results
+packages/mcp/evals/runs/
+
 # Secrets and local environment
 .env
 .env.*

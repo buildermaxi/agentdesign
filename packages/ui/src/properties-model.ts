@@ -4,7 +4,6 @@ import {
   type GradientStop,
   type GradientType,
   type LayoutContext,
-  MVP_PROPERTIES,
   type Node,
   type NodeId,
   type NodeTag,
@@ -148,7 +147,6 @@ export type SectionId = (typeof SECTIONS)[number];
 export const SIDES = ["top", "right", "bottom", "left"] as const;
 export type Side = (typeof SIDES)[number];
 export const CORNERS = ["top-left", "top-right", "bottom-right", "bottom-left"] as const;
-export type Corner = (typeof CORNERS)[number];
 
 export const PADDING = SIDES.map((side) => `padding-${side}`) as readonly string[];
 export const RADIUS = CORNERS.map((corner) => `border-${corner}-radius`) as readonly string[];
@@ -1099,6 +1097,3 @@ export function mostUsedColors(
     .slice(0, limit)
     .map(([value]) => value);
 }
-
-/** Every property of the supported list: the acceptance test walks it. */
-export const SUPPORTED_PROPERTIES: readonly string[] = MVP_PROPERTIES;

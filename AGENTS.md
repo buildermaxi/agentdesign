@@ -37,8 +37,11 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 
 ## Commands
 - `bun install`, then once per clone: `git config core.hooksPath .githooks`
-- `bun run check`: format check + lint + typecheck + tests. CI runs it on Linux, which `main` requires, and with
-  `smoke` on macOS, which it does not: read a failure there all the same.
+- `bun run check`: format check + lint + typecheck + tests. CI runs it and the gates below side by side on Linux; `main`
+  requires the job named `check`, which passes when all of them did, so a new job goes in its `needs`. `check` and
+  `smoke` also run on macOS, which `main` does not require: read a failure there all the same.
+- `bun run lint:unused`, part of `lint`: Knip refuses a file, an export or a dependency nothing uses. Delete it; a new
+  entry point (a script, a smoke test) goes in `knip.jsonc`.
 - `bun run smoke`: builds the app and runs the smoke test in real Electron (under `xvfb-run` on Linux with no
   display). When `packages/desktop` or `packages/ui` change, it is a gate too, and CI runs it. Never with
   `--no-sandbox`: if the OS blocks Chromium's sandbox, change the OS setting (see `.github/workflows/ci.yml`).
@@ -52,7 +55,9 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   authenticate; `bun run access <data folder> …` says who they are. The rules: `docs/server-migration.md`. On a server of
   one's own: `docs/self-hosting.md`, and `bun run build:serve`, which builds that alone.
 - `bun run smoke:serve`: that server end to end, with a real MCP client and that Chromium, the page included. A gate when
-  `packages/server` or `packages/ui` changes, and CI runs it.
+  `packages/server`, `packages/ui` or `packages/mcp/evals` changes, and CI runs it.
+- `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a
+  change to a tool's description, the instructions or the guide: it calls a model and costs. `packages/mcp/evals/README.md`.
 - `bun run parity [--only=<fixture>]`: the six rendering tools on that Chromium and on the app's render window, within
   the tolerances of `docs/server-migration.md`. A gate when either renderer changes, and CI runs it.
 - `bun run dev [-- path/to/file.opendesign]`: builds into `dist/` and launches the app. `-- --join=<address>`: on the
@@ -61,7 +66,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run perf`: measures generated test files in real Electron against `scripts/perf-budgets.json`. By hand
   only, not in `check` or CI.
 - `bun run latency`: the page on a host 150 ms away, in real Electron (`docs/shared-editing.md`). By hand only.
-- `bun test` for all tests, `bun test packages/core` for one package, `bun run fmt` to format.
+- `bun run test` for all tests: unlike `bun test`, it fails and names the files when some did not run.
+  `bun test packages/core` for one package, `bun run fmt` to format.
 
 ## Map
 | Package | Role | May depend on |

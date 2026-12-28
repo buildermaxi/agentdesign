@@ -39,13 +39,10 @@ import {
 
 export {
   DEFAULT_TREE_DEPTH,
-  describeNode,
-  describeNodes,
   entriesOf,
   MAX_TREE_DEPTH,
   type NodeDetails,
   type ReadFailure,
-  summarizeTree,
   TREE_TEXT_LIMIT,
   type TreeEntry,
 } from "@opendesign/core";

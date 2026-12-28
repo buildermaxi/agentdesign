@@ -1,0 +1,71 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { filesNotRun, runTests, testFiles } from "./test.ts";
+
+const suite = (file: string) => `<testsuite name="${file}" file="${file}" tests="1"></testsuite>`;
+const report = (...files: string[]) => `<testsuites>${files.map(suite).join("")}</testsuites>`;
+
+describe("the test files a report leaves out", () => {
+  test("are none when each one ran", () => {
+    expect(filesNotRun(["a.test.ts", "b/c.test.tsx"], report("b/c.test.tsx", "a.test.ts"))).toEqual(
+      [],
+    );
+  });
+
+  test("are named, in order", () => {
+    expect(filesNotRun(["a.test.ts", "b.test.ts", "c.test.ts"], report("b.test.ts"))).toEqual([
+      "a.test.ts",
+      "c.test.ts",
+    ]);
+  });
+
+  test("are all of them when the report is empty", () => {
+    expect(filesNotRun(["a.test.ts"], "")).toEqual(["a.test.ts"]);
+  });
+
+  test("are told apart from a file whose path only ends the same", () => {
+    expect(filesNotRun(["a.test.ts"], report("other/a.test.ts"))).toEqual(["a.test.ts"]);
+  });
+
+  test("are found by a path XML escapes", () => {
+    expect(filesNotRun(["a&b.test.ts"], report("a&amp;b.test.ts"))).toEqual([]);
+  });
+});
+
+describe("a run", () => {
+  let root: string;
+  beforeAll(async () => {
+    root = await mkdtemp(join(tmpdir(), "opendesign-run-"));
+    const passes = 'import { test } from "bun:test"; test("passes", () => {});';
+    await Bun.write(join(root, "one.test.ts"), passes);
+    await Bun.write(join(root, "in/two.test.ts"), passes);
+    await Bun.write(join(root, "node_modules/x/x.test.ts"), passes);
+  });
+  afterAll(() => rm(root, { recursive: true }));
+
+  test("lists the files bun runs, and none of a dependency", () => {
+    expect(testFiles(root)).toEqual(["in/two.test.ts", "one.test.ts"]);
+  });
+
+  test("passes when every file ran", async () => {
+    expect(await runTests({ root, quiet: true })).toEqual({ exitCode: 0, notRun: [] });
+  }, 60_000);
+
+  test("fails, and names the file, when bun left one out and still passed", async () => {
+    // What bun once did by itself (#10): here it is asked for one of the two files.
+    expect(await runTests({ root, quiet: true, only: ["one.test.ts"] })).toEqual({
+      exitCode: 1,
+      notRun: ["in/two.test.ts"],
+    });
+  }, 60_000);
+
+  test("fails as bun did when a test fails", async () => {
+    const failing = join(root, "fails.test.ts");
+    await Bun.write(failing, 'import { test } from "bun:test"; test("fails", () => { throw 1; });');
+    const { exitCode } = await runTests({ root, quiet: true });
+    await rm(failing);
+    expect(exitCode).not.toBe(0);
+  }, 60_000);
+});

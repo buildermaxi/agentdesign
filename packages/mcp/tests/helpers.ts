@@ -7,7 +7,6 @@ import {
   type Session,
   serializeDocument,
 } from "@opendesign/core";
-import { MILESTONE_1_CARD } from "@opendesign/core/testing";
 import { expect } from "bun:test";
 import {
   type AppFile,
@@ -209,9 +208,6 @@ export function recordingHost(inner: DocumentHost) {
 export function failingHost(reason: HostFailureReason): DocumentHost {
   return createMemoryHost(reason, () => 0);
 }
-
-/** The milestone 1 card: tokens `--ink` and `--brand`, shorthands, text, nested elements. */
-export const CARD = MILESTONE_1_CARD;
 
 /** A PNG signature and IHDR chunk header: enough bytes for a fake capture to be recognizable. */
 export const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
