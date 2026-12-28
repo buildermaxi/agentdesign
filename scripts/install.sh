@@ -7,7 +7,7 @@
 # Environment:
 #   AGENTDESIGN_VERSION       the version to install (default: the latest)
 #   AGENTDESIGN_HOME          where all of it goes (default: ~/.agentdesign)
-#   AGENTDESIGN_BIN_DIR       where the command goes (default: ~/.local/bin)
+#   AGENTDESIGN_BIN_DIR       where the command goes (default: where it is, or ~/.local/bin)
 #   AGENTDESIGN_RELEASES_URL  a mirror of the releases (default: GitHub's)
 #
 # It starts nothing and asks for no password: `agentdesign up` is next.
@@ -32,11 +32,19 @@ fetch() {
 main() {
   releases="${AGENTDESIGN_RELEASES_URL:-https://github.com/buildermaxi/agentdesign/releases}"
   home="${AGENTDESIGN_HOME:-$HOME/.agentdesign}"
-  bin="${AGENTDESIGN_BIN_DIR:-$HOME/.local/bin}"
   version="${AGENTDESIGN_VERSION:-}"
-  case "$home$bin" in *[[:space:]]*) fail "AGENTDESIGN_HOME and AGENTDESIGN_BIN_DIR cannot hold a space." ;; esac
-  case "$home" in /*) ;; *) fail "AGENTDESIGN_HOME must be an absolute path; got $home." ;; esac
-  case "$bin" in /*) ;; *) fail "AGENTDESIGN_BIN_DIR must be an absolute path; got $bin." ;; esac
+  # Written there by the last install: an update puts the command where it was asked for.
+  bin="${AGENTDESIGN_BIN_DIR:-}"
+  if [ -z "$bin" ] && [ -f "$home/command" ]; then bin="$(dirname "$(cat "$home/command")")"; fi
+  bin="${bin:-$HOME/.local/bin}"
+  for folder in "$home" "$bin"; do
+    case "$folder" in
+      *[[:space:]\"\'\`\\\$%*?{}\#,\;\&\|\<\>\(\)!~^=:]* | *\[* | *\]*)
+        fail "$folder has a character systemd or a shell would read as something else." ;;
+      /*) ;;
+      *) fail "AGENTDESIGN_HOME and AGENTDESIGN_BIN_DIR are absolute paths; got $folder." ;;
+    esac
+  done
 
   if [ "$(id -u)" -eq 0 ]; then
     fail "not as root: the browser of the screenshots refuses it, and the server needs no such right.
@@ -54,6 +62,10 @@ Make a user for it, then run this again as that user:
     command -v "$needed" >/dev/null 2>&1 || fail "$needed is required."
   done
 
+  mkdir -p "$home/versions" "$bin"
+  chmod 700 "$home"
+  # Links resolved, as the command itself sees it.
+  home="$(cd "$home" && pwd -P)"
   command_path="$bin/agentdesign"
   if [ -e "$command_path" ] || [ -L "$command_path" ]; then
     [ "$(readlink "$command_path" 2>/dev/null || true)" = "$home/current/agentdesign" ] ||
@@ -62,8 +74,6 @@ Make a user for it, then run this again as that user:
 
   if [ -n "$version" ]; then from="$releases/download/v$version"; else from="$releases/latest/download"; fi
   archive="agentdesign-linux-$arch.tar.gz"
-  mkdir -p "$home/versions"
-  chmod 700 "$home"
   staging="$(mktemp -d "$home/versions/.staging-XXXXXX")"
   trap 'rm -rf "$staging"' EXIT
   trap 'exit 130' INT
@@ -83,13 +93,14 @@ Make a user for it, then run this again as that user:
     fail "its Node does not run here: it needs glibc 2.28 or later (not Alpine's musl)."
   installed="$(cat "$staging/release/VERSION")"
 
-  # One that is there may be running: it is the same, checked when it came.
-  [ -f "$home/versions/$installed/VERSION" ] || mv "$staging/release" "$home/versions/$installed"
+  # Over one that is there, which may be damaged. A server that runs from it goes on: it is the same.
+  if [ -e "$home/versions/$installed" ]; then mv "$home/versions/$installed" "$staging/former"; fi
+  mv "$staging/release" "$home/versions/$installed"
   # A link renamed over the former: there is always one.
   ln -s "versions/$installed" "$staging/current"
   mv -fT "$staging/current" "$home/current"
-  mkdir -p "$bin"
   ln -sfn "$home/current/agentdesign" "$command_path"
+  printf '%s\n' "$command_path" >"$home/command"
   printf 'Installed agentdesign %s\n' "$installed"
 
   case ":$PATH:" in

@@ -36,11 +36,20 @@ export type InstalledSystem = {
   listens(ip: string, port: number): Promise<boolean>;
   /** Whether the server at `port` of this machine answers for `url`, within `ms`. */
   serves(port: number, url: string, ms: number): Promise<boolean>;
-  /** Whether `url` answers from here, within `ms`. */
-  reaches(url: string, ms: number): Promise<boolean>;
+  /** What answers at `url` from here, within `ms`. */
+  reaches(url: string, ms: number): Promise<Reached>;
 };
 
+/**
+ * `yes`: the server. `guarded`: something before it asks who comes first, and what is behind cannot be
+ * seen. `no`: nothing, or something else.
+ */
+export type Reached = "yes" | "guarded" | "no";
+
 const RETRY_MS = 500;
+const LOOK_MS = 10_000;
+/** What the page has and another site has not (`packages/ui/src/index.html`). */
+const PAGE_TITLE = "<title>agentdesign</title>";
 const APPARMOR_SETTING = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 /** The real one. `release`: the folder this program was started from. */
@@ -75,15 +84,28 @@ export function createInstalledSystem(release: string): InstalledSystem {
         socket.once("error", () => end(false));
       }),
     serves: (port, url, ms) => until(ms, () => asks(port, new URL(url).host)),
-    reaches: (url, ms) =>
-      until(ms, async () => {
-        const signal = AbortSignal.timeout(ms);
-        const response = await fetch(url, { redirect: "manual", signal });
-        await response.body?.cancel();
-        // A proxy that asks who comes first sends elsewhere: it is reached all the same.
-        return response.status < 400;
-      }),
+    async reaches(url, ms) {
+      let reached: Reached = "no";
+      await until(ms, async () => {
+        reached = await look(url);
+        return reached !== "no";
+      });
+      return reached;
+    },
   };
+}
+
+async function look(url: string): Promise<Reached> {
+  const signal = AbortSignal.timeout(LOOK_MS);
+  const response = await fetch(url, { redirect: "manual", signal });
+  const text = await response.text();
+  if (response.status === 200 && text.includes(PAGE_TITLE)) return "yes";
+  const elsewhere = response.headers.get("location");
+  // Cloudflare Access and its like: a sign-in on another host. A plain redirect is another site's.
+  const guarded =
+    response.status === 401 ||
+    (elsewhere !== null && /access|auth|login|sign-?in|sso/i.test(new URL(elsewhere, url).href));
+  return guarded ? "guarded" : "no";
 }
 
 function createRun(uid: number): Run {

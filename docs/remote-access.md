@@ -26,6 +26,7 @@ Then, as that user:
 
 ```sh
 curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"  # this terminal does not know the command yet; the next ones do
 sudo tailscale set --operator=$USER   # once: lets agentdesign ask Tailscale for its address
 agentdesign setup-browser             # once: what screenshots need
 agentdesign up
@@ -35,11 +36,11 @@ agentdesign up
 sign in with the token.
 
 It needs no Node, Bun or git, opens no port, and starts again with the machine. Your designs are in `~/designs`
-(`agentdesign up --folder <folder>`, the first time, for another). Run `up` again at any time: it repairs what is broken, and
-changes no access.
+(`agentdesign up --folder <folder>`, the first time, for another). Run `up` again at any time: it repairs what is broken, restarts the server
+only if it must, and changes no access.
 
 The two commands marked "once" are the only ones that need `sudo`: if you made the user for this, `deluser design sudo`, as root,
-takes it back afterwards. Without `setup-browser`, all but the screenshots works.
+takes it back afterwards. The first lets your user change all of Tailscale on this machine, not that address alone. Without `setup-browser`, all but the screenshots works.
 
 ## Add people and agents
 
@@ -49,8 +50,11 @@ agentdesign invite Ann --read          # who may only look
 agentdesign invite claude --agent      # an agent: the command to paste where it runs
 ```
 
-Each token is shown once and lasts 90 days (`--days`). The same command gives another when it ends, with the same rights. Give
-each agent its own name: that is what the history shows.
+Each token is shown once and lasts 90 days (`--days`). The same command gives another when it ends, with the same rights: yours
+too, since `up` gives a token the first time alone. Give each agent its own name: that is what the history shows.
+
+A name is one identity: every token of `claude` reaches all the projects `claude` was invited to. For an agent that must see one
+project alone, use another name.
 
 Being in your tailnet gives no right: everyone signs in. To see and take back what you gave:
 
@@ -89,7 +93,7 @@ A project is a folder of designs, with its own people and agents.
 ```sh
 mkdir ~/shop
 agentdesign access project add Shop ~/shop
-agentdesign invite claude --agent --project Shop
+agentdesign invite shop-agent --agent --project Shop
 ```
 
 To bring designs of the app with their images: [Move a project there, and back](self-hosting.md#move-a-project-there-and-back). There,
@@ -99,16 +103,19 @@ To bring designs of the app with their images: [Move a project there, and back](
 
 ```sh
 agentdesign update                     # the latest, then restarts
-agentdesign update 0.1.0               # that one: the version before stays on the disk
+agentdesign update 0.1.0               # that one. The version before stays on the disk, to go back
 ```
+
+A version that does not start is left for the one before, by itself.
 
 What was not committed in an agent's transaction, and the undo history, end with a restart; no saved change is lost.
 
 To back up, keep `~/.agentdesign/data` (accesses and images) and your folders of designs, together, with the server stopped:
 
 ```sh
-systemctl --user stop agentdesign
-tar -czf ~/agentdesign-backup.tar.gz -C ~ .agentdesign/data designs
+export XDG_RUNTIME_DIR=/run/user/$(id -u)   # which a shell opened with `su` lacks
+systemctl --user stop agentdesign &&
+  tar -czf ~/agentdesign-backup.tar.gz -C ~ .agentdesign/data designs
 systemctl --user start agentdesign
 ```
 
@@ -117,11 +124,12 @@ systemctl --user start agentdesign
 ## When something is wrong
 
 `agentdesign status` checks the server, its address, its start with the machine and the screenshots, and gives the command that
-repairs each. The log is `journalctl --user -u agentdesign`.
+repairs each. The log is `journalctl --user -u agentdesign`, after the `export XDG_RUNTIME_DIR` above in a shell opened with `su`.
 
 | What shows | What to do |
 |---|---|
 | Tailscale did not take the address | `sudo tailscale set --operator=$USER`, then `agentdesign up` |
+| Uninstall says something is left | Nothing was removed: do what it says, then run it again |
 | The address has `:8443` or `:10443` | Port 443 leads to something else already, which was left as it is |
 | Another program uses the port 7431 | The agentdesign app, perhaps: close it, or `agentdesign up --port 7500` |
 | `systemctl --user` does not answer | Sign in as that user itself, over SSH: not with `sudo` |

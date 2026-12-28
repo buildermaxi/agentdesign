@@ -24,6 +24,10 @@ let listening: Set<string>;
 let running: boolean;
 let starts: boolean;
 let lingering: boolean;
+/** systemd refuses to stop the server. */
+let stuck: boolean;
+/** What `sudo` was asked. */
+let asRoot: string[];
 
 beforeEach(async () => {
   base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "agentdesign-installed-")));
@@ -32,7 +36,7 @@ beforeEach(async () => {
   await fs.writeFile(join(release, "VERSION"), "0.1.0\n");
   [said, changed, served, listening] = ["", [], new Map(), new Set()];
   tailscale = { state: "Running", certificates: true, installed: true, allowed: true };
-  [running, starts, lingering] = [false, true, true];
+  [running, starts, lingering, stuck, asRoot] = [false, true, true, false, []];
   system = {
     home: join(base, ".agentdesign"),
     release,
@@ -45,7 +49,7 @@ beforeEach(async () => {
     sandboxRestricted: () => false,
     listens: (ip, port) => Promise.resolve(listening.has(`${ip}:${port}`)),
     serves: () => Promise.resolve(running && starts),
-    reaches: () => Promise.resolve(running && starts),
+    reaches: () => Promise.resolve(running && starts ? "yes" : "no"),
   };
 });
 afterEach(() => fs.rm(base, { recursive: true, force: true }));
@@ -76,8 +80,8 @@ function answer(command: string, args: readonly string[]): Ran {
     changed.push(line);
     if (!tailscale.allowed) return failed();
     const port = Number(/--https=(\d+)/.exec(line)?.[1]);
-    if (args.at(-1) === "off") served.delete(port);
-    else served.set(port, { "/": { Proxy: args.at(-1) } });
+    if (args.at(-1) === "off") return served.delete(port) ? ok() : failed();
+    served.set(port, { "/": { Proxy: args.at(-1) } });
     return ok();
   }
   if (line === "systemctl --user is-active agentdesign.service") return running ? ok() : failed(3);
@@ -86,7 +90,12 @@ function answer(command: string, args: readonly string[]): Ran {
   if (command === "journalctl") return ok("why it did not start");
   changed.push(line);
   if (line === "systemctl --user restart agentdesign.service") running = true;
-  if (line === "systemctl --user disable --now agentdesign.service") running = false;
+  if (line === "systemctl --user disable --now agentdesign.service") {
+    if (stuck) return failed();
+    running = false;
+  }
+  if (command === "sudo") asRoot.push(args.join(" "));
+  if (line.includes("apparmor_parser")) return failed();
   return ok();
 }
 
@@ -261,6 +270,7 @@ test("`uninstall` leaves the designs, the accesses, and a command that is not it
   const launcher = join(base, ".local/bin/agentdesign");
   await fs.mkdir(join(base, ".local/bin"), { recursive: true });
   await fs.writeFile(launcher, "mine");
+  await fs.writeFile(join(system.home, "command"), `${launcher}\n`);
   const { code, text } = await run("uninstall");
   expect(code).toBe(0);
   expect(text).toContain(join(base, "designs"));
@@ -271,10 +281,205 @@ test("`uninstall` leaves the designs, the accesses, and a command that is not it
   expect(await fs.readdir(base)).toContain("designs");
 });
 
-test("a mistyped command, option or setup is said", async () => {
+test("an access that ended stays ended: `up` gives one the first time alone", async () => {
+  await run("up");
+  await fs.mkdir(join(base, "accounts"));
+  await run("access", "project", "add", "Accounts", join(base, "accounts"));
+  const revoke = () =>
+    store((opened) => opened.credentials().forEach(({ id }) => void opened.revoke(id)));
+  revoke();
+  const before = (await run("access", "list")).text;
+  const { code, text } = await run("up");
+  expect(code).toBe(0);
+  expect(text).not.toMatch(TOKEN);
+  expect(text).toContain("agentdesign invite ann");
+  expect((await run("access", "list")).text).toBe(before);
+  await run("access", "remove", "ann");
+  expect((await run("up")).text).not.toMatch(TOKEN);
+  expect(store((opened) => opened.principals())).toEqual([]);
+});
+
+test("the port changes at the second try: the address stays, and no other leads anywhere", async () => {
+  await run("up");
+  tailscale.allowed = false;
+  expect((await run("up", "--port", "7500")).code).toBe(1);
+  tailscale.allowed = true;
+  expect((await run("up")).text).toContain(`runs at https://${NAME}\n`);
+  expect([...served]).toEqual([[443, { "/": { Proxy: "http://127.0.0.1:7500" } }]]);
+});
+
+test("the server does not start on another port: the next `up` still has its address", async () => {
+  await run("up");
+  starts = false;
+  expect((await run("up", "--port", "7500")).code).toBe(1);
+  starts = true;
+  expect((await run("up")).text).toContain(`runs at https://${NAME}\n`);
+  expect([...served.keys()]).toEqual([443]);
+  await run("uninstall");
+  expect([...served]).toEqual([]);
+});
+
+test("an address of the tailnet that could not end is said, and ends the next time", async () => {
+  await run("up");
+  tailscale.allowed = false;
+  expect((await run("up", "--url", "https://design.example.com")).text).toContain(
+    "--https=443 off",
+  );
+  tailscale.allowed = true;
+  expect((await run("up")).code).toBe(0);
+  expect([...served]).toEqual([]);
+});
+
+test.each([
+  ["gone", undefined],
+  ["cut short", `{"url":"https://bo`],
+])("a setup file that is %s is made again from the service", async (_, text) => {
+  await run("up", "--port", "7500");
+  listening.add("127.0.0.1:7500");
+  const file = join(system.home, "setup.json");
+  await (text === undefined ? fs.rm(file) : fs.writeFile(file, text));
+  const again = await run("up");
+  expect(again.text).toContain(`runs at https://${NAME}\n`);
+  expect(again.text).not.toMatch(TOKEN);
+  expect([...served]).toEqual([[443, { "/": { Proxy: "http://127.0.0.1:7500" } }]]);
+  await (text === undefined ? fs.rm(file) : fs.writeFile(file, text));
+  expect((await run("uninstall")).code).toBe(0);
+  expect([running, [...served]]).toEqual([false, []]);
+});
+
+test.each([
+  ["systemd does not stop it", () => (stuck = true), () => (stuck = false)],
+  [
+    "Tailscale keeps its address",
+    () => (tailscale.allowed = false),
+    () => (tailscale.allowed = true),
+  ],
+])("`uninstall` when %s: it says so, and can be run again", async (_, breaks, mends) => {
+  await run("up");
+  breaks();
+  const { code, text } = await run("uninstall");
+  expect(code).toBe(1);
+  expect(text).not.toContain("agentdesign is removed");
+  expect(await fs.readdir(system.home)).toContain("versions");
+  mends();
+  expect((await run("uninstall")).code).toBe(0);
+  expect([running, [...served]]).toEqual([false, []]);
+  expect(await fs.readdir(system.home)).toEqual(["data"]);
+});
+
+test("a service of that name that is someone else's is left alone", async () => {
+  await fs.mkdir(system.units, { recursive: true });
+  const file = join(system.units, "agentdesign.service");
+  await fs.writeFile(file, "mine");
+  const { code, text } = await run("up");
+  expect(code).toBe(1);
+  expect(text).toContain(file);
+  expect(changed).toEqual([]);
+  expect((await run("uninstall")).code).toBe(0);
+  expect(await fs.readFile(file, "utf8")).toBe("mine");
+});
+
+test("designs cannot go in the folder `update` and `uninstall` clean", async () => {
+  const inside = join(system.home, "versions/designs");
+  expect((await run("up", "--folder", inside)).code).toBe(1);
+  await run("up");
+  await fs.mkdir(inside, { recursive: true });
+  expect((await run("access", "project", "add", "Inside", inside)).code).toBe(2);
+  expect(store((opened) => opened.projects())).toHaveLength(1);
+});
+
+test("`up --folder` can be run again as it was", async () => {
+  tailscale.allowed = false;
+  const folder = join(base, "work");
+  expect((await run("up", "--folder", folder)).code).toBe(1);
+  tailscale.allowed = true;
+  expect((await run("up", "--folder", folder)).text).toMatch(TOKEN);
+  expect((await run("up", "--folder", join(base, "other"))).code).toBe(2);
+});
+
+test("`up` does not restart a server that is as it should be: its undo history stays", async () => {
+  await run("up");
+  changed = [];
+  await run("up");
+  expect(changed).not.toContain("systemctl --user restart agentdesign.service");
+  await fs.writeFile(join(system.release, "VERSION"), "0.2.0\n");
+  await run("up");
+  expect(changed).toContain("systemctl --user restart agentdesign.service");
+});
+
+test("another site at the address is not taken for the server, nor a sign-in before it", async () => {
+  system.reaches = () => Promise.resolve("no");
+  const url = ["--url", "https://design.example.com"];
+  expect((await run("up", ...url)).text).toContain("http://127.0.0.1:7431");
+  expect((await run("status")).code).toBe(1);
+  system.reaches = () => Promise.resolve("guarded");
+  expect((await run("status")).text).toContain("asks who comes first");
+});
+
+test("`invite` to a second project says what the tokens of that name reach", async () => {
+  await run("up");
+  await run("invite", "claude", "--agent");
+  await fs.mkdir(join(base, "shop"));
+  await run("access", "project", "add", "Shop", join(base, "shop"));
+  const { text } = await run("invite", "claude", "--agent", "--read", "--project", "Shop");
+  expect(text).toContain("write Designs");
+  expect(text).toContain("read Shop");
+});
+
+test("`setup-browser` writes no profile it cannot trust, and leaves none that does not load", async () => {
+  system.sandboxRestricted = () => true;
+  expect((await run("setup-browser")).code).toBe(1);
+  expect(asRoot.at(-1)).toStartWith("rm -f /etc/apparmor.d/agentdesign-chromium");
+  asRoot = [];
+  system.home = join(base, "a{b,c}");
+  expect((await run("setup-browser")).code).toBe(1);
+  expect(asRoot).toEqual([]);
+});
+
+/** Installs `version` beside the one that runs, as `install.sh` does; `works`: whether its `up` does. */
+async function released(version: string, works: boolean): Promise<void> {
+  const release = join(system.home, "versions", version);
+  await fs.mkdir(release, { recursive: true });
+  await fs.writeFile(join(release, "VERSION"), `${version}\n`);
+  const { run: real } = system;
+  system.run = async (command, args, options) => {
+    if (command !== join(system.home, "current/agentdesign")) return real(command, args, options);
+    const now = await fs.readlink(join(system.home, "current"));
+    changed.push(`up of ${now}`);
+    return { code: now.endsWith(version) && !works ? 1 : 0, out: "", err: "" };
+  };
+}
+const current = () => fs.readlink(join(system.home, "current"));
+
+test("`update` to a version on the disk needs no network, and keeps what is no version", async () => {
+  await fs.symlink("versions/0.1.0", join(system.home, "current"));
+  await run("up");
+  await released("0.0.9", true);
+  await fs.mkdir(join(system.home, "versions/mine"));
+  await fs.mkdir(join(system.home, "versions/0.0.8"));
+  await fs.writeFile(join(system.home, "versions/0.0.8/VERSION"), "0.0.8\n");
+  expect((await run("update", "0.0.9")).code).toBe(0);
+  expect(await current()).toBe("versions/0.0.9");
+  expect((await fs.readdir(join(system.home, "versions"))).toSorted()).toEqual([
+    "0.0.9",
+    "0.1.0",
+    "mine",
+  ]);
+});
+
+test("`update` to a version that does not start goes back by itself", async () => {
+  await fs.symlink("versions/0.1.0", join(system.home, "current"));
+  await run("up");
+  await released("0.2.0", false);
+  const { code, text } = await run("update", "0.2.0");
+  expect(code).toBe(1);
+  expect(text).toContain("0.1.0 runs again");
+  expect(await current()).toBe("versions/0.1.0");
+  expect(changed.slice(-2)).toEqual(["up of versions/0.2.0", "up of versions/0.1.0"]);
+});
+
+test("a mistyped command or option is said", async () => {
   expect((await run("start")).code).toBe(2);
   expect((await run("up", "--nope")).code).toBe(2);
   expect((await run("status")).text).toContain("agentdesign up");
-  await fs.writeFile(join(system.home, "setup.json"), `{"url":"nope"}`);
-  expect((await run("status")).text).toContain("setup.json");
 });

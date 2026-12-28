@@ -2,7 +2,7 @@ import { AGENT_TOKEN, connectSnippet } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { accessCommand } from "./access-command.ts";
 import {
@@ -16,10 +16,19 @@ import {
   type Role,
 } from "./access-store.ts";
 import { errorMessage } from "./atomic-write.ts";
-import type { InstalledSystem } from "./installed-system.ts";
+import {
+  readSetup,
+  readUnit,
+  type Setup,
+  UNIT,
+  unitText,
+  writeSetup,
+  writeUnit,
+} from "./installed-setup.ts";
+import type { InstalledSystem, Reached } from "./installed-system.ts";
 import { catalogueProject, checkProjectFolder } from "./project-folder.ts";
 import { readPublicUrl } from "./serve-remote.ts";
-import { closeRoute, findRoute, openRoute } from "./tailscale.ts";
+import { closeRoutes, findRoute, openRoute } from "./tailscale.ts";
 
 const RELEASES = "https://github.com/buildermaxi/agentdesign/releases";
 const GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/remote-access.md";
@@ -45,16 +54,12 @@ const USAGE = `Usage: agentdesign <command>
 
 ${GUIDE}`;
 
-const UNIT = "agentdesign.service";
 /** How long a server may take to answer once started. */
 const START_MS = 20_000;
 /** How long its address may take: Tailscale asks for the certificate at the first request. */
 const REACH_MS = 45_000;
 /** What systemd, AppArmor and a shell all read as it is. */
 const PLAIN_PATH = /^\/[\p{L}\p{N}_/.@+-]+$/u;
-
-/** What `up` was told, for the next time. `httpsPort`: Tailscale's, or `null` for a proxy of one's own. */
-type Setup = { url: string; port: number; httpsPort: number | null };
 
 /** What was asked cannot be, or did not work: told as it is, with no stack. */
 class Stop extends Error {
@@ -86,6 +91,7 @@ export async function installedCommand(
         return await accessCommand(
           rest.includes("--help") || rest.includes("-h") ? ["--help"] : [dataOf(system), ...rest],
           system,
+          system.home,
         );
       case "setup-browser":
         options(rest, {}, 0);
@@ -128,12 +134,7 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
     0,
   );
   const { home, user, run, say } = system;
-  if (user.root) throw new Stop(ROOT);
-  if (!PLAIN_PATH.test(home)) {
-    throw new Stop(
-      `${home} has a character systemd reads otherwise: install it in another folder.`,
-    );
-  }
+  checkPlace(system);
   if (values.url !== undefined && values.tailscale === true) {
     throw new Stop("Give `--url` or `--tailscale`, not both.", 2);
   }
@@ -142,6 +143,10 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
       "The server runs under systemd, and `systemctl --user` does not answer. Sign in to the machine as " +
         `${user.name} itself (over SSH, not with \`sudo\`), or see ${GUIDE}#other-machines.`,
     );
+  }
+  const unit = await readUnit(system);
+  if (unit?.ours === false) {
+    throw new Stop(`${unit.path} is there and is not agentdesign's: move it, or remove it.`);
   }
   const before = await readSetup(system);
   const port = portOf(values.port) ?? before?.port ?? DEFAULT_PORT;
@@ -154,49 +159,94 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
         "with `--port`.",
     );
   }
-  const setup = await addressOf(system, values, before, port);
+  const { url, httpsPort } = await addressOf(system, values, before, port);
 
   const project = await firstProject(system, values.folder);
   await installBrowser(system);
 
-  say(`Starting the server for ${setup.url}`);
-  await fs.writeFile(setupFile(system), `${JSON.stringify(setup, null, 2)}\n`, { mode: 0o600 });
-  await fs.mkdir(system.units, { recursive: true });
-  await fs.writeFile(join(system.units, UNIT), unitText(home, setup));
+  const version = await versionOf(system);
+  const known = before?.ports ?? [];
+  const setup: Setup = {
+    url,
+    port,
+    httpsPort,
+    // Those of before too, until their addresses ended: cut short, the next `up` still knows them.
+    ports: httpsPort === null ? known : [...new Set([...known, port])],
+    started: null,
+    welcomed: before?.welcomed ?? false,
+  };
+  const text = unitText(home, setup);
+  // Restarted, it loses the undo history and what agents have not committed: only if it must be.
+  const asItShould =
+    active &&
+    unit?.text === text &&
+    before?.started === version &&
+    before.url === url &&
+    (await system.serves(port, url, 0));
+  if (asItShould) setup.started = version;
+  await writeSetup(system, setup);
+  await writeUnit(system, text);
   await systemctl(system, "daemon-reload");
   await systemctl(system, "enable", UNIT);
-  await systemctl(system, "restart", UNIT);
+  if (!asItShould) {
+    say(`Starting the server for ${url}`);
+    await systemctl(system, "restart", UNIT);
+  }
   await linger(system);
-  if (!(await system.serves(port, setup.url, START_MS))) {
+  if (!(await system.serves(port, url, START_MS))) {
     const log = await run("journalctl", ["--user", "-u", UNIT, "-n", "15", "--no-pager"]);
     throw new Stop(`The server did not start. Its log:\n${log.out}`);
   }
-  if (before !== undefined && before.httpsPort !== null) {
-    if (before.port !== port || setup.httpsPort === null) await closeRoute(run, before.port);
-  }
-  if (setup.httpsPort !== null && !(await openRoute(run, port, setup.httpsPort))) {
+  setup.started = version;
+  await writeSetup(system, setup);
+  if (httpsPort !== null && !(await openRoute(run, port, httpsPort))) {
     throw new Stop(
       "Tailscale did not take the address. If it says access is denied, let your user change it, once: " +
         `\`sudo tailscale set --operator=${user.name}\`. Then run \`agentdesign up\` again.`,
     );
   }
-  const reached = await system.reaches(setup.url, REACH_MS);
+  const left = await closeRoutes(run, setup.ports, httpsPort);
+  if (left === undefined) {
+    setup.ports = httpsPort === null ? [] : [port];
+    await writeSetup(system, setup);
+  }
+  const reached = await system.reaches(url, REACH_MS);
 
-  say(`\nagentdesign runs at ${setup.url}`);
-  if (!reached) say(notReached(setup));
-  withStore(system, (store) => {
-    if (someoneSignsIn(store)) {
-      say("\nThe accesses are as they were. Another: `agentdesign invite <name>`.");
-      return;
+  say(`\nagentdesign runs at ${url}`);
+  if (left !== undefined) say(left);
+  if (reached !== "yes") say(notReached(setup, reached));
+  const place = httpsPort === null ? "any device" : "any device of your tailnet";
+  const token = setup.welcomed ? undefined : firstToken(system, project);
+  if (token === undefined) {
+    say("\nThe accesses are as they were. Another: `agentdesign invite <name>`.");
+    if (!withStore(system, someoneSignsIn)) {
+      say(`No person has a valid token: \`agentdesign invite ${ownerOf(system)}\` gives one.`);
     }
-    const name = checkPrincipalName(user.name) === undefined ? user.name : "Owner";
-    say(
-      `\nOpen it from any device${setup.httpsPort === null ? "" : " of your tailnet"}, and sign in with this token:`,
-    );
-    const { token, until } = issue(store, principal(store, "person", name), [project], undefined);
-    say(`\n  ${token}\n\nIt is ${name}'s until ${until}, and is not shown again.`);
+  } else {
+    say(`\nOpen it from ${place}, and sign in with this token:\n\n  ${token.token}\n`);
+    say(`It is ${ownerOf(system)}'s until ${token.until}, and is not shown again.`);
     say("Then connect an agent: `agentdesign invite claude --agent`.");
-  });
+  }
+  if (!setup.welcomed) await writeSetup(system, { ...setup, welcomed: true });
+}
+
+/** Refuses root, and a folder whose name systemd or AppArmor would read as something else. */
+function checkPlace({ home, user }: InstalledSystem): void {
+  if (user.root) throw new Stop(ROOT);
+  if (PLAIN_PATH.test(home)) return;
+  throw new Stop(`${home} has a character systemd reads otherwise: install it in another folder.`);
+}
+
+const ownerOf = ({ user }: InstalledSystem) =>
+  checkPrincipalName(user.name) === undefined ? user.name : "Owner";
+
+/** The access of the first person, unless someone was given one already. */
+function firstToken(system: InstalledSystem, project: Project) {
+  return withStore(system, (store) =>
+    store.principals().length > 0
+      ? undefined
+      : issue(store, principal(store, "person", ownerOf(system)), project, undefined),
+  );
 }
 
 /** The address the server will have: the one asked, the one it had, or one of the tailnet. */
@@ -205,17 +255,17 @@ async function addressOf(
   asked: { url?: string; tailscale?: boolean },
   before: Setup | undefined,
   port: number,
-): Promise<Setup> {
+): Promise<Pick<Setup, "url" | "httpsPort">> {
   const own = asked.url ?? (before?.httpsPort === null ? before.url : undefined);
   if (own !== undefined && asked.tailscale !== true) {
     const url = readPublicUrl(own);
     if (typeof url === "string") throw new Stop(url, 2);
-    return { url: url.origin, port, httpsPort: null };
+    return { url: url.origin, httpsPort: null };
   }
   // One that was given is kept, whatever port the server listens on now: people have its address.
-  const route = await findRoute(run, before?.port ?? port, listens);
+  const route = await findRoute(run, [...(before?.ports ?? []), port], listens);
   if (!route.ok) throw new Stop(route.message);
-  return { url: route.url, port, httpsPort: route.httpsPort };
+  return { url: route.url, httpsPort: route.httpsPort };
 }
 
 const ROOT =
@@ -223,10 +273,13 @@ const ROOT =
   "then install and run agentdesign as that user:\n\n" +
   "  adduser design && usermod -aG sudo design && loginctl enable-linger design && su - design\n";
 
-function notReached({ url, port, httpsPort }: Setup): string {
+function notReached({ url, port, httpsPort }: Setup, reached: Exclude<Reached, "yes">): string {
+  if (reached === "guarded") {
+    return "Something before it asks who comes first (Cloudflare Access, perhaps): open it in a browser to see it.";
+  }
   return httpsPort === null
-    ? `It does not answer there yet: lead ${url} to http://127.0.0.1:${port} in your proxy, with the ` +
-        `\`Host\` left as it is (${GUIDE}#cloudflare-tunnel-or-your-own-proxy).`
+    ? `It does not answer there yet, or something else does: lead ${url} to http://127.0.0.1:${port} in ` +
+        `your proxy, with the \`Host\` left as it is (${GUIDE}#cloudflare-tunnel-or-your-own-proxy).`
     : "It does not answer there yet. A first certificate can take a minute: `agentdesign status` says when it does.";
 }
 
@@ -235,9 +288,12 @@ async function firstProject(system: InstalledSystem, asked: string | undefined):
   const data = dataOf(system);
   const store = openAccessStore(data, { create: true });
   try {
-    const [known] = store.projects();
-    if (known !== undefined) {
-      if (asked === undefined) return known;
+    const known = store.projects();
+    if (known[0] !== undefined) {
+      if (asked === undefined) return known[0];
+      const there = await fs.realpath(asked).catch(() => undefined);
+      const same = known.find((project) => project.folder === there);
+      if (same !== undefined) return same;
       throw new Stop(
         "`--folder` is for the first time. Another folder is another project: " +
           `\`agentdesign access project add <name> ${asked}\`.`,
@@ -246,7 +302,7 @@ async function firstProject(system: InstalledSystem, asked: string | undefined):
     }
     const folder = asked === undefined ? join(system.user.home, "designs") : resolve(asked);
     await fs.mkdir(folder, { recursive: true });
-    const checked = await checkProjectFolder(folder, data, []);
+    const checked = await checkProjectFolder(folder, system.home, []);
     if (!checked.ok) throw new Stop(checked.message);
     const project = store.addProject("Designs", checked.folder);
     await catalogueProject(store, project);
@@ -275,22 +331,25 @@ async function installBrowser(system: InstalledSystem): Promise<void> {
 
 async function setupBrowser(system: InstalledSystem): Promise<void> {
   const { run, release, home, say } = system;
-  if (system.user.root) throw new Stop(ROOT);
+  checkPlace(system);
   const node = join(release, "node");
   const cli = join(release, "node_modules/playwright-core/cli.js");
   const install = await run(node, [cli, "install", "--only-shell", "chromium"], { show: true });
   if (install.code !== 0) throw new Stop("The browser was not downloaded.");
   if (system.sandboxRestricted()) {
-    say("Letting this browser, and no other program, make the sandbox Ubuntu restricts");
+    say("Letting the programs of agentdesign's browser folder make the sandbox Ubuntu restricts");
+    const profile = profileOf(system);
     // What `sudo` runs is fixed: the profile goes through its input, never through a shell.
-    const wrote = await run("sudo", ["tee", APPARMOR_PROFILE], {
-      show: true,
-      input: apparmorText(home),
-    });
-    const read =
+    const input = apparmorText(home, basename(profile));
+    const wrote = await run("sudo", ["tee", profile], { show: true, input });
+    const loaded =
       wrote.code === 0 &&
-      (await run("sudo", ["apparmor_parser", "-r", APPARMOR_PROFILE], { show: true })).code === 0;
-    if (!read) throw new Stop(`The AppArmor profile ${APPARMOR_PROFILE} was not installed.`);
+      (await run("sudo", ["apparmor_parser", "-r", profile], { show: true })).code === 0;
+    if (!loaded) {
+      // Left there, the machine would try it again each time it starts.
+      await run("sudo", ["rm", "-f", profile], { show: true });
+      throw new Stop(`AppArmor did not take the profile ${profile}: it is removed.`);
+    }
   }
   if ((await system.checkBrowser()) !== undefined) {
     say("Installing the system libraries the browser needs");
@@ -302,38 +361,20 @@ async function setupBrowser(system: InstalledSystem): Promise<void> {
   say("The browser starts: agents can take screenshots.");
 }
 
-const APPARMOR_PROFILE = "/etc/apparmor.d/agentdesign-chromium";
+/** One for each user: their browsers are not in the same folder. */
+const profileOf = ({ user }: InstalledSystem) =>
+  `/etc/apparmor.d/agentdesign-chromium-${user.name.replaceAll(/[^\w-]/g, "_")}`;
 
 const apparmorText = (
   home: string,
+  name: string,
 ) => `# Lets the browser of agentdesign's screenshots make its sandbox. Written by \`agentdesign setup-browser\`.
 abi <abi/4.0>,
 include <tunables/global>
 
-profile agentdesign-chromium ${home}/browsers/**/{chrome-headless-shell,headless_shell} flags=(unconfined) {
+profile ${name} ${home}/browsers/**/{chrome-headless-shell,headless_shell} flags=(unconfined) {
   userns,
 }
-`;
-
-const unitText = (
-  home: string,
-  { url, port }: Setup,
-) => `# Written by \`agentdesign up\`, and again each time.
-[Unit]
-Description=agentdesign server
-
-[Service]
-Environment=AGENTDESIGN_HOME=${home}
-Environment=PLAYWRIGHT_BROWSERS_PATH=${home}/browsers
-ExecStart=${home}/current/node ${home}/current/serve.mjs --remote ${home}/data --url ${url} --port ${port}
-Restart=always
-RestartSec=3
-TimeoutStopSec=60
-UMask=0077
-NoNewPrivileges=yes
-
-[Install]
-WantedBy=default.target
 `;
 
 /** Has the server start with the machine and stay once the person signs out. */
@@ -362,13 +403,14 @@ async function status(system: InstalledSystem): Promise<boolean> {
     return false;
   }
   const { url, port } = setup;
+  const reached = await system.reaches(url, 5000);
   const checks: [string, boolean, string][] = [
     [
       `Server on 127.0.0.1:${port}`,
       await system.serves(port, url, 0),
       `\`agentdesign up\` starts it. Its log: \`journalctl --user -u ${UNIT}\`.`,
     ],
-    [`Address ${url}`, await system.reaches(url, 5000), notReached(setup)],
+    [`Address ${url}`, reached !== "no", notReached(setup, "no")],
     [
       "Starts with the machine",
       await lingers(system),
@@ -378,7 +420,8 @@ async function status(system: InstalledSystem): Promise<boolean> {
   ];
   for (const [what, well, advice] of checks)
     say(`  ${well ? "ok" : "NO"}  ${what}${well ? "" : `\n      ${advice}`}`);
-  if (setup.httpsPort !== null && !checks[1]?.[1]) {
+  if (reached === "guarded") say(`      ${notReached(setup, reached)}`);
+  if (setup.httpsPort !== null && reached === "no") {
     const { code } = await run("tailscale", ["status"]);
     if (code !== 0) say("      Tailscale is not connected: `sudo tailscale up`.");
   }
@@ -410,9 +453,17 @@ async function invite(system: InstalledSystem, args: readonly string[]): Promise
     const project = projectAsked(store, values.project);
     const kind = values.agent === true ? "agent" : "person";
     const who = principal(store, kind, name);
-    const given = issue(store, who, [project], values.read === true ? "read" : undefined, days);
+    const given = issue(store, who, project, values.read === true ? "read" : undefined, days);
     const may = `${name} may ${given.role} the project ${project.name}, until ${given.until}.`;
-    const again = "It is not shown again.";
+    // An identity is one, whatever its token: what it has elsewhere goes with this one too.
+    const all = store.grants().filter(({ principalId }) => principalId === who.id);
+    const names = new Map(store.projects().map((each) => [each.id, each.name]));
+    const rights = all.map(({ role, projectId }) => `${role} ${names.get(projectId)}`).join(", ");
+    const again =
+      all.length < 2
+        ? "It is not shown again."
+        : `It is not shown again. Every token of ${name} may now: ${rights}. For one that reaches ` +
+          `${project.name} alone, invite another name.`;
     if (kind === "person") {
       system.say(
         `${may}\n\n  Open   ${setup.url}/projects/${project.id}\n  Token  ${given.token}\n\n${again}`,
@@ -453,27 +504,26 @@ function principal(store: AccessStore, kind: Principal["kind"], name: string): P
 }
 
 /**
- * A new token for `who`, who may now reach `projects`. With no `role` asked, what they could do there
+ * A new token for `who`, who may now reach `project`. With no `role` asked, what they could do there
  * stays: a token renewed gives no more than the former. Else they can write.
  */
 function issue(
   store: AccessStore,
   who: Principal,
-  projects: readonly Project[],
-  role: Role | undefined,
+  project: Project,
+  asked: Role | undefined,
   days = DEFAULT_CREDENTIAL_DAYS,
 ): { token: string; until: string; role: Role } {
-  let given: Role = role ?? "write";
-  for (const { id } of projects) {
-    const had = store.grants().find((g) => g.principalId === who.id && g.projectId === id)?.role;
-    given = role ?? had ?? "write";
-    if (given !== had) store.grant(who.id, id, given);
-  }
+  const had = store
+    .grants()
+    .find((g) => g.principalId === who.id && g.projectId === project.id)?.role;
+  const role = asked ?? had ?? "write";
+  if (role !== had) store.grant(who.id, project.id, role);
   const { token, expiresAt } = store.issue(who.id, days);
-  return { token, until: new Date(expiresAt).toISOString().slice(0, 10), role: given };
+  return { token, until: new Date(expiresAt).toISOString().slice(0, 10), role };
 }
 
-/** Whether a person has a token that is still valid: `up` then gives none. */
+/** Whether a person has a token that is still valid. */
 function someoneSignsIn(store: AccessStore): boolean {
   const people = new Set(
     store.principals().flatMap(({ id, kind }) => (kind === "person" ? [id] : [])),
@@ -488,6 +538,57 @@ async function update(system: InstalledSystem, version: string | undefined): Pro
   if (version !== undefined && !/^\d+\.\d+\.\d+[\w.-]*$/.test(version)) {
     throw new Stop(`\`${version}\` is not a version, such as 0.2.0.`, 2);
   }
+  const versions = join(home, "versions");
+  if (version !== undefined && (await isVersion(join(versions, version)))) {
+    await switchTo(home, version);
+  } else {
+    await download(system, version);
+  }
+  const now = await fs.realpath(join(home, "current"));
+  const former = basename(release);
+  if ((await readSetup(system)) !== undefined) {
+    // The new version sets itself up: its browser and its service may differ.
+    const start = async () =>
+      (await run(join(home, "current/agentdesign"), ["up"], { show: true })).code === 0;
+    if (!(await start())) {
+      if (now === release) throw new Stop(`${former} did not start.`);
+      say(`${basename(now)} did not start. Going back to ${former}.`);
+      await switchTo(home, former);
+      throw new Stop(
+        (await start())
+          ? `${former} runs again. ${basename(now)} stays on the disk: \`agentdesign update ${basename(now)}\` tries it again.`
+          : `${former} did not start either: what it says is above.`,
+      );
+    }
+  }
+  const old = (await fs.readdir(versions))
+    .map((name) => join(versions, name))
+    .filter((path) => path !== now && path !== release);
+  // What has no `VERSION` was not put there by an install.
+  await Promise.all(
+    old.map(async (path) => {
+      if (await isVersion(path)) await fs.rm(path, { recursive: true, force: true });
+    }),
+  );
+  if (now !== release) say(`${former} is kept, to go back: \`agentdesign update ${former}\`.`);
+}
+
+const isVersion = (release: string) =>
+  fs.access(join(release, "VERSION")).then(
+    () => true,
+    () => false,
+  );
+
+/** Has `current` lead to `version`, which is on the disk. There is always one it leads to. */
+async function switchTo(home: string, version: string): Promise<void> {
+  const link = join(home, `.current-${process.pid}`);
+  await fs.rm(link, { force: true });
+  await fs.symlink(`versions/${version}`, link);
+  await fs.rename(link, join(home, "current"));
+}
+
+/** Installs a release as its own `install.sh` does. */
+async function download({ home, run }: InstalledSystem, version: string | undefined) {
   const releases = process.env.AGENTDESIGN_RELEASES_URL ?? RELEASES;
   const from =
     version === undefined ? `${releases}/latest/download` : `${releases}/download/v${version}`;
@@ -503,54 +604,48 @@ async function update(system: InstalledSystem, version: string | undefined): Pro
   } finally {
     await fs.rm(folder, { recursive: true, force: true });
   }
-  if ((await readSetup(system)) === undefined) return;
-  // The new version sets itself up: its browser and its service may differ.
-  const started = await run(join(home, "current/agentdesign"), ["up"], { show: true });
-  const former = await versionOf(system);
-  if (started.code !== 0) {
-    throw new Stop(`The new version did not start. To go back: \`agentdesign update ${former}\`.`);
-  }
-  const now = await fs.realpath(join(home, "current"));
-  const versions = join(home, "versions");
-  const old = (await fs.readdir(versions))
-    .map((name) => join(versions, name))
-    .filter((path) => path !== now && path !== release);
-  await Promise.all(old.map((path) => fs.rm(path, { recursive: true, force: true })));
-  if (now !== release) say(`${former} is kept, to go back: \`agentdesign update ${former}\`.`);
 }
 
+/** Stops at the first thing that does not end, with the program still there to run it again. */
 async function uninstall(system: InstalledSystem): Promise<void> {
-  const { home, user, run, say, units } = system;
+  const { home, run, say } = system;
+  const again = "Nothing is removed yet: run `agentdesign uninstall` again then.";
   const setup = await readSetup(system);
-  if (setup !== undefined) {
-    if (setup.httpsPort !== null) await closeRoute(run, setup.port);
-    await run("systemctl", ["--user", "disable", "--now", UNIT]);
-    await fs.rm(join(units, UNIT), { force: true });
+  const unit = await readUnit(system);
+  if (unit?.ours === true) {
+    const stopped = await run("systemctl", ["--user", "disable", "--now", UNIT]);
+    if (stopped.code !== 0) {
+      throw new Stop(`The server was not stopped: ${stopped.err.trim()}\n${again}`);
+    }
+  }
+  const left = await closeRoutes(run, setup?.ports ?? []);
+  if (left !== undefined) throw new Stop(`The server is stopped. ${left}\n${again}`);
+  if (unit?.ours === true) {
+    await fs.rm(unit.path);
     await run("systemctl", ["--user", "daemon-reload"]);
   }
   const projects = await fs
     .access(join(dataOf(system), "access.sqlite"))
     .then(() => withStore(system, (store) => store.projects()))
     .catch(() => []);
-  const launcher = join(
-    process.env.AGENTDESIGN_BIN_DIR ?? join(user.home, ".local/bin"),
-    "agentdesign",
-  );
-  const target = await fs.readlink(launcher).catch(() => null);
-  if (target === join(home, "current/agentdesign")) await fs.rm(launcher);
+  // Where `install.sh` put the command.
+  const launcher = (await fs.readFile(join(home, "command"), "utf8").catch(() => "")).trim();
+  if (launcher !== "") {
+    const target = await fs.readlink(launcher).catch(() => null);
+    if (target === join(home, "current/agentdesign")) await fs.rm(launcher);
+  }
   await Promise.all(
-    ["versions", "current", "browsers", "setup.json"].map((name) =>
+    ["versions", "current", "browsers", "command", "setup.json"].map((name) =>
       fs.rm(join(home, name), { recursive: true, force: true }),
     ),
   );
   say("agentdesign is removed. What stays, to delete by hand once you no longer need it:");
   say(`  ${dataOf(system)}: the accesses, and the images of the designs`);
   for (const { folder } of projects) say(`  ${folder}: designs`);
-  if (system.sandboxRestricted()) say(`  ${APPARMOR_PROFILE}, if you ran setup-browser`);
+  if (system.sandboxRestricted()) say(`  ${profileOf(system)}, if you ran setup-browser`);
 }
 
 const dataOf = ({ home }: InstalledSystem) => join(home, "data");
-const setupFile = ({ home }: InstalledSystem) => join(home, "setup.json");
 const versionOf = async ({ release }: InstalledSystem) =>
   (await fs.readFile(join(release, "VERSION"), "utf8")).trim();
 
@@ -561,26 +656,6 @@ function withStore<T>(system: InstalledSystem, use: (store: AccessStore) => T): 
   } finally {
     store.close();
   }
-}
-
-async function readSetup(system: InstalledSystem): Promise<Setup | undefined> {
-  const file = setupFile(system);
-  const text = await fs.readFile(file, "utf8").catch(() => undefined);
-  if (text === undefined) return undefined;
-  try {
-    const { url, port, httpsPort } = JSON.parse(text) as Record<string, unknown>;
-    if (
-      typeof url === "string" &&
-      typeof readPublicUrl(url) !== "string" &&
-      typeof port === "number" &&
-      (httpsPort === null || typeof httpsPort === "number")
-    ) {
-      return { url, port, httpsPort };
-    }
-  } catch {
-    // Said below, as any other text that is not a setup.
-  }
-  throw new Stop(`${file} cannot be read: delete it, then run \`agentdesign up\` again.`);
 }
 
 async function systemctl({ run }: InstalledSystem, ...args: string[]): Promise<void> {

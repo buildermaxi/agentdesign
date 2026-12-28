@@ -6,23 +6,34 @@
 set -euo pipefail
 
 release="$(realpath "$1")"
+guide="$(realpath "$(dirname "$0")/../docs/remote-access.md")"
 work="$(mktemp -d)"
 step() { printf '\n== %s\n' "$1"; }
 die() { printf 'FAILED: %s\n' "$1" >&2; exit 1; }
 
-step "A mirror with two releases, 0.0.1 and 0.0.2"
+step "A mirror with three releases: 0.0.1, 0.0.2, and 0.0.3, which does not start"
 arch=x64; [ "$(uname -m)" = x86_64 ] || arch=arm64
-archive="agentdesign-linux-$arch.tar.gz"
-mkdir -p "$work/mirror/download/v0.0.1" "$work/mirror/latest/download" "$work/next"
+name="agentdesign-linux-$arch"
+archive="$name.tar.gz"
+publish() { # <version>, from $work/next
+  local to="$work/mirror/download/v$1"
+  mkdir -p "$to"
+  echo "$1" >"$work/next/$name/VERSION"
+  tar -C "$work/next" -c "$name" | gzip -1 >"$to/$archive"
+  cp "$release/install.sh" "$to/"
+  (cd "$to" && sha256sum "$archive" >SHA256SUMS)
+}
+latest() { mkdir -p "$work/mirror/latest"; ln -sfn "../download/v$1" "$work/mirror/latest/download"; }
+mkdir -p "$work/mirror/download/v0.0.1" "$work/next"
 cp "$release"/* "$work/mirror/download/v0.0.1/"
 tar -xzf "$release/$archive" -C "$work/next"
-echo 0.0.2 >"$work/next/agentdesign-linux-$arch/VERSION"
-tar -czf "$work/mirror/latest/download/$archive" -C "$work/next" "agentdesign-linux-$arch"
-cp "$release/install.sh" "$work/mirror/latest/download/"
-(cd "$work/mirror/latest/download" && sha256sum "$archive" >SHA256SUMS)
+publish 0.0.2
+echo 'throw new Error("broken on purpose")' >"$work/next/$name/serve.mjs"
+publish 0.0.3
+latest 0.0.1
 python3 -m http.server 8099 --bind 127.0.0.1 --directory "$work/mirror" >"$work/mirror.log" 2>&1 &
 mirror=$!
-trap 'kill $mirror; rm -rf "$work"' EXIT
+trap 'kill $mirror 2>/dev/null || true; rm -rf "$work"' EXIT
 export AGENTDESIGN_RELEASES_URL=http://127.0.0.1:8099
 curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$AGENTDESIGN_RELEASES_URL/" >/dev/null
 
@@ -34,17 +45,17 @@ if AGENTDESIGN_VERSION=0.0.9 sh "$release/install.sh"; then die "it was installe
 [ ! -e "$HOME/.agentdesign/current" ] || die "something is installed"
 [ -z "$(ls -A "$HOME/.agentdesign/versions")" ] || die "something is left"
 
-step "Install 0.0.1"
-curl -fsSL "$AGENTDESIGN_RELEASES_URL/latest/download/install.sh" | AGENTDESIGN_VERSION=0.0.1 sh
+step "The commands of the guide, as they are, in a shell that never heard of agentdesign"
+url=http://127.0.0.1:7431
+awk '/^```/ { if (block ~ /install\.sh \| sh/) { printf "%s", block; exit } block = ""; next } { block = block $0 "\n" }' "$guide" |
+  sed -e "s#https://github.com/[^ ]*/releases/#$AGENTDESIGN_RELEASES_URL/#" -e '/tailscale set/d' \
+    -e "s#^agentdesign up\$#agentdesign up --url $url#" >"$work/guide"
+cat "$work/guide"
+grep -q '^agentdesign setup-browser' "$work/guide" && grep -q "^agentdesign up --url $url\$" "$work/guide" || die "the guide has other commands now"
+env PATH=/usr/local/bin:/usr/bin:/bin bash -eu "$work/guide" | tee "$work/up"
 export PATH="$HOME/.local/bin:$PATH"
 [ "$(agentdesign --version)" = 0.0.1 ] || die "not 0.0.1"
-
-step "The browser"
-agentdesign setup-browser
-
-step "Up"
-url=http://127.0.0.1:7431
-agentdesign up --url "$url" | tee "$work/up"
+agentdesign status
 person="$(grep -oE 'od_person_[A-Za-z0-9_-]{43}' "$work/up")"
 agentdesign status
 
@@ -70,10 +81,15 @@ step "Up again changes no access"
 agentdesign up | tee "$work/again"
 if grep -q od_person_ "$work/again"; then die "a second token was given"; fi
 
-step "Update to 0.0.2, and back"
+step "Update to 0.0.2, not to 0.0.3, and back"
+latest 0.0.2
 agentdesign update
 [ "$(agentdesign --version)" = 0.0.2 ] || die "not 0.0.2"
 agentdesign status
+if agentdesign update 0.0.3; then die "a broken version was kept"; fi
+[ "$(agentdesign --version)" = 0.0.2 ] || die "it did not go back to 0.0.2"
+agentdesign status
+kill $mirror # What is on the disk needs no network.
 agentdesign update 0.0.1
 [ "$(agentdesign --version)" = 0.0.1 ] || die "not 0.0.1 again"
 call list_files '{}' | grep -q card || die "the design or the access is gone"

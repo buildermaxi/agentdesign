@@ -51,6 +51,8 @@ class Mistake extends Error {}
 export async function accessCommand(
   args: readonly string[],
   out: { say(text: string): void; fail(text: string): void },
+  /** The folder no project may be in, with the server's own files. Default: the data folder. */
+  apart?: string,
 ): Promise<number> {
   let store: AccessStore | undefined;
   try {
@@ -81,7 +83,7 @@ export async function accessCommand(
     }
     // Only what adds something makes the store: a mistyped folder is said to have none.
     store = openAccessStore(data, { create: KINDS.has(command[0] ?? "") && command[1] === "add" });
-    out.say(await run(store, await fs.realpath(data), command, { days, assets, fonts }));
+    out.say(await run(store, await fs.realpath(data), command, { days, assets, fonts }, apart));
     return 0;
   } catch (error) {
     out.fail(`agentdesign access: ${errorMessage(error)}`);
@@ -96,6 +98,7 @@ async function run(
   data: string,
   command: readonly string[],
   { days, assets, fonts }: Partial<Record<"days" | "assets" | "fonts", string | undefined>>,
+  apart = data,
 ): Promise<string> {
   const [verb = "", ...rest] = command;
   switch (KINDS.has(verb) ? `${verb} ${rest[0]}` : verb) {
@@ -106,7 +109,7 @@ async function run(
       const [name, folder] = take(rest.slice(1), 2);
       const refused = checkPrincipalName(name);
       if (refused !== undefined) throw new Mistake(refused);
-      const checked = await checkProjectFolder(folder, data, store.projects());
+      const checked = await checkProjectFolder(folder, apart, store.projects());
       if (!checked.ok) throw new Mistake(checked.message);
       const project = store.addProject(name, checked.folder);
       const { added } = await catalogueProject(store, project);

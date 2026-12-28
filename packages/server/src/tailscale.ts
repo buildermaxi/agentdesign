@@ -6,17 +6,20 @@ const HTTPS_PORTS = [443, 8443, 10443] as const;
 const HTTPS_SETTINGS = "https://login.tailscale.com/admin/dns";
 
 /** This machine in its tailnet: its name there, and the ports `tailscale serve` has already. */
-type Tailnet = { name: string; ip: string | undefined; taken: ReadonlyMap<number, string | null> };
+type Tailnet = { name: string; ip: string | undefined; taken: Served };
+/** Each port that is served, and what its address alone leads to: `null` for anything but a proxy. */
+type Served = ReadonlyMap<number, string | null>;
 
 export type Route = { url: string; httpsPort: number };
 
 /**
- * The address `tailscale serve` can give the server that listens on `port`, or why it cannot, in words
- * that say what to do. Nothing is changed yet, and an address given to something else stays its own.
+ * The address `tailscale serve` can give the server, or why it cannot, in words that say what to do: the
+ * one that leads to one of `ours`, the ports it listens or listened on, or else a new one. Nothing is
+ * changed yet, and an address given to something else stays its own.
  */
 export async function findRoute(
   run: Run,
-  port: number,
+  ours: readonly number[],
   /** Whether something of this machine answers at `ip:port`: the tailnet would no longer reach it. */
   answers: (ip: string, port: number) => Promise<boolean>,
 ): Promise<({ ok: true } & Route) | { ok: false; message: string }> {
@@ -28,7 +31,8 @@ export async function findRoute(
     url: httpsPort === 443 ? `https://${name}` : `https://${name}:${httpsPort}`,
     httpsPort,
   });
-  for (const [httpsPort, target] of taken) if (target === targetOf(port)) return given(httpsPort);
+  const [known] = leadingTo(taken, ours);
+  if (known !== undefined) return given(known);
   for (const httpsPort of HTTPS_PORTS) {
     if (taken.has(httpsPort)) continue;
     // oxlint-disable-next-line no-await-in-loop -- the first that is free, in this order
@@ -49,16 +53,35 @@ export async function openRoute(run: Run, port: number, httpsPort: number): Prom
   return (await run("tailscale", args, { show: true })).code === 0;
 }
 
-/** Ends what `openRoute` did, unless the port leads elsewhere by now. */
-export async function closeRoute(run: Run, port: number): Promise<void> {
-  const tailnet = await readTailnet(run);
-  if (typeof tailnet === "string") return;
-  for (const [httpsPort, target] of tailnet.taken) {
-    if (target !== targetOf(port)) continue;
+/**
+ * Ends every address of the tailnet that leads to one of `ports`, but for the one at `kept`: whatever
+ * takes such a port later would be reached there. Gives what is left to do by hand, if anything.
+ */
+export async function closeRoutes(
+  run: Run,
+  ports: readonly number[],
+  kept: number | null = null,
+): Promise<string | undefined> {
+  if (ports.length === 0) return undefined;
+  const served = await readServed(run);
+  if (served === "none") return undefined;
+  if (typeof served === "string") return `Tailscale does not say what it serves (${served}).`;
+  const left: string[] = [];
+  for (const httpsPort of leadingTo(served, ports)) {
+    if (httpsPort === kept) continue;
     // oxlint-disable-next-line no-await-in-loop -- each changes the same configuration
-    await run("tailscale", ["serve", `--https=${httpsPort}`, "off"]);
+    const { code } = await run("tailscale", ["serve", `--https=${httpsPort}`, "off"]);
+    if (code !== 0) left.push(`\`sudo tailscale serve --https=${httpsPort} off\``);
   }
+  return left.length === 0
+    ? undefined
+    : `Tailscale still leads an address to this machine: ${left.join(", ")} ends it.`;
 }
+
+const leadingTo = (served: Served, ports: readonly number[]): number[] =>
+  [...served].flatMap(([httpsPort, target]) =>
+    ports.some((port) => target === targetOf(port)) ? [httpsPort] : [],
+  );
 
 const targetOf = (port: number) => `http://127.0.0.1:${port}`;
 
@@ -87,18 +110,22 @@ async function readTailnet(run: Run): Promise<Tailnet | string> {
   }
   const ips: unknown[] = Array.isArray(self.TailscaleIPs) ? self.TailscaleIPs : [];
   const ip = ips.find((each) => typeof each === "string");
-  const served = await run("tailscale", ["serve", "status", "--json"]);
-  if (served.code !== 0) return `\`tailscale serve status\` failed: ${served.err.trim()}`;
-  return { name, ip, taken: takenPorts(parse(served.out), name) };
+  const taken = await readServed(run);
+  if (typeof taken === "string") return `\`tailscale serve status\` failed: ${taken}`;
+  return { name, ip, taken };
 }
 
-/** Each port that is served, and what its address alone leads to: `null` for anything but a proxy. */
-function takenPorts(config: unknown, name: string): Map<number, string | null> {
-  const { TCP, Web } = asRecord(config);
-  const web = asRecord(Web);
+/** What Tailscale serves, connected or not; `"none"` with no Tailscale, or why it does not say. */
+async function readServed(run: Run): Promise<Served | string> {
+  const { code, out, err } = await run("tailscale", ["serve", "status", "--json"]);
+  if (code === 127) return "none";
+  if (code !== 0) return err.trim();
+  const { TCP, Web } = asRecord(parse(out));
+  const sites = Object.entries(asRecord(Web));
   return new Map(
     Object.keys(asRecord(TCP)).map((port) => {
-      const handlers = asRecord(asRecord(web[`${name}:${port}`]).Handlers);
+      const site = sites.find(([address]) => address.endsWith(`:${port}`))?.[1];
+      const handlers = asRecord(asRecord(site).Handlers);
       const { Proxy: proxy } = asRecord(handlers["/"]);
       // With other paths beside it, the port is shared: it is not ours to take or to end.
       const alone = Object.keys(handlers).length === 1 && typeof proxy === "string";

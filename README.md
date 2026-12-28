@@ -43,6 +43,7 @@ On a Linux machine that is always on, as a normal user:
 
 ```bash
 curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
 agentdesign up
 ```
 

@@ -24,7 +24,10 @@ export async function checkProjectFolder(
       return { ok: false, message: `${folder} is not a folder.` };
     }
     if (overlap(root, await fs.realpath(data))) {
-      return { ok: false, message: `${root} and the data folder, ${data}, hold one another.` };
+      return {
+        ok: false,
+        message: `${root} and the server's own folder, ${data}, hold one another.`,
+      };
     }
   } catch (error) {
     return { ok: false, message: `Cannot use ${folder}: ${errorMessage(error)}` };
