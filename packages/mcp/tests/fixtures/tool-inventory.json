@@ -1,0 +1,402 @@
+[
+  {
+    "name": "insert_html",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "add_image",
+    "needs": ["assets"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "list_fonts",
+    "needs": ["fonts"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": true
+  },
+  {
+    "name": "add_google_font",
+    "needs": ["fonts"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "set_styles",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "set_text",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "set_text_styles",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "set_svg",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "move_nodes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "delete_nodes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "create_page",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "create_artboard",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "get_tree",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "get_node",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "screenshot",
+    "needs": ["document", "renderer"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "export_html",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "get_computed_styles",
+    "needs": ["document", "renderer"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "lint",
+    "needs": ["document", "renderer", "images"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "render_breakpoints",
+    "needs": ["document", "renderer", "images"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "render_modes",
+    "needs": ["document", "renderer"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "get_accessibility_tree",
+    "needs": ["document", "renderer"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "get_tokens",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "set_token",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "set_tokens",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "delete_token",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "add_mode",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "rename_mode",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "delete_mode",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "move_mode",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "duplicate_nodes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "create_variants",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "set_node_props",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "rename_page",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "delete_page",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "move_page",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "find_nodes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  { "name": "get_guide", "needs": [], "routing": "none", "transaction": "live", "readOnly": true },
+  {
+    "name": "get_document_info",
+    "needs": ["app"],
+    "routing": "any",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "open_file",
+    "needs": ["app"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "create_file",
+    "needs": ["app"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "list_files",
+    "needs": ["app"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": true
+  },
+  {
+    "name": "get_selection",
+    "needs": ["document"],
+    "routing": "active",
+    "transaction": "live",
+    "readOnly": true
+  },
+  {
+    "name": "start_working_on_nodes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "finish_working_on_nodes",
+    "needs": ["document"],
+    "routing": "every",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "undo_my_changes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "refused",
+    "readOnly": false
+  },
+  {
+    "name": "undo_comment_changes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "refused",
+    "readOnly": false
+  },
+  {
+    "name": "checkpoint",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "refused",
+    "readOnly": false
+  },
+  {
+    "name": "list_checkpoints",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "live",
+    "readOnly": true
+  },
+  {
+    "name": "begin_transaction",
+    "needs": ["document", "transactions"],
+    "routing": "document",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "get_transaction_diff",
+    "needs": ["document", "transactions"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": true
+  },
+  {
+    "name": "commit_transaction",
+    "needs": ["document", "transactions"],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "rollback_transaction",
+    "needs": ["transactions"],
+    "routing": "named",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "wait_for_changes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "live",
+    "readOnly": true
+  },
+  {
+    "name": "get_comments",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "claim_comment",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "release_comment",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "live",
+    "readOnly": false
+  },
+  {
+    "name": "reply_to_comment",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  },
+  {
+    "name": "resolve_comment",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false
+  }
+]

@@ -1,0 +1,27 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    # Linux only: macOS runners cost too much, so macOS is tested by hand.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - run: bun run check
+      # Chromium's sandbox needs unprivileged user namespaces, which Ubuntu 24.04 restricts. The
+      # runner's setting changes, never the app: it never runs with `--no-sandbox`.
+      - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: bun run install-browser
+      - run: bun run smoke
+      - run: bun run smoke:serve
+      - run: bun run parity

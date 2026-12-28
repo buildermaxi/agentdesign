@@ -1,0 +1,359 @@
+import {
+  createSharedDocument,
+  EDIT_VIEW_LENGTH,
+  type SharedClientOptions,
+  type SharedDocument,
+  type SyncClient,
+  type SyncState,
+  type Timers,
+} from "@opendesign/core";
+import type { HumanSession, Renderer } from "./app.ts";
+import type { CommentWork } from "./comments.ts";
+import type { ViewState } from "./editor.ts";
+import type { FieldDraft, Sharing, SharingActions } from "./sharing.tsx";
+
+/**
+ * A document of a server as a page has it (#267, #268), in the app and in a browser alike: followed
+ * whether the renderer shows it or not, shown again as it was left, edited while this view is its
+ * editor. What a page does around it (tabs, files, where it says things) is the page's.
+ */
+export type Following = {
+  readonly shared: SharedDocument;
+  /** The link has been down for longer than `QUIET_LINK_MS`. */
+  readonly late: boolean;
+  /** It is no longer followed: it was closed on the server, or refused. */
+  readonly over: boolean;
+  /** Leaving the page now may lose something: only the server's answer says that it has it. */
+  readonly unsent: boolean;
+  /** Who edits it, and what of the person's it did not take. */
+  readonly sharing: Sharing;
+  readonly actions: Pick<SharingActions, "edit" | "again" | "discard" | "discardField">;
+  /** Its text came: `show` it. */
+  readonly ready: boolean;
+  /** Shows it in the renderer, as it was left (`leave`), once it is `ready`. */
+  show(): void;
+  /** Keeps what the person was looking at: the renderer shows something else next. */
+  leave(): void;
+  /** Follows it again, once it is over: what was not taken is still the person's. */
+  renew(): void;
+  close(): void;
+};
+
+export type FollowingOptions = {
+  /** Tells it apart from the others the renderer shows. */
+  id: number;
+  path: string;
+  connect(options: SharedClientOptions): SyncClient;
+  timers: Timers;
+  now(): number;
+  newSuffix(): string;
+  renderer(): Renderer;
+  /** The renderer shows it. */
+  shown(): boolean;
+  /** Its text came, or the person may change it, or no longer: `show` it, if the page is about it. */
+  onShow(): void;
+  /** What the page says of it changed: the link, who edits it, a draft. */
+  onTold(): void;
+  /** Its link is back: what failed while it was down may load now. */
+  onBack?(): void;
+  /** Someone else changed it. */
+  onChanged?(): void;
+  /** The server answered something the person did, or no longer can. */
+  onAnswered?(): void;
+  /** What the server says beside the text is new. */
+  onState?(state: SyncState): void;
+};
+
+/** A link that comes back this fast is not worth a word. */
+export const QUIET_LINK_MS = 1_000;
+
+export function followDocument(options: FollowingOptions): Following {
+  const { id, timers, now, newSuffix, renderer, shown, onTold } = options;
+  /** Its file, where the server said last that it is. */
+  let { path } = options;
+  /** The person may change what the renderer shows of it, as it was told. */
+  let writable = false;
+  /** Why its first draft could not be made again. */
+  let problem: string | null = null;
+  let view: ViewState | undefined;
+  let fields: FieldDraft[] = [];
+  let lastField = 0;
+  let late = false;
+  let lateTimer: unknown = null;
+
+  /** Says that the link is down, unless it is back at once. */
+  function waitForLink(): void {
+    if (lateTimer !== null || late) return;
+    lateTimer = timers.setTimeout(() => {
+      lateTimer = null;
+      late = true;
+      onTold();
+    }, QUIET_LINK_MS);
+  }
+
+  function linkIsKnown(): void {
+    if (lateTimer !== null) timers.clearTimeout(lateTimer);
+    lateTimer = null;
+    late = false;
+  }
+
+  function follow(): SharedDocument {
+    waitForLink();
+    /** It was live once: what failed since then may load now. */
+    let known = false;
+    /** Not of a link that was replaced. */
+    const current = () => shared === own;
+    const own = createSharedDocument({
+      connect: options.connect,
+      idSuffix: newSuffix(),
+      document: { path },
+      features: ["write", "presence", "state", "visibility"],
+      focused: false,
+      onStatus({ state }) {
+        if (!current()) return;
+        if (state === "connecting") waitForLink();
+        else linkIsKnown();
+        if (state === "live") {
+          // The server gives nothing of a document to a view whose link is down.
+          if (known && shown()) {
+            renderer().reloadImages();
+            renderer().reloadFonts();
+            options.onBack?.();
+          }
+          known = true;
+        }
+        roleChanged();
+        if (state !== "live") options.onAnswered?.();
+      },
+      onReset: () => options.onShow(),
+      onShown(patches) {
+        if (!shown()) return;
+        renderer().followed(patches);
+        options.onChanged?.();
+      },
+      onStopped() {
+        if (shown()) renderer().stopped();
+      },
+      onAnswered: () => options.onAnswered?.(),
+      onEditor() {
+        if (current()) roleChanged();
+      },
+      onDraft: onTold,
+      onState(state) {
+        if (current()) ({ path } = state);
+        if (shown()) renderer().stateChanged();
+        options.onState?.(state);
+      },
+      onStepRefused(kind, { message }) {
+        if (!shown()) return;
+        renderer().say({
+          title: `Nothing was ${kind === "undo" ? "undone" : "redone"}`,
+          lines: [message],
+        });
+      },
+    });
+    return own;
+  }
+
+  /** The person may change it, or no longer: it is shown again for that. */
+  function roleChanged(): void {
+    if (shown() && writable !== shared.editable) options.onShow();
+    onTold();
+  }
+
+  const isOver = () =>
+    shared.client.status.state === "closed" || shared.client.status.state === "failed";
+  let shared = follow();
+
+  return {
+    get shared() {
+      return shared;
+    },
+    get late() {
+      return late;
+    },
+    get over() {
+      return isOver();
+    },
+    get unsent() {
+      return (
+        shared.unanswered ||
+        shared.client.drafts.length > 0 ||
+        fields.length > 0 ||
+        (shown() && writable && renderer().pendingFields().length > 0)
+      );
+    },
+    get sharing() {
+      const { drafts, editor, features } = shared.client;
+      const mayEdit = features.includes("write") && !isOver();
+      return {
+        // Before the first answer, nobody is known to edit it.
+        editor: !mayEdit || shared.document === null || editor === "self" ? null : editor,
+        drafts,
+        fields,
+        live: shared.client.status.state === "live",
+        problem: drafts.length === 0 ? null : problem,
+      };
+    },
+    actions: {
+      edit: () => shared.client.takeOver(),
+      again(n) {
+        // What is being typed or dragged is done: the draft comes after it.
+        if (shown()) renderer().settle();
+        const made = shared.again(n, { time: now() });
+        problem = made.ok ? null : made.message;
+        onTold();
+      },
+      discardField(fieldId) {
+        fields = fields.filter((field) => field.id !== fieldId);
+        onTold();
+      },
+      discard(ns) {
+        for (const n of ns) shared.client.discard(n);
+        problem = null;
+        onTold();
+      },
+    },
+    get ready() {
+      return shared.document !== null && shared.client.scope !== null;
+    },
+    show() {
+      writable = shared.editable;
+      renderer().follow({ generation: id, session: sessionOf(shared), view });
+      shared.client.select(renderer().viewState()?.selection ?? []);
+    },
+    leave() {
+      view = renderer().viewState();
+      if (!writable) return;
+      // A takeover or a fresh snapshot can replace the panels without a blur. The old
+      // command target may no longer exist, so keep the input locally for the person.
+      const pending = renderer().pendingFields();
+      if (pending.length === 0) return;
+      const target = fieldTarget(view, shared.document);
+      for (const field of pending) {
+        fields.push({ ...field, id: ++lastField, target });
+      }
+    },
+    renew() {
+      const { drafts } = shared.client;
+      shared = follow();
+      const { client } = shared;
+      for (const { operation, refusal } of drafts) {
+        client.setAside(client.begin(), operation, refusal);
+      }
+    },
+    close() {
+      linkIsKnown();
+      shared.client.close();
+    },
+  };
+}
+
+function fieldTarget(view: ViewState | undefined, document: SharedDocument["document"]): string {
+  if (view === undefined) return "";
+  const { selection, page } = view;
+  if (selection.length > 1) return `${selection.length} layers`;
+  const [node] = selection;
+  if (node !== undefined) return document?.nodes[node]?.name ?? node;
+  return page === null ? "" : (document?.pages[page]?.name ?? page);
+}
+
+/** The document of a view as the renderer edits it. */
+function sessionOf(shared: SharedDocument): HumanSession {
+  const { client } = shared;
+  return {
+    beginGesture: shared.beginGesture,
+    renewGesture: shared.renewGesture,
+    commitGesture: shared.commitGesture,
+    cancelGesture: shared.cancelGesture,
+    execute: shared.execute,
+    undo: shared.undo,
+    redo: shared.redo,
+    get document() {
+      if (shared.document === null) throw new Error("The document is not there yet.");
+      return shared.document;
+    },
+    get writable() {
+      return shared.editable;
+    },
+    get gesture() {
+      return shared.gesture;
+    },
+    get canUndo() {
+      return shared.canUndo;
+    },
+    get canRedo() {
+      return shared.canRedo;
+    },
+    working: () => client.state?.working ?? [],
+    claimedBy: (comment) =>
+      client.state?.claims.find(({ commentId }) => commentId === comment)?.agent,
+    commentWork(comment): CommentWork {
+      const { state } = client;
+      const nothing = { entries: 0, olderDropped: false };
+      // A server that tells nothing, and one that has not heard of the comment yet, know nothing.
+      if (state === null) return { ...nothing, beforeOpen: false };
+      return (
+        state.comments.find((one) => one.id === comment) ?? {
+          ...nothing,
+          beforeOpen: !shared.unanswered,
+        }
+      );
+    },
+    async undoComment(comment) {
+      const outcome = await shared.undoComment(comment);
+      return outcome.ok ? { ok: true } : outcome;
+    },
+  };
+}
+
+/** The page is about no document, or about one that is not shared. */
+export const NOT_SHARED: Sharing = {
+  editor: null,
+  drafts: [],
+  fields: [],
+  live: false,
+  problem: null,
+};
+
+/** What a page says of document `name` while its link is down for long, `null` while it is not. */
+export function lateness({ late, shared }: Following, name: string): string | null {
+  if (!late) return null;
+  if (shared.document === null) return `Opening ${name}…`;
+  return shared.editable
+    ? `The link to the server is down: trying again. What you change in ${name} is sent once it is back.`
+    : `The link to the server is down: trying again. ${name} shows as it was last known.`;
+}
+
+/** What a page says of document `name` that no longer follows the server's, or that is not saved. */
+export function trouble({ shared }: Following, name: string): string | null {
+  const { status, state } = shared.client;
+  if (status.state === "failed") {
+    const { reason, message } = status;
+    const what =
+      reason === "unsupported-protocol" || reason === "unsupported-schema"
+        ? "The server is of another version than this page: reload the page"
+        : shared.document === null
+          ? `Could not open ${name}`
+          : `${name} is no longer followed`;
+    return `${what} (${reason}): ${message}`;
+  }
+  if (status.state === "closed") {
+    return `${name} was closed on the server: what shows here is how it was then.`;
+  }
+  const failure = state?.saveError ?? null;
+  if (failure === null) return null;
+  return `Could not save ${name}: ${failure}\nIt will be tried again at the next change.`;
+}
+
+/** Copies `text`. Refused, it is still there to be selected. */
+export function copyText(view: Window, text: string): void {
+  void Promise.resolve(view.navigator.clipboard)
+    .then((clipboard) => clipboard.writeText(text))
+    .catch(() => undefined);
+}
+
+export function randomSuffix(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(EDIT_VIEW_LENGTH));
+  return Array.from(bytes, (byte) => (byte % 36).toString(36)).join("");
+}

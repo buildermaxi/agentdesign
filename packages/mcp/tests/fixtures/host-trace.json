@@ -1,0 +1,4165 @@
+{
+  "sections": [
+    {
+      "name": "files",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "get_guide",
+          "with": { "topic": "workflow" },
+          "reply": { "guide": "<guide>" }
+        },
+        {
+          "by": "builder",
+          "does": "get_document_info",
+          "with": {},
+          "reply": { "appVersion": "<version>", "tabs": [], "document": null }
+        },
+        {
+          "by": "builder",
+          "does": "get_tree",
+          "with": {},
+          "refused": {
+            "kind": "host",
+            "reason": "no-document-open",
+            "message": "No document is open: open or create a file in the app first."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "create_file",
+          "with": { "path": "/work/trace-wallet.opendesign" },
+          "reply": { "path": "/work/trace-wallet.opendesign", "pageId": "1-s1" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": { "authors": "all", "timeoutMs": 0, "file": "/work/trace-wallet.opendesign" },
+          "reply": { "cursor": "<feed 1>:0", "changes": [] }
+        },
+        {
+          "by": "builder",
+          "does": "create_file",
+          "with": { "path": "/work/trace-wallet.opendesign" },
+          "refused": { "kind": "file", "reason": "already-exists" }
+        },
+        {
+          "by": "builder",
+          "does": "create_file",
+          "with": { "path": "relative.opendesign" },
+          "refused": {
+            "kind": "file",
+            "reason": "invalid-path",
+            "message": "`relative.opendesign` is not an absolute path."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "create_file",
+          "with": { "path": "/work/trace-wallet.opendesign", "name": "Both" },
+          "refused": "Input validation error: Invalid arguments for tool create_file: Give `path` or `name`, not both."
+        },
+        {
+          "by": "builder",
+          "does": "open_file",
+          "with": { "path": "/work/trace-nothing.opendesign" },
+          "refused": { "kind": "file", "reason": "read-failed" }
+        },
+        {
+          "by": "builder",
+          "does": "get_document_info",
+          "with": {},
+          "reply": {
+            "appVersion": "<version>",
+            "tabs": [
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": true
+              }
+            ],
+            "document": {
+              "name": "trace-wallet.opendesign",
+              "path": "/work/trace-wallet.opendesign",
+              "schema": 12,
+              "pages": [{ "id": "1-s1", "name": "Page 1", "artboards": 0 }],
+              "nodeCount": 0,
+              "tokenCount": 0,
+              "lastSave": null
+            }
+          }
+        },
+        {
+          "by": "builder",
+          "does": "list_files",
+          "with": { "query": "trace-wallet" },
+          "reply": {
+            "files": [
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet",
+                "modified": "<time>",
+                "pages": 1,
+                "missing": false
+              }
+            ],
+            "total": 1
+          }
+        }
+      ]
+    },
+    {
+      "name": "card",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "create_page",
+          "with": { "name": "Wallet" },
+          "reply": { "pageId": "1-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "c786b58decdd" }
+        },
+        {
+          "by": "builder",
+          "does": "create_artboard",
+          "with": { "pageId": "1-s2", "name": "Send · mobile", "width": 390, "height": 844 },
+          "reply": { "nodeId": "2-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "32891f71bcb5" }
+        },
+        {
+          "by": "builder",
+          "does": "set_tokens",
+          "with": {
+            "tokens": [
+              { "name": "--ink", "type": "color", "value": "#111827" },
+              { "name": "--brand", "type": "color", "value": "#F7931A" }
+            ]
+          },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "77e967dd6bed" }
+        },
+        {
+          "by": "builder",
+          "does": "get_tokens",
+          "with": {},
+          "reply": {
+            "modes": ["default"],
+            "tokens": [
+              {
+                "name": "--brand",
+                "type": "color",
+                "value": "#f7931a",
+                "values": { "default": "#f7931a" }
+              },
+              {
+                "name": "--ink",
+                "type": "color",
+                "value": "#111827",
+                "values": { "default": "#111827" }
+              }
+            ]
+          }
+        },
+        {
+          "by": "builder",
+          "does": "insert_html",
+          "with": {
+            "parent": "2-s2",
+            "html": "\n<div data-od-name=\"Card\" style=\"display: flex; flex-direction: column; gap: 12px; padding: 16px 24px; border: 1px solid #E5E7EB; border-radius: 12px; background-color: #fff\">\n  <header style=\"display: flex; justify-content: space-between; align-items: center\">\n    <h2 data-od-name=\"Title\" style=\"font-size: 18px; font-weight: 600; color: var(--ink)\">Send bitcoin</h2>\n    <span data-od-name=\"Step\" style=\"font-size: 12px\">Step 1 of 2</span>\n  </header>\n  <p style=\"line-height: 20px\">Choose an amount &amp; a recipient.</p>\n  <div data-od-name=\"Amount\" style=\"display: flex; gap: 8px\">\n    <label>Amount</label>\n    <span data-od-name=\"Value\" style=\"font-weight: 700\">0.015 BTC</span>\n  </div>\n  <footer style=\"display: flex; justify-content: flex-end\">\n    <button data-od-name=\"Cancel\" style=\"padding: 8px 16px; border: 1px solid #d1d5db\">Cancel</button>\n    <button data-od-name=\"Send\" style=\"padding: 8px 16px; border-radius: 8px; background-color: var(--brand); color: #fff\">Send</button>\n  </footer>\n</div>\n"
+          },
+          "reply": {
+            "nodeIds": ["3-s2"],
+            "named": [
+              { "id": "3-s2", "name": "Card" },
+              { "id": "5-s2", "name": "Title" },
+              { "id": "6-s2", "name": "Step" },
+              { "id": "8-s2", "name": "Amount" },
+              { "id": "a-s2", "name": "Value" },
+              { "id": "c-s2", "name": "Cancel" },
+              { "id": "d-s2", "name": "Send" }
+            ],
+            "copies": [],
+            "diagnostics": [],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "3c8cbde7e850" }
+        },
+        {
+          "by": "builder",
+          "does": "get_tree",
+          "with": { "nodeId": "3-s2", "depth": 3 },
+          "reply": {
+            "node": {
+              "id": "3-s2",
+              "name": "Card",
+              "type": "Frame",
+              "tag": "div",
+              "childCount": 4,
+              "children": [
+                {
+                  "id": "4-s2",
+                  "name": "Header",
+                  "named": false,
+                  "type": "Frame",
+                  "tag": "header",
+                  "childCount": 2,
+                  "children": [
+                    {
+                      "id": "5-s2",
+                      "name": "Title",
+                      "type": "Text",
+                      "tag": "h2",
+                      "childCount": 0,
+                      "text": "Send bitcoin",
+                      "children": []
+                    },
+                    {
+                      "id": "6-s2",
+                      "name": "Step",
+                      "type": "Text",
+                      "tag": "span",
+                      "childCount": 0,
+                      "text": "Step 1 of 2",
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "id": "7-s2",
+                  "name": "Choose an amount & a recipient.",
+                  "named": false,
+                  "type": "Text",
+                  "tag": "p",
+                  "childCount": 0,
+                  "text": "Choose an amount & a recipient.",
+                  "children": []
+                },
+                {
+                  "id": "8-s2",
+                  "name": "Amount",
+                  "type": "Frame",
+                  "tag": "div",
+                  "childCount": 2,
+                  "children": [
+                    {
+                      "id": "9-s2",
+                      "name": "Amount",
+                      "named": false,
+                      "type": "Text",
+                      "tag": "label",
+                      "childCount": 0,
+                      "text": "Amount",
+                      "children": []
+                    },
+                    {
+                      "id": "a-s2",
+                      "name": "Value",
+                      "type": "Text",
+                      "tag": "span",
+                      "childCount": 0,
+                      "text": "0.015 BTC",
+                      "children": []
+                    }
+                  ]
+                },
+                {
+                  "id": "b-s2",
+                  "name": "Footer",
+                  "named": false,
+                  "type": "Frame",
+                  "tag": "footer",
+                  "childCount": 2,
+                  "children": [
+                    {
+                      "id": "c-s2",
+                      "name": "Cancel",
+                      "type": "Text",
+                      "tag": "button",
+                      "childCount": 0,
+                      "text": "Cancel",
+                      "children": []
+                    },
+                    {
+                      "id": "d-s2",
+                      "name": "Send",
+                      "type": "Text",
+                      "tag": "button",
+                      "childCount": 0,
+                      "text": "Send",
+                      "children": []
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_styles",
+          "with": {
+            "nodeIds": ["d-s2"],
+            "declarations": [
+              { "property": "padding", "value": "12px 24px" },
+              { "property": "border-radius", "value": null }
+            ]
+          },
+          "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "96385e361b4a" }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Send BTC" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "84a4927699a7" }
+        },
+        {
+          "by": "builder",
+          "does": "move_nodes",
+          "with": { "nodeIds": ["a-s2"], "parent": "8-s2", "index": 0 },
+          "reply": {
+            "moved": [{ "id": "a-s2", "parent": "8-s2", "index": 0 }],
+            "affectedParents": [{ "id": "8-s2", "childCount": 2, "children": ["a-s2", "9-s2"] }],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "8b9aa89efb0d" }
+        },
+        {
+          "by": "builder",
+          "does": "delete_nodes",
+          "with": { "nodeIds": ["c-s2"] },
+          "reply": {
+            "deleted": ["c-s2"],
+            "deletedCount": 1,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "b9b0846a6d12" }
+        },
+        {
+          "by": "builder",
+          "does": "get_node",
+          "with": { "nodeId": "d-s2" },
+          "reply": {
+            "node": {
+              "id": "d-s2",
+              "type": "Text",
+              "name": "Send",
+              "tag": "button",
+              "styles": {
+                "padding-top": "12px",
+                "padding-right": "24px",
+                "padding-bottom": "12px",
+                "padding-left": "24px",
+                "background-color": "var(--brand)",
+                "color": "#fff"
+              },
+              "text": "Send",
+              "hidden": false,
+              "locked": false,
+              "parent": "b-s2",
+              "index": 0,
+              "children": []
+            }
+          }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:0",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 1>:8",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "1-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "2-s2", "changes": ["created"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [
+                  { "name": "--ink", "change": "created" },
+                  { "name": "--brand", "change": "created" }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "3-s2", "changes": ["created"] },
+                  { "id": "4-s2", "changes": ["created"] },
+                  { "id": "5-s2", "changes": ["created"] },
+                  { "id": "6-s2", "changes": ["created"] },
+                  { "id": "7-s2", "changes": ["created"] },
+                  { "id": "8-s2", "changes": ["created"] },
+                  { "id": "9-s2", "changes": ["created"] },
+                  { "id": "a-s2", "changes": ["created"] },
+                  { "id": "b-s2", "changes": ["created"] },
+                  { "id": "c-s2", "changes": ["created"] },
+                  { "id": "d-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "d-s2", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "a-s2", "changes": ["moved"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "c-s2", "changes": ["deleted"] }]
+              }
+            ]
+          }
+        }
+      ],
+      "documents": {
+        "/work/trace-wallet.opendesign": {
+          "comments": {},
+          "meta": {},
+          "nodes": {
+            "2-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send · mobile",
+              "styles": {
+                "background-color": "#ffffff",
+                "box-sizing": "border-box",
+                "display": "flex",
+                "flex-direction": "column",
+                "height": "844px",
+                "position": "relative",
+                "width": "390px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "3-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Card",
+              "styles": {
+                "background-color": "#fff",
+                "border-bottom-color": "#e5e7eb",
+                "border-bottom-left-radius": "12px",
+                "border-bottom-right-radius": "12px",
+                "border-bottom-style": "solid",
+                "border-bottom-width": "1px",
+                "border-left-color": "#e5e7eb",
+                "border-left-style": "solid",
+                "border-left-width": "1px",
+                "border-right-color": "#e5e7eb",
+                "border-right-style": "solid",
+                "border-right-width": "1px",
+                "border-top-color": "#e5e7eb",
+                "border-top-left-radius": "12px",
+                "border-top-right-radius": "12px",
+                "border-top-style": "solid",
+                "border-top-width": "1px",
+                "column-gap": "12px",
+                "display": "flex",
+                "flex-direction": "column",
+                "padding-bottom": "16px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "16px",
+                "row-gap": "12px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "4-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {
+                "align-items": "center",
+                "display": "flex",
+                "justify-content": "space-between"
+              },
+              "tag": "header",
+              "type": "Frame"
+            },
+            "5-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Title",
+              "styles": { "color": "var(--ink)", "font-size": "18px", "font-weight": "600" },
+              "tag": "h2",
+              "text": "Send BTC",
+              "type": "Text"
+            },
+            "6-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Step",
+              "styles": { "font-size": "12px" },
+              "tag": "span",
+              "text": "Step 1 of 2",
+              "type": "Text"
+            },
+            "7-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "line-height": "20px" },
+              "tag": "p",
+              "text": "Choose an amount & a recipient.",
+              "type": "Text"
+            },
+            "8-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "9-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "a-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "0.015 BTC",
+              "type": "Text"
+            },
+            "b-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "display": "flex", "justify-content": "flex-end" },
+              "tag": "footer",
+              "type": "Frame"
+            },
+            "d-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send",
+              "styles": {
+                "background-color": "var(--brand)",
+                "color": "#fff",
+                "padding-bottom": "12px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "12px"
+              },
+              "tag": "button",
+              "text": "Send",
+              "type": "Text"
+            }
+          },
+          "pages": {
+            "1-s1": { "name": "Page 1", "sortKey": "a0" },
+            "1-s2": { "name": "Wallet", "sortKey": "a1" }
+          },
+          "relations": {
+            "2-s2": { "parent": "1-s2", "position": { "x": 0, "y": 0 }, "sortKey": "a0" },
+            "3-s2": { "parent": "2-s2", "sortKey": "a0" },
+            "4-s2": { "parent": "3-s2", "sortKey": "a0" },
+            "5-s2": { "parent": "4-s2", "sortKey": "a0" },
+            "6-s2": { "parent": "4-s2", "sortKey": "a1" },
+            "7-s2": { "parent": "3-s2", "sortKey": "a1" },
+            "8-s2": { "parent": "3-s2", "sortKey": "a2" },
+            "9-s2": { "parent": "8-s2", "sortKey": "a0" },
+            "a-s2": { "parent": "8-s2", "sortKey": "Zz" },
+            "b-s2": { "parent": "3-s2", "sortKey": "a3" },
+            "d-s2": { "parent": "b-s2", "sortKey": "a1" }
+          },
+          "schema": 12,
+          "tokens": {
+            "items": {
+              "--brand": { "type": "color", "values": { "default": "#f7931a" } },
+              "--ink": { "type": "color", "values": { "default": "#111827" } }
+            },
+            "modes": ["default"]
+          }
+        }
+      }
+    },
+    {
+      "name": "every other document tool",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "find_nodes",
+          "with": { "name": "send", "type": "Text" },
+          "reply": {
+            "matches": [
+              {
+                "id": "d-s2",
+                "name": "Send",
+                "type": "Text",
+                "tag": "button",
+                "childCount": 0,
+                "text": "Send",
+                "path": [
+                  { "id": "1-s2", "name": "Wallet" },
+                  { "id": "2-s2", "name": "Send · mobile" },
+                  { "id": "3-s2", "name": "Card" },
+                  { "id": "b-s2", "name": "Footer" }
+                ],
+                "location": "Wallet › Send · mobile › Card › Footer"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "by": "builder",
+          "does": "find_nodes",
+          "with": { "token": "--brand", "limit": 1 },
+          "reply": {
+            "matches": [
+              {
+                "id": "d-s2",
+                "name": "Send",
+                "type": "Text",
+                "tag": "button",
+                "childCount": 0,
+                "text": "Send",
+                "path": [
+                  { "id": "1-s2", "name": "Wallet" },
+                  { "id": "2-s2", "name": "Send · mobile" },
+                  { "id": "3-s2", "name": "Card" },
+                  { "id": "b-s2", "name": "Footer" }
+                ],
+                "location": "Wallet › Send · mobile › Card › Footer"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "by": "builder",
+          "does": "get_node",
+          "with": { "nodeIds": ["5-s2", "d-s2"], "compact": true },
+          "reply": {
+            "nodes": [
+              {
+                "id": "5-s2",
+                "type": "Text",
+                "name": "Title",
+                "tag": "h2",
+                "styles": { "font-size": "18px", "font-weight": "600", "color": "var(--ink)" },
+                "text": "Send BTC",
+                "hidden": false,
+                "locked": false,
+                "parent": "4-s2",
+                "index": 0,
+                "children": []
+              },
+              {
+                "id": "d-s2",
+                "type": "Text",
+                "name": "Send",
+                "tag": "button",
+                "styles": {
+                  "background-color": "var(--brand)",
+                  "color": "#fff",
+                  "padding": "12px 24px"
+                },
+                "text": "Send",
+                "hidden": false,
+                "locked": false,
+                "parent": "b-s2",
+                "index": 0,
+                "children": []
+              }
+            ]
+          }
+        },
+        {
+          "by": "builder",
+          "does": "duplicate_nodes",
+          "with": { "nodeIds": ["3-s2"] },
+          "reply": {
+            "nodeIds": ["e-s2"],
+            "copies": [
+              {
+                "sourceId": "3-s2",
+                "id": "e-s2",
+                "named": [
+                  { "sourceId": "5-s2", "id": "g-s2" },
+                  { "sourceId": "6-s2", "id": "h-s2" },
+                  { "sourceId": "8-s2", "id": "j-s2" },
+                  { "sourceId": "a-s2", "id": "k-s2" },
+                  { "sourceId": "d-s2", "id": "n-s2" }
+                ]
+              }
+            ],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "b4a0b936a869" }
+        },
+        {
+          "by": "builder",
+          "does": "set_node_props",
+          "with": { "nodeIds": ["e-s2"], "name": "Card · draft", "hidden": true },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "563a77e2c29e" }
+        },
+        {
+          "by": "builder",
+          "does": "find_nodes",
+          "with": { "name": "Amount", "type": "Frame", "under": "e-s2" },
+          "reply": {
+            "matches": [
+              {
+                "id": "j-s2",
+                "name": "Amount",
+                "type": "Frame",
+                "tag": "div",
+                "childCount": 2,
+                "path": [
+                  { "id": "1-s2", "name": "Wallet" },
+                  { "id": "2-s2", "name": "Send · mobile" },
+                  { "id": "e-s2", "name": "Card · draft" }
+                ],
+                "location": "Wallet › Send · mobile › Card · draft"
+              }
+            ],
+            "total": 1
+          }
+        },
+        {
+          "by": "builder",
+          "does": "insert_html",
+          "with": {
+            "replace": "j-s2",
+            "html": "<div data-od-name=\"Amounts\" style=\"display: flex; flex-direction: column\"><od-clone node=\"8-s2\"></od-clone><od-clone node=\"8-s2\"></od-clone></div>"
+          },
+          "reply": {
+            "nodeIds": ["o-s2"],
+            "named": [{ "id": "o-s2", "name": "Amounts" }],
+            "copies": [
+              { "sourceId": "8-s2", "id": "p-s2", "named": [{ "sourceId": "a-s2", "id": "q-s2" }] },
+              { "sourceId": "8-s2", "id": "s-s2", "named": [{ "sourceId": "a-s2", "id": "t-s2" }] }
+            ],
+            "diagnostics": [],
+            "deleted": ["j-s2"],
+            "deletedCount": 3,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "14adf4250c64" }
+        },
+        {
+          "by": "builder",
+          "does": "insert_html",
+          "with": {
+            "parent": "2-s2",
+            "index": 0,
+            "html": "<div data-od-name=\"Bar\" style=\"display: flex; gap: 8px; width: 10furlongs\"><svg data-od-name=\"Icon\" viewBox=\"0 0 24 24\" width=\"24\" height=\"24\"><path d=\"M4 12h16\" stroke=\"currentColor\"/></svg><p data-od-name=\"Note\">Pay <b>now</b> or later</p></div>"
+          },
+          "reply": {
+            "nodeIds": ["v-s2"],
+            "named": [
+              { "id": "v-s2", "name": "Bar" },
+              { "id": "w-s2", "name": "Icon" },
+              { "id": "x-s2", "name": "Note" }
+            ],
+            "copies": [],
+            "diagnostics": [
+              {
+                "reason": "invalid-value",
+                "message": "`width: 10furlongs`: not a valid value for `width`.",
+                "tag": "div",
+                "attribute": "style",
+                "property": "width",
+                "value": "10furlongs"
+              }
+            ],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "30cfcb38b3ff" }
+        },
+        {
+          "by": "builder",
+          "does": "set_svg",
+          "with": {
+            "nodeId": "w-s2",
+            "markup": "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"8\" fill=\"currentColor\"/></svg>"
+          },
+          "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "b203c76712d1" }
+        },
+        {
+          "by": "builder",
+          "does": "set_text_styles",
+          "with": { "nodeId": "x-s2", "start": 0, "end": 3, "style": "text-decoration: underline" },
+          "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "13a9ceea0eb9" }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": {
+            "updates": [
+              { "nodeId": "x-s2", "html": "Pay <i>today</i>" },
+              { "nodeId": "a-s2", "text": "0.021 BTC" }
+            ]
+          },
+          "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "9300be52d9c0" }
+        },
+        {
+          "by": "builder",
+          "does": "set_styles",
+          "with": {
+            "nodeIds": ["3-s2"],
+            "style": "position: sticky; margin-top: 8px; color: nonsense"
+          },
+          "reply": {
+            "diagnostics": [
+              {
+                "property": "position",
+                "value": "sticky",
+                "reason": "unsupported-value",
+                "message": "`position: sticky`: `sticky` is not supported: a canvas has no viewport to fix a node to, nor a page that scrolls: position it `absolute` in its artboard instead."
+              },
+              {
+                "property": "color",
+                "value": "nonsense",
+                "reason": "invalid-value",
+                "message": "`color: nonsense`: not a valid value for `color`."
+              }
+            ],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "c14358a283b1" }
+        },
+        {
+          "by": "builder",
+          "does": "create_page",
+          "with": { "name": "Drafts" },
+          "reply": { "pageId": "y-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "c53f0b07043a" }
+        },
+        {
+          "by": "builder",
+          "does": "rename_page",
+          "with": { "pageId": "y-s2", "name": "Archive" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "13297a4cce16" }
+        },
+        {
+          "by": "builder",
+          "does": "move_page",
+          "with": { "pageId": "y-s2", "index": 0 },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "5621db957531" }
+        },
+        {
+          "by": "builder",
+          "does": "duplicate_nodes",
+          "with": { "nodeIds": ["2-s2"], "parent": "y-s2" },
+          "reply": {
+            "nodeIds": ["z-s2"],
+            "copies": [
+              {
+                "sourceId": "2-s2",
+                "id": "z-s2",
+                "named": [
+                  { "sourceId": "v-s2", "id": "10-s2" },
+                  { "sourceId": "w-s2", "id": "11-s2" },
+                  { "sourceId": "x-s2", "id": "12-s2" },
+                  { "sourceId": "3-s2", "id": "13-s2" },
+                  { "sourceId": "5-s2", "id": "15-s2" },
+                  { "sourceId": "6-s2", "id": "16-s2" },
+                  { "sourceId": "8-s2", "id": "18-s2" },
+                  { "sourceId": "a-s2", "id": "19-s2" },
+                  { "sourceId": "d-s2", "id": "1c-s2" },
+                  { "sourceId": "e-s2", "id": "1d-s2" },
+                  { "sourceId": "g-s2", "id": "1f-s2" },
+                  { "sourceId": "h-s2", "id": "1g-s2" },
+                  { "sourceId": "o-s2", "id": "1i-s2" },
+                  { "sourceId": "p-s2", "id": "1j-s2" },
+                  { "sourceId": "q-s2", "id": "1k-s2" },
+                  { "sourceId": "s-s2", "id": "1m-s2" },
+                  { "sourceId": "t-s2", "id": "1n-s2" },
+                  { "sourceId": "n-s2", "id": "1q-s2" }
+                ]
+              }
+            ],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "99cffa59b1a0" }
+        },
+        {
+          "by": "builder",
+          "does": "get_tree",
+          "with": { "depth": 1 },
+          "reply": {
+            "pages": [
+              {
+                "id": "y-s2",
+                "name": "Archive",
+                "type": "Page",
+                "childCount": 1,
+                "children": [
+                  {
+                    "id": "z-s2",
+                    "name": "Send · mobile",
+                    "type": "Frame",
+                    "tag": "div",
+                    "childCount": 3
+                  }
+                ]
+              },
+              { "id": "1-s1", "name": "Page 1", "type": "Page", "childCount": 0, "children": [] },
+              {
+                "id": "1-s2",
+                "name": "Wallet",
+                "type": "Page",
+                "childCount": 1,
+                "children": [
+                  {
+                    "id": "2-s2",
+                    "name": "Send · mobile",
+                    "type": "Frame",
+                    "tag": "div",
+                    "childCount": 3
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "by": "builder",
+          "does": "delete_page",
+          "with": { "pageId": "y-s2" },
+          "reply": { "deletedCount": 28, "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "c14358a283b1" }
+        },
+        {
+          "by": "builder",
+          "does": "create_variants",
+          "with": { "artboardId": "2-s2", "count": 2, "names": ["Bold", "Calm"] },
+          "reply": {
+            "nodeIds": ["1r-s2", "2j-s2"],
+            "copies": [
+              {
+                "sourceId": "2-s2",
+                "id": "1r-s2",
+                "named": [
+                  { "sourceId": "v-s2", "id": "1s-s2" },
+                  { "sourceId": "w-s2", "id": "1t-s2" },
+                  { "sourceId": "x-s2", "id": "1u-s2" },
+                  { "sourceId": "3-s2", "id": "1v-s2" },
+                  { "sourceId": "5-s2", "id": "1x-s2" },
+                  { "sourceId": "6-s2", "id": "1y-s2" },
+                  { "sourceId": "8-s2", "id": "20-s2" },
+                  { "sourceId": "a-s2", "id": "21-s2" },
+                  { "sourceId": "d-s2", "id": "24-s2" },
+                  { "sourceId": "e-s2", "id": "25-s2" },
+                  { "sourceId": "g-s2", "id": "27-s2" },
+                  { "sourceId": "h-s2", "id": "28-s2" },
+                  { "sourceId": "o-s2", "id": "2a-s2" },
+                  { "sourceId": "p-s2", "id": "2b-s2" },
+                  { "sourceId": "q-s2", "id": "2c-s2" },
+                  { "sourceId": "s-s2", "id": "2e-s2" },
+                  { "sourceId": "t-s2", "id": "2f-s2" },
+                  { "sourceId": "n-s2", "id": "2i-s2" }
+                ]
+              },
+              {
+                "sourceId": "2-s2",
+                "id": "2j-s2",
+                "named": [
+                  { "sourceId": "v-s2", "id": "2k-s2" },
+                  { "sourceId": "w-s2", "id": "2l-s2" },
+                  { "sourceId": "x-s2", "id": "2m-s2" },
+                  { "sourceId": "3-s2", "id": "2n-s2" },
+                  { "sourceId": "5-s2", "id": "2p-s2" },
+                  { "sourceId": "6-s2", "id": "2q-s2" },
+                  { "sourceId": "8-s2", "id": "2s-s2" },
+                  { "sourceId": "a-s2", "id": "2t-s2" },
+                  { "sourceId": "d-s2", "id": "2w-s2" },
+                  { "sourceId": "e-s2", "id": "2x-s2" },
+                  { "sourceId": "g-s2", "id": "2z-s2" },
+                  { "sourceId": "h-s2", "id": "30-s2" },
+                  { "sourceId": "o-s2", "id": "32-s2" },
+                  { "sourceId": "p-s2", "id": "33-s2" },
+                  { "sourceId": "q-s2", "id": "34-s2" },
+                  { "sourceId": "s-s2", "id": "36-s2" },
+                  { "sourceId": "t-s2", "id": "37-s2" },
+                  { "sourceId": "n-s2", "id": "3a-s2" }
+                ]
+              }
+            ],
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "c4517c9bb82d" }
+        },
+        {
+          "by": "builder",
+          "does": "delete_nodes",
+          "with": { "nodeIds": ["1r-s2", "2j-s2"] },
+          "reply": {
+            "deleted": ["1r-s2", "2j-s2"],
+            "deletedCount": 56,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "c14358a283b1" }
+        },
+        {
+          "by": "builder",
+          "does": "set_token",
+          "with": { "name": "--gap", "type": "dimension", "value": "4px" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "7da43edfe6b0" }
+        },
+        {
+          "by": "builder",
+          "does": "delete_token",
+          "with": { "name": "--gap" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "c14358a283b1" }
+        },
+        {
+          "by": "builder",
+          "does": "rename_mode",
+          "with": { "name": "default", "newName": "light" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "c6759abcea11" }
+        },
+        {
+          "by": "builder",
+          "does": "add_mode",
+          "with": { "name": "dark" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "ad4c15e926f5" }
+        },
+        {
+          "by": "builder",
+          "does": "add_mode",
+          "with": { "name": "print" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "094fd39aa684" }
+        },
+        {
+          "by": "builder",
+          "does": "move_mode",
+          "with": { "name": "print", "index": 0 },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "eb81173a87f7" }
+        },
+        {
+          "by": "builder",
+          "does": "delete_mode",
+          "with": { "name": "print" },
+          "refused": {
+            "kind": "command",
+            "reason": "rejected",
+            "message": "`print` is the first mode, which cannot be deleted: move another mode first."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "move_mode",
+          "with": { "name": "light", "index": 0 },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "761efed198ee" }
+        },
+        {
+          "by": "builder",
+          "does": "delete_mode",
+          "with": { "name": "print" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "ad4c15e926f5" }
+        },
+        {
+          "by": "builder",
+          "does": "set_token",
+          "with": { "name": "--ink", "type": "color", "value": "#f9fafb", "mode": "dark" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "f01b26327272" }
+        },
+        {
+          "by": "builder",
+          "does": "get_tokens",
+          "with": {},
+          "reply": {
+            "modes": ["light", "dark"],
+            "tokens": [
+              {
+                "name": "--brand",
+                "type": "color",
+                "value": "#f7931a",
+                "values": { "light": "#f7931a", "dark": "#f7931a" }
+              },
+              {
+                "name": "--ink",
+                "type": "color",
+                "value": "#111827",
+                "values": { "light": "#111827", "dark": "#f9fafb" }
+              }
+            ]
+          }
+        },
+        {
+          "by": "builder",
+          "does": "export_html",
+          "with": { "nodeId": "3-s2" },
+          "reply": {
+            "html": "<div data-od-type=\"Frame\" data-od-name=\"Card\" style=\"background-color: #fff; border: 1px solid #e5e7eb; border-radius: 12px; display: flex; flex-direction: column; gap: 12px; margin-top: 8px; padding: 16px 24px\"><header data-od-type=\"Frame\" style=\"align-items: center; display: flex; justify-content: space-between\"><h2 data-od-type=\"Text\" data-od-name=\"Title\" style=\"color: var(--ink); font-size: 18px; font-weight: 600\">Send BTC</h2><span data-od-type=\"Text\" data-od-name=\"Step\" style=\"font-size: 12px\">Step 1 of 2</span></header><p data-od-type=\"Text\" style=\"line-height: 20px\">Choose an amount &amp; a recipient.</p><div data-od-type=\"Frame\" data-od-name=\"Amount\" style=\"display: flex; gap: 8px\"><span data-od-type=\"Text\" data-od-name=\"Value\" style=\"font-weight: 700\">0.021 BTC</span><label data-od-type=\"Text\">Amount</label></div><footer data-od-type=\"Frame\" style=\"display: flex; justify-content: flex-end\"><button data-od-type=\"Text\" data-od-name=\"Send\" style=\"background-color: var(--brand); color: #fff; padding: 12px 24px\">Send</button></footer></div>"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "export_html",
+          "with": { "nodeId": "5-s2", "tokens": "resolved", "mode": "dark" },
+          "reply": {
+            "html": "<h2 data-od-type=\"Text\" data-od-name=\"Title\" style=\"color: #f9fafb; font-size: 18px; font-weight: 600\">Send BTC</h2>"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "start_working_on_nodes",
+          "with": { "nodeIds": ["3-s2"] },
+          "reply": { "file": "/work/trace-wallet.opendesign" }
+        },
+        { "by": "builder", "does": "finish_working_on_nodes", "with": {}, "reply": {} },
+        {
+          "by": "observer",
+          "does": "get_selection",
+          "with": {},
+          "reply": { "nodes": [], "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:8",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 1>:32",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "e-s2", "changes": ["created"] },
+                  { "id": "f-s2", "changes": ["created"] },
+                  { "id": "g-s2", "changes": ["created"] },
+                  { "id": "h-s2", "changes": ["created"] },
+                  { "id": "i-s2", "changes": ["created"] },
+                  { "id": "j-s2", "changes": ["created"] },
+                  { "id": "k-s2", "changes": ["created"] },
+                  { "id": "l-s2", "changes": ["created"] },
+                  { "id": "m-s2", "changes": ["created"] },
+                  { "id": "n-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "e-s2", "changes": ["renamed", "updated"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "j-s2", "changes": ["deleted"] },
+                  { "id": "k-s2", "changes": ["deleted"] },
+                  { "id": "l-s2", "changes": ["deleted"] },
+                  { "id": "o-s2", "changes": ["created"] },
+                  { "id": "p-s2", "changes": ["created"] },
+                  { "id": "q-s2", "changes": ["created"] },
+                  { "id": "r-s2", "changes": ["created"] },
+                  { "id": "s-s2", "changes": ["created"] },
+                  { "id": "t-s2", "changes": ["created"] },
+                  { "id": "u-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "v-s2", "changes": ["created"] },
+                  { "id": "w-s2", "changes": ["created"] },
+                  { "id": "x-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "w-s2", "changes": ["updated"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "x-s2", "changes": ["updated"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "x-s2", "changes": ["text-changed", "updated"] },
+                  { "id": "a-s2", "changes": ["text-changed"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "3-s2", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "y-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "y-s2", "change": "updated" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "y-s2", "change": "updated" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "z-s2", "changes": ["created"] },
+                  { "id": "10-s2", "changes": ["created"] },
+                  { "id": "11-s2", "changes": ["created"] },
+                  { "id": "12-s2", "changes": ["created"] },
+                  { "id": "13-s2", "changes": ["created"] },
+                  { "id": "14-s2", "changes": ["created"] },
+                  { "id": "15-s2", "changes": ["created"] },
+                  { "id": "16-s2", "changes": ["created"] },
+                  { "id": "17-s2", "changes": ["created"] },
+                  { "id": "18-s2", "changes": ["created"] },
+                  { "id": "19-s2", "changes": ["created"] },
+                  { "id": "1a-s2", "changes": ["created"] },
+                  { "id": "1b-s2", "changes": ["created"] },
+                  { "id": "1c-s2", "changes": ["created"] },
+                  { "id": "1d-s2", "changes": ["created"] },
+                  { "id": "1e-s2", "changes": ["created"] },
+                  { "id": "1f-s2", "changes": ["created"] },
+                  { "id": "1g-s2", "changes": ["created"] },
+                  { "id": "1h-s2", "changes": ["created"] },
+                  { "id": "1i-s2", "changes": ["created"] },
+                  { "id": "1j-s2", "changes": ["created"] },
+                  { "id": "1k-s2", "changes": ["created"] },
+                  { "id": "1l-s2", "changes": ["created"] },
+                  { "id": "1m-s2", "changes": ["created"] },
+                  { "id": "1n-s2", "changes": ["created"] },
+                  { "id": "1o-s2", "changes": ["created"] },
+                  { "id": "1p-s2", "changes": ["created"] },
+                  { "id": "1q-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "z-s2", "changes": ["deleted"] },
+                  { "id": "10-s2", "changes": ["deleted"] },
+                  { "id": "11-s2", "changes": ["deleted"] },
+                  { "id": "12-s2", "changes": ["deleted"] },
+                  { "id": "13-s2", "changes": ["deleted"] },
+                  { "id": "14-s2", "changes": ["deleted"] },
+                  { "id": "15-s2", "changes": ["deleted"] },
+                  { "id": "16-s2", "changes": ["deleted"] },
+                  { "id": "17-s2", "changes": ["deleted"] },
+                  { "id": "18-s2", "changes": ["deleted"] },
+                  { "id": "19-s2", "changes": ["deleted"] },
+                  { "id": "1a-s2", "changes": ["deleted"] },
+                  { "id": "1b-s2", "changes": ["deleted"] },
+                  { "id": "1c-s2", "changes": ["deleted"] },
+                  { "id": "1d-s2", "changes": ["deleted"] },
+                  { "id": "1e-s2", "changes": ["deleted"] },
+                  { "id": "1f-s2", "changes": ["deleted"] },
+                  { "id": "1g-s2", "changes": ["deleted"] },
+                  { "id": "1h-s2", "changes": ["deleted"] },
+                  { "id": "1i-s2", "changes": ["deleted"] },
+                  { "id": "1j-s2", "changes": ["deleted"] },
+                  { "id": "1k-s2", "changes": ["deleted"] },
+                  { "id": "1l-s2", "changes": ["deleted"] },
+                  { "id": "1m-s2", "changes": ["deleted"] },
+                  { "id": "1n-s2", "changes": ["deleted"] },
+                  { "id": "1o-s2", "changes": ["deleted"] },
+                  { "id": "1p-s2", "changes": ["deleted"] },
+                  { "id": "1q-s2", "changes": ["deleted"] }
+                ],
+                "pages": [{ "id": "y-s2", "change": "deleted" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "1r-s2", "changes": ["created"] },
+                  { "id": "1s-s2", "changes": ["created"] },
+                  { "id": "1t-s2", "changes": ["created"] },
+                  { "id": "1u-s2", "changes": ["created"] },
+                  { "id": "1v-s2", "changes": ["created"] },
+                  { "id": "1w-s2", "changes": ["created"] },
+                  { "id": "1x-s2", "changes": ["created"] },
+                  { "id": "1y-s2", "changes": ["created"] },
+                  { "id": "1z-s2", "changes": ["created"] },
+                  { "id": "20-s2", "changes": ["created"] },
+                  { "id": "21-s2", "changes": ["created"] },
+                  { "id": "22-s2", "changes": ["created"] },
+                  { "id": "23-s2", "changes": ["created"] },
+                  { "id": "24-s2", "changes": ["created"] },
+                  { "id": "25-s2", "changes": ["created"] },
+                  { "id": "26-s2", "changes": ["created"] },
+                  { "id": "27-s2", "changes": ["created"] },
+                  { "id": "28-s2", "changes": ["created"] },
+                  { "id": "29-s2", "changes": ["created"] },
+                  { "id": "2a-s2", "changes": ["created"] },
+                  { "id": "2b-s2", "changes": ["created"] },
+                  { "id": "2c-s2", "changes": ["created"] },
+                  { "id": "2d-s2", "changes": ["created"] },
+                  { "id": "2e-s2", "changes": ["created"] },
+                  { "id": "2f-s2", "changes": ["created"] },
+                  { "id": "2g-s2", "changes": ["created"] },
+                  { "id": "2h-s2", "changes": ["created"] },
+                  { "id": "2i-s2", "changes": ["created"] },
+                  { "id": "2j-s2", "changes": ["created"] },
+                  { "id": "2k-s2", "changes": ["created"] },
+                  { "id": "2l-s2", "changes": ["created"] },
+                  { "id": "2m-s2", "changes": ["created"] },
+                  { "id": "2n-s2", "changes": ["created"] },
+                  { "id": "2o-s2", "changes": ["created"] },
+                  { "id": "2p-s2", "changes": ["created"] },
+                  { "id": "2q-s2", "changes": ["created"] },
+                  { "id": "2r-s2", "changes": ["created"] },
+                  { "id": "2s-s2", "changes": ["created"] },
+                  { "id": "2t-s2", "changes": ["created"] },
+                  { "id": "2u-s2", "changes": ["created"] },
+                  { "id": "2v-s2", "changes": ["created"] },
+                  { "id": "2w-s2", "changes": ["created"] },
+                  { "id": "2x-s2", "changes": ["created"] },
+                  { "id": "2y-s2", "changes": ["created"] },
+                  { "id": "2z-s2", "changes": ["created"] },
+                  { "id": "30-s2", "changes": ["created"] },
+                  { "id": "31-s2", "changes": ["created"] },
+                  { "id": "32-s2", "changes": ["created"] },
+                  { "id": "33-s2", "changes": ["created"] },
+                  { "id": "34-s2", "changes": ["created"] },
+                  { "id": "35-s2", "changes": ["created"] },
+                  { "id": "36-s2", "changes": ["created"] },
+                  { "id": "37-s2", "changes": ["created"] },
+                  { "id": "38-s2", "changes": ["created"] },
+                  { "id": "39-s2", "changes": ["created"] },
+                  { "id": "3a-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "1r-s2", "changes": ["deleted"] },
+                  { "id": "1s-s2", "changes": ["deleted"] },
+                  { "id": "1t-s2", "changes": ["deleted"] },
+                  { "id": "1u-s2", "changes": ["deleted"] },
+                  { "id": "1v-s2", "changes": ["deleted"] },
+                  { "id": "1w-s2", "changes": ["deleted"] },
+                  { "id": "1x-s2", "changes": ["deleted"] },
+                  { "id": "1y-s2", "changes": ["deleted"] },
+                  { "id": "1z-s2", "changes": ["deleted"] },
+                  { "id": "20-s2", "changes": ["deleted"] },
+                  { "id": "21-s2", "changes": ["deleted"] },
+                  { "id": "22-s2", "changes": ["deleted"] },
+                  { "id": "23-s2", "changes": ["deleted"] },
+                  { "id": "24-s2", "changes": ["deleted"] },
+                  { "id": "25-s2", "changes": ["deleted"] },
+                  { "id": "26-s2", "changes": ["deleted"] },
+                  { "id": "27-s2", "changes": ["deleted"] },
+                  { "id": "28-s2", "changes": ["deleted"] },
+                  { "id": "29-s2", "changes": ["deleted"] },
+                  { "id": "2a-s2", "changes": ["deleted"] },
+                  { "id": "2b-s2", "changes": ["deleted"] },
+                  { "id": "2c-s2", "changes": ["deleted"] },
+                  { "id": "2d-s2", "changes": ["deleted"] },
+                  { "id": "2e-s2", "changes": ["deleted"] },
+                  { "id": "2f-s2", "changes": ["deleted"] },
+                  { "id": "2g-s2", "changes": ["deleted"] },
+                  { "id": "2h-s2", "changes": ["deleted"] },
+                  { "id": "2i-s2", "changes": ["deleted"] },
+                  { "id": "2j-s2", "changes": ["deleted"] },
+                  { "id": "2k-s2", "changes": ["deleted"] },
+                  { "id": "2l-s2", "changes": ["deleted"] },
+                  { "id": "2m-s2", "changes": ["deleted"] },
+                  { "id": "2n-s2", "changes": ["deleted"] },
+                  { "id": "2o-s2", "changes": ["deleted"] },
+                  { "id": "2p-s2", "changes": ["deleted"] },
+                  { "id": "2q-s2", "changes": ["deleted"] },
+                  { "id": "2r-s2", "changes": ["deleted"] },
+                  { "id": "2s-s2", "changes": ["deleted"] },
+                  { "id": "2t-s2", "changes": ["deleted"] },
+                  { "id": "2u-s2", "changes": ["deleted"] },
+                  { "id": "2v-s2", "changes": ["deleted"] },
+                  { "id": "2w-s2", "changes": ["deleted"] },
+                  { "id": "2x-s2", "changes": ["deleted"] },
+                  { "id": "2y-s2", "changes": ["deleted"] },
+                  { "id": "2z-s2", "changes": ["deleted"] },
+                  { "id": "30-s2", "changes": ["deleted"] },
+                  { "id": "31-s2", "changes": ["deleted"] },
+                  { "id": "32-s2", "changes": ["deleted"] },
+                  { "id": "33-s2", "changes": ["deleted"] },
+                  { "id": "34-s2", "changes": ["deleted"] },
+                  { "id": "35-s2", "changes": ["deleted"] },
+                  { "id": "36-s2", "changes": ["deleted"] },
+                  { "id": "37-s2", "changes": ["deleted"] },
+                  { "id": "38-s2", "changes": ["deleted"] },
+                  { "id": "39-s2", "changes": ["deleted"] },
+                  { "id": "3a-s2", "changes": ["deleted"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [{ "name": "--gap", "change": "created" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [{ "name": "--gap", "change": "deleted" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [
+                  { "name": "--ink", "change": "updated" },
+                  { "name": "--brand", "change": "updated" }
+                ],
+                "modes": true
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [
+                  { "name": "--ink", "change": "updated" },
+                  { "name": "--brand", "change": "updated" }
+                ],
+                "modes": true
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [
+                  { "name": "--ink", "change": "updated" },
+                  { "name": "--brand", "change": "updated" }
+                ],
+                "modes": true
+              },
+              { "author": { "kind": "agent", "id": "builder" }, "time": "<time>", "modes": true },
+              { "author": { "kind": "agent", "id": "builder" }, "time": "<time>", "modes": true },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [
+                  { "name": "--ink", "change": "updated" },
+                  { "name": "--brand", "change": "updated" }
+                ],
+                "modes": true
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "tokens": [{ "name": "--ink", "change": "updated" }]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "refused changes",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "get_node",
+          "with": { "nodeId": "c-s2" },
+          "refused": {
+            "kind": "read",
+            "reason": "unknown-node",
+            "message": "`c-s2` is not a page or a node. An unknown ID was deleted, never existed or belongs to another document: get_tree and find_nodes give the IDs of this one."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": {
+            "updates": [
+              { "nodeId": "5-s2", "text": "Half" },
+              { "nodeId": "c-s2", "text": "Gone" }
+            ]
+          },
+          "refused": {
+            "kind": "command",
+            "reason": "rejected",
+            "message": "`c-s2` (`updates[1]`) is not a node. An unknown ID was deleted, never existed or belongs to another document: get_tree and find_nodes give the IDs of this one."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "delete_nodes",
+          "with": { "nodeIds": ["3-s2", "1-s2"] },
+          "refused": {
+            "kind": "command",
+            "reason": "rejected",
+            "message": "`1-s2` is a page, not a node."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "move_nodes",
+          "with": { "nodeIds": ["3-s2"], "parent": "8-s2" },
+          "refused": {
+            "kind": "command",
+            "reason": "rejected",
+            "message": "`8-s2` is one of the moved nodes or inside one of them."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "delete_token",
+          "with": { "name": "--brand" },
+          "refused": {
+            "kind": "command",
+            "reason": "rejected",
+            "message": "`--brand` is still used by: (`d-s2`, `background-color`), (`n-s2`, `background-color`)."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "delete_mode",
+          "with": { "name": "sepia" },
+          "refused": {
+            "kind": "command",
+            "reason": "rejected",
+            "message": "There is no mode `sepia`: the modes are `light`, `dark`."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2" },
+          "refused": "Input validation error: Invalid arguments for tool set_text: Give either `text` or `html`."
+        },
+        {
+          "by": "builder",
+          "does": "add_image",
+          "with": { "source": "photo.png" },
+          "refused": {
+            "kind": "image",
+            "reason": "invalid-source",
+            "message": "`photo.png` is not a URL, a `data:` URL or an absolute path."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "get_tree",
+          "with": { "file": "/work/trace-nothing.opendesign" },
+          "refused": {
+            "kind": "file",
+            "reason": "file-not-open",
+            "message": "`/work/trace-nothing.opendesign` is not open: nothing was done. Open it with open_file first. Open now: `/work/trace-wallet.opendesign`.",
+            "files": ["/work/trace-wallet.opendesign"]
+          }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:32",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": { "cursor": "<feed 1>:32", "changes": [] }
+        }
+      ]
+    },
+    {
+      "name": "comments and authors",
+      "steps": [
+        {
+          "by": "human",
+          "does": "addComment",
+          "with": {
+            "nodeId": "3-s2",
+            "text": "Wider, please",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": { "commentId": "3b-s2" },
+          "documents": { "/work/trace-wallet.opendesign": "d0e712374a23" }
+        },
+        {
+          "by": "builder",
+          "does": "claim_comment",
+          "with": { "commentId": "3b-s2" },
+          "reply": { "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "second",
+          "does": "claim_comment",
+          "with": { "commentId": "3b-s2" },
+          "refused": {
+            "kind": "claim",
+            "reason": "already-claimed",
+            "message": "Comment `3b-s2` is claimed by \"builder\", which is working on it: take another one, or wait for it to be released.",
+            "claimedBy": "builder"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "get_comments",
+          "with": {},
+          "reply": {
+            "comments": [
+              {
+                "id": "3b-s2",
+                "nodeId": "3-s2",
+                "detached": false,
+                "nodeName": "Card",
+                "pageId": "1-s2",
+                "text": "Wider, please",
+                "author": { "kind": "human" },
+                "time": "2026-01-01T00:01:11.000Z",
+                "resolved": false,
+                "replies": [],
+                "claimedBy": "builder"
+              }
+            ]
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_styles",
+          "with": { "nodeIds": ["3-s2"], "style": "width: 999px", "forComment": "3b-s2" },
+          "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "a56da676e505" }
+        },
+        {
+          "by": "second",
+          "does": "create_page",
+          "with": { "name": "Second's" },
+          "reply": { "pageId": "3c-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "d77fc2d52225" }
+        },
+        {
+          "by": "builder",
+          "does": "undo_comment_changes",
+          "with": { "commentId": "3b-s2" },
+          "reply": {
+            "entries": 1,
+            "changes": [{ "kind": "node", "id": "3-s2", "change": "changed" }],
+            "changeCount": 1,
+            "olderDropped": false,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "62740719ea3a" }
+        },
+        {
+          "by": "builder",
+          "does": "set_styles",
+          "with": { "nodeIds": ["3-s2"], "style": "width: 360px", "forComment": "3b-s2" },
+          "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "354952a6793a" }
+        },
+        {
+          "by": "builder",
+          "does": "reply_to_comment",
+          "with": { "commentId": "3b-s2", "text": "360 px wide now." },
+          "reply": { "replyId": "3d-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "f550ee31d0d1" }
+        },
+        {
+          "by": "builder",
+          "does": "release_comment",
+          "with": { "commentId": "3b-s2" },
+          "reply": { "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "builder",
+          "does": "resolve_comment",
+          "with": { "commentId": "3b-s2" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "484e0343cb27" }
+        },
+        {
+          "by": "human",
+          "does": "replyToComment",
+          "with": {
+            "commentId": "3b-s2",
+            "text": "Thanks.",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": { "replyId": "3e-s2" },
+          "documents": { "/work/trace-wallet.opendesign": "5bc5a6ecf2b4" }
+        },
+        {
+          "by": "second",
+          "does": "get_comments",
+          "with": { "unresolvedOnly": true },
+          "reply": { "comments": [] }
+        },
+        {
+          "by": "second",
+          "does": "claim_comment",
+          "with": { "commentId": "3b-s2" },
+          "refused": {
+            "kind": "claim",
+            "reason": "comment-resolved",
+            "message": "Comment `3b-s2` is resolved: nothing is left to work on."
+          }
+        },
+        {
+          "by": "second",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Second's title" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "f96d4635b45f" }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": { "nodeId": "a-s2", "text": "1 BTC" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "0be0d83761b9" }
+        },
+        {
+          "by": "second",
+          "does": "undo_my_changes",
+          "with": {},
+          "reply": {
+            "entries": 2,
+            "changes": [
+              { "kind": "node", "id": "5-s2", "change": "changed" },
+              { "kind": "page", "id": "3c-s2", "change": "removed" }
+            ],
+            "changeCount": 2,
+            "olderDropped": false,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "9d13de873861" }
+        },
+        {
+          "by": "second",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Second's again" },
+          "reply": { "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "7306c62889dd" }
+        },
+        {
+          "by": "human",
+          "does": "setText",
+          "with": {
+            "nodeId": "5-s2",
+            "text": "The human's title",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {},
+          "documents": { "/work/trace-wallet.opendesign": "59e450376fb7" }
+        },
+        {
+          "by": "second",
+          "does": "undo_my_changes",
+          "with": {},
+          "refused": {
+            "kind": "undo",
+            "reason": "conflict",
+            "message": "Nothing was undone: someone else changed what your changes touched since (node `5-s2`). Undoing them would take back their work.",
+            "conflicts": [{ "kind": "node", "id": "5-s2", "by": [{ "kind": "human" }] }],
+            "conflictCount": 1
+          }
+        },
+        {
+          "by": "builder",
+          "does": "checkpoint",
+          "with": { "name": "Before the try" },
+          "reply": { "checkpointId": "checkpoint-1-s2", "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "builder",
+          "does": "delete_nodes",
+          "with": { "nodeIds": ["3-s2"] },
+          "reply": {
+            "deleted": ["3-s2"],
+            "deletedCount": 10,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "c340c6579ea5" }
+        },
+        {
+          "by": "builder",
+          "does": "undo_my_changes",
+          "with": { "to": "checkpoint-1-s2" },
+          "reply": {
+            "entries": 1,
+            "changes": [{ "kind": "node", "id": "3-s2", "change": "restored" }],
+            "changeCount": 10,
+            "olderDropped": false,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "59e450376fb7" }
+        },
+        {
+          "by": "builder",
+          "does": "list_checkpoints",
+          "with": {},
+          "reply": {
+            "checkpoints": [
+              {
+                "id": "checkpoint-1-s2",
+                "name": "Before the try",
+                "time": "2026-01-01T00:01:31.000Z",
+                "entries": 0
+              }
+            ]
+          }
+        },
+        {
+          "by": "second",
+          "does": "undo_my_changes",
+          "with": { "to": "checkpoint-1-s2" },
+          "refused": {
+            "kind": "undo",
+            "reason": "foreign-checkpoint",
+            "message": "Nothing was undone: checkpoint `checkpoint-1-s2` was set by someone else, not by you."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "create_page",
+          "with": { "name": "Burst 1" },
+          "reply": { "pageId": "3f-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "d55df7c7bb7f" }
+        },
+        {
+          "by": "builder",
+          "does": "create_page",
+          "with": { "name": "Burst 2" },
+          "reply": { "pageId": "3g-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "2676024156c6" }
+        },
+        {
+          "by": "second",
+          "does": "create_page",
+          "with": { "name": "Burst 3" },
+          "reply": { "pageId": "3h-s2", "file": "/work/trace-wallet.opendesign" },
+          "documents": { "/work/trace-wallet.opendesign": "8c01235424a7" }
+        },
+        {
+          "by": "human",
+          "does": "undo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "2676024156c6" }
+        },
+        {
+          "by": "human",
+          "does": "undo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "59e450376fb7" }
+        },
+        {
+          "by": "human",
+          "does": "redo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "2676024156c6" }
+        },
+        {
+          "by": "human",
+          "does": "redo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "8c01235424a7" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:32",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 1>:56",
+            "changes": [
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "comments": [{ "id": "3b-s2", "changes": ["created"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "comments": [{ "id": "3b-s2", "changes": ["claimed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "3-s2", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "pages": [{ "id": "3c-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "3-s2", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "3-s2", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "comments": [{ "id": "3b-s2", "changes": ["replied"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "comments": [{ "id": "3b-s2", "changes": ["released"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "comments": [{ "id": "3b-s2", "changes": ["resolved"] }]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "comments": [{ "id": "3b-s2", "changes": ["replied"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "a-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }],
+                "pages": [{ "id": "3c-s2", "change": "deleted" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "3-s2", "changes": ["deleted"] },
+                  { "id": "4-s2", "changes": ["deleted"] },
+                  { "id": "5-s2", "changes": ["deleted"] },
+                  { "id": "6-s2", "changes": ["deleted"] },
+                  { "id": "7-s2", "changes": ["deleted"] },
+                  { "id": "8-s2", "changes": ["deleted"] },
+                  { "id": "a-s2", "changes": ["deleted"] },
+                  { "id": "9-s2", "changes": ["deleted"] },
+                  { "id": "b-s2", "changes": ["deleted"] },
+                  { "id": "d-s2", "changes": ["deleted"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "d-s2", "changes": ["created"] },
+                  { "id": "b-s2", "changes": ["created"] },
+                  { "id": "9-s2", "changes": ["created"] },
+                  { "id": "a-s2", "changes": ["created"] },
+                  { "id": "8-s2", "changes": ["created"] },
+                  { "id": "7-s2", "changes": ["created"] },
+                  { "id": "6-s2", "changes": ["created"] },
+                  { "id": "5-s2", "changes": ["created"] },
+                  { "id": "4-s2", "changes": ["created"] },
+                  { "id": "3-s2", "changes": ["created"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "3f-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "3g-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "pages": [{ "id": "3h-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [{ "id": "3h-s2", "change": "deleted" }]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [
+                  { "id": "3g-s2", "change": "deleted" },
+                  { "id": "3f-s2", "change": "deleted" }
+                ]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [
+                  { "id": "3f-s2", "change": "created" },
+                  { "id": "3g-s2", "change": "created" }
+                ]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [{ "id": "3h-s2", "change": "created" }]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "two copies with the same IDs",
+      "steps": [
+        {
+          "by": "disk",
+          "does": "copy",
+          "with": { "from": "/work/trace-wallet.opendesign", "to": "/work/trace-copy.opendesign" }
+        },
+        {
+          "by": "second",
+          "does": "open_file",
+          "with": { "path": "/work/trace-copy.opendesign" },
+          "reply": { "path": "/work/trace-copy.opendesign" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": { "authors": "all", "timeoutMs": 0, "file": "/work/trace-copy.opendesign" },
+          "reply": { "cursor": "<feed 2>:0", "changes": [] }
+        },
+        {
+          "by": "second",
+          "does": "get_document_info",
+          "with": {},
+          "reply": {
+            "appVersion": "<version>",
+            "tabs": [
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/trace-copy.opendesign",
+                "name": "trace-copy.opendesign",
+                "active": true
+              }
+            ],
+            "document": {
+              "name": "trace-copy.opendesign",
+              "path": "/work/trace-copy.opendesign",
+              "schema": 12,
+              "pages": [
+                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
+                { "id": "1-s2", "name": "Wallet", "artboards": 1 },
+                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
+                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
+                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 }
+              ],
+              "nodeCount": 28,
+              "tokenCount": 2,
+              "lastSave": null
+            }
+          }
+        },
+        {
+          "by": "second",
+          "does": "get_tree",
+          "with": {},
+          "refused": {
+            "kind": "file",
+            "reason": "file-required",
+            "message": "Several documents are open and this call does not say which one it is for: nothing was done. Call again with `file`. Open: `/work/trace-wallet.opendesign`, `/work/trace-copy.opendesign`.",
+            "files": ["/work/trace-wallet.opendesign", "/work/trace-copy.opendesign"]
+          }
+        },
+        {
+          "by": "second",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Whose?" },
+          "refused": {
+            "kind": "file",
+            "reason": "file-required",
+            "message": "Several open documents hold the IDs given (a copied file keeps its IDs): nothing was done. Call again with `file`. Open: `/work/trace-wallet.opendesign`, `/work/trace-copy.opendesign`.",
+            "files": ["/work/trace-wallet.opendesign", "/work/trace-copy.opendesign"]
+          }
+        },
+        {
+          "by": "second",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "The copy's", "file": "/work/trace-copy.opendesign" },
+          "reply": {},
+          "documents": { "/work/trace-copy.opendesign": "0b9edb5763c1" }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": {
+            "nodeId": "5-s2",
+            "text": "The original's",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {},
+          "documents": { "/work/trace-wallet.opendesign": "a93745d10c46" }
+        },
+        {
+          "by": "builder",
+          "does": "create_page",
+          "with": { "name": "Aside", "file": "/work/trace-wallet.opendesign" },
+          "reply": { "pageId": "3i-s2" },
+          "documents": { "/work/trace-wallet.opendesign": "191160f39a22" }
+        },
+        {
+          "by": "second",
+          "does": "create_artboard",
+          "with": {
+            "pageId": "1-s2",
+            "name": "Poster",
+            "width": 100,
+            "height": 100,
+            "file": "/work/trace-copy.opendesign"
+          },
+          "reply": { "nodeId": "1-s3" },
+          "documents": { "/work/trace-copy.opendesign": "c2ea8f4ce773" }
+        },
+        {
+          "by": "second",
+          "does": "set_styles",
+          "with": { "nodeIds": ["1-s3"], "style": "padding: 4px" },
+          "reply": { "diagnostics": [], "file": "/work/trace-copy.opendesign" },
+          "documents": { "/work/trace-copy.opendesign": "0d79fa71e7ec" }
+        },
+        {
+          "by": "second",
+          "does": "get_node",
+          "with": { "nodeId": "1-s3", "file": "/work/trace-wallet.opendesign" },
+          "refused": {
+            "kind": "read",
+            "reason": "unknown-node",
+            "message": "`1-s3` is not a page or a node. An unknown ID was deleted, never existed or belongs to another document: get_tree and find_nodes give the IDs of this one. `1-s3` is in `/work/trace-copy.opendesign`, also open: check it there, then make another call for it, with that `file`."
+          }
+        },
+        {
+          "by": "second",
+          "does": "get_node",
+          "with": { "nodeIds": ["1-s3", "3i-s2"] },
+          "refused": {
+            "kind": "file",
+            "reason": "file-required",
+            "message": "The IDs given are in different open documents: nothing was done. Make one call per document, or pass `file`. Open: `/work/trace-wallet.opendesign`, `/work/trace-copy.opendesign`.",
+            "files": ["/work/trace-wallet.opendesign", "/work/trace-copy.opendesign"]
+          }
+        },
+        {
+          "by": "human",
+          "does": "undo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "a93745d10c46" }
+        },
+        {
+          "by": "human",
+          "does": "redo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "191160f39a22" }
+        },
+        {
+          "by": "second",
+          "does": "get_selection",
+          "with": {},
+          "reply": { "nodes": [], "file": "/work/trace-copy.opendesign" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:56",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 1>:60",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "3i-s2", "change": "created" }]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [{ "id": "3i-s2", "change": "deleted" }]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [{ "id": "3i-s2", "change": "created" }]
+              }
+            ]
+          }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 2>:0",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-copy.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 2>:3",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "1-s3", "changes": ["created"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "1-s3", "changes": ["restyled"] }]
+              }
+            ]
+          }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 2>:3",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": { "cursor": "<feed 1>:60", "changes": [], "expired": true }
+        }
+      ]
+    },
+    {
+      "name": "a rename during an outstanding request",
+      "steps": [
+        {
+          "by": "human",
+          "does": "rename",
+          "with": { "file": "/work/trace-copy.opendesign", "name": "trace-renamed" }
+        },
+        {
+          "by": "second",
+          "does": "set_text",
+          "with": {
+            "nodeId": "5-s2",
+            "text": "By its old path",
+            "file": "/work/trace-copy.opendesign"
+          },
+          "reply": {},
+          "documents": { "/work/trace-renamed.opendesign": "60e2aa991a77" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 2>:3",
+            "authors": "all",
+            "file": "/work/trace-copy.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 2>:4",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "5-s2", "changes": ["text-changed"] }]
+              }
+            ]
+          }
+        },
+        {
+          "by": "second",
+          "does": "set_styles",
+          "with": { "nodeIds": ["1-s3"], "style": "padding: 8px" },
+          "reply": { "diagnostics": [], "file": "/work/trace-renamed.opendesign" },
+          "documents": { "/work/trace-renamed.opendesign": "1ac26981a898" }
+        },
+        {
+          "by": "second",
+          "does": "create_file",
+          "with": { "path": "/work/trace-copy.opendesign" },
+          "refused": { "kind": "file", "reason": "already-exists" }
+        },
+        {
+          "by": "second",
+          "does": "open_file",
+          "with": { "path": "/work/trace-copy.opendesign" },
+          "refused": { "kind": "file", "reason": "read-failed" }
+        },
+        {
+          "by": "second",
+          "does": "get_document_info",
+          "with": { "file": "/work/trace-copy.opendesign" },
+          "reply": {
+            "appVersion": "<version>",
+            "tabs": [
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/trace-renamed.opendesign",
+                "name": "trace-renamed.opendesign",
+                "active": true
+              }
+            ],
+            "document": {
+              "name": "trace-renamed.opendesign",
+              "path": "/work/trace-renamed.opendesign",
+              "schema": 12,
+              "pages": [
+                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
+                { "id": "1-s2", "name": "Wallet", "artboards": 2 },
+                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
+                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
+                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 }
+              ],
+              "nodeCount": 29,
+              "tokenCount": 2,
+              "lastSave": { "ok": true }
+            }
+          }
+        },
+        {
+          "by": "human",
+          "does": "rename",
+          "with": { "file": "/work/trace-renamed.opendesign", "name": "trace-moved" },
+          "documents": { "/work/trace-moved.opendesign": "6c2fb51f3020" }
+        },
+        {
+          "by": "second",
+          "does": "set_node_props",
+          "with": {
+            "nodeIds": ["1-s3"],
+            "name": "Poster, moved",
+            "file": "/work/trace-renamed.opendesign"
+          },
+          "reply": {}
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 2>:4",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-moved.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 2>:6",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "1-s3", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "second" },
+                "time": "<time>",
+                "nodes": [{ "id": "1-s3", "changes": ["renamed"] }]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "a staged transaction",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "begin_transaction",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "transactionId": "transaction-1", "idleTimeoutMs": 300000 }
+        },
+        {
+          "by": "builder",
+          "does": "begin_transaction",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "refused": {
+            "kind": "transaction",
+            "reason": "transaction-open",
+            "message": "A transaction is already open on this document under your client name (0 changes staged): commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name may own it."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": {
+            "nodeId": "5-s2",
+            "text": "Not staged",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "refused": {
+            "kind": "transaction",
+            "reason": "transaction-open",
+            "message": "A transaction is open on this document under your client name: set_text was not run. Pass its `transactionId` to write into it, or commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name may own it."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "undo_my_changes",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "refused": {
+            "kind": "transaction",
+            "reason": "transaction-open",
+            "message": "A transaction is open on this document under your client name: undo_my_changes was not run. Commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name may own it."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": {
+            "nodeId": "5-s2",
+            "text": "Elsewhere",
+            "transactionId": "transaction-1",
+            "file": "/work/trace-moved.opendesign"
+          },
+          "refused": {
+            "kind": "file",
+            "reason": "file-mismatch",
+            "message": "The transaction was begun on `/work/trace-wallet.opendesign`, not on `/work/trace-moved.opendesign`: nothing was done. A transaction is bound to the file it began on."
+          }
+        },
+        {
+          "by": "second",
+          "does": "get_tree",
+          "with": { "transactionId": "transaction-1" },
+          "refused": {
+            "kind": "transaction",
+            "reason": "unknown-transaction",
+            "message": "No transaction `transaction-1` was begun by you: begin_transaction returns its ID."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Staged", "transactionId": "transaction-1" },
+          "reply": { "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "builder",
+          "does": "create_artboard",
+          "with": {
+            "pageId": "1-s2",
+            "name": "Staged",
+            "width": 200,
+            "height": 200,
+            "transactionId": "transaction-1"
+          },
+          "reply": { "nodeId": "1-s4", "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "builder",
+          "does": "insert_html",
+          "with": {
+            "parent": "1-s4",
+            "html": "<p style=\"color: var(--ink)\">In the block</p>",
+            "transactionId": "transaction-1"
+          },
+          "reply": {
+            "nodeIds": ["2-s4"],
+            "named": [],
+            "copies": [],
+            "diagnostics": [],
+            "file": "/work/trace-wallet.opendesign"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "delete_nodes",
+          "with": { "nodeIds": ["w-s2"], "transactionId": "transaction-1" },
+          "reply": {
+            "deleted": ["w-s2"],
+            "deletedCount": 1,
+            "file": "/work/trace-wallet.opendesign"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "get_transaction_diff",
+          "with": { "transactionId": "transaction-1" },
+          "reply": {
+            "diff": {
+              "nodes": {
+                "added": ["1-s4", "2-s4"],
+                "removed": ["w-s2"],
+                "changed": [
+                  {
+                    "id": "5-s2",
+                    "properties": [
+                      { "property": "text", "before": "The original's", "after": "Staged" }
+                    ]
+                  }
+                ],
+                "moved": []
+              },
+              "pages": { "added": [], "removed": [], "changed": [] },
+              "modes": null,
+              "tokens": { "added": [], "removed": [], "changed": [] },
+              "comments": { "added": [], "removed": [], "changed": [] }
+            }
+          }
+        },
+        {
+          "by": "builder",
+          "does": "rename_page",
+          "with": {
+            "pageId": "1-s2",
+            "name": "Not in the block",
+            "file": "/work/trace-moved.opendesign"
+          },
+          "reply": {},
+          "documents": { "/work/trace-moved.opendesign": "18ec2afe71f3" }
+        },
+        {
+          "by": "builder",
+          "does": "commit_transaction",
+          "with": { "transactionId": "transaction-1", "forComment": "3b-s2" },
+          "reply": {
+            "alreadyCommitted": false,
+            "diff": {
+              "nodes": {
+                "added": ["1-s4", "2-s4"],
+                "removed": ["w-s2"],
+                "changed": [
+                  {
+                    "id": "5-s2",
+                    "properties": [
+                      { "property": "text", "before": "The original's", "after": "Staged" }
+                    ]
+                  }
+                ],
+                "moved": []
+              },
+              "pages": { "added": [], "removed": [], "changed": [] },
+              "modes": null,
+              "tokens": { "added": [], "removed": [], "changed": [] },
+              "comments": { "added": [], "removed": [], "changed": [] }
+            },
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "documents": { "/work/trace-wallet.opendesign": "9ab6ee26191f" }
+        },
+        {
+          "by": "builder",
+          "does": "commit_transaction",
+          "with": { "transactionId": "transaction-1" },
+          "reply": {
+            "alreadyCommitted": true,
+            "diff": {
+              "nodes": {
+                "added": ["1-s4", "2-s4"],
+                "removed": ["w-s2"],
+                "changed": [
+                  {
+                    "id": "5-s2",
+                    "properties": [
+                      { "property": "text", "before": "The original's", "after": "Staged" }
+                    ]
+                  }
+                ],
+                "moved": []
+              },
+              "pages": { "added": [], "removed": [], "changed": [] },
+              "modes": null,
+              "tokens": { "added": [], "removed": [], "changed": [] },
+              "comments": { "added": [], "removed": [], "changed": [] }
+            },
+            "file": "/work/trace-wallet.opendesign"
+          }
+        },
+        {
+          "by": "human",
+          "does": "undo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "191160f39a22" }
+        },
+        {
+          "by": "human",
+          "does": "redo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": true },
+          "documents": { "/work/trace-wallet.opendesign": "9ab6ee26191f" }
+        },
+        {
+          "by": "builder",
+          "does": "undo_comment_changes",
+          "with": { "commentId": "3b-s2", "file": "/work/trace-wallet.opendesign" },
+          "reply": {
+            "entries": 2,
+            "changes": [
+              { "kind": "node", "id": "w-s2", "change": "restored" },
+              { "kind": "node", "id": "1-s4", "change": "removed" },
+              { "kind": "node", "id": "3-s2", "change": "changed" }
+            ],
+            "changeCount": 5,
+            "olderDropped": false
+          },
+          "documents": { "/work/trace-wallet.opendesign": "1b91bcd9550e" }
+        },
+        {
+          "by": "builder",
+          "does": "begin_transaction",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "transactionId": "transaction-2", "idleTimeoutMs": 300000 }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Too late", "transactionId": "transaction-2" },
+          "reply": { "file": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "human",
+          "does": "renamePage",
+          "with": {
+            "pageId": "1-s2",
+            "name": "Changed meanwhile",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {},
+          "documents": { "/work/trace-wallet.opendesign": "43ec0d9ae332" }
+        },
+        {
+          "by": "builder",
+          "does": "commit_transaction",
+          "with": { "transactionId": "transaction-2" },
+          "refused": {
+            "kind": "transaction",
+            "reason": "changed-since-begin",
+            "message": "The document changed since begin_transaction (see `changes`): nothing was committed. The transaction stays open: read the document again, then roll this one back and stage the writes again in a new one.",
+            "changes": {
+              "nodes": { "added": [], "removed": [], "changed": [], "moved": [] },
+              "pages": {
+                "added": [],
+                "removed": [],
+                "changed": [
+                  {
+                    "id": "1-s2",
+                    "properties": [
+                      { "property": "name", "before": "Wallet", "after": "Changed meanwhile" }
+                    ]
+                  }
+                ]
+              },
+              "modes": null,
+              "tokens": { "added": [], "removed": [], "changed": [] },
+              "comments": { "added": [], "removed": [], "changed": [] }
+            }
+          }
+        },
+        {
+          "by": "builder",
+          "does": "rollback_transaction",
+          "with": { "transactionId": "transaction-2" },
+          "reply": { "transactionId": "transaction-2" }
+        },
+        {
+          "by": "builder",
+          "does": "get_transaction_diff",
+          "with": { "transactionId": "transaction-2" },
+          "refused": {
+            "kind": "transaction",
+            "reason": "transaction-ended",
+            "message": "Transaction `transaction-2` was rolled back. Begin a new one to stage more writes.",
+            "ended": "rolled-back"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "begin_transaction",
+          "with": { "file": "/work/trace-moved.opendesign" },
+          "reply": { "transactionId": "transaction-3", "idleTimeoutMs": 300000 }
+        },
+        {
+          "by": "builder",
+          "does": "rollback_transaction",
+          "with": {},
+          "reply": { "transactionId": "transaction-3" }
+        },
+        {
+          "by": "builder",
+          "does": "rollback_transaction",
+          "with": {},
+          "refused": {
+            "kind": "transaction",
+            "reason": "no-transaction",
+            "message": "No transaction is open under your client name: nothing to roll back."
+          }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:60",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 1>:65",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "5-s2", "changes": ["text-changed"] },
+                  { "id": "1-s4", "changes": ["created"] },
+                  { "id": "2-s4", "changes": ["created"] },
+                  { "id": "w-s2", "changes": ["deleted"] }
+                ]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "w-s2", "changes": ["created"] },
+                  { "id": "2-s4", "changes": ["deleted"] },
+                  { "id": "1-s4", "changes": ["deleted"] },
+                  { "id": "5-s2", "changes": ["text-changed"] }
+                ]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "5-s2", "changes": ["text-changed"] },
+                  { "id": "1-s4", "changes": ["created"] },
+                  { "id": "2-s4", "changes": ["created"] },
+                  { "id": "w-s2", "changes": ["deleted"] }
+                ]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [
+                  { "id": "w-s2", "changes": ["created"] },
+                  { "id": "2-s4", "changes": ["deleted"] },
+                  { "id": "1-s4", "changes": ["deleted"] },
+                  { "id": "5-s2", "changes": ["text-changed"] },
+                  { "id": "3-s2", "changes": ["restyled"] }
+                ]
+              },
+              {
+                "author": { "kind": "human" },
+                "time": "<time>",
+                "pages": [{ "id": "1-s2", "change": "updated" }]
+              }
+            ]
+          }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 2>:6",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-moved.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 2>:7",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "pages": [{ "id": "1-s2", "change": "updated" }]
+              }
+            ]
+          }
+        }
+      ],
+      "documents": {
+        "/work/trace-wallet.opendesign": {
+          "comments": {
+            "3b-s2": {
+              "author": { "kind": "human" },
+              "node": "3-s2",
+              "replies": {
+                "3d-s2": {
+                  "author": { "id": "builder", "kind": "agent" },
+                  "text": "360 px wide now.",
+                  "time": "2026-01-01T00:01:19.000Z"
+                },
+                "3e-s2": {
+                  "author": { "kind": "human" },
+                  "text": "Thanks.",
+                  "time": "2026-01-01T00:01:22.000Z"
+                }
+              },
+              "resolved": true,
+              "text": "Wider, please",
+              "time": "2026-01-01T00:01:11.000Z"
+            }
+          },
+          "meta": {},
+          "nodes": {
+            "2-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send · mobile",
+              "styles": {
+                "background-color": "#ffffff",
+                "box-sizing": "border-box",
+                "display": "flex",
+                "flex-direction": "column",
+                "height": "844px",
+                "position": "relative",
+                "width": "390px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "3-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Card",
+              "styles": {
+                "background-color": "#fff",
+                "border-bottom-color": "#e5e7eb",
+                "border-bottom-left-radius": "12px",
+                "border-bottom-right-radius": "12px",
+                "border-bottom-style": "solid",
+                "border-bottom-width": "1px",
+                "border-left-color": "#e5e7eb",
+                "border-left-style": "solid",
+                "border-left-width": "1px",
+                "border-right-color": "#e5e7eb",
+                "border-right-style": "solid",
+                "border-right-width": "1px",
+                "border-top-color": "#e5e7eb",
+                "border-top-left-radius": "12px",
+                "border-top-right-radius": "12px",
+                "border-top-style": "solid",
+                "border-top-width": "1px",
+                "column-gap": "12px",
+                "display": "flex",
+                "flex-direction": "column",
+                "margin-top": "8px",
+                "padding-bottom": "16px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "16px",
+                "row-gap": "12px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "4-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {
+                "align-items": "center",
+                "display": "flex",
+                "justify-content": "space-between"
+              },
+              "tag": "header",
+              "type": "Frame"
+            },
+            "5-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Title",
+              "styles": { "color": "var(--ink)", "font-size": "18px", "font-weight": "600" },
+              "tag": "h2",
+              "text": "The original's",
+              "type": "Text"
+            },
+            "6-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Step",
+              "styles": { "font-size": "12px" },
+              "tag": "span",
+              "text": "Step 1 of 2",
+              "type": "Text"
+            },
+            "7-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "line-height": "20px" },
+              "tag": "p",
+              "text": "Choose an amount & a recipient.",
+              "type": "Text"
+            },
+            "8-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "9-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "a-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "1 BTC",
+              "type": "Text"
+            },
+            "b-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "display": "flex", "justify-content": "flex-end" },
+              "tag": "footer",
+              "type": "Frame"
+            },
+            "d-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send",
+              "styles": {
+                "background-color": "var(--brand)",
+                "color": "#fff",
+                "padding-bottom": "12px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "12px"
+              },
+              "tag": "button",
+              "text": "Send",
+              "type": "Text"
+            },
+            "e-s2": {
+              "hidden": true,
+              "locked": false,
+              "name": "Card · draft",
+              "styles": {
+                "background-color": "#fff",
+                "border-bottom-color": "#e5e7eb",
+                "border-bottom-left-radius": "12px",
+                "border-bottom-right-radius": "12px",
+                "border-bottom-style": "solid",
+                "border-bottom-width": "1px",
+                "border-left-color": "#e5e7eb",
+                "border-left-style": "solid",
+                "border-left-width": "1px",
+                "border-right-color": "#e5e7eb",
+                "border-right-style": "solid",
+                "border-right-width": "1px",
+                "border-top-color": "#e5e7eb",
+                "border-top-left-radius": "12px",
+                "border-top-right-radius": "12px",
+                "border-top-style": "solid",
+                "border-top-width": "1px",
+                "column-gap": "12px",
+                "display": "flex",
+                "flex-direction": "column",
+                "padding-bottom": "16px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "16px",
+                "row-gap": "12px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "f-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {
+                "align-items": "center",
+                "display": "flex",
+                "justify-content": "space-between"
+              },
+              "tag": "header",
+              "type": "Frame"
+            },
+            "g-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Title",
+              "styles": { "color": "var(--ink)", "font-size": "18px", "font-weight": "600" },
+              "tag": "h2",
+              "text": "Send BTC",
+              "type": "Text"
+            },
+            "h-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Step",
+              "styles": { "font-size": "12px" },
+              "tag": "span",
+              "text": "Step 1 of 2",
+              "type": "Text"
+            },
+            "i-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "line-height": "20px" },
+              "tag": "p",
+              "text": "Choose an amount & a recipient.",
+              "type": "Text"
+            },
+            "m-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "display": "flex", "justify-content": "flex-end" },
+              "tag": "footer",
+              "type": "Frame"
+            },
+            "n-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send",
+              "styles": {
+                "background-color": "var(--brand)",
+                "color": "#fff",
+                "padding-bottom": "12px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "12px"
+              },
+              "tag": "button",
+              "text": "Send",
+              "type": "Text"
+            },
+            "o-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amounts",
+              "styles": { "display": "flex", "flex-direction": "column" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "p-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "q-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "0.015 BTC",
+              "type": "Text"
+            },
+            "r-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "s-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "t-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "0.015 BTC",
+              "type": "Text"
+            },
+            "u-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "v-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Bar",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "w-s2": {
+              "hidden": false,
+              "locked": false,
+              "markup": "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" fill=\"currentColor\" r=\"8\"></circle></svg>",
+              "name": "Icon",
+              "styles": {},
+              "tag": "svg",
+              "type": "Svg"
+            },
+            "x-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Note",
+              "ranges": [{ "end": 9, "start": 4, "styles": { "font-style": "italic" } }],
+              "styles": {},
+              "tag": "p",
+              "text": "Pay today",
+              "type": "Text"
+            }
+          },
+          "pages": {
+            "1-s1": { "name": "Page 1", "sortKey": "a0" },
+            "1-s2": { "name": "Changed meanwhile", "sortKey": "a1" },
+            "3f-s2": { "name": "Burst 1", "sortKey": "a2" },
+            "3g-s2": { "name": "Burst 2", "sortKey": "a3" },
+            "3h-s2": { "name": "Burst 3", "sortKey": "a4" },
+            "3i-s2": { "name": "Aside", "sortKey": "a5" }
+          },
+          "relations": {
+            "2-s2": { "parent": "1-s2", "position": { "x": 0, "y": 0 }, "sortKey": "a0" },
+            "3-s2": { "parent": "2-s2", "sortKey": "a0" },
+            "4-s2": { "parent": "3-s2", "sortKey": "a0" },
+            "5-s2": { "parent": "4-s2", "sortKey": "a0" },
+            "6-s2": { "parent": "4-s2", "sortKey": "a1" },
+            "7-s2": { "parent": "3-s2", "sortKey": "a1" },
+            "8-s2": { "parent": "3-s2", "sortKey": "a2" },
+            "9-s2": { "parent": "8-s2", "sortKey": "a0" },
+            "a-s2": { "parent": "8-s2", "sortKey": "Zz" },
+            "b-s2": { "parent": "3-s2", "sortKey": "a3" },
+            "d-s2": { "parent": "b-s2", "sortKey": "a1" },
+            "e-s2": { "parent": "2-s2", "sortKey": "a1" },
+            "f-s2": { "parent": "e-s2", "sortKey": "a0" },
+            "g-s2": { "parent": "f-s2", "sortKey": "a0" },
+            "h-s2": { "parent": "f-s2", "sortKey": "a1" },
+            "i-s2": { "parent": "e-s2", "sortKey": "a1" },
+            "m-s2": { "parent": "e-s2", "sortKey": "a3" },
+            "n-s2": { "parent": "m-s2", "sortKey": "a0" },
+            "o-s2": { "parent": "e-s2", "sortKey": "a2" },
+            "p-s2": { "parent": "o-s2", "sortKey": "a0" },
+            "q-s2": { "parent": "p-s2", "sortKey": "a0" },
+            "r-s2": { "parent": "p-s2", "sortKey": "a1" },
+            "s-s2": { "parent": "o-s2", "sortKey": "a1" },
+            "t-s2": { "parent": "s-s2", "sortKey": "a0" },
+            "u-s2": { "parent": "s-s2", "sortKey": "a1" },
+            "v-s2": { "parent": "2-s2", "sortKey": "Zz" },
+            "w-s2": { "parent": "v-s2", "sortKey": "a0" },
+            "x-s2": { "parent": "v-s2", "sortKey": "a1" }
+          },
+          "schema": 12,
+          "tokens": {
+            "items": {
+              "--brand": { "type": "color", "values": { "dark": "#f7931a", "light": "#f7931a" } },
+              "--ink": { "type": "color", "values": { "dark": "#f9fafb", "light": "#111827" } }
+            },
+            "modes": ["light", "dark"]
+          }
+        }
+      }
+    },
+    {
+      "name": "every undo step",
+      "steps": [
+        {
+          "by": "human",
+          "does": "undo until nothing is left",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": [
+            "1b91bcd9550e",
+            "9ab6ee26191f",
+            "191160f39a22",
+            "a93745d10c46",
+            "8c01235424a7",
+            "2676024156c6",
+            "59e450376fb7",
+            "c340c6579ea5",
+            "59e450376fb7",
+            "7306c62889dd",
+            "9d13de873861",
+            "0be0d83761b9",
+            "f96d4635b45f",
+            "5bc5a6ecf2b4",
+            "484e0343cb27",
+            "f550ee31d0d1",
+            "354952a6793a",
+            "62740719ea3a",
+            "d77fc2d52225",
+            "a56da676e505",
+            "d0e712374a23",
+            "f01b26327272",
+            "ad4c15e926f5",
+            "761efed198ee",
+            "eb81173a87f7",
+            "094fd39aa684",
+            "ad4c15e926f5",
+            "c6759abcea11",
+            "c14358a283b1",
+            "7da43edfe6b0",
+            "c14358a283b1",
+            "c4517c9bb82d",
+            "c14358a283b1",
+            "99cffa59b1a0",
+            "5621db957531",
+            "13297a4cce16",
+            "c53f0b07043a",
+            "c14358a283b1",
+            "9300be52d9c0",
+            "13a9ceea0eb9",
+            "b203c76712d1",
+            "30cfcb38b3ff",
+            "14adf4250c64",
+            "563a77e2c29e",
+            "b4a0b936a869",
+            "b9b0846a6d12",
+            "8b9aa89efb0d",
+            "84a4927699a7",
+            "96385e361b4a",
+            "3c8cbde7e850",
+            "77e967dd6bed",
+            "32891f71bcb5",
+            "c786b58decdd",
+            "90c77fc63503"
+          ],
+          "documents": { "/work/trace-wallet.opendesign": "90c77fc63503" }
+        },
+        {
+          "by": "human",
+          "does": "redo until nothing is left",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": [
+            "c786b58decdd",
+            "32891f71bcb5",
+            "77e967dd6bed",
+            "3c8cbde7e850",
+            "96385e361b4a",
+            "84a4927699a7",
+            "8b9aa89efb0d",
+            "b9b0846a6d12",
+            "b4a0b936a869",
+            "563a77e2c29e",
+            "14adf4250c64",
+            "30cfcb38b3ff",
+            "b203c76712d1",
+            "13a9ceea0eb9",
+            "9300be52d9c0",
+            "c14358a283b1",
+            "c53f0b07043a",
+            "13297a4cce16",
+            "5621db957531",
+            "99cffa59b1a0",
+            "c14358a283b1",
+            "c4517c9bb82d",
+            "c14358a283b1",
+            "7da43edfe6b0",
+            "c14358a283b1",
+            "c6759abcea11",
+            "ad4c15e926f5",
+            "094fd39aa684",
+            "eb81173a87f7",
+            "761efed198ee",
+            "ad4c15e926f5",
+            "f01b26327272",
+            "d0e712374a23",
+            "a56da676e505",
+            "d77fc2d52225",
+            "62740719ea3a",
+            "354952a6793a",
+            "f550ee31d0d1",
+            "484e0343cb27",
+            "5bc5a6ecf2b4",
+            "f96d4635b45f",
+            "0be0d83761b9",
+            "9d13de873861",
+            "7306c62889dd",
+            "59e450376fb7",
+            "c340c6579ea5",
+            "59e450376fb7",
+            "2676024156c6",
+            "8c01235424a7",
+            "a93745d10c46",
+            "191160f39a22",
+            "9ab6ee26191f",
+            "1b91bcd9550e",
+            "43ec0d9ae332"
+          ],
+          "documents": { "/work/trace-wallet.opendesign": "43ec0d9ae332" }
+        },
+        {
+          "by": "human",
+          "does": "undo until nothing is left",
+          "with": { "file": "/work/trace-moved.opendesign" },
+          "reply": [
+            "6c2fb51f3020",
+            "1ac26981a898",
+            "60e2aa991a77",
+            "0d79fa71e7ec",
+            "c2ea8f4ce773",
+            "0b9edb5763c1",
+            "8c01235424a7"
+          ],
+          "documents": { "/work/trace-moved.opendesign": "8c01235424a7" }
+        },
+        {
+          "by": "human",
+          "does": "redo until nothing is left",
+          "with": { "file": "/work/trace-moved.opendesign" },
+          "reply": [
+            "0b9edb5763c1",
+            "c2ea8f4ce773",
+            "0d79fa71e7ec",
+            "60e2aa991a77",
+            "1ac26981a898",
+            "6c2fb51f3020",
+            "18ec2afe71f3"
+          ],
+          "documents": { "/work/trace-moved.opendesign": "18ec2afe71f3" }
+        }
+      ]
+    },
+    {
+      "name": "a file another program changes",
+      "steps": [
+        {
+          "by": "disk",
+          "does": "write",
+          "with": { "file": "/work/trace-wallet.opendesign", "pageName": "Edited outside" }
+        },
+        {
+          "by": "builder",
+          "does": "set_text",
+          "with": { "nodeId": "5-s2", "text": "Ours", "file": "/work/trace-wallet.opendesign" },
+          "reply": {},
+          "documents": { "/work/trace-wallet.opendesign": "47f2f0abd02b" }
+        },
+        {
+          "by": "human",
+          "does": "save",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": false }
+        },
+        {
+          "by": "builder",
+          "does": "get_document_info",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": {
+            "appVersion": "<version>",
+            "tabs": [
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/trace-moved.opendesign",
+                "name": "trace-moved.opendesign",
+                "active": true
+              }
+            ],
+            "document": {
+              "name": "trace-wallet.opendesign",
+              "path": "/work/trace-wallet.opendesign",
+              "schema": 12,
+              "pages": [
+                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
+                { "id": "1-s2", "name": "Changed meanwhile", "artboards": 1 },
+                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
+                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
+                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 },
+                { "id": "3i-s2", "name": "Aside", "artboards": 0 }
+              ],
+              "nodeCount": 28,
+              "tokenCount": 2,
+              "lastSave": { "ok": false }
+            }
+          }
+        },
+        {
+          "by": "human",
+          "does": "close",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "closed": false }
+        },
+        {
+          "by": "human",
+          "does": "close",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "closed": true }
+        },
+        {
+          "by": "builder",
+          "does": "get_tree",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "refused": {
+            "kind": "file",
+            "reason": "file-not-open",
+            "message": "`/work/trace-wallet.opendesign` is not open: nothing was done. Open it with open_file first. Open now: `/work/trace-moved.opendesign`.",
+            "files": ["/work/trace-moved.opendesign"]
+          }
+        },
+        {
+          "by": "builder",
+          "does": "open_file",
+          "with": { "path": "/work/trace-wallet.opendesign" },
+          "reply": { "path": "/work/trace-wallet.opendesign" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 1>:65",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": { "cursor": "<feed 3>:0", "changes": [], "expired": true }
+        },
+        {
+          "by": "human",
+          "does": "undo",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": { "ok": false, "reason": "nothing-to-undo" }
+        }
+      ]
+    },
+    {
+      "name": "a bundle with a missing image",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "add_image",
+          "with": {
+            "source": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg=="
+          },
+          "reply": {
+            "src": "asset://bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928",
+            "width": 1,
+            "height": 1,
+            "type": "image/png"
+          }
+        },
+        {
+          "by": "builder",
+          "does": "insert_html",
+          "with": {
+            "parent": "2-s2",
+            "html": "<div data-od-name=\"Photos\" style=\"display: flex\"><img src=\"asset://bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928\" alt=\"Here\"><img src=\"asset://0000000000000000000000000000000000000000000000000000000000000001\" alt=\"Missing\"></div>",
+            "file": "/work/trace-wallet.opendesign"
+          },
+          "reply": {
+            "nodeIds": ["1-s5"],
+            "named": [{ "id": "1-s5", "name": "Photos" }],
+            "copies": [],
+            "diagnostics": [
+              {
+                "reason": "unsupported-attribute",
+                "message": "`alt` is not supported: dropped.",
+                "tag": "img",
+                "attribute": "alt"
+              },
+              {
+                "reason": "unsupported-attribute",
+                "message": "`alt` is not supported: dropped.",
+                "tag": "img",
+                "attribute": "alt"
+              },
+              {
+                "reason": "unknown-asset",
+                "message": "`asset://0000000000000000000000000000000000000000000000000000000000000001` is not an image of the library: kept, but it shows as a missing image until an image with these bytes is added (add_image returns the reference of what it adds).",
+                "tag": "img",
+                "attribute": "src",
+                "value": "asset://0000000000000000000000000000000000000000000000000000000000000001"
+              }
+            ]
+          },
+          "documents": { "/work/trace-wallet.opendesign": "eb9d1c402a60" }
+        },
+        {
+          "by": "human",
+          "does": "export bundle",
+          "with": { "file": "/work/trace-wallet.opendesign" },
+          "reply": {
+            "path": "/work/trace-wallet.opendesign.zip",
+            "images": ["bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928"],
+            "missing": ["0000000000000000000000000000000000000000000000000000000000000001"]
+          }
+        },
+        {
+          "by": "disk",
+          "does": "copy",
+          "with": {
+            "from": "/work/trace-wallet.opendesign.zip",
+            "to": "/work/received/trace-wallet.opendesign.zip"
+          }
+        },
+        {
+          "by": "human",
+          "does": "open bundle",
+          "with": { "path": "/work/received/trace-wallet.opendesign.zip" },
+          "reply": { "path": "/work/received/trace-wallet.opendesign" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/received/trace-wallet.opendesign"
+          },
+          "reply": { "cursor": "<feed 4>:0", "changes": [] }
+        },
+        {
+          "by": "builder",
+          "does": "get_document_info",
+          "with": {},
+          "reply": {
+            "appVersion": "<version>",
+            "tabs": [
+              {
+                "path": "/work/trace-moved.opendesign",
+                "name": "trace-moved.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/received/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": true
+              }
+            ],
+            "document": {
+              "name": "trace-wallet.opendesign",
+              "path": "/work/received/trace-wallet.opendesign",
+              "schema": 12,
+              "pages": [
+                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
+                { "id": "1-s2", "name": "Edited outside", "artboards": 1 },
+                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
+                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
+                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 },
+                { "id": "3i-s2", "name": "Aside", "artboards": 0 }
+              ],
+              "nodeCount": 31,
+              "tokenCount": 2,
+              "lastSave": null
+            }
+          }
+        },
+        {
+          "by": "builder",
+          "does": "set_styles",
+          "with": {
+            "nodeIds": ["3-s2"],
+            "style": "background-image: url(asset://0000000000000000000000000000000000000000000000000000000000000001)",
+            "file": "/work/received/trace-wallet.opendesign"
+          },
+          "reply": {
+            "diagnostics": [
+              {
+                "reason": "unknown-asset",
+                "message": "`asset://0000000000000000000000000000000000000000000000000000000000000001` is not an image of the library: kept, but it shows as a missing image until an image with these bytes is added (add_image returns the reference of what it adds).",
+                "property": "background-image",
+                "value": "asset://0000000000000000000000000000000000000000000000000000000000000001"
+              }
+            ]
+          },
+          "documents": { "/work/received/trace-wallet.opendesign": "821bdbb59352" }
+        },
+        {
+          "by": "builder",
+          "does": "set_styles",
+          "with": {
+            "nodeIds": ["3-s2"],
+            "style": "background-image: url(asset://bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928)",
+            "file": "/work/received/trace-wallet.opendesign"
+          },
+          "reply": { "diagnostics": [] },
+          "documents": { "/work/received/trace-wallet.opendesign": "35714f034d26" }
+        },
+        {
+          "by": "observer",
+          "does": "wait_for_changes",
+          "with": {
+            "since": "<feed 4>:0",
+            "authors": "all",
+            "timeoutMs": 0,
+            "file": "/work/received/trace-wallet.opendesign"
+          },
+          "reply": {
+            "cursor": "<feed 4>:2",
+            "changes": [
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "3-s2", "changes": ["restyled"] }]
+              },
+              {
+                "author": { "kind": "agent", "id": "builder" },
+                "time": "<time>",
+                "nodes": [{ "id": "3-s2", "changes": ["restyled"] }]
+              }
+            ]
+          }
+        }
+      ],
+      "documents": {
+        "/work/received/trace-wallet.opendesign": {
+          "comments": {
+            "3b-s2": {
+              "author": { "kind": "human" },
+              "node": "3-s2",
+              "replies": {
+                "3d-s2": {
+                  "author": { "id": "builder", "kind": "agent" },
+                  "text": "360 px wide now.",
+                  "time": "2026-01-01T00:01:19.000Z"
+                },
+                "3e-s2": {
+                  "author": { "kind": "human" },
+                  "text": "Thanks.",
+                  "time": "2026-01-01T00:01:22.000Z"
+                }
+              },
+              "resolved": true,
+              "text": "Wider, please",
+              "time": "2026-01-01T00:01:11.000Z"
+            }
+          },
+          "meta": {},
+          "nodes": {
+            "1-s5": {
+              "hidden": false,
+              "locked": false,
+              "name": "Photos",
+              "styles": { "display": "flex" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "2-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send · mobile",
+              "styles": {
+                "background-color": "#ffffff",
+                "box-sizing": "border-box",
+                "display": "flex",
+                "flex-direction": "column",
+                "height": "844px",
+                "position": "relative",
+                "width": "390px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "2-s5": {
+              "hidden": false,
+              "locked": false,
+              "src": "asset://bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928",
+              "styles": {},
+              "tag": "img",
+              "type": "Image"
+            },
+            "3-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Card",
+              "styles": {
+                "background-color": "#fff",
+                "background-image": "url(asset://bc09c2590d2502c8ffaf1a3c09aa89df222e03d186a8daa0c7fce6321fb6e928)",
+                "border-bottom-color": "#e5e7eb",
+                "border-bottom-left-radius": "12px",
+                "border-bottom-right-radius": "12px",
+                "border-bottom-style": "solid",
+                "border-bottom-width": "1px",
+                "border-left-color": "#e5e7eb",
+                "border-left-style": "solid",
+                "border-left-width": "1px",
+                "border-right-color": "#e5e7eb",
+                "border-right-style": "solid",
+                "border-right-width": "1px",
+                "border-top-color": "#e5e7eb",
+                "border-top-left-radius": "12px",
+                "border-top-right-radius": "12px",
+                "border-top-style": "solid",
+                "border-top-width": "1px",
+                "column-gap": "12px",
+                "display": "flex",
+                "flex-direction": "column",
+                "margin-top": "8px",
+                "padding-bottom": "16px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "16px",
+                "row-gap": "12px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "3-s5": {
+              "hidden": false,
+              "locked": false,
+              "src": "asset://0000000000000000000000000000000000000000000000000000000000000001",
+              "styles": {},
+              "tag": "img",
+              "type": "Image"
+            },
+            "4-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {
+                "align-items": "center",
+                "display": "flex",
+                "justify-content": "space-between"
+              },
+              "tag": "header",
+              "type": "Frame"
+            },
+            "5-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Title",
+              "styles": { "color": "var(--ink)", "font-size": "18px", "font-weight": "600" },
+              "tag": "h2",
+              "text": "The original's",
+              "type": "Text"
+            },
+            "6-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Step",
+              "styles": { "font-size": "12px" },
+              "tag": "span",
+              "text": "Step 1 of 2",
+              "type": "Text"
+            },
+            "7-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "line-height": "20px" },
+              "tag": "p",
+              "text": "Choose an amount & a recipient.",
+              "type": "Text"
+            },
+            "8-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "9-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "a-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "1 BTC",
+              "type": "Text"
+            },
+            "b-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "display": "flex", "justify-content": "flex-end" },
+              "tag": "footer",
+              "type": "Frame"
+            },
+            "d-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send",
+              "styles": {
+                "background-color": "var(--brand)",
+                "color": "#fff",
+                "padding-bottom": "12px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "12px"
+              },
+              "tag": "button",
+              "text": "Send",
+              "type": "Text"
+            },
+            "e-s2": {
+              "hidden": true,
+              "locked": false,
+              "name": "Card · draft",
+              "styles": {
+                "background-color": "#fff",
+                "border-bottom-color": "#e5e7eb",
+                "border-bottom-left-radius": "12px",
+                "border-bottom-right-radius": "12px",
+                "border-bottom-style": "solid",
+                "border-bottom-width": "1px",
+                "border-left-color": "#e5e7eb",
+                "border-left-style": "solid",
+                "border-left-width": "1px",
+                "border-right-color": "#e5e7eb",
+                "border-right-style": "solid",
+                "border-right-width": "1px",
+                "border-top-color": "#e5e7eb",
+                "border-top-left-radius": "12px",
+                "border-top-right-radius": "12px",
+                "border-top-style": "solid",
+                "border-top-width": "1px",
+                "column-gap": "12px",
+                "display": "flex",
+                "flex-direction": "column",
+                "padding-bottom": "16px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "16px",
+                "row-gap": "12px"
+              },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "f-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {
+                "align-items": "center",
+                "display": "flex",
+                "justify-content": "space-between"
+              },
+              "tag": "header",
+              "type": "Frame"
+            },
+            "g-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Title",
+              "styles": { "color": "var(--ink)", "font-size": "18px", "font-weight": "600" },
+              "tag": "h2",
+              "text": "Send BTC",
+              "type": "Text"
+            },
+            "h-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Step",
+              "styles": { "font-size": "12px" },
+              "tag": "span",
+              "text": "Step 1 of 2",
+              "type": "Text"
+            },
+            "i-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "line-height": "20px" },
+              "tag": "p",
+              "text": "Choose an amount & a recipient.",
+              "type": "Text"
+            },
+            "m-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": { "display": "flex", "justify-content": "flex-end" },
+              "tag": "footer",
+              "type": "Frame"
+            },
+            "n-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Send",
+              "styles": {
+                "background-color": "var(--brand)",
+                "color": "#fff",
+                "padding-bottom": "12px",
+                "padding-left": "24px",
+                "padding-right": "24px",
+                "padding-top": "12px"
+              },
+              "tag": "button",
+              "text": "Send",
+              "type": "Text"
+            },
+            "o-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amounts",
+              "styles": { "display": "flex", "flex-direction": "column" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "p-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "q-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "0.015 BTC",
+              "type": "Text"
+            },
+            "r-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "s-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Amount",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "t-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Value",
+              "styles": { "font-weight": "700" },
+              "tag": "span",
+              "text": "0.015 BTC",
+              "type": "Text"
+            },
+            "u-s2": {
+              "hidden": false,
+              "locked": false,
+              "styles": {},
+              "tag": "label",
+              "text": "Amount",
+              "type": "Text"
+            },
+            "v-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Bar",
+              "styles": { "column-gap": "8px", "display": "flex", "row-gap": "8px" },
+              "tag": "div",
+              "type": "Frame"
+            },
+            "w-s2": {
+              "hidden": false,
+              "locked": false,
+              "markup": "<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" fill=\"currentColor\" r=\"8\"></circle></svg>",
+              "name": "Icon",
+              "styles": {},
+              "tag": "svg",
+              "type": "Svg"
+            },
+            "x-s2": {
+              "hidden": false,
+              "locked": false,
+              "name": "Note",
+              "ranges": [{ "end": 9, "start": 4, "styles": { "font-style": "italic" } }],
+              "styles": {},
+              "tag": "p",
+              "text": "Pay today",
+              "type": "Text"
+            }
+          },
+          "pages": {
+            "1-s1": { "name": "Page 1", "sortKey": "a0" },
+            "1-s2": { "name": "Edited outside", "sortKey": "a1" },
+            "3f-s2": { "name": "Burst 1", "sortKey": "a2" },
+            "3g-s2": { "name": "Burst 2", "sortKey": "a3" },
+            "3h-s2": { "name": "Burst 3", "sortKey": "a4" },
+            "3i-s2": { "name": "Aside", "sortKey": "a5" }
+          },
+          "relations": {
+            "1-s5": { "parent": "2-s2", "sortKey": "a2" },
+            "2-s2": { "parent": "1-s2", "position": { "x": 0, "y": 0 }, "sortKey": "a0" },
+            "2-s5": { "parent": "1-s5", "sortKey": "a0" },
+            "3-s2": { "parent": "2-s2", "sortKey": "a0" },
+            "3-s5": { "parent": "1-s5", "sortKey": "a1" },
+            "4-s2": { "parent": "3-s2", "sortKey": "a0" },
+            "5-s2": { "parent": "4-s2", "sortKey": "a0" },
+            "6-s2": { "parent": "4-s2", "sortKey": "a1" },
+            "7-s2": { "parent": "3-s2", "sortKey": "a1" },
+            "8-s2": { "parent": "3-s2", "sortKey": "a2" },
+            "9-s2": { "parent": "8-s2", "sortKey": "a0" },
+            "a-s2": { "parent": "8-s2", "sortKey": "Zz" },
+            "b-s2": { "parent": "3-s2", "sortKey": "a3" },
+            "d-s2": { "parent": "b-s2", "sortKey": "a1" },
+            "e-s2": { "parent": "2-s2", "sortKey": "a1" },
+            "f-s2": { "parent": "e-s2", "sortKey": "a0" },
+            "g-s2": { "parent": "f-s2", "sortKey": "a0" },
+            "h-s2": { "parent": "f-s2", "sortKey": "a1" },
+            "i-s2": { "parent": "e-s2", "sortKey": "a1" },
+            "m-s2": { "parent": "e-s2", "sortKey": "a3" },
+            "n-s2": { "parent": "m-s2", "sortKey": "a0" },
+            "o-s2": { "parent": "e-s2", "sortKey": "a2" },
+            "p-s2": { "parent": "o-s2", "sortKey": "a0" },
+            "q-s2": { "parent": "p-s2", "sortKey": "a0" },
+            "r-s2": { "parent": "p-s2", "sortKey": "a1" },
+            "s-s2": { "parent": "o-s2", "sortKey": "a1" },
+            "t-s2": { "parent": "s-s2", "sortKey": "a0" },
+            "u-s2": { "parent": "s-s2", "sortKey": "a1" },
+            "v-s2": { "parent": "2-s2", "sortKey": "Zz" },
+            "w-s2": { "parent": "v-s2", "sortKey": "a0" },
+            "x-s2": { "parent": "v-s2", "sortKey": "a1" }
+          },
+          "schema": 12,
+          "tokens": {
+            "items": {
+              "--brand": { "type": "color", "values": { "dark": "#f7931a", "light": "#f7931a" } },
+              "--ink": { "type": "color", "values": { "dark": "#f9fafb", "light": "#111827" } }
+            },
+            "modes": ["light", "dark"]
+          }
+        }
+      }
+    },
+    {
+      "name": "a file named only",
+      "steps": [
+        {
+          "by": "builder",
+          "does": "create_file",
+          "with": { "name": "Trace, by name" },
+          "reply": { "path": "/projects/Trace, by name.opendesign", "pageId": "1-s6" }
+        },
+        {
+          "by": "builder",
+          "does": "get_document_info",
+          "with": {},
+          "reply": {
+            "appVersion": "<version>",
+            "tabs": [
+              {
+                "path": "/work/trace-moved.opendesign",
+                "name": "trace-moved.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": false
+              },
+              {
+                "path": "/work/received/trace-wallet.opendesign",
+                "name": "trace-wallet.opendesign",
+                "active": false
+              },
+              {
+                "path": "/projects/Trace, by name.opendesign",
+                "name": "Trace, by name.opendesign",
+                "active": true
+              }
+            ],
+            "document": {
+              "name": "Trace, by name.opendesign",
+              "path": "/projects/Trace, by name.opendesign",
+              "schema": 12,
+              "pages": [{ "id": "1-s6", "name": "Page 1", "artboards": 0 }],
+              "nodeCount": 0,
+              "tokenCount": 0,
+              "lastSave": null
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,465 @@
+import { describe, expect, test } from "bun:test";
+import {
+  MAX_CACHED_FACES,
+  MAX_FONT_NAME_LENGTH,
+  MAX_RESOLVED_IMAGES,
+  MAX_TOKEN_LENGTH,
+  MAX_USED_FAMILIES,
+  MAIN_ACTIONS,
+  RENDERER_ACTIONS,
+  isAuthor,
+  parseMainMessage,
+  parseRendererMessage,
+} from "../src/index.ts";
+
+const FONT_SRC = `font://${"0a".repeat(32)}`;
+
+/** A valid cached face, with `fields` changed. */
+function face(fields: Record<string, unknown>): Record<string, unknown> {
+  return { family: "Inter", weight: 400, style: "normal", src: FONT_SRC, ...fields };
+}
+
+const HASH = "ab".repeat(32);
+const LIBRARY_IMAGE = {
+  hash: HASH,
+  type: "image/png",
+  bytes: 10,
+  width: 5,
+  height: 3,
+  added: "2026-12-14T10:00:00.000Z",
+  usedBy: ["/a/b.opendesign"],
+  inWindow: false,
+};
+const LIBRARY_REPORT = {
+  known: true,
+  images: [LIBRARY_IMAGE],
+  files: [{ path: "/a/b.opendesign", vanished: true }],
+  unused: [HASH],
+};
+const PROJECT = {
+  path: "/p/Poster.opendesign",
+  name: "Poster",
+  modified: "2026-12-14T10:00:00.000Z",
+  opened: null,
+  pages: 2,
+  missing: false,
+  empty: false,
+  thumbnail: "a".repeat(64),
+};
+const PROJECTS_REPORT = {
+  folder: "/p",
+  home: "/home/me",
+  projects: [
+    PROJECT,
+    {
+      ...PROJECT,
+      path: "/q/Gone.opendesign",
+      name: "Gone",
+      modified: null,
+      pages: null,
+      missing: true,
+      thumbnail: null,
+    },
+  ],
+};
+
+describe("parseMainMessage", () => {
+  test.each([
+    { type: "document", path: "/a/b.opendesign" },
+    { type: "link-opened", link: 1 },
+    { type: "link-text", link: 1, text: "{}" },
+    { type: "link-closed", link: 1 },
+    { type: "settle", id: 3 },
+    { type: "release" },
+    { type: "history", kind: "undo" },
+    { type: "history", kind: "redo" },
+    { type: "background" },
+    { type: "status", message: "Could not open" },
+    { type: "notice", message: "The MCP server is off." },
+    { type: "notice", message: null },
+    ...RENDERER_ACTIONS.map((action) => ({ type: "menu", action })),
+    { type: "unavailable", actions: [] },
+    { type: "unavailable", actions: ["copy-mcp-url"] },
+    {
+      type: "image-chosen",
+      id: 1,
+      result: {
+        ok: true,
+        src: "asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        width: 640,
+        height: 480,
+      },
+    },
+    { type: "image-chosen", id: 2, result: { ok: false, reason: "canceled", message: "" } },
+    { type: "image-chosen", id: 3, result: { ok: false, reason: "failed", message: "too big" } },
+    { type: "images-resolved", id: 1, results: [] },
+    {
+      type: "images-resolved",
+      id: 2,
+      results: [
+        {
+          ok: true,
+          src: "asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        },
+        { ok: false, message: "It answered 404." },
+      ],
+    },
+    {
+      type: "font-families",
+      families: {
+        installed: [{ family: "ヒラギノ角ゴ", faces: [{ weight: 300, style: "normal" }] }],
+        installedError: null,
+        google: [{ family: "Inter Tight", faces: [{ weight: 700, style: "italic" }] }],
+      },
+    },
+    { type: "font-families", families: { installed: [], installedError: "Refused", google: [] } },
+    { type: "font-added", id: 4, result: { ok: true } },
+    { type: "font-added", id: 4, result: { ok: false, message: "Offline." } },
+    { type: "fonts", faces: [] },
+    {
+      type: "fonts",
+      faces: [
+        { family: "Inter", weight: 400, style: "normal", src: FONT_SRC },
+        { family: "Open Sans", weight: 1000, style: "italic", src: FONT_SRC },
+        { family: "Inter", weight: 1, style: "normal", src: FONT_SRC },
+      ],
+    },
+    { type: "library", report: LIBRARY_REPORT, message: null },
+    { type: "library", report: { ...LIBRARY_REPORT, known: false, unused: [] }, message: "Done." },
+    { type: "projects", report: PROJECTS_REPORT, message: null },
+    { type: "projects", report: { folder: "/p", home: "/", projects: [] }, message: "Renamed." },
+  ])("accepts %j", (message) => {
+    expect<unknown>(parseMainMessage(message)).toEqual({ ok: true, value: message });
+  });
+
+  test.each([
+    { type: "projects", report: PROJECTS_REPORT },
+    { type: "projects", report: { ...PROJECTS_REPORT, folder: "" }, message: null },
+    { type: "projects", report: { ...PROJECTS_REPORT, extra: 1 }, message: null },
+    { type: "projects", report: { ...PROJECTS_REPORT, home: "" }, message: null },
+    ...[
+      { path: "" },
+      { name: 1 },
+      { modified: "yesterday" },
+      { opened: 1 },
+      { pages: -1 },
+      { pages: 1.5 },
+      { missing: "no" },
+      { empty: undefined },
+      { thumbnail: "ABC" },
+      { extra: true },
+    ].map((partial) => ({
+      type: "projects",
+      report: { ...PROJECTS_REPORT, projects: [{ ...PROJECT, ...partial }] },
+      message: null,
+    })),
+  ])("rejects the projects report %j", (message) => {
+    expect(parseMainMessage(message).ok).toBe(false);
+  });
+
+  test.each([
+    { type: "library", report: LIBRARY_REPORT },
+    { type: "library", report: { ...LIBRARY_REPORT, extra: 1 }, message: null },
+    { type: "library", report: { ...LIBRARY_REPORT, unused: ["ABC"] }, message: null },
+    { type: "library", report: { ...LIBRARY_REPORT, files: [{ path: "" }] }, message: null },
+    ...[
+      { hash: "x" },
+      { type: "image/svg+xml" },
+      { bytes: 0 },
+      { width: 1.5 },
+      { added: "yesterday" },
+      { usedBy: [1] },
+      { inWindow: "yes" },
+    ].map((partial) => ({
+      type: "library",
+      report: { ...LIBRARY_REPORT, images: [{ ...LIBRARY_IMAGE, ...partial }] },
+      message: null,
+    })),
+  ])("rejects the library report %j", (message) => {
+    expect(parseMainMessage(message).ok).toBe(false);
+  });
+
+  test.each([
+    null,
+    "load",
+    { type: 1 },
+    { type: "nope" },
+    // What a page held its document with, before the server did.
+    { type: "load", generation: 1, fileName: "a", text: "" },
+    { type: "request", id: 1, request: { kind: "read" }, deadline: 1 },
+    { type: "document" },
+    { type: "document", path: "" },
+    { type: "document", path: "/a", extra: 1 },
+    { type: "sign-in" },
+    { type: "sign-in", ask: {} },
+    { type: "sign-in", ask: { place: "design.example.com", message: 1, busy: false } },
+    { type: "account", name: "Ann", project: "Shop" },
+    { type: "account", name: "Ann", project: "Shop", writes: "yes" },
+    { type: "account", name: "Ann", project: "Shop", writes: true, token: "x" },
+    { type: "link-opened", link: 0 },
+    { type: "link-text", link: 1 },
+    { type: "link-text", link: 1, text: {} },
+    { type: "link-closed", link: "1" },
+    { type: "settle" },
+    { type: "settle", id: 0 },
+    { type: "history" },
+    { type: "history", kind: "undo-author" },
+    { type: "status" },
+    { type: "notice" },
+    { type: "notice", message: 1 },
+    { type: "notice", message: null, extra: true },
+    { type: "release", extra: 1 },
+    // A menu item runs only the renderer's actions; the main process runs its own.
+    { type: "menu", action: "undo" },
+    { type: "menu", action: "nudge" },
+    { type: "menu", action: "bold" },
+    { type: "unavailable", actions: ["zoom-in"] },
+    { type: "unavailable", actions: "copy-mcp-url" },
+    { type: "unavailable", actions: [], extra: 1 },
+    { type: "menu", action: "eval" },
+    { type: "menu", action: "zoom-in", extra: 1 },
+    { type: "menu" },
+    { type: "image-chosen", id: 1, result: { ok: true, src: "https://example.com/a.png" } },
+    {
+      type: "image-chosen",
+      id: 1,
+      result: {
+        ok: true,
+        src: "asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        width: 1,
+        height: 1,
+        extra: 1,
+      },
+    },
+    // An image always says its size: whole pixels, at least one.
+    ...[{}, { width: 8 }, { width: 8, height: 0 }, { width: 8.5, height: 6 }].map((size) => ({
+      type: "image-chosen",
+      id: 1,
+      result: {
+        ok: true,
+        src: "asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        ...size,
+      },
+    })),
+    { type: "images-resolved", id: 0, results: [] },
+    { type: "images-resolved", id: 1 },
+    { type: "images-resolved", id: 1, results: [{ ok: true, src: "https://example.com/a.png" }] },
+    { type: "images-resolved", id: 1, results: [{ ok: false }] },
+    { type: "image-chosen", id: 1, result: { ok: false, reason: "nope", message: "" } },
+    { type: "image-chosen", id: 1, result: { ok: false, reason: "canceled" } },
+    { type: "image-chosen", id: 0, result: { ok: false, reason: "canceled", message: "" } },
+    { type: "font-families" },
+    ...[
+      {},
+      { installed: [], installedError: null },
+      { installed: [], installedError: 1, google: [] },
+      { installed: [], installedError: null, google: [], extra: 1 },
+      { installed: [{ family: "", faces: [] }], installedError: null, google: [] },
+      {
+        installed: [{ family: "A", faces: [{ weight: 0, style: "normal" }] }],
+        installedError: null,
+        google: [],
+      },
+      { installed: [], installedError: null, google: [{ family: 'Inter"', faces: [] }] },
+      {
+        installed: [],
+        installedError: null,
+        google: [{ family: "Inter", faces: [{ weight: 400, style: "oblique" }] }],
+      },
+      { installed: [], installedError: null, google: [{ family: "Inter", faces: [], extra: 1 }] },
+    ].map((families) => ({ type: "font-families", families })),
+    { type: "font-added", id: 1 },
+    { type: "font-added", id: 0, result: { ok: true } },
+    { type: "font-added", id: 1, result: { ok: true, message: "" } },
+    { type: "font-added", id: 1, result: { ok: false } },
+    { type: "fonts" },
+    { type: "fonts", faces: {} },
+    // A family a stylesheet could be escaped from, a URL that is not the cache's, odd numbers.
+    { type: "fonts", faces: [face({ family: 'Inter"; } body { color: red' })] },
+    { type: "fonts", faces: [face({ family: "Inter  Tight" })] },
+    { type: "fonts", faces: [face({ family: "" })] },
+    { type: "fonts", faces: [face({ family: "A".repeat(65) })] },
+    { type: "fonts", faces: [face({ src: "https://fonts.gstatic.com/a.ttf" })] },
+    { type: "fonts", faces: [face({ src: `font://${"A".repeat(64)}` })] },
+    { type: "fonts", faces: [face({ weight: 0 })] },
+    { type: "fonts", faces: [face({ weight: 1001 })] },
+    { type: "fonts", faces: [face({ weight: 400.5 })] },
+    { type: "fonts", faces: [face({ style: "oblique" })] },
+    { type: "fonts", faces: [{ ...face({}), extra: 1 }] },
+    { type: "fonts", faces: Array.from({ length: MAX_CACHED_FACES + 1 }, () => face({})) },
+  ])("rejects %j", (message) => {
+    expect(parseMainMessage(message).ok).toBe(false);
+  });
+
+  test("rejects arrays and objects that are not plain", () => {
+    expect(parseMainMessage([]).ok).toBe(false);
+    expect(parseMainMessage(new Date()).ok).toBe(false);
+    expect(parseMainMessage(Object.create({ type: "release" })).ok).toBe(false);
+  });
+});
+
+describe("parseRendererMessage", () => {
+  test.each([
+    { type: "ready" },
+    { type: "link-open", link: 1 },
+    { type: "link-text", link: 1, text: "{}" },
+    { type: "link-close", link: 1 },
+    { type: "settled", id: 1, lost: null, last: null },
+    { type: "settled", id: 1, lost: "“wide” in the width field", last: null },
+    { type: "settled", id: 1, lost: "a change of yours", last: "view01 2" },
+    { type: "document-state", path: "/a.opendesign", unsaved: true, agents: [] },
+    { type: "document-state", path: "/a.opendesign", unsaved: false, agents: ["claude", "codex"] },
+    { type: "choose-image", id: 2 },
+    { type: "add-image", id: 3, bytes: new Uint8Array([1, 2]) },
+    { type: "resolve-images", id: 4, sources: ["https://example.com/a.png", "data:,"] },
+    { type: "installed-fonts", result: { ok: true, faces: [] } },
+    {
+      type: "installed-fonts",
+      result: {
+        ok: true,
+        faces: [
+          { family: "DejaVu Sans", style: "Bold Oblique" },
+          { family: "Noto Sans CJK JP", style: "Regular" },
+        ],
+      },
+    },
+    { type: "installed-fonts", result: { ok: false, message: "SecurityError" } },
+    { type: "fonts-used", families: [] },
+    { type: "fonts-used", families: ["Inter", "Playfair Display"] },
+    { type: "font-families-read" },
+    { type: "font-add", id: 3, family: "Playfair Display" },
+    ...MAIN_ACTIONS.map((action) => ({ type: "run-action", action })),
+    { type: "availability", available: [] },
+    { type: "availability", available: [...MAIN_ACTIONS, ...RENDERER_ACTIONS] },
+    { type: "library-read" },
+    { type: "library-delete", hashes: [HASH], forget: ["/a/b.opendesign"] },
+    { type: "library-delete", hashes: [], forget: [] },
+    { type: "library-empty", hashes: [HASH] },
+    { type: "projects-read" },
+    { type: "projects-folder" },
+    { type: "projects-open", path: "/a/b.opendesign" },
+    { type: "projects-open", path: "/a/b.opendesign.zip" },
+    { type: "projects-duplicate", path: "/a/b.opendesign" },
+    { type: "projects-reveal", path: "/a/b.opendesign" },
+    { type: "projects-rename", path: "/a/b.opendesign", name: "c" },
+    { type: "projects-trash", paths: ["/a/b.opendesign", "/a/c.opendesign"] },
+    { type: "projects-forget", paths: [] },
+    { type: "sign-in", token: "od_person_abc" },
+    { type: "sign-out" },
+  ])("accepts %j", (message) => {
+    expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
+  });
+
+  test.each([
+    { type: "load", generation: 1, fileName: "a", text: "" },
+    { type: "ready", extra: 1 },
+    { type: "sign-in" },
+    { type: "sign-in", token: 1 },
+    { type: "sign-in", token: "x".repeat(MAX_TOKEN_LENGTH + 1) },
+    { type: "sign-in", token: "x", place: "https://a.example" },
+    { type: "sign-out", token: "x" },
+    { type: "save", generation: 1, revision: 1, text: "{}" },
+    { type: "link-open" },
+    { type: "link-open", link: 1, path: "/sync" },
+    { type: "link-text", link: 1, text: 1 },
+    { type: "link-close", link: -1 },
+    { type: "settled", id: 1 },
+    { type: "settled", id: 1, lost: "a change" },
+    { type: "settled", id: 1, lost: "", last: null },
+    { type: "settled", id: 1, lost: true, last: null },
+    { type: "settled", id: 1, lost: "a change", last: "" },
+    { type: "document-state", path: "/a.opendesign", unsaved: true },
+    { type: "document-state", path: "", unsaved: true, agents: [] },
+    { type: "document-state", unsaved: true, agents: [] },
+    { type: "document-state", path: "/a.opendesign", unsaved: "yes", agents: [] },
+    { type: "document-state", path: "/a.opendesign", unsaved: true, agents: [1] },
+    { type: "choose-image" },
+    { type: "choose-image", id: 0 },
+    { type: "choose-image", id: 1, extra: true },
+    { type: "add-image", id: 1 },
+    { type: "add-image", id: 0, bytes: new Uint8Array() },
+    // Never a path to read, nor bytes of another kind.
+    { type: "add-image", id: 1, bytes: "/home/me/a.png" },
+    { type: "add-image", id: 1, bytes: [1, 2] },
+    { type: "add-image", id: 1, bytes: new Uint8Array(), path: "/a.png" },
+    { type: "resolve-images", id: 1 },
+    { type: "resolve-images", id: 1, sources: [1] },
+    { type: "resolve-images", id: 1, sources: Array(MAX_RESOLVED_IMAGES + 1).fill("a") },
+    { type: "font-families-read", extra: true },
+    { type: "font-add", family: "Inter" },
+    { type: "font-add", id: 0, family: "Inter" },
+    { type: "font-add", id: 1, family: 'Inter"; }' },
+    { type: "font-add", id: 1, family: "Inter", extra: true },
+    { type: "installed-fonts" },
+    { type: "installed-fonts", result: { ok: true } },
+    { type: "installed-fonts", result: { ok: true, faces: [{ family: "A" }] } },
+    { type: "installed-fonts", result: { ok: true, faces: [{ family: "", style: "Regular" }] } },
+    {
+      type: "installed-fonts",
+      result: { ok: true, faces: [{ family: "A".repeat(MAX_FONT_NAME_LENGTH + 1), style: "R" }] },
+    },
+    { type: "installed-fonts", result: { ok: false } },
+    { type: "installed-fonts", result: { ok: false, message: "x", extra: 1 } },
+    { type: "fonts-used" },
+    { type: "fonts-used", families: "Inter" },
+    { type: "fonts-used", families: ["Inter"], extra: 1 },
+    { type: "fonts-used", families: ["Font-Awesome"] },
+    { type: "fonts-used", families: ["A".repeat(65)] },
+    { type: "fonts-used", families: [" Inter"] },
+    { type: "fonts-used", families: Array.from({ length: MAX_USED_FAMILIES + 1 }, () => "Inter") },
+    // The palette asks the main process only for its own actions.
+    { type: "run-action", action: "zoom-in" },
+    { type: "run-action", action: "cut" },
+    { type: "run-action", action: "eval" },
+    { type: "run-action" },
+    { type: "run-action", action: "new", extra: 1 },
+    { type: "availability", available: ["nudge"] },
+    { type: "availability", available: ["new", 1] },
+    { type: "availability", available: Array.from({ length: 100 }, () => "new") },
+    { type: "availability" },
+    { type: "library-read", extra: 1 },
+    { type: "library-delete", hashes: [HASH] },
+    { type: "library-delete", hashes: ["../x"], forget: [] },
+    { type: "library-delete", hashes: [], forget: [""] },
+    { type: "library-empty", hashes: [HASH.toUpperCase()] },
+    { type: "library-empty" },
+    // Holes are no hashes (review of #159).
+    { type: "library-empty", hashes: holes(2) },
+    { type: "library-delete", hashes: [], forget: holes(1) },
+    { type: "projects-read", extra: 1 },
+    { type: "projects-open" },
+    { type: "projects-open", path: "" },
+    { type: "projects-open", path: 1 },
+    { type: "projects-rename", path: "/a/b.opendesign" },
+    { type: "projects-rename", path: "/a/b.opendesign", name: 2 },
+    { type: "projects-trash", paths: [""] },
+    { type: "projects-trash", paths: holes(1) },
+    { type: "projects-forget" },
+  ])("rejects %j", (message) => {
+    expect(parseRendererMessage(message).ok).toBe(false);
+  });
+});
+
+test("isAuthor", () => {
+  expect(isAuthor({ kind: "human" })).toBe(true);
+  expect(isAuthor({ kind: "agent", id: "claude" })).toBe(true);
+  expect(isAuthor({ kind: "agent" })).toBe(false);
+  expect(isAuthor({ kind: "human", id: "x" })).toBe(false);
+  expect(isAuthor({ kind: "robot", id: "x" })).toBe(false);
+  expect(isAuthor(null)).toBe(false);
+});
+
+/** An array of `length` holes: no element at all, not even `undefined`. */
+function holes(length: number): unknown[] {
+  const array: unknown[] = [];
+  array.length = length;
+  return array;
+}
+
+test.each([
+  { type: "sign-in", ask: null },
+  { type: "sign-in", ask: { place: "design.example.com", message: null, busy: true } },
+  { type: "account", name: "Ann", project: "Shop", writes: false },
+])("accepts %j of a window on a server elsewhere", (message) => {
+  expect<unknown>(parseMainMessage(message)).toEqual({ ok: true, value: message });
+});

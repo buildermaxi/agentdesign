@@ -1,0 +1,199 @@
+// Builds the app into `dist/`: the main process (Node), the server it starts (`app-server.mjs`,
+// Node), the preload (one CommonJS file), the renderer (browser), the stdio bridge (`mcp.mjs`,
+// Node), the server with no window (`serve.mjs`, Node) and what says who may reach a remote one
+// (`access.mjs`, Node). `--smoke` also builds the smoke test's Electron entry, `--perf` the perf
+// measurements' (`bun run perf`), `--latency` the page of a far host and the entry that drives it
+// (`bun run latency`). `--serve` builds what a machine with no app needs, and nothing else.
+
+import { cp, rm } from "node:fs/promises";
+import { join } from "node:path";
+
+const root = join(import.meta.dir, "..");
+export const DIST = join(root, "dist");
+const desktop = join(root, "packages/desktop");
+const ui = join(root, "packages/ui");
+const mcp = join(root, "packages/mcp");
+const server = join(root, "packages/server");
+
+type Bundle = {
+  entry: string;
+  outdir: string;
+  name: string;
+  target: "node" | "browser";
+  format: "esm" | "cjs";
+};
+
+/** `opendesign serve`: one file that runs on Node, apart from the app, `playwright-core` included. */
+const SERVE: Bundle = {
+  entry: join(server, "src/main.ts"),
+  outdir: DIST,
+  name: "serve.mjs",
+  target: "node",
+  format: "esm",
+};
+/** `opendesign access`, which says who may reach a remote one. */
+const ACCESS: Bundle = { ...SERVE, entry: join(server, "src/access-main.ts"), name: "access.mjs" };
+
+/** `opendesign mcp`, which an agent launches: one file that runs on Node, apart from the app. */
+const BRIDGE: Bundle = { ...SERVE, entry: join(mcp, "src/stdio-main.ts"), name: "mcp.mjs" };
+
+/** The renderer: the app's window, and the page `opendesign serve` gives a browser. */
+const RENDERER: Bundle = {
+  entry: join(ui, "src/main.ts"),
+  outdir: join(DIST, "renderer"),
+  name: "renderer.js",
+  target: "browser",
+  format: "esm",
+};
+
+const BUNDLES: Bundle[] = [
+  {
+    entry: join(desktop, "src/main.ts"),
+    outdir: DIST,
+    name: "main.mjs",
+    target: "node",
+    format: "esm",
+  },
+  // The server of the app's documents: Electron runs it on Node, in a process of its own.
+  {
+    entry: join(server, "src/app-main.ts"),
+    outdir: DIST,
+    name: "app-server.mjs",
+    target: "node",
+    format: "esm",
+  },
+  // A sandboxed preload cannot load other files and cannot be an ES module.
+  {
+    entry: join(desktop, "src/preload.ts"),
+    outdir: DIST,
+    name: "preload.cjs",
+    target: "node",
+    format: "cjs",
+  },
+  RENDERER,
+  BRIDGE,
+  SERVE,
+  ACCESS,
+];
+const SMOKE: Bundle = {
+  entry: join(desktop, "tests/smoke/main.ts"),
+  outdir: DIST,
+  name: "smoke.mjs",
+  target: "node",
+  format: "esm",
+};
+/** The app's server as the tests start it: they look inside it (`tests/driver.ts`). */
+const DRIVEN_SERVER: Bundle = {
+  ...SMOKE,
+  entry: join(desktop, "tests/driven-server.ts"),
+  name: "driven-server.mjs",
+};
+
+/** The entry that runs the rendering tools on both engines (#264), `playwright-core` included. */
+const PARITY: Bundle = {
+  entry: join(desktop, "tests/parity/main.ts"),
+  outdir: DIST,
+  name: "parity.mjs",
+  target: "node",
+  format: "esm",
+};
+
+const PERF: Bundle = {
+  entry: join(desktop, "tests/perf/main.ts"),
+  outdir: DIST,
+  name: "perf.mjs",
+  target: "node",
+  format: "esm",
+};
+
+/** The page of a far host (#267), under the names `index.html` loads, and its entry. */
+const LATENCY: Bundle[] = [
+  {
+    entry: join(ui, "tests/latency/page.ts"),
+    outdir: join(DIST, "latency"),
+    name: "renderer.js",
+    target: "browser",
+    format: "esm",
+  },
+  {
+    entry: join(desktop, "tests/latency/main.ts"),
+    outdir: DIST,
+    name: "latency.mjs",
+    target: "node",
+    format: "esm",
+  },
+];
+
+export async function build(options: {
+  smoke: boolean;
+  perf?: boolean;
+  latency?: boolean;
+}): Promise<boolean> {
+  await rm(DIST, { recursive: true, force: true });
+  const bundles = [
+    ...BUNDLES,
+    ...(options.smoke ? [SMOKE] : []),
+    ...(options.smoke || options.perf === true ? [DRIVEN_SERVER] : []),
+    ...(options.perf === true ? [PERF] : []),
+    ...(options.latency === true ? LATENCY : []),
+  ];
+  if (!(await bundleAll(bundles))) return false;
+  await Promise.all(["renderer", ...(options.latency === true ? ["latency"] : [])].map(copyPage));
+  // Rendered from `icon.svg` beside it.
+  await cp(join(desktop, "assets/icon.png"), join(DIST, "icon.png"));
+  return true;
+}
+
+/**
+ * What a page is besides its script. The icon is the one a browser shows (`page-files.ts`), the font
+ * the interface's (#289), with the license it is given under.
+ */
+async function copyPage(page: string): Promise<void> {
+  await Promise.all([
+    ...["index.html", "renderer.css"].map((file) =>
+      cp(join(ui, "src", file), join(DIST, page, file)),
+    ),
+    cp(join(desktop, "assets/icon.png"), join(DIST, page, "icon.png")),
+    cp(join(ui, "assets/inter/InterVariable.woff2"), join(DIST, page, "renderer.woff2")),
+    cp(join(ui, "assets/inter/LICENSE.txt"), join(DIST, page, "renderer.woff2.LICENSE.txt")),
+  ]);
+}
+
+/** Builds what a machine with no app needs: `serve.mjs`, its page, `access.mjs` and `mcp.mjs`. */
+export async function buildServe(): Promise<boolean> {
+  if (!(await bundleAll([SERVE, ACCESS, BRIDGE, RENDERER]))) return false;
+  await copyPage("renderer");
+  return true;
+}
+/** Builds `parity.mjs` alone, in the same way. */
+export const buildParity = () => bundleAll([PARITY]);
+
+async function bundleAll(bundles: readonly Bundle[]): Promise<boolean> {
+  const results = await Promise.all(
+    bundles.map((bundle) =>
+      Bun.build({
+        entrypoints: [bundle.entry],
+        outdir: bundle.outdir,
+        naming: bundle.name,
+        target: bundle.target,
+        format: bundle.format,
+        external: ["electron"],
+        sourcemap: "linked",
+      }),
+    ),
+  );
+  const failed = results.filter((result) => !result.success);
+  for (const log of failed.flatMap((result) => result.logs)) console.error(log);
+  return failed.length === 0;
+}
+
+if (import.meta.main) {
+  const ok = process.argv.includes("--serve")
+    ? await buildServe()
+    : await build({
+        smoke: process.argv.includes("--smoke"),
+        perf: process.argv.includes("--perf"),
+        latency: process.argv.includes("--latency"),
+      });
+  if (!ok) process.exit(1);
+}

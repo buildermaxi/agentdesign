@@ -1,0 +1,306 @@
+// The page of a document open in the app (#268), on a clock the test moves: its bridge as the main
+// process uses it, and a host in memory by the rules of the server at the other end of its links.
+// The real ones are in `packages/desktop/smoke`.
+
+import {
+  createDocument,
+  type MainMessage,
+  type NodeId,
+  parseRendererMessage,
+  type RendererMessage,
+} from "@opendesign/core";
+import { describe, expect, test } from "bun:test";
+import { startDocumentPage, SETTLE_MS } from "../src/document-page.ts";
+import { QUIET_LINK_MS } from "../src/following.ts";
+import { editor, manualTimers, page, settle } from "./helpers.ts";
+import { createHost } from "./latency/host.ts";
+import { createLink } from "./latency/link.ts";
+
+const PATH = "/designs/card.opendesign";
+const DELAY_MS = 10;
+
+/** The page, with `open` false before the main process said which document it is about. */
+async function opened({ open = true, state = true } = {}) {
+  const { window, container } = page();
+  const clock = manualTimers();
+  const made = editor(createDocument());
+  const { pageId } = made.execute("createPage", { name: "Home" }).output;
+  const artboard = made.execute("createArtboard", { pageId, name: "A", width: 100, height: 100 })
+    .output.nodeId as NodeId;
+  const host = createHost({
+    document: made.doc,
+    sessionSuffix: "h",
+    timers: clock.timers,
+    now: () => 0,
+  });
+  if (state) host.tells({ path: PATH });
+  const link = createLink({ delayMs: DELAY_MS, timers: clock.timers, host });
+  const sent: RendererMessage[] = [];
+  let hear: ((message: unknown) => void) | null = null;
+  const deliver = (message: MainMessage) => hear?.(message);
+  const sockets = new Map<number, ReturnType<typeof link.transport.open>>();
+  const { following, renderer } = (() => {
+    const started = startDocumentPage({
+      bridge: {
+        onMessage: (listener) => (hear = listener),
+        send(message) {
+          const parsed = parseRendererMessage(message);
+          if (!parsed.ok) throw new Error(parsed.message);
+          sent.push(parsed.value);
+          const said = parsed.value;
+          if (said.type === "link-open") {
+            sockets.set(
+              said.link,
+              link.transport.open({
+                opened: () => deliver({ type: "link-opened", link: said.link }),
+                received: (text) => deliver({ type: "link-text", link: said.link, text }),
+                closed: () => deliver({ type: "link-closed", link: said.link }),
+              }),
+            );
+          } else if (said.type === "link-text") sockets.get(said.link)?.send(said.text);
+          else if (said.type === "link-close") sockets.get(said.link)?.close();
+        },
+      },
+      container,
+      get: link.transport.get,
+      timers: clock.timers,
+      now: () => 0,
+      newSuffix: () => "view01",
+      editor: { isMac: false, timers: clock.timers },
+    });
+    return { following: () => started.following!, renderer: started.renderer };
+  })();
+  /** Lets `ms` pass, with what the page and the host do of each message on its way. */
+  async function pass(ms = 10 * DELAY_MS): Promise<void> {
+    for (let gone = 0; gone < ms; gone += DELAY_MS) {
+      clock.advance(DELAY_MS);
+      // oxlint-disable-next-line no-await-in-loop -- what an answer starts comes before the next
+      await settle();
+    }
+  }
+  if (open) {
+    deliver({ type: "document", path: PATH });
+    await pass();
+  }
+  const shownIn = (selector: string) => {
+    const element = container.querySelector<HTMLElement>(selector);
+    return element === null || element.hidden ? null : element.textContent;
+  };
+  return {
+    window,
+    container,
+    host,
+    link,
+    sent,
+    deliver,
+    pass,
+    following,
+    renderer,
+    artboard,
+    status: () => shownIn(".od-status"),
+    notice: () => shownIn(".od-notice"),
+    of: <T extends RendererMessage["type"]>(type: T) =>
+      sent.filter((one): one is Extract<RendererMessage, { type: T }> => one.type === type),
+    /** The person renames the artboard. */
+    rename: (name: string) =>
+      following().shared.execute("setNodeProps", { nodeIds: [artboard], name }, { time: 0 }),
+    name: () => host.session.document.nodes[artboard]?.name,
+    /** What the page answers to the main process, once `ms` has passed. */
+    async settled(ms?: number) {
+      deliver({ type: "settle", id: 7 });
+      await pass(ms);
+      return sent.findLast((one) => one.type === "settled");
+    },
+  };
+}
+
+describe("the page of a document in the app", () => {
+  test("follows the design it is told, through the main process alone", async () => {
+    const p = await opened({ open: false });
+    expect(p.of("ready")).toHaveLength(1);
+    expect(p.of("link-open")).toEqual([]);
+    p.deliver({ type: "document", path: PATH });
+    await p.pass();
+    expect(p.of("link-open")).toHaveLength(1);
+    expect(p.container.querySelector(`[data-od-id="${p.artboard}"]`)).not.toBeNull();
+    expect(p.rename("Hero")).toMatchObject({ ok: true });
+    await p.pass();
+    expect(p.name()).toBe("Hero");
+    p.host.write({ kind: "agent", id: "claude" }, "setNodeProps", {
+      nodeIds: [p.artboard],
+      name: "Theirs",
+    });
+    await p.pass();
+    expect(p.following().shared.document?.nodes[p.artboard]?.name).toBe("Theirs");
+  });
+
+  test("tells its tab what is unsaved and who works on it, only when that changes", async () => {
+    const p = await opened();
+    const last = () => p.of("document-state").at(-1);
+    expect(last()).toEqual({ type: "document-state", path: PATH, unsaved: false, agents: [] });
+    p.rename("Hero");
+    p.renderer.settle();
+    await p.pass();
+    p.host.tells({
+      unsaved: true,
+      working: [
+        { agent: "claude", nodeIds: [p.artboard] },
+        { agent: "claude", nodeIds: [] },
+      ],
+    });
+    await p.pass();
+    expect(last()).toEqual({
+      type: "document-state",
+      path: PATH,
+      unsaved: true,
+      agents: ["claude"],
+    });
+    const told = p.of("document-state").length;
+    p.host.tells({ canUndo: true });
+    await p.pass();
+    expect(p.of("document-state")).toHaveLength(told);
+  });
+
+  test("a save that fails is said with the name of the file now, and taken back once one goes well", async () => {
+    const p = await opened();
+    p.host.tells({ path: "/designs/renamed.opendesign", saveError: "The disk is full." });
+    await p.pass();
+    expect(p.status()).toContain("Could not save renamed.opendesign: The disk is full.");
+    p.host.tells({ saveError: null });
+    await p.pass();
+    expect(p.status()).toBeNull();
+  });
+
+  test("what the app says stays when the document is shown again: its server was started again", async () => {
+    const p = await opened();
+    const said = "opendesign's server was started again: what was done before cannot be undone.";
+    p.deliver({ type: "status", message: said });
+    p.following().show();
+    await p.pass();
+    expect(p.status()).toBe(said);
+  });
+
+  test("told again, it goes on once the server lets the person in again, and not before", async () => {
+    const p = await opened();
+    p.deliver({ type: "document", path: PATH });
+    await p.pass();
+    expect(p.of("link-open")).toHaveLength(1);
+    const text = JSON.stringify({ type: "refused", reason: "access-ended", message: "It ended." });
+    p.deliver({ type: "link-text", link: 1, text });
+    await p.pass(5000);
+    expect(p.following().shared.client.status).toMatchObject({ reason: "access-ended" });
+    expect(p.of("link-open")).toHaveLength(1);
+    p.deliver({ type: "document", path: PATH });
+    await p.pass();
+    expect(p.of("link-open")).toHaveLength(2);
+    expect(p.rename("Hero")).toMatchObject({ ok: true });
+    await p.pass();
+    expect(p.name()).toBe("Hero");
+  });
+
+  test("a link that is down for long is said before the app's own notice, which comes back", async () => {
+    const p = await opened();
+    p.deliver({ type: "notice", message: "Agents cannot connect." });
+    await settle();
+    expect(p.notice()).toBe("Agents cannot connect.");
+    p.link.drop();
+    await p.pass(QUIET_LINK_MS + 10 * DELAY_MS);
+    expect(p.notice()).toContain("The link to the server is down");
+    p.link.restore();
+    await p.pass(5_000);
+    expect(p.notice()).toBe("Agents cannot connect.");
+  });
+});
+
+describe("before a page closes", () => {
+  test("what was just done is on the server when it answers, and nothing more is changed", async () => {
+    const p = await opened();
+    p.rename("Hero");
+    expect(p.name()).toBe("A");
+    expect(await p.settled()).toEqual({ type: "settled", id: 7, lost: null, last: null });
+    expect(p.name()).toBe("Hero");
+    // Held: the keys do nothing until the main process says that the page stays.
+    p.renderer.history("undo");
+    await p.pass();
+    expect(p.name()).toBe("Hero");
+    p.deliver({ type: "release" });
+    p.renderer.history("undo");
+    await p.pass();
+    expect(p.name()).toBe("A");
+  });
+
+  test("a server that does not answer is said, after a while", async () => {
+    const p = await opened();
+    p.link.drop();
+    p.rename("Hero");
+    expect(await p.settled()).toBeUndefined();
+    await p.pass(SETTLE_MS);
+    expect(p.of("settled")).toEqual([
+      {
+        type: "settled",
+        id: 7,
+        lost: "the server does not answer about your last changes",
+        last: "view01 1",
+      },
+    ]);
+    // Told again, the same; one more change, and it is about another.
+    await p.settled(SETTLE_MS);
+    expect(p.of("settled").at(-1)?.last).toBe("view01 1");
+    p.deliver({ type: "release" });
+    p.rename("Hero 2");
+    await p.settled(SETTLE_MS);
+    expect(p.of("settled").at(-1)).toEqual({
+      type: "settled",
+      id: 7,
+      lost: "the server does not answer about your last changes",
+      last: "view01 2",
+    });
+  }, 60_000);
+
+  test("a pending desktop field survives takeover and is reported before close", async () => {
+    const p = await opened();
+    const field = p.container.querySelector<HTMLInputElement>('input[aria-label="Page name"]')!;
+    field.focus();
+    field.value = "Desktop pending";
+    field.dispatchEvent(new p.window.Event("input", { bubbles: true }) as unknown as Event);
+    const link = p.of("link-open")[0]!.link;
+    p.deliver({ type: "link-text", link, text: JSON.stringify({ type: "editor", who: "other" }) });
+    await settle();
+    expect(p.container.querySelector(".od-sharing")?.textContent).toContain("Desktop pending");
+    expect(p.of("document-state").at(-1)?.unsaved).toBe(true);
+    expect((await p.settled())?.lost).toContain("field");
+    expect(p.following().shared.client.drafts).toHaveLength(0);
+  });
+
+  test("a change the server did not take is said", async () => {
+    const p = await opened();
+    // Deleted there while the person renames it here.
+    p.host.write({ kind: "agent", id: "claude" }, "deleteNodes", { nodeIds: [p.artboard] });
+    p.rename("Hero");
+    expect(await p.settled()).toEqual({
+      type: "settled",
+      id: 7,
+      lost: "the server did not take a change of yours",
+      last: "view01 1",
+    });
+  });
+
+  test("a page that has no document yet has nothing to lose", async () => {
+    const p = await opened({ open: false });
+    expect(await p.settled()).toEqual({ type: "settled", id: 7, lost: null, last: null });
+  });
+});
+
+test("the page looks at its document while its window is in front of it", async () => {
+  const p = await opened();
+  const focused = () =>
+    p
+      .of("link-text")
+      .map(({ text }) => JSON.parse(text) as { type: string; focused?: boolean })
+      .findLast(({ type }) => type === "focus" || type === "hello");
+  expect(focused()).toBeDefined();
+  p.deliver({ type: "background" });
+  expect(focused()).toMatchObject({ type: "focus", focused: false });
+  p.window.dispatchEvent(new p.window.Event("focus"));
+  expect(focused()).toMatchObject({ type: "focus", focused: true });
+});

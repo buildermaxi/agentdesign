@@ -1,0 +1,177 @@
+{
+  "meta": {},
+  "nodes": {
+    "3-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Phone",
+      "styles": {
+        "background-color": "#ffffff",
+        "height": "844px",
+        "width": "390px"
+      },
+      "tag": "div",
+      "type": "Frame"
+    },
+    "4-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Frame",
+      "styles": {
+        "column-gap": "12px",
+        "display": "flex",
+        "flex-direction": "column",
+        "padding-bottom": "24px",
+        "padding-left": "24px",
+        "padding-right": "24px",
+        "padding-top": "24px",
+        "row-gap": "12px"
+      },
+      "tag": "div",
+      "type": "Frame"
+    },
+    "5-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Text",
+      "styles": {
+        "color": "var(--brand)",
+        "font-size": "28px"
+      },
+      "tag": "h1",
+      "text": "Send bitcoin",
+      "type": "Text"
+    },
+    "6-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Frame",
+      "styles": {},
+      "tag": "p",
+      "type": "Frame"
+    },
+    "7-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Text",
+      "styles": {},
+      "tag": "span",
+      "text": "Amount: ",
+      "type": "Text"
+    },
+    "8-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Text",
+      "styles": {
+        "font-weight": "600"
+      },
+      "tag": "span",
+      "text": "0.01 BTC",
+      "type": "Text"
+    },
+    "9-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Text",
+      "styles": {
+        "background-color": "var(--brand)",
+        "border-bottom-color": "currentcolor",
+        "border-bottom-left-radius": "8px",
+        "border-bottom-right-radius": "8px",
+        "border-bottom-style": "none",
+        "border-bottom-width": "0",
+        "border-left-color": "currentcolor",
+        "border-left-style": "none",
+        "border-left-width": "0",
+        "border-right-color": "currentcolor",
+        "border-right-style": "none",
+        "border-right-width": "0",
+        "border-top-color": "currentcolor",
+        "border-top-left-radius": "8px",
+        "border-top-right-radius": "8px",
+        "border-top-style": "none",
+        "border-top-width": "0",
+        "color": "white",
+        "padding-bottom": "12px",
+        "padding-left": "16px",
+        "padding-right": "16px",
+        "padding-top": "12px"
+      },
+      "tag": "button",
+      "text": "Continue",
+      "type": "Text"
+    },
+    "a-fx": {
+      "hidden": false,
+      "locked": false,
+      "name": "Tablet",
+      "styles": {
+        "background-color": "#ffffff",
+        "height": "600px",
+        "width": "768px"
+      },
+      "tag": "div",
+      "type": "Frame"
+    }
+  },
+  "pages": {
+    "1-fx": {
+      "name": "Send",
+      "sortKey": "a0"
+    },
+    "2-fx": {
+      "name": "Receive",
+      "sortKey": "a1"
+    }
+  },
+  "relations": {
+    "3-fx": {
+      "parent": "1-fx",
+      "sortKey": "a0"
+    },
+    "4-fx": {
+      "parent": "3-fx",
+      "sortKey": "a0"
+    },
+    "5-fx": {
+      "parent": "4-fx",
+      "sortKey": "a0"
+    },
+    "6-fx": {
+      "parent": "4-fx",
+      "sortKey": "a1"
+    },
+    "7-fx": {
+      "parent": "6-fx",
+      "sortKey": "a0"
+    },
+    "8-fx": {
+      "parent": "6-fx",
+      "sortKey": "a1"
+    },
+    "9-fx": {
+      "parent": "4-fx",
+      "sortKey": "a2"
+    },
+    "a-fx": {
+      "parent": "1-fx",
+      "sortKey": "a1"
+    }
+  },
+  "schema": 1,
+  "tokens": {
+    "items": {
+      "--brand": {
+        "type": "color",
+        "values": {
+          "default": "#3366ff"
+        }
+      }
+    },
+    "modes": [
+      "default"
+    ]
+  }
+}
+

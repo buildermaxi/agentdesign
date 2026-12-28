@@ -1,0 +1,367 @@
+// The server with no window, as an agent uses it (#260): the built `dist/serve.mjs` on Node, a real
+// MCP client over HTTP, the real headless Chromium. `bun run smoke:serve`; the browser comes from
+// `bun run install-browser`.
+
+import { openDocument, readImageHeader, serializeDocument } from "@opendesign/core";
+import { decodePng, sha256 } from "@opendesign/mcp";
+import {
+  type Agent,
+  buildWalletCard,
+  connectAgent,
+  type ToolResult,
+} from "@opendesign/mcp/testing";
+import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createChromiumRenderer } from "../../src/chromium.ts";
+import { FONT_INDEX_FILE, FONT_INDEX_VERSION } from "../../src/font-cache.ts";
+import { buildServe, DIST } from "../../../../scripts/build.ts";
+
+type Running = { url: string; folder: string; agent: Agent; stop(): Promise<number> };
+
+let folder: string;
+/** The image library: never the app's own on this machine. */
+let assets: string;
+const running = new Set<Running>();
+
+beforeAll(async () => {
+  expect(await buildServe()).toBe(true);
+});
+beforeEach(async () => {
+  folder = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-serve-")));
+  assets = await fs.mkdtemp(join(tmpdir(), "opendesign-assets-"));
+});
+afterAll(async () => {
+  await Promise.all([...running].map((server) => server.stop()));
+});
+
+/** Starts the server on `folder` in a process of its own, with no display to show a window on. */
+async function start(
+  env: Record<string, string> = {},
+  options: readonly string[] = [],
+): Promise<Running> {
+  const { DISPLAY: _x, WAYLAND_DISPLAY: _wayland, ...inherited } = process.env;
+  const command = [join(DIST, "serve.mjs"), folder, "--port", "0", "--assets", assets];
+  const child = Bun.spawn(["node", ...command, "--fonts", join(assets, "none"), ...options], {
+    env: { ...inherited, ...env },
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  let line = "";
+  const decoder = new TextDecoder();
+  for await (const chunk of child.stdout) {
+    line += decoder.decode(chunk);
+    if (line.includes("\n")) break;
+  }
+  const url = /^Serving .+ at (http:\/\/127\.0\.0\.1:\d+\/mcp)\n$/.exec(line)?.[1];
+  if (url === undefined) throw new Error(`The server did not start: ${line}`);
+  const server: Running = {
+    url,
+    folder,
+    agent: await connectAgent(url, "smoke-agent"),
+    async stop() {
+      running.delete(server);
+      await server.agent.close();
+      child.kill("SIGTERM");
+      return child.exited;
+    },
+  };
+  running.add(server);
+  return server;
+}
+
+function output(result: ToolResult): Record<string, unknown> {
+  if (result.isError === true) throw new Error(JSON.stringify(result.structuredContent));
+  return result.structuredContent ?? {};
+}
+
+/** The PNG a tool returned, as pixels. */
+function pixels(result: ToolResult) {
+  const image = result.content.find(({ type }) => type === "image") as
+    | { data?: string }
+    | undefined;
+  const bytes = new Uint8Array(Buffer.from(image?.data ?? "", "base64"));
+  expect(readImageHeader(bytes)).toMatchObject({ ok: true, type: "image/png" });
+  const bitmap = decodePng(bytes);
+  if (bitmap === undefined) throw new Error("Not a PNG.");
+  const { width, height, data } = bitmap;
+  const at = (x: number, y: number) => [
+    ...data.subarray((y * width + x) * 4, (y * width + x) * 4 + 3),
+  ];
+  return { width, height, at };
+}
+
+test("an agent designs, looks at it, commits once, and finds the same document after a restart", async () => {
+  let server = await start();
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+
+  const file = join(folder, "screens/wallet.opendesign");
+  expect(await call("create_file", { path: file })).toMatchObject({ path: file });
+  const { board, card, send } = await buildWalletCard(call);
+
+  // The screenshot is of what was just written, revision after revision.
+  const paint = async (color: string) => {
+    await call("set_styles", { nodeIds: [board], style: `background-color: ${color}` });
+    const shot = await server.agent.call("screenshot", { nodeId: board });
+    expect(output(shot)).toEqual({ width: 390, height: 844, scale: 1 });
+    return pixels(shot).at(385, 840);
+  };
+  expect(await paint("#ff0000")).toEqual([255, 0, 0]);
+  expect(await paint("#0000ff")).toEqual([0, 0, 255]);
+  // The Send button, in the color of its token.
+  const button = await server.agent.call("screenshot", { nodeId: send, scale: 2 });
+  const { width, height, at } = pixels(button);
+  expect(at(Math.floor(width / 2), Math.floor(height * 0.1))).toEqual([0xf7, 0x93, 0x1a]);
+
+  // One transaction, its commit asked twice: one change.
+  const { transactionId } = await call("begin_transaction");
+  await call("insert_html", {
+    parent: card,
+    html: '<div data-name="Fee">Network fee</div>',
+    transactionId,
+  });
+  expect(await fs.readFile(file, "utf8")).not.toContain("Network fee");
+  expect(await call("commit_transaction", { transactionId })).toMatchObject({
+    alreadyCommitted: false,
+  });
+  expect(await call("commit_transaction", { transactionId })).toMatchObject({
+    alreadyCommitted: true,
+  });
+  expect((await call("find_nodes", { text: "Network fee" })).total).toBe(1);
+  const { html } = await call("export_html", { nodeId: board });
+
+  const saved = await fs.readFile(file, "utf8");
+  expect(await server.stop()).toBe(0);
+  expect(await fs.readFile(file, "utf8")).toBe(saved);
+  const reread = openDocument(saved);
+  if (!reread.ok) throw new Error(reread.message);
+  expect(serializeDocument(reread.document)).toBe(saved);
+
+  server = await start();
+  expect((await call("list_files")).files).toMatchObject([{ path: file, pages: 2 }]);
+  await call("open_file", { path: file });
+  expect((await call("export_html", { nodeId: board })).html).toBe(html as string);
+  // A write and its undo: what this process holds is, to the byte, what the first one saved.
+  await call("set_text", { nodeId: send, text: "Pay" });
+  expect(await fs.readFile(file, "utf8")).not.toBe(saved);
+  await call("undo_my_changes");
+  expect(await fs.readFile(file, "utf8")).toBe(saved);
+  expect(await server.stop()).toBe(0);
+});
+
+test("a link out of the folder is not followed, on Node as in the tests", async () => {
+  const outside = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-outside-")));
+  await fs.writeFile(join(outside, "theirs.opendesign"), "{}");
+  await fs.symlink(outside, join(folder, "link"));
+  const { agent, stop } = await start();
+  for (const [tool, name] of [
+    ["open_file", "theirs"],
+    ["create_file", "new"],
+  ] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- one call after the other
+    const answer = await agent.call(tool, { path: join(folder, `link/${name}.opendesign`) });
+    expect(answer.structuredContent).toMatchObject({ error: { reason: "invalid-path" } });
+  }
+  expect(output(await agent.call("list_files")).files).toEqual([]);
+  expect(await fs.readdir(outside)).toEqual(["theirs.opendesign"]);
+  expect(await stop()).toBe(0);
+});
+
+test("without its browser, a screenshot says what to run, and the design goes on", async () => {
+  const server = await start({ PLAYWRIGHT_BROWSERS_PATH: join(folder, "none") });
+  const { pageId } = output(await server.agent.call("create_file", { name: "card" }));
+  const { nodeId } = output(
+    await server.agent.call("create_artboard", { pageId, name: "Board", width: 100, height: 50 }),
+  );
+  const shot = await server.agent.call("screenshot", { nodeId });
+  expect(shot.isError).toBe(true);
+  expect(shot.structuredContent).toMatchObject({ error: { reason: "render-failed" } });
+  expect(JSON.stringify(shot.structuredContent)).toContain("bun run install-browser");
+  output(await server.agent.call("rename_page", { pageId, name: "Still works" }));
+  expect(await server.stop()).toBe(0);
+});
+
+const FIXTURES = join(import.meta.dir, "../../..");
+
+/** The app's data folder, with one photo and the Redacted font. */
+async function writeLibrary(): Promise<{ library: string; photo: string }> {
+  const library = join(folder, "data");
+  const store = async (kind: string, from: string) => {
+    const bytes = await fs.readFile(join(FIXTURES, from));
+    const hash = sha256(bytes);
+    await fs.mkdir(join(library, kind), { recursive: true });
+    await fs.writeFile(join(library, kind, hash), bytes);
+    return hash;
+  };
+  const photo = await store("assets", "core/tests/fixtures/images/photo.png");
+  const hash = await store("fonts", "server/tests/fixtures/fonts/Redacted-Regular.ttf");
+  const faces = [{ weight: 400, style: "normal", hash, type: "font/ttf" }];
+  const index = { version: FONT_INDEX_VERSION, families: [{ family: "Redacted", faces }] };
+  await fs.writeFile(join(library, "fonts", FONT_INDEX_FILE), JSON.stringify(index));
+  return { library, photo: `asset://${photo}` };
+}
+
+const text = (family: string) =>
+  `<p style="margin: 0; width: max-content; font: 20px ${family}">Words</p>`;
+
+test("the six tools that render, with the images and the downloaded fonts", async () => {
+  const { library, photo } = await writeLibrary();
+  const server = await start({}, [
+    "--assets",
+    join(library, "assets"),
+    "--fonts",
+    join(library, "fonts"),
+  ]);
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+  const { pageId } = await call("create_file", { name: "card" });
+  const size = { width: 200, height: 160 };
+  const { nodeId: board } = await call("create_artboard", { pageId, name: "Board", ...size });
+  await call("add_mode", { name: "dark" });
+  await call("set_token", { name: "--ink", type: "color", value: "#cccccc" });
+  await call("set_token", { name: "--ink", type: "color", value: "#ffffff", mode: "dark" });
+  const inserted = await call("insert_html", {
+    parent: board,
+    html:
+      `<div style="color: var(--ink)">${text("Redacted, monospace")}${text("monospace")}</div>` +
+      `<button style="width: 20px; height: 20px">Pay</button>`,
+  });
+  expect(inserted).toMatchObject({ diagnostics: [] });
+
+  // An image staged in a transaction shows there, and only there until the commit.
+  const { transactionId } = await call("begin_transaction");
+  const { nodeIds } = (await call("insert_html", {
+    parent: board,
+    html: `<img src="${photo}" style="position: absolute; left: 100px; top: 60px; width: 100px; height: 100px">`,
+    transactionId,
+  })) as { nodeIds: string[] };
+  const corner = async (args: Record<string, unknown>) => {
+    const shot = pixels(
+      await server.agent.call("screenshot", { nodeId: board, scale: 2, ...args }),
+    );
+    // The pixels asked for, not half of them stretched.
+    expect([shot.width, shot.height]).toEqual([400, 320]);
+    return shot.at(300, 220);
+  };
+  expect(await corner({})).toEqual([255, 255, 255]);
+  const shown = await corner({ transactionId });
+  expect(shown).not.toEqual([255, 255, 255]);
+  await call("commit_transaction", { transactionId });
+  expect(await corner({})).toEqual(shown);
+
+  const texts = (await call("find_nodes", { text: "Words" })) as { matches: { id: string }[] };
+  const styles = (await call("get_computed_styles", {
+    nodeIds: [...texts.matches.map(({ id }) => id), nodeIds[0]],
+  })) as { nodes: { box: { width: number } }[] };
+  const [redacted, monospace, image] = styles.nodes.map(({ box }) => box.width);
+  expect(redacted).not.toBe(monospace);
+  expect(image).toBe(100);
+  expect(JSON.stringify(await call("get_accessibility_tree", { nodeId: board }))).toContain(
+    '"role":"button","name":"Pay"',
+  );
+  const { findings, notChecked } = (await call("lint", { nodeId: board })) as {
+    findings: { rule: string }[];
+    notChecked: string[];
+  };
+  // The server cannot tell which fonts are installed: it says so.
+  expect(notChecked).toEqual(["missing-font"]);
+  const rules = findings.map(({ rule }) => rule);
+  expect(rules).toContain("contrast");
+  expect(rules).toContain("tap-target");
+  expect(rules).not.toContain("missing-image");
+  for (const [tool, count] of [
+    ["render_modes", 2],
+    ["render_breakpoints", 3],
+  ] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- one call after the other
+    const answer = await server.agent.call(tool, { artboardId: board });
+    output(answer);
+    expect(answer.content.filter(({ type }) => type === "image")).toHaveLength(count);
+  }
+  expect(await server.stop()).toBe(0);
+});
+
+test("an image the library does not hold is missing, and lint says so", async () => {
+  const server = await start();
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+  const { pageId } = await call("create_file", { name: "card" });
+  const size = { width: 100, height: 100 };
+  const { nodeId } = await call("create_artboard", { pageId, name: "Board", ...size });
+  const html = `<img src="asset://${"0d".repeat(32)}" style="width: 90px; height: 90px">`;
+  await call("insert_html", { parent: nodeId, html });
+  expect((await call("lint", { nodeId })).findings).toMatchObject([{ rule: "missing-image" }]);
+  expect(await call("screenshot", { nodeId })).toEqual({ ...size, scale: 1 });
+  expect(await server.stop()).toBe(0);
+});
+
+/** A render page whose node, 20 by 10, starts left of the page and holds `inside`. */
+const page = (inside: string) =>
+  `<!doctype html><link rel="stylesheet" href="/fonts.css"><body style="margin: 0">` +
+  `<div data-od-id="box" style="width: 20px; height: 10px; margin-left: -5px; ` +
+  `background-color: #00ff00">${inside}</div></body>`;
+
+test("the render page reaches no network and runs no script", async () => {
+  let asked = 0;
+  const network = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    fetch() {
+      asked++;
+      return new Response("");
+    },
+  });
+  const renderer = createChromiumRenderer();
+  const capture = (inside: string) =>
+    renderer.capture({
+      html: page(inside),
+      assets: [],
+      nodeId: "box",
+      scale: 1,
+      background: "white",
+    });
+  try {
+    const origin = `http://127.0.0.1:${network.port}`;
+    const shot = await capture(
+      `<img src="${origin}/a.png"><iframe src="${origin}/b"></iframe>` +
+        `<link rel="stylesheet" href="${origin}/c.css">` +
+        `<script>document.querySelector("div").style.width = "99px"</script>`,
+    );
+    // Whole, although it starts left of the page.
+    expect(shot).toMatchObject({ ok: true, width: 20, height: 10 });
+    expect(asked).toBe(0);
+    expect(
+      await renderer.capture({
+        html: page(""),
+        assets: [],
+        nodeId: "none",
+        scale: 1,
+        background: "white",
+      }),
+    ).toMatchObject({ ok: false, reason: "unknown-node" });
+    // Captures asked together wait their turn.
+    const together = await Promise.all([capture("a"), capture("b"), capture("c")]);
+    expect(together.map(({ ok }) => ok)).toEqual([true, true, true]);
+  } finally {
+    await renderer.close();
+    await network.stop(true);
+  }
+  expect(await capture("")).toMatchObject({ ok: false, reason: "render-failed" });
+});
+
+test("a browser that hangs ends the capture in time, and the next one starts another", async () => {
+  const starts = join(folder, "starts");
+  const hanging = join(folder, "browser.sh");
+  await fs.writeFile(hanging, `#!/bin/sh\necho start >> "${starts}"\nexec sleep 5\n`, {
+    mode: 0o755,
+  });
+  const renderer = createChromiumRenderer({ executablePath: hanging, timeoutMs: 1000 });
+  const capture = () =>
+    renderer.capture({ html: page(""), assets: [], nodeId: "box", scale: 1, background: "white" });
+  expect(await capture()).toMatchObject({ ok: false, reason: "timeout" });
+  expect(await capture()).toMatchObject({ ok: false, reason: "timeout" });
+  expect(await fs.readFile(starts, "utf8")).toBe("start\nstart\n");
+  await renderer.close();
+});

@@ -1,0 +1,264 @@
+// The Agents panel's checks of the smoke test (#172): an agent over HTTP and one through the stdio
+// bridge, launched by the very command the panel gives, both listed with their last call.
+
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createDocument, serializeDocument } from "@opendesign/core";
+import { clipboard, type WebContents } from "electron";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { RunningApp } from "../driver.ts";
+import { assert, assertEqual, check, closeAll, waitFor } from "./harness.ts";
+import { click, key } from "./input.ts";
+import { connect, copyClipboard, failure, output } from "./mcp.ts";
+import { AGENTS_ITEM, AGENTS_PANEL } from "./scripts.ts";
+
+type Item = {
+  text: string;
+  title: string;
+  open: boolean;
+  dot: string;
+  center: [number, number];
+};
+type Panel = {
+  server: string;
+  focused: boolean;
+  segments: { label: string; center: [number, number] }[];
+  snippets: { form: string; text: string; button: string; copy: [number, number] }[];
+  agents: string[];
+  calls: { state: string; text: string }[];
+};
+
+/** Whether an agent has a working mark in `first`. */
+const marked = (panel: Panel) => panel.agents.some((row) => row.includes("Working on first"));
+
+const readItem = async (running: RunningApp) =>
+  (await running.window.webContents.executeJavaScript(AGENTS_ITEM)) as Item | null;
+
+/** The panel in the page in front, or `null` while it is closed. */
+const readPanel = async (contents: WebContents) =>
+  (await contents.executeJavaScript(AGENTS_PANEL)) as Panel | null;
+
+/** Waits for the panel of the page in front to pass `test`. */
+async function panelShows(
+  running: RunningApp,
+  what: string,
+  test: (panel: Panel) => boolean = () => true,
+): Promise<Panel> {
+  let last: Panel | null = null;
+  try {
+    return await waitFor(what, async () => {
+      last = await readPanel(running.page);
+      return last !== null && test(last) ? last : undefined;
+    });
+  } catch {
+    assert(false, `the Agents panel never showed ${what}`, last);
+  }
+}
+
+async function panelGone(running: RunningApp): Promise<void> {
+  await waitFor("the Agents panel to close", async () =>
+    (await readPanel(running.page)) === null ? true : undefined,
+  );
+}
+
+/** A real click on the bar's Agents item. */
+async function clickItem(running: RunningApp): Promise<void> {
+  const item = await readItem(running);
+  assert(item !== null, "no Agents item in the bar");
+  await click(running.window.webContents, item.center);
+}
+
+export async function agentsChecks(running: RunningApp, folder: string): Promise<void> {
+  const { server, tabs } = running;
+  assert(server.running, "the MCP server is off");
+  const inside = join(folder, "agents");
+  await mkdir(inside);
+  const [first, second] = [join(inside, "first.opendesign"), join(inside, "second.opendesign")];
+  let bridged: Client | undefined;
+  const http = await connect(server.url, "smoke-http");
+  try {
+    await check("the bar's Agents item opens the panel, with the server's address", async () => {
+      assert(await closeAll(running), "close was refused");
+      for (const path of [first, second]) {
+        // oxlint-disable-next-line no-await-in-loop -- in this order.
+        await writeFile(path, serializeDocument(createDocument()));
+        // oxlint-disable-next-line no-await-in-loop -- as above.
+        assert(await tabs.open(path), "open failed");
+      }
+      const item = await readItem(running);
+      assert(item !== null, "no Agents item in the bar");
+      assertEqual([item.text, item.dot, item.open], ["Agents", "on", false], "the item");
+      assert(item.title.includes(server.url), "the item does not give the address", item);
+      await clickItem(running);
+      const panel = await panelShows(running, "the panel");
+      assert(panel.server.includes(server.url), "the panel does not give the address", panel);
+      await waitFor("the panel to get the keys", async () =>
+        (await readPanel(running.page))?.focused === true ? true : undefined,
+      );
+      assert((await readItem(running))?.open === true, "the item does not say it is open");
+    });
+
+    await check("its snippets have the server's port, and Copy copies the one shown", async () => {
+      const { port } = new URL(server.url);
+      assert(port !== "7421", "the smoke test's port is the default one");
+      const { snippets } = await panelShows(
+        running,
+        "the snippets",
+        (p) => p.snippets.length === 2,
+      );
+      for (const { text } of snippets) {
+        assert(text.includes(`127.0.0.1:${port}/mcp`), "a snippet with another address", text);
+      }
+      const previous = await copyClipboard();
+      try {
+        for (const { form, text, copy } of snippets) {
+          // oxlint-disable-next-line no-await-in-loop -- one clipboard
+          await clipboard.writeText("");
+          // oxlint-disable-next-line no-await-in-loop -- one clipboard
+          await click(running.page, copy);
+          // oxlint-disable-next-line no-await-in-loop -- one clipboard
+          await waitFor(`the ${form} snippet in the clipboard`, async () =>
+            (await clipboard.readText()) === text ? true : undefined,
+          );
+          // oxlint-disable-next-line no-await-in-loop -- one clipboard
+          await panelShows(running, "Copied", (p) =>
+            p.snippets.some((each) => each.form === form && each.button === "Copied"),
+          );
+        }
+      } finally {
+        if (previous.length === 0) clipboard.clear();
+        else await clipboard.write(previous);
+      }
+    });
+
+    await check(
+      "an agent over HTTP and one through the bridge are listed by name, with their last call",
+      async () => {
+        const before = await panelShows(running, "the panel");
+        const other = before.segments.find(({ label }) => label === "Other");
+        assert(other !== undefined, "no client Other", before.segments);
+        await click(running.page, other.center);
+        const { snippets } = await panelShows(
+          running,
+          "the bare command",
+          (p) => p.snippets[1]?.text.startsWith("node ") === true,
+        );
+        // Run as a person would paste it.
+        const command = snippets[1]?.text as string;
+        bridged = new Client(
+          { name: "smoke-bridge", version: "1.0.0" },
+          { versionNegotiation: { mode: "auto" } },
+        );
+        await bridged.connect(
+          new StdioClientTransport({ command: "sh", args: ["-c", `exec ${command}`] }),
+        );
+        output(await http.call("create_page", { name: "From HTTP", file: first }));
+        failure(await http.call("get_node", { nodeIds: ["nope"], file: first }));
+        const read = await bridged.callTool({ name: "get_tree", arguments: { file: second } });
+        assert(read.isError !== true, "the bridge's call failed", read.content);
+        const panel = await panelShows(
+          running,
+          "both agents, their calls ended",
+          ({ agents, calls }) =>
+            agents.some((row) => row.includes("smoke-http")) &&
+            agents.some((row) => row.includes("smoke-bridge")) &&
+            calls.every(({ state }) => state !== "running"),
+        );
+        const row = (name: string) => panel.agents.find((each) => each.includes(name)) ?? "";
+        assert(row("smoke-http").includes("just now"), "no last call", panel.agents);
+        assert(row("smoke-http").includes("Last in first"), "not its document", panel.agents);
+        assert(row("smoke-bridge").includes("just now"), "no last call", panel.agents);
+        assert(row("smoke-bridge").includes("Last in second"), "not its document", panel.agents);
+        assert(panel.agents[0]?.includes("smoke-bridge") === true, "not the last first", panel);
+        const [newest, failed, done] = panel.calls;
+        assert(newest?.text.includes("get_tree") === true, "not the last call first", panel.calls);
+        assertEqual([newest.state, failed?.state, done?.state], ["ok", "failed", "ok"], "states");
+        assert(failed?.text.includes("unknown-node") === true, "no reason", panel.calls);
+      },
+    );
+
+    await check("an agent that opens a file was last in it", async () => {
+      output(await http.call("open_file", { path: second }));
+      await panelShows(running, "the file opened", ({ agents }) =>
+        agents.some((row) => row.includes("smoke-http") && row.includes("Last in second")),
+      );
+    });
+
+    await check("a working mark shows on its agent, and goes with it", async () => {
+      const { pageId } = output<{ pageId: string }>(
+        await http.call("create_page", { name: "Marked", file: first }),
+      );
+      const { nodeId } = output<{ nodeId: string }>(
+        await http.call("create_artboard", {
+          pageId,
+          name: "Board",
+          width: 100,
+          height: 100,
+          file: first,
+        }),
+      );
+      output(await http.call("start_working_on_nodes", { nodeIds: [nodeId], file: first }));
+      await panelShows(running, "the mark", marked);
+      output(await http.call("finish_working_on_nodes"));
+      await panelShows(running, "no mark", (p) => !marked(p));
+    });
+
+    await check("one panel follows the tab shown, Home too; Escape closes it", async () => {
+      const left = running.page;
+      tabs.activate(null);
+      // The client picked stays.
+      await panelShows(
+        running,
+        "the panel on Home",
+        (p) => p.snippets[1]?.text.startsWith("node ") === true,
+      );
+      assertEqual(await readPanel(left), null, "the panel of the tab left");
+      // Closed there with the keys in it: Home has them again.
+      await clickItem(running);
+      await panelGone(running);
+      await clickItem(running);
+      await panelShows(running, "the keys on Home", (p) => p.focused);
+      await key(running.page, "Escape");
+      await panelGone(running);
+      assertEqual(
+        await running.page.executeJavaScript(`document.activeElement.className`),
+        "od-home",
+        "the keys after the panel",
+      );
+      await clickItem(running);
+      await panelShows(running, "the panel again");
+      tabs.activate(tabs.at(first)?.id ?? null);
+      await panelShows(running, "the panel on the first tab");
+      // Closed and opened again: it gets the keys.
+      await clickItem(running);
+      await panelGone(running);
+      assert((await readItem(running))?.open === false, "the item says it is open");
+      await clickItem(running);
+      await panelShows(running, "the keys", (p) => p.focused);
+      await key(running.page, "Escape");
+      await panelGone(running);
+    });
+  } finally {
+    await bridged?.close();
+    await http.close();
+  }
+}
+
+/** With the port taken: the bar says so, the panel says why and gives nothing to copy. */
+/** `why`: what the app says of its port. */
+export async function agentsOffChecks(running: RunningApp, why: string): Promise<void> {
+  await check("with the port taken, the bar says so and the Agents panel explains it", async () => {
+    const item = await waitFor(
+      "the Agents item",
+      async () => (await readItem(running)) ?? undefined,
+    );
+    assertEqual([item.dot, item.text.includes("port taken")], ["off", true], "the item");
+    await clickItem(running);
+    const panel = await panelShows(running, "the panel");
+    assert(panel.server.includes(why), "the panel does not say why", panel);
+    assertEqual(panel.snippets, [], "snippets with no server");
+    await clickItem(running);
+    await panelGone(running);
+  });
+}

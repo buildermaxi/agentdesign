@@ -1,0 +1,337 @@
+// The link of a window to a project of a server elsewhere (#270), on a server of the test's. The
+// real ones, in real Electron, are in `smoke/remote.ts`.
+
+import {
+  HOST_EVENTS_PATH,
+  HOST_PATH,
+  type HostList,
+  SCHEMA_VERSION,
+  SESSION_PATH,
+  SYNC_PROTOCOLS,
+} from "@opendesign/core";
+import { createRemoteClient, readHeaders, readRemoteAddress } from "@opendesign/server";
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createRemoteLink, type RemoteLinkOptions } from "../src/remote-link.ts";
+import { createTokenStore } from "../src/token-store.ts";
+
+const BASE = "/projects/5a0b";
+const refusal = (message: string) => JSON.stringify({ jsonrpc: "2.0", error: { message } });
+
+/** What the server elsewhere, and what is in front of it, answer now. */
+let state: {
+  tokens: Record<string, { id: string; name: string }>;
+  granted: boolean;
+  /** What a proxy in front wants. */
+  service: string | null;
+  schema: number;
+};
+let server: Server;
+let port: number;
+let asked: IncomingMessage[];
+let streams: ServerResponse[];
+let links: ReturnType<typeof createRemoteLink>[];
+
+function answer(req: IncomingMessage, res: ServerResponse): void {
+  asked.push(req);
+  const give = (status: number, body: string) =>
+    res.writeHead(status, { "content-type": "application/json" }).end(body);
+  if (state.service !== null && req.headers["cf-access-client-secret"] !== state.service) {
+    res.writeHead(302, { location: "https://team.cloudflareaccess.com/cdn-cgi/access" }).end();
+    return;
+  }
+  const token = /^Bearer (.*)$/.exec(req.headers.authorization ?? "")?.[1];
+  const person = state.tokens[token ?? ""];
+  if (person === undefined) return void give(401, refusal("Not signed in."));
+  const projects = state.granted ? [{ id: "5a0b", name: "Shop", writes: true }] : [];
+  if (req.url === SESSION_PATH) {
+    const expiresAt = "2027-01-27T12:00:00.000Z";
+    return void give(200, JSON.stringify({ ...person, expiresAt, projects }));
+  }
+  if (!state.granted) return void give(404, refusal("No such project."));
+  if (req.url === BASE + HOST_EVENTS_PATH) {
+    res.writeHead(200, { "content-type": "text/event-stream" }).write(":\n\n");
+    streams.push(res);
+    return;
+  }
+  if (req.url === `${BASE}/images`) {
+    req.resume();
+    return void give(201, JSON.stringify({ src: "asset://ab", width: 2, height: 3 }));
+  }
+  if (req.url !== BASE + HOST_PATH) return void give(404, refusal("Nothing is here."));
+  give(
+    200,
+    JSON.stringify({
+      name: "opendesign",
+      version: "0.1.0",
+      protocols: SYNC_PROTOCOLS,
+      schema: state.schema,
+      environment: "theirs",
+      kind: "project",
+      folder: "Shop",
+    }),
+  );
+}
+
+async function listen(at = 0): Promise<void> {
+  server = createServer(answer);
+  await new Promise<void>((resolve) => server.listen(at, "127.0.0.1", resolve));
+  ({ port } = server.address() as AddressInfo);
+}
+const stop = () =>
+  new Promise((resolve) => {
+    server.close(resolve);
+    server.closeAllConnections();
+  });
+
+beforeEach(async () => {
+  state = {
+    tokens: { ann: { id: "a1", name: "Ann" }, eve: { id: "e1", name: "Eve" } },
+    granted: true,
+    service: null,
+    schema: SCHEMA_VERSION,
+  };
+  [asked, streams, links] = [[], [], []];
+  await listen();
+});
+afterEach(async () => {
+  await Promise.all(links.map((one) => one.quit([])));
+  await stop();
+});
+
+async function until(holds: () => boolean): Promise<void> {
+  // oxlint-disable-next-line no-await-in-loop -- one look after the other
+  while (!holds()) await new Promise((resolve) => setTimeout(resolve, 2));
+}
+
+function link(kept: string | null = null, options: Partial<RemoteLinkOptions> = {}) {
+  const told = {
+    kept,
+    asks: [] as ({ message: string | null; busy: boolean } | null)[],
+    accounts: [] as { name: string; project: string; writes: boolean }[],
+    reached: [] as boolean[],
+    reports: [] as string[],
+    withdrawn: [] as string[],
+    failures: [] as string[],
+    changed: [] as HostList[],
+  };
+  const made = createRemoteLink({
+    address: readRemoteAddress(`http://127.0.0.1:${port}${BASE}/`),
+    headers: {},
+    tokens: {
+      read: () => told.kept,
+      keep: (token) => void (told.kept = token),
+      forget: () => void (told.kept = null),
+    },
+    ask: (one) => void told.asks.push(one),
+    onAccount: (account) => void told.accounts.push(account),
+    onReached: (_reached, again) => void told.reached.push(again),
+    report: (message) => void told.reports.push(message),
+    withdraw: (message) => void told.withdrawn.push(message),
+    onFailed: (message) => void told.failures.push(message),
+    onChanged: (list) => void told.changed.push(list),
+    retryMs: 5,
+    ...options,
+  });
+  links.push(made);
+  return Object.assign(made, { told });
+}
+
+test("a person signs in once: their token is kept, and sent with each request", async () => {
+  const one = link();
+  await one.start();
+  expect(one.told.asks).toEqual([{ message: null, busy: false }]);
+  expect(asked).toEqual([]);
+  await one.signIn("wrong");
+  expect(one.told.asks.at(-1)?.message).toContain("not valid");
+  expect(one.told.kept).toBeNull();
+  await one.signIn("ann");
+  expect(one.told.asks.at(-1)).toBeNull();
+  expect(one.told.kept).toBe("ann");
+  expect(one.told.accounts).toEqual([{ name: "Ann", project: "Shop", writes: true }]);
+  expect(one.now?.agents).toEqual({ on: true, url: `http://127.0.0.1:${port}${BASE}/mcp` });
+  expect([one.joined, one.remote, one.now?.owned]).toEqual([true, true, false]);
+
+  const next = link("ann");
+  await next.start();
+  expect(next.told.asks).toEqual([]);
+  expect(next.told.reached).toEqual([false]);
+  await until(() => streams.length === 2);
+  streams[1]!.write("data: files\n\n");
+  await until(() => next.told.changed.length > 0);
+  expect(next.told.changed).toEqual(["files"]);
+});
+
+test("a server that goes is waited for, and nothing asked meanwhile waits or goes elsewhere", async () => {
+  const one = link("ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  const at = port;
+  await stop();
+  await until(() => one.told.reports.length > 0);
+  expect(one.told.reports[0]).toContain("does not answer");
+  expect(one.now).toBeNull();
+  expect(await one.reach()).toBeNull();
+  await listen(at);
+  await until(() => one.now !== null);
+  expect(one.told.withdrawn).toEqual(one.told.reports);
+  expect(one.told.reached).toEqual([false, true]);
+  expect(one.told.kept).toBe("ann");
+});
+
+test("one that never answered is waited for from the start, and its address is the only one", async () => {
+  const at = port;
+  await stop();
+  const one = link("ann");
+  void one.start();
+  await until(() => one.told.reports.length > 0);
+  const reached = one.reach();
+  await listen(at);
+  expect((await reached)?.client.address).toBe(`http://127.0.0.1:${at}${BASE}`);
+  expect(one.told.failures).toEqual([]);
+});
+
+test("an access that ends asks to sign in again, and the window stays its person's", async () => {
+  const one = link("ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  const { ann } = state.tokens;
+  delete state.tokens.ann;
+  streams[0]!.destroy();
+  await until(() => one.told.asks.length > 0);
+  expect(one.told.asks[0]?.message).toContain("Your access ended");
+  expect(one.told.kept).toBeNull();
+  await one.signIn("eve");
+  expect(one.told.asks.at(-1)?.message).toContain("another person's");
+  expect(one.now).toBeNull();
+  state.tokens["ann-2"] = ann!;
+  await one.signIn("ann-2");
+  expect(one.told.reached).toEqual([false, true]);
+  expect(one.told.kept).toBe("ann-2");
+});
+
+test("a project taken back is looked for again, with the same token", async () => {
+  state.granted = false;
+  const one = link("ann");
+  void one.start();
+  await until(() => one.told.asks.length > 0);
+  expect(one.told.asks[0]?.message).toContain("No such project.");
+  expect(one.told.kept).toBe("ann");
+  state.granted = true;
+  await until(() => one.now !== null);
+  expect(one.told.asks.at(-1)).toBeNull();
+});
+
+test("what is in front of the server gets the headers it wants, and is told from the server", async () => {
+  state.service = "s3cret";
+  const without = link("ann");
+  void without.start();
+  await until(() => without.told.reports.length > 0);
+  expect(without.told.reports[0]).toContain("--join-headers");
+  expect(without.told.kept).toBe("ann");
+  const read = readHeaders(
+    "# Access\nCF-Access-Client-Id: id\r\nCF-Access-Client-Secret: s3cret\n",
+  );
+  const one = link("ann", { headers: read.ok ? read.headers : {} });
+  await one.start();
+  expect(one.now).not.toBeNull();
+});
+
+test("one of another version, or no address of a project, is not used", async () => {
+  state.schema = SCHEMA_VERSION + 1;
+  const old = link("ann");
+  void old.start();
+  await until(() => old.told.reports.length > 0);
+  expect(old.told.reports[0]).toContain("update the older");
+  expect(old.now).toBeNull();
+
+  const wrong = link("ann", { address: readRemoteAddress("https://design.example.com") });
+  await wrong.start();
+  expect(wrong.told.failures[0]).toContain("is not the address of a project");
+  expect(await wrong.reach()).toBeNull();
+});
+
+test("an address is a project's, over https unless it is of this machine", () => {
+  const base = "https://design.example.com/projects/5a0b";
+  expect(readRemoteAddress(`${base}/#opendesign%3A`)).toEqual({
+    origin: "https://design.example.com",
+    place: "design.example.com",
+    base,
+  });
+  for (const wrong of [
+    "http://design.example.com/projects/5a0b",
+    "https://ann:x@design.example.com/projects/5a0b",
+    "https://design.example.com/projects/../mcp",
+    "https://design.example.com/projects/5a0b/mcp",
+    "ftp://localhost/projects/5a0b",
+    "design",
+  ]) {
+    expect(typeof readRemoteAddress(wrong)).toBe("string");
+  }
+});
+
+test("the headers given are those of what is in front alone, and no value is told", () => {
+  for (const [text, why] of [
+    ["Authorization: Bearer s3cret", "authorization"],
+    ["cookie: s3cret", "cookie"],
+    ["Host: s3cret", "host"],
+    ["A: b\n\ns3cret", "line 3"],
+    ["A: s3cret\u0007", "line 1"],
+  ] as const) {
+    const read = readHeaders(text);
+    expect(read.ok ? "" : read.message).toContain(why);
+    expect(read.ok ? "" : read.message).not.toContain("s3cret");
+  }
+});
+
+test("an image is sent as its bytes, where an agent sends one", async () => {
+  const address = readRemoteAddress(`http://127.0.0.1:${port}${BASE}`);
+  if (typeof address === "string") throw new Error(address);
+  const client = createRemoteClient(address, () => "ann");
+  expect(await client.addImage(new Uint8Array(3))).toEqual({
+    ok: true,
+    src: "asset://ab",
+    width: 2,
+    height: 3,
+  });
+  expect(asked.at(-1)?.headers).toMatchObject({ "content-length": "3" });
+  state.granted = false;
+  expect(await client.addImage(new Uint8Array(3))).toEqual({
+    ok: false,
+    message: "No such project.",
+  });
+});
+
+test("a token is on the disk encrypted, for its server, or not at all", async () => {
+  const folder = await fs.mkdtemp(join(tmpdir(), "opendesign-tokens-"));
+  try {
+    const path = join(folder, "sub/servers.json");
+    const vault = {
+      safe: true,
+      encryptString: (text: string) => Buffer.from([...text].toReversed().join("")),
+      decryptString: (bytes: Buffer) => [...bytes.toString()].toReversed().join(""),
+    };
+    const [here, there] = ["https://a.example", "https://b.example"].map((origin) =>
+      createTokenStore(path, origin, vault),
+    );
+    here!.keep("od_person_1");
+    there!.keep("od_person_2");
+    expect([here!.read(), there!.read()]).toEqual(["od_person_1", "od_person_2"]);
+    expect(await fs.readFile(path, "utf8")).not.toContain("od_person");
+    expect((await fs.stat(path)).mode & 0o777).toBe(0o600);
+    here!.forget();
+    expect([here!.read(), there!.read()]).toEqual([null, "od_person_2"]);
+    const open = createTokenStore(path, "https://c.example", { ...vault, safe: false });
+    open.keep("od_person_3");
+    expect(open.read()).toBeNull();
+    expect(await fs.readFile(path, "utf8")).not.toContain("c.example");
+    there!.forget();
+    expect(await fs.readdir(join(folder, "sub"))).toEqual([]);
+  } finally {
+    await fs.rm(folder, { recursive: true, force: true });
+  }
+});

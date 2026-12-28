@@ -1,0 +1,3381 @@
+/*
+ * The editor's own styles. Class selectors on editor elements only: no reset, no universal or tag
+ * selector, nothing that matches a node of the scene. The scene root resets every inherited
+ * property, so the fonts and colors set here stop at it. It does not reset custom properties: the
+ * palette (`--od-ui-*`) is declared on elements that never hold the scene, or a design's `var()`
+ * would resolve here and not in its export.
+ *
+ * The editor follows the system's appearance, light or dark (#185); a design does not: it looks the
+ * same in both. The few rules below that style the scene have fixed colors.
+ *
+ * With no reset, a control of the editor needs a class that draws its box, or it keeps the
+ * browser's look: the shared ones below, else its own (`scripts/check-controls.ts` checks it).
+ *
+ * One exception, the only place the editor styles a node of the scene: the placeholder of a
+ * missing image, on an `img` the scene marks with `data-od-missing` while its source fails to load
+ * (see `MISSING_IMAGE_ATTRIBUTE` in `scene.ts`). An image with both a width and a height keeps its
+ * box: the placeholder only paints. Chrome lays out a broken `img` with an empty `alt` at 0×0
+ * otherwise, so the scene marks it `unsized` and the placeholder is an image (`content`) shown at
+ * 24×24, since its natural size is unknown. It moves to the HUD in milestone 5.
+ *
+ * A second exception, paint only: above 150% zoom the camera container carries
+ * `data-od-pixelated` (see `PIXELATED_ATTRIBUTE` in `camera-view.ts`), and images render with
+ * crisp pixels. `image-rendering` is not in the CSS subset, so no node sets it.
+ *
+ * Culling and level of detail (#67, see `culling.ts`), only on a page large enough to be culled,
+ * none of which moves a box:
+ * - an unmounted artboard's slot holds a placeholder (`data-od-placeholder`, not a node) of its
+ *   size, in its background color, or this gray without one;
+ * - a node whose size bucket (`data-od-size`, from `scene.ts`) is at most the camera container's
+ *   LOD level (`data-od-lod`, from the zoom) is hidden with `visibility`, which keeps its box;
+ * - below 25% zoom, with `data-od-no-filters` on the camera container (set only when no absolutely
+ *   positioned node depends on a filtered one for its containing block), `filter` and
+ *   `backdrop-filter` are turned off; `isolation` keeps the stacking context they made.
+ */
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+/*
+ * The interface's font, the same on every machine (#289): Inter, shipped with the page. Under a name
+ * of our own: a design that asks for Inter would find it here, on a computer where what it renders
+ * and exports does not.
+ */
+@font-face {
+  font-family: "opendesign UI";
+  font-weight: 100 900;
+  font-display: block;
+  src: url("renderer.woff2") format("woff2");
+}
+
+/* Its family is set with the palette below, for the same reason: this holds the scene. */
+body {
+  display: flex;
+  flex-direction: column;
+  font: 13px/1.4 sans-serif;
+}
+
+/*
+ * The palette: every color of the editor is a role here, light then dark (`bun run lint:colors`
+ * refuses any other, and a role with no dark value). It is declared on the editor's outermost
+ * elements, none of which holds the scene (see the header), and so is `color-scheme`, which gives
+ * native controls and scroll bars the same appearance. `--od-ui-canvas` is also the color of a
+ * window before its page paints (`WINDOW_COLORS` in `core`).
+ */
+body::before,
+.od-tabs,
+.od-status,
+.od-notice,
+.od-sharing,
+.od-empty,
+.od-library-area,
+.od-agents-area,
+.od-panel,
+.od-splitter,
+.od-scene-empty,
+.od-hud,
+.od-comments,
+.od-toolbar-area,
+.od-canvas-message-area,
+.od-palette-backdrop,
+.od-gate {
+  /* The one place that names the interface's font; the others are for the scripts it lacks. */
+  --od-font: "opendesign UI", system-ui, sans-serif;
+  font-family: var(--od-font);
+
+  /* Surfaces: behind the artboards; behind Home's and the Library's cards; the tab bar and what is
+     sunk in a card; a panel, a card, a menu or a button; a field in a panel. */
+  --od-ui-canvas: #e8e8e8;
+  --od-ui-backdrop: #f5f5f5;
+  --od-ui-sunken: #ececec;
+  --od-ui-surface: #ffffff;
+  --od-ui-field: #ececec;
+  /* A row or a button under the pointer, a selected row; a small button under the pointer, and one
+     that is already on a hovered background. */
+  --od-ui-surface-hover: #f0f0f0;
+  --od-ui-surface-selected: #d6ebff;
+  --od-ui-control-hover: #e2e2e2;
+  --od-ui-control-strong: #d4d4d4;
+  /* Lines: around a control or a card, between the parts of a panel, under the pointer. */
+  --od-ui-border: #d4d4d4;
+  --od-ui-border-soft: #e0e0e0;
+  --od-ui-border-strong: #b4b4b4;
+  /* Text, from the most to the least present; an icon at rest. */
+  --od-ui-text: #1f1f1f;
+  --od-ui-text-secondary: #545454;
+  --od-ui-text-muted: #6b6b6b;
+  --od-ui-text-faint: #7a7a7a;
+  --od-ui-text-disabled: #a0a0a0;
+  --od-ui-icon: #7a7a7a;
+  /* The accent, a light fill of it, text on that fill, and text on the accent itself. Link text: the
+     accent on white is under the 4.5:1 that WCAG AA asks of small text. */
+  --od-ui-accent: #0d99ff;
+  --od-ui-accent-soft: #e5f2ff;
+  --od-ui-accent-text: #0b5cad;
+  --od-ui-on-accent: #ffffff;
+  --od-ui-link: #2f6fde;
+  /* The main button, and a message over the panels. */
+  --od-ui-primary: #1f1f1f;
+  --od-ui-primary-hover: #454545;
+  --od-ui-on-primary: #ffffff;
+  /* What went wrong or cannot be undone, what to know, what went well. */
+  --od-ui-danger: #7a1a12;
+  --od-ui-danger-surface: #fde4e1;
+  --od-ui-danger-border: #eabbb6;
+  --od-ui-danger-border-strong: #d19a92;
+  --od-ui-notice: #5c4500;
+  --od-ui-notice-surface: #fdf3d4;
+  --od-ui-notice-border: #e6cf8a;
+  --od-ui-success: #24461a;
+  --od-ui-success-surface: #e8f3e3;
+  --od-ui-success-border: #b9d4b0;
+  /* The dot of what runs. */
+  --od-ui-online: #2c8a45;
+  /* The HUD and the comment pins, over the canvas and over designs: the agents' marks, the snap
+     guides and spacing handles (a color nothing else uses), an artboard's name, a refused drop, the
+     inside of a handle. Most are the same in both appearances, as the designs under them are; the
+     text on the accent and on these is not. */
+  --od-ui-working: #8b5cf6;
+  --od-ui-guide: #f2385a;
+  --od-ui-artboard-name: #6b6b6b;
+  --od-ui-refused: #5c5c5c;
+  --od-ui-handle: #ffffff;
+  --od-ui-pin: #f5a623;
+  --od-ui-pin-detached: #b8b8b8;
+  --od-ui-pin-border: #ffffff;
+  --od-ui-on-pin: #1f1f1f;
+  /* Under what floats, behind the palette, and around a color's swatch. */
+  --od-ui-shadow: #0000002e;
+  --od-ui-scrim: #0000001f;
+  --od-ui-swatch-border: #00000026;
+
+  color-scheme: light dark;
+  color: var(--od-ui-text);
+
+  @media (prefers-color-scheme: dark) {
+    --od-ui-canvas: #1e1e1e;
+    --od-ui-backdrop: #1e1e1e;
+    --od-ui-sunken: #181818;
+    --od-ui-surface: #2a2a2a;
+    --od-ui-field: #383838;
+    --od-ui-surface-hover: #353535;
+    --od-ui-surface-selected: #1b4160;
+    --od-ui-control-hover: #454545;
+    --od-ui-control-strong: #575757;
+    --od-ui-border: #484848;
+    --od-ui-border-soft: #3a3a3a;
+    --od-ui-border-strong: #6e6e6e;
+    --od-ui-text: #ebebeb;
+    --od-ui-text-secondary: #c4c4c4;
+    --od-ui-text-muted: #ababab;
+    --od-ui-text-faint: #a3a3a3;
+    --od-ui-text-disabled: #757575;
+    --od-ui-icon: #a3a3a3;
+    --od-ui-accent: #0d99ff;
+    --od-ui-accent-soft: #1e3a52;
+    --od-ui-accent-text: #8accff;
+    --od-ui-on-accent: #000000;
+    --od-ui-link: #75aeff;
+    --od-ui-primary: #ebebeb;
+    --od-ui-primary-hover: #ffffff;
+    --od-ui-on-primary: #1f1f1f;
+    --od-ui-danger: #ffaba1;
+    --od-ui-danger-surface: #47231f;
+    --od-ui-danger-border: #7d4039;
+    --od-ui-danger-border-strong: #a8584f;
+    --od-ui-notice: #f3dc97;
+    --od-ui-notice-surface: #3f3517;
+    --od-ui-notice-border: #6e5d27;
+    --od-ui-success: #b9dfab;
+    --od-ui-success-surface: #273b20;
+    --od-ui-success-border: #4a6b3d;
+    --od-ui-online: #4cc26b;
+    --od-ui-working: #8b5cf6;
+    --od-ui-guide: #f2385a;
+    --od-ui-artboard-name: #ababab;
+    --od-ui-refused: #9e9e9e;
+    --od-ui-handle: #ffffff;
+    --od-ui-pin: #f5a623;
+    --od-ui-pin-detached: #b8b8b8;
+    --od-ui-pin-border: #ffffff;
+    --od-ui-on-pin: #1f1f1f;
+    --od-ui-shadow: #00000080;
+    --od-ui-scrim: #00000080;
+    --od-ui-swatch-border: #ffffff40;
+  }
+}
+
+/* The canvas's color, behind everything: `body` holds the scene, so it cannot read the palette. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: var(--od-ui-canvas);
+}
+
+.od-status {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--od-ui-danger-border);
+  background: var(--od-ui-danger-surface);
+  color: var(--od-ui-danger);
+  white-space: pre-wrap;
+}
+
+.od-notice {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--od-ui-notice-border);
+  background: var(--od-ui-notice-surface);
+  color: var(--od-ui-notice);
+  white-space: pre-wrap;
+}
+
+/* Who edits the design, and what of the person's it did not take (#267), under the notice. */
+.od-sharing-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--od-ui-notice-border);
+  background: var(--od-ui-notice-surface);
+  color: var(--od-ui-notice);
+}
+
+.od-sharing-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.od-sharing-count {
+  white-space: nowrap;
+}
+
+.od-sharing-draft,
+.od-sharing-problem {
+  display: block;
+}
+
+.od-sharing-draft {
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.od-sharing-draft::before {
+  content: "“";
+}
+
+.od-sharing-draft::after {
+  content: "”";
+}
+
+/* The tab bar (#167), as tall as `TAB_BAR_HEIGHT`: the document's page is laid out below it. */
+.od-tabs {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 8px;
+  border-bottom: 1px solid var(--od-ui-border);
+  background: var(--od-ui-sunken);
+  user-select: none;
+}
+
+/* On a Mac it is the window's title bar: it moves the window, beside the window's buttons. */
+.od-tabs[data-title-bar] {
+  -webkit-app-region: drag;
+}
+
+.od-tabs[data-window-buttons] {
+  padding-left: 84px;
+}
+
+.od-tabs-line {
+  flex: none;
+  width: 1px;
+  height: 18px;
+  background: var(--od-ui-border);
+}
+
+.od-tabs-list {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.od-tab {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 28px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--od-ui-text-secondary);
+  font: inherit;
+  -webkit-app-region: no-drag;
+}
+
+.od-tab:hover {
+  background: var(--od-ui-control-hover);
+}
+
+.od-tab[data-active="true"] {
+  background: var(--od-ui-surface);
+  color: var(--od-ui-text);
+  /* Inside: the list, which scrolls, would cut it. */
+  box-shadow: inset 0 0 0 1px var(--od-ui-border);
+}
+
+.od-tab[data-dragging] {
+  opacity: 0.7;
+}
+
+.od-tab-home {
+  gap: 6px;
+  padding: 0 10px;
+}
+
+.od-tab-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}
+
+.od-tab-label {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* In place of the name, whose icon and text stay where they were. */
+.od-tab-rename {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 190px;
+  padding: 0 4px 0 10px;
+}
+
+.od-tab-new {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--od-ui-text-secondary);
+  -webkit-app-region: no-drag;
+}
+
+.od-tab-new:hover {
+  background: var(--od-ui-control-hover);
+  color: var(--od-ui-text);
+}
+
+/* What is about the whole window, at the other end of the bar. */
+.od-tabs-end {
+  flex: none;
+  margin-left: auto;
+}
+
+.od-agents-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--od-ui-text-secondary);
+  font: inherit;
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+
+.od-agents-item:hover,
+.od-agents-item[aria-expanded="true"] {
+  background: var(--od-ui-control-hover);
+  color: var(--od-ui-text);
+}
+
+.od-agents-problem {
+  color: var(--od-ui-danger);
+}
+
+/* The MCP server: a full dot while it is on, a ring while it is off. */
+.od-agents-dot {
+  box-sizing: border-box;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: 2px solid var(--od-ui-danger);
+  border-radius: 4px;
+}
+
+.od-agents-dot[data-state="on"] {
+  border-color: var(--od-ui-online);
+  background: var(--od-ui-online);
+}
+
+.od-tab-agents,
+.od-tab-unsaved {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin: 0 2px;
+  border-radius: 4px;
+  background: var(--od-ui-text-muted);
+}
+
+/* The color of the agents' working marks on the canvas. */
+.od-tab-agents {
+  background: var(--od-ui-working);
+}
+
+.od-tab-close {
+  display: flex;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin: 0 4px 0 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--od-ui-text-muted);
+}
+
+.od-tab-close:hover {
+  background: var(--od-ui-control-strong);
+  color: var(--od-ui-text);
+}
+
+.od-stage {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The shared controls (`controls.tsx`). */
+.od-ui-button,
+.od-ui-input,
+.od-ui-select {
+  box-sizing: border-box;
+  height: 32px;
+  margin: 0;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 8px;
+  background: var(--od-ui-surface);
+  color: var(--od-ui-text);
+  font: 13px/1.4 var(--od-font);
+}
+
+.od-ui-button {
+  display: inline-flex;
+  flex: none;
+  gap: 7px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 12px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.od-ui-input {
+  min-width: 0;
+  padding: 0 10px;
+}
+
+.od-ui-input::placeholder {
+  color: var(--od-ui-text-muted);
+}
+
+.od-ui-select {
+  padding: 0 30px 0 10px;
+  appearance: none;
+  cursor: pointer;
+}
+
+/* A select and its arrow, which lets the pointer through to it. */
+.od-ui-select-box {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  color: var(--od-ui-text);
+}
+
+.od-ui-select-box .od-icon {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  pointer-events: none;
+}
+
+/* A field with an icon before its text, or a hint after it, which lets the pointer through. */
+.od-ui-input-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.od-ui-input-box .od-ui-input {
+  width: 100%;
+}
+
+.od-ui-input-box[data-icon] .od-ui-input {
+  padding-left: 33px;
+}
+
+.od-ui-input-box[data-hint] .od-ui-input:placeholder-shown {
+  padding-right: 60px;
+}
+
+.od-ui-input-box .od-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--od-ui-icon);
+  pointer-events: none;
+}
+
+.od-ui-input-hint {
+  position: absolute;
+  right: 10px;
+  display: none;
+  padding: 0 5px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 4px;
+  color: var(--od-ui-text-muted);
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+}
+
+.od-ui-input:placeholder-shown + .od-ui-input-hint {
+  display: block;
+}
+
+.od-ui-select-box[data-icon] .od-ui-select {
+  padding-left: 33px;
+}
+
+.od-ui-select-box[data-icon] .od-icon:first-child {
+  right: auto;
+  left: 10px;
+}
+
+.od-ui-button:enabled:hover,
+.od-ui-select:enabled:hover {
+  border-color: var(--od-ui-border-strong);
+  background: var(--od-ui-surface-hover);
+}
+
+.od-ui-input:enabled:hover {
+  border-color: var(--od-ui-border-strong);
+}
+
+.od-ui-button[data-variant="primary"] {
+  border-color: var(--od-ui-primary);
+  background: var(--od-ui-primary);
+  color: var(--od-ui-on-primary);
+  font-weight: 500;
+}
+
+.od-ui-button[data-variant="primary"]:enabled:hover {
+  border-color: var(--od-ui-primary-hover);
+  background: var(--od-ui-primary-hover);
+}
+
+.od-ui-button[data-variant="danger"] {
+  border-color: var(--od-ui-danger-border);
+  color: var(--od-ui-danger);
+}
+
+.od-ui-button[data-variant="danger"]:enabled:hover {
+  border-color: var(--od-ui-danger-border-strong);
+  background: var(--od-ui-danger-surface);
+}
+
+/* The quiet ones, with no border: a field keeps its fill, a button and a select have none. */
+.od-ui-button[data-quiet] {
+  padding: 0 10px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 500;
+}
+
+.od-ui-button[data-quiet]:enabled:hover {
+  border-color: transparent;
+  background: var(--od-ui-control-hover);
+}
+
+.od-ui-button[data-quiet][data-variant="danger"]:enabled:hover {
+  background: var(--od-ui-danger-surface);
+}
+
+.od-ui-button[data-quiet][data-variant="normal"] .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-ui-button[data-square] {
+  width: 32px;
+  padding: 0;
+}
+
+.od-ui-input[data-quiet] {
+  border-color: transparent;
+}
+
+.od-ui-select-box[data-quiet] {
+  color: var(--od-ui-text-muted);
+}
+
+.od-ui-select[data-quiet] {
+  padding-right: 28px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--od-ui-text-muted);
+  field-sizing: content;
+}
+
+.od-ui-select[data-quiet]:enabled:hover {
+  border-color: transparent;
+  background: var(--od-ui-control-hover);
+}
+
+/* The text and its icons together. */
+.od-ui-select-box[data-quiet]:has(.od-ui-select:enabled:hover),
+.od-ui-select[data-quiet]:enabled:hover {
+  color: var(--od-ui-text);
+}
+
+.od-ui-button:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: 1px;
+}
+
+/* On the border itself, so it takes no room around a field. */
+.od-ui-input:focus-visible:enabled,
+.od-ui-select:focus-visible:enabled {
+  border-color: var(--od-ui-accent);
+  outline: 1px solid var(--od-ui-accent);
+}
+
+.od-ui-button:disabled,
+.od-ui-input:disabled,
+.od-ui-select:disabled,
+.od-ui-select-box:has(:disabled) .od-icon,
+.od-ui-input-box:has(:disabled) .od-icon,
+.od-ui-input-box:has(:disabled) .od-ui-input-hint {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* One line thick: with no border at rest, two would be heavy. */
+.od-ui-select[data-quiet]:focus-visible:enabled {
+  outline: none;
+}
+
+.od-icon {
+  flex: none;
+}
+
+/* An icon that stands for a word, on the middle of the text around it. */
+.od-icon-named {
+  position: relative;
+  display: inline-flex;
+  vertical-align: middle;
+}
+
+/* The word, for assistive technology only: placed in its icon, so it scrolls and clips with it. */
+.od-icon-word {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+/* A bar that floats over the bottom of what is around it (`floating-bar.tsx`): 40 px tall, 16 px
+   from the edge, the same on every screen. It covers the bottom 56 px, which what is under or above
+   it counts with: Home's end and its confirmation, the canvas's message area, and the margin
+   of Zoom to Fit (`FIT_PADDING_PX`). */
+.od-floating-bar {
+  position: absolute;
+  right: 0;
+  bottom: 16px;
+  left: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  display: flex;
+  gap: 2px;
+  align-items: center;
+  width: fit-content;
+  max-width: calc(100% - 32px);
+  height: 40px;
+  margin: 0 auto;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--od-ui-surface);
+  box-shadow:
+    0 0 0 1px var(--od-ui-border),
+    0 8px 24px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  white-space: nowrap;
+  user-select: none;
+}
+
+.od-floating-bar-line {
+  flex: none;
+  width: 1px;
+  height: 20px;
+  margin: 0 4px;
+  background: var(--od-ui-border-strong);
+}
+
+/* The bar of what to do with a selection (`selection-bar.tsx`), as it shows, while a double click on
+   an item under it may be going on. */
+.od-selection-bar[data-through] {
+  pointer-events: none;
+}
+
+/* As far from the bar's edge and from the line as the text of a button is. */
+.od-selection-bar-count {
+  padding: 0 10px;
+  font-weight: 500;
+}
+
+/* Too narrow for the words, the icons stay: the words are still the buttons' names. */
+@media (max-width: 960px) {
+  .od-selection-bar .od-ui-button {
+    position: relative;
+    width: 32px;
+    padding: 0;
+  }
+
+  .od-selection-bar .od-ui-button-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+/* Home (#166): the window's first tab. What floats over its cards sits in it. */
+.od-empty {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  background: var(--od-ui-backdrop);
+}
+
+.od-document {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.od-status[hidden],
+.od-notice[hidden],
+.od-library-area[hidden],
+.od-agents-area[hidden],
+.od-empty[hidden],
+.od-document[hidden],
+.od-scene-empty[hidden] {
+  display: none;
+}
+
+/* The shell: the left panel, the canvas, the right panel. */
+.od-shell {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The canvas and what floats over it, stacked apart from the rest of the window. */
+.od-canvas-area {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  isolation: isolate;
+}
+
+.od-canvas-slot,
+.od-canvas {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Where the canvas's toolbar is: as wide as the canvas, so that the toolbar can tell a narrow one.
+   Not the canvas itself, or the sizes of a design would have the editor as their container. */
+.od-toolbar-area {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 1;
+  height: 56px;
+  container-type: inline-size;
+  pointer-events: none;
+}
+
+.od-toolbar {
+  pointer-events: auto;
+}
+
+/* The tool in use, in the canvas's toolbar (`toolbar.tsx`). */
+.od-toolbar .od-ui-button[aria-pressed="true"],
+.od-toolbar .od-ui-button[aria-pressed="true"]:enabled:hover {
+  background: var(--od-ui-accent);
+  color: var(--od-ui-on-accent);
+}
+
+.od-toolbar .od-ui-button[aria-pressed="true"] .od-icon {
+  color: var(--od-ui-on-accent);
+}
+
+/* As wide as the widest zoom, so that the bar stays still while the zoom changes. */
+.od-toolbar-zoom .od-ui-button {
+  min-width: 88px;
+  justify-content: space-between;
+  font-variant-numeric: tabular-nums;
+}
+
+/* In a canvas too narrow for the bar and 16 px beside it, the bar is as tall and what it holds is
+   closer together: it fits down to 320 px. */
+@container (max-width: 419px) {
+  .od-toolbar {
+    max-width: none;
+  }
+
+  .od-toolbar .od-floating-bar-line {
+    margin: 0 2px;
+  }
+
+  .od-toolbar .od-ui-button {
+    gap: 4px;
+    padding: 0 4px;
+  }
+
+  .od-toolbar .od-ui-button[data-square] {
+    width: 28px;
+    padding: 0;
+  }
+
+  .od-toolbar-zoom .od-ui-button {
+    min-width: 72px;
+  }
+}
+
+/* What opens from the toolbar is above it, clear of the bar's padding around the button: there is
+   nothing but the edge of the window below. */
+.od-popup.od-action-menu {
+  position-area: top span-right;
+  margin: 2px 0 8px;
+  max-width: 260px;
+  font-weight: 400;
+  white-space: normal;
+}
+
+.od-action-menu .od-option {
+  gap: 8px;
+  padding: 0 8px;
+}
+
+.od-action-menu .od-option .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-action-menu .od-option-hint {
+  flex: none;
+  padding-left: 16px;
+}
+
+.od-action-menu-note {
+  margin: 4px 0 0;
+  padding: 6px 8px 4px;
+  border-top: 1px solid var(--od-ui-border-soft);
+  color: var(--od-ui-text-muted);
+  line-height: 1.4;
+}
+
+/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), 8 px above the toolbar. */
+.od-canvas-message-area {
+  position: absolute;
+  right: 16px;
+  bottom: 64px;
+  left: 16px;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  pointer-events: none;
+}
+
+/* A message in a card, with its details and a button to close it (`message-box.tsx`). */
+.od-message-box {
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 440px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 10px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 24px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  font-size: 12px;
+  /* The area it is in may let presses through. */
+  pointer-events: auto;
+}
+
+.od-message-box-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 4px 4px 12px;
+}
+
+.od-message-box-title {
+  font-weight: 500;
+}
+
+.od-message-box .od-ui-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.od-message-box-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 132px;
+  margin: 0;
+  padding: 0 12px 10px;
+  overflow-y: auto;
+  color: var(--od-ui-text-secondary);
+  line-height: 1.4;
+  list-style: none;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.od-message-box-lines:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -2px;
+}
+
+.od-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--od-ui-surface);
+  color: var(--od-ui-text);
+  font-size: 12px;
+}
+
+.od-panel[data-side="left"] {
+  border-right: 1px solid var(--od-ui-border-soft);
+}
+
+.od-panel[data-side="right"] {
+  border-left: 1px solid var(--od-ui-border-soft);
+}
+
+/* Its toggle is as far from the top as in the open panel's heading. */
+.od-panel-collapsed {
+  align-items: center;
+  width: 32px;
+  padding-top: 10px;
+}
+
+.od-panel-stack {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* The columns of the side panels, from their edges: headings, page names and the layers' chevrons
+   start at 10px; the buttons at the end of a heading or a row stop at 6px. A row is inset by 4px. */
+.od-panel-heading {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  height: 28px;
+  padding: 0 6px 0 10px;
+  color: var(--od-ui-text-muted);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+.od-panel-heading-actions {
+  display: flex;
+  gap: 2px;
+}
+
+/* The heading of a whole panel, whose content scrolls under its line: as far from the top as the
+   first one of the other panel, and as high but for the line. */
+.od-panel-title {
+  height: 29px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-panel-empty {
+  margin: 12px 10px;
+  color: var(--od-ui-text-secondary);
+}
+
+.od-panel-message {
+  padding: 6px 10px;
+  border-top: 1px solid var(--od-ui-danger-border);
+  background: var(--od-ui-danger-surface);
+  color: var(--od-ui-danger);
+}
+
+/* Every icon button of the panels. */
+.od-panel-toggle,
+.od-panel-action,
+.od-page-delete,
+.od-layer-toggle,
+.od-layer-flag {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--od-ui-icon);
+  cursor: pointer;
+}
+
+/* What a layer is, where nothing changes it: as a flag that is on, but no button. */
+.od-layer-state {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--od-ui-icon);
+}
+
+.od-panel-toggle:hover,
+.od-panel-action:hover,
+.od-page-delete:hover,
+.od-layer-toggle:hover,
+.od-layer-flag:hover {
+  color: var(--od-ui-text);
+}
+
+.od-panel-toggle:hover,
+.od-panel-action:hover,
+.od-page-delete:hover,
+.od-layer-flag:hover {
+  background: var(--od-ui-control-hover);
+}
+
+.od-panel-toggle:focus-visible,
+.od-panel-action:focus-visible,
+.od-page-delete:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -2px;
+}
+
+.od-splitter {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: 5px;
+  margin: 0 -2px;
+  cursor: col-resize;
+}
+
+.od-splitter:hover,
+.od-splitter:focus-visible {
+  outline: none;
+  background: color-mix(in srgb, var(--od-ui-accent) 40%, transparent);
+}
+
+.od-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 1px 4px;
+  border: 1px solid var(--od-ui-accent);
+  border-radius: 3px;
+  outline: none;
+  background: var(--od-ui-surface);
+  color: inherit;
+  font: inherit;
+}
+
+/* Pages. */
+.od-pages-panel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: 35%;
+  padding-top: 6px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-pages {
+  margin: 0;
+  padding: 0 4px 6px;
+  overflow-y: auto;
+  list-style: none;
+}
+
+/* A page's and a layer's row look the same. */
+.od-page,
+.od-layer-row {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  height: 28px;
+  padding-right: 2px;
+  border-radius: 4px;
+}
+
+/* Holds its delete button while it is hidden. */
+.od-page {
+  position: relative;
+}
+
+.od-page:hover,
+.od-layer-row:hover {
+  background: var(--od-ui-surface-hover);
+}
+
+.od-page[aria-current="page"] {
+  font-weight: 500;
+}
+
+.od-page:has(.od-page-name:focus-visible) {
+  outline: 1px solid var(--od-ui-accent);
+  outline-offset: -1px;
+}
+
+.od-page[data-drop="before"] {
+  box-shadow: inset 0 2px 0 var(--od-ui-accent);
+}
+
+.od-page[data-drop="after"] {
+  box-shadow: inset 0 -2px 0 var(--od-ui-accent);
+}
+
+.od-page-name {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0 6px;
+  overflow: hidden;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* As wide as the delete button, which takes its place: the name keeps its width. */
+.od-page-check {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 20px;
+  color: var(--od-ui-text-muted);
+}
+
+/* Shown while the pointer is on the page or the focus on the button. Until then it takes no room,
+   but it is still there (not `display: none`), or no Tab could reach it. */
+.od-page:not(:hover) .od-page-delete:not(:focus-visible) {
+  position: absolute;
+  right: 2px;
+  clip-path: inset(50%);
+}
+
+.od-page:is(:hover, :has(.od-page-delete:focus-visible)) .od-page-check {
+  display: none;
+}
+
+/* Layers: a virtualized tree, every row the same height (`LAYER_ROW_HEIGHT` in layers.tsx). */
+.od-layers {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  padding-top: 6px;
+}
+
+.od-layers-tree {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 0 4px 6px;
+  overflow-x: hidden;
+  overflow-y: auto;
+  outline: none;
+  user-select: none;
+}
+
+.od-layers-tree:focus-visible {
+  box-shadow: inset 0 0 0 1px var(--od-ui-accent);
+}
+
+.od-layers-tree[data-dragging="refused"] {
+  cursor: not-allowed;
+}
+
+.od-layers-content {
+  position: relative;
+}
+
+.od-layer-row {
+  position: absolute;
+  right: 0;
+  left: 0;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.od-layer-row[aria-selected="true"] {
+  background: var(--od-ui-surface-selected);
+}
+
+.od-layers-tree:focus .od-layer-row[data-cursor] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--od-ui-accent) 60%, transparent);
+}
+
+.od-layer-row[data-drop-into] {
+  box-shadow: inset 0 0 0 2px var(--od-ui-accent);
+}
+
+/* A name no one gave: a chosen one stands out beside it. */
+.od-layer-name[data-derived] {
+  color: var(--od-ui-text-muted);
+}
+
+.od-layer-row[data-hidden] .od-layer-name,
+.od-layer-row[data-hidden] .od-layer-icon {
+  opacity: 0.45;
+}
+
+/* Wider than its column (12px), to be easier to press: its margins give the room back. */
+.od-layer-toggle {
+  width: 18px;
+  margin: 0 1px 0 -3px;
+}
+
+.od-layer-toggle[hidden] {
+  visibility: hidden;
+}
+
+.od-layer-icon {
+  display: flex;
+  flex: none;
+  margin-right: 6px;
+  color: var(--od-ui-icon);
+}
+
+.od-layer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.od-layer-working {
+  max-width: 40%;
+  margin-left: 4px;
+  padding: 0 4px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--od-ui-working);
+  color: var(--od-ui-on-accent);
+  font-size: 10px;
+  text-overflow: ellipsis;
+}
+
+/* A flag takes no room until the pointer is on the row, unless it is on. */
+.od-layer-row:not(:hover) .od-layer-flag[aria-pressed="false"] {
+  display: none;
+}
+
+/* But the lock keeps its place beside a hidden layer's eye: or the eye would move as the pointer
+   comes to press it, and leave the lock there. */
+.od-layer-row:not(:hover)
+  .od-layer-flag[aria-pressed="true"]
+  + .od-layer-flag[aria-pressed="false"] {
+  display: inline-flex;
+  visibility: hidden;
+}
+
+.od-layers-drop-line {
+  position: absolute;
+  right: 0;
+  height: 2px;
+  background: var(--od-ui-accent);
+  pointer-events: none;
+}
+
+.od-layers-refusal {
+  position: absolute;
+  right: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--od-ui-primary);
+  color: var(--od-ui-on-primary);
+  font-size: 11px;
+  pointer-events: none;
+}
+
+/* The scene is seen through the viewport: no scrolling at all (`clip`, not `hidden`, so not even
+   from a script), the camera moves it. */
+.od-viewport {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: clip;
+  touch-action: none;
+  user-select: none;
+}
+
+/* The camera container: transformed by Web Animations only, from its top-left corner. */
+.od-camera {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: 0 0;
+}
+
+.od-camera[data-od-pixelated] img[data-od-id] {
+  image-rendering: pixelated !important;
+}
+
+.od-camera [data-od-placeholder] {
+  /* Fixed colors: it stands for a design, the same in both appearances. */
+  background-color: #f4f4f5;
+}
+
+.od-camera[data-od-lod="0"] :is([data-od-size="0"]),
+.od-camera[data-od-lod="1"] :is([data-od-size="0"], [data-od-size="1"]),
+.od-camera[data-od-lod="2"] :is([data-od-size="0"], [data-od-size="1"], [data-od-size="2"]),
+.od-camera[data-od-lod="3"]
+  :is([data-od-size="0"], [data-od-size="1"], [data-od-size="2"], [data-od-size="3"]),
+.od-camera[data-od-lod="4"]
+  :is(
+    [data-od-size="0"],
+    [data-od-size="1"],
+    [data-od-size="2"],
+    [data-od-size="3"],
+    [data-od-size="4"]
+  ),
+.od-camera[data-od-lod="5"]
+  :is(
+    [data-od-size="0"],
+    [data-od-size="1"],
+    [data-od-size="2"],
+    [data-od-size="3"],
+    [data-od-size="4"],
+    [data-od-size="5"]
+  ),
+.od-camera[data-od-lod="6"]
+  :is(
+    [data-od-size="0"],
+    [data-od-size="1"],
+    [data-od-size="2"],
+    [data-od-size="3"],
+    [data-od-size="4"],
+    [data-od-size="5"],
+    [data-od-size="6"]
+  ),
+.od-camera[data-od-lod="7"]
+  :is(
+    [data-od-size="0"],
+    [data-od-size="1"],
+    [data-od-size="2"],
+    [data-od-size="3"],
+    [data-od-size="4"],
+    [data-od-size="5"],
+    [data-od-size="6"],
+    [data-od-size="7"]
+  ),
+.od-camera[data-od-lod="8"]
+  :is(
+    [data-od-size="0"],
+    [data-od-size="1"],
+    [data-od-size="2"],
+    [data-od-size="3"],
+    [data-od-size="4"],
+    [data-od-size="5"],
+    [data-od-size="6"],
+    [data-od-size="7"],
+    [data-od-size="8"]
+  ) {
+  visibility: hidden !important;
+}
+
+.od-camera[data-od-no-filters] [data-od-id][style*="filter:"] {
+  filter: none !important;
+  backdrop-filter: none !important;
+  isolation: isolate !important;
+}
+
+/* Under an artboard that lets the canvas show through (`placePlates` in `scene.ts`): the light canvas
+   in both appearances, or its text would be black on black in the dark one. Below every artboard,
+   those that overlap included: the camera container is the stacking context of them all. */
+.od-plate {
+  /* Fixed colors: part of how a design looks, the same in both appearances. */
+  position: absolute;
+  z-index: -2147483648;
+  background: #e8e8e8;
+  pointer-events: none;
+}
+
+/* The HUD: over the scene, never in the pointer's way. */
+.od-hud {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+/* Comments (#65): pins over the HUD, at their node's top right corner (`comments.ts`), and the
+   popover of a thread. The layer itself lets the pointer through to the canvas. */
+.od-comments {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.od-comment-pin {
+  position: absolute;
+  box-sizing: border-box;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 2px solid var(--od-ui-pin-border);
+  border-radius: 11px 11px 11px 2px;
+  background: var(--od-ui-pin);
+  color: var(--od-ui-on-pin);
+  font: 600 11px var(--od-font);
+  box-shadow: 0 1px 3px var(--od-ui-shadow);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.od-comment-pin[data-od-resolved] {
+  opacity: 0.45;
+}
+
+.od-comment-pin[data-od-detached] {
+  background: var(--od-ui-pin-detached);
+}
+
+/* An agent works on it: the color of the agents' working marks. */
+.od-comment-pin[data-od-claimed] {
+  background: var(--od-ui-working);
+  color: var(--od-ui-on-accent);
+}
+
+.od-comment-pin[aria-expanded="true"] {
+  border-color: var(--od-ui-accent);
+}
+
+.od-comment-pin[hidden],
+.od-comment-popover[hidden] {
+  display: none;
+}
+
+.od-comment-popover {
+  position: absolute;
+  /* Over the toolbar too: what is written there is being read. */
+  z-index: 2;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 260px;
+  max-height: 320px;
+  padding: 8px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 6px;
+  background: var(--od-ui-surface);
+  color: var(--od-ui-text);
+  font: 12px var(--od-font);
+  box-shadow: 0 4px 16px var(--od-ui-shadow);
+  pointer-events: auto;
+  user-select: text;
+  cursor: auto;
+}
+
+.od-comment-thread {
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.od-comment-thread:empty {
+  display: none;
+}
+
+.od-comment-thread li + li {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-comment-meta {
+  color: var(--od-ui-text-muted);
+  font-size: 11px;
+}
+
+.od-comment-author {
+  color: var(--od-ui-text);
+  font-weight: 600;
+}
+
+.od-comment-text {
+  margin: 2px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.od-comment-note,
+.od-comment-error {
+  margin: 0;
+  font-size: 11px;
+}
+
+.od-comment-claim {
+  align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: var(--od-ui-working);
+  color: var(--od-ui-on-accent);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.od-comment-note {
+  color: var(--od-ui-text-muted);
+}
+
+.od-comment-error {
+  color: var(--od-ui-danger);
+}
+
+.od-comment-undo {
+  align-self: flex-start;
+}
+
+.od-comment-claim[hidden],
+.od-comment-undo[hidden],
+.od-comment-note[hidden],
+.od-comment-error[hidden] {
+  display: none;
+}
+
+.od-comment-field {
+  box-sizing: border-box;
+  width: 100%;
+  resize: vertical;
+  font: inherit;
+}
+
+.od-comment-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.od-comment-popover button {
+  font-family: inherit;
+}
+
+.od-comment-actions button[hidden] {
+  display: none;
+}
+
+/* The layer of the text being edited (`text-editor.ts`): placed and styled inline, transparent.
+   Its caret and its selection are drawn by the HUD, so the browser's own selection is hidden. */
+.od-text::selection,
+.od-text *::selection {
+  background: transparent;
+  color: transparent;
+}
+
+/* The spaces the layer holds and the scene does not lay out (`collapsedSpaces`): no room, and
+   nothing added to their line. */
+.od-text-collapsed {
+  font-size: 0;
+  line-height: 0;
+  letter-spacing: 0;
+  word-spacing: 0;
+}
+
+.od-scene-empty {
+  position: absolute;
+  margin: 40px;
+  color: var(--od-ui-text-secondary);
+}
+
+/* The exception described above: a missing image's placeholder, paint only. */
+.od-viewport img[data-od-missing] {
+  /* Fixed colors: part of the design it is in, the same in both appearances. */
+  outline: 1px dashed #8a8a8a !important;
+  outline-offset: -1px !important;
+  background: #e4e4e4 !important;
+}
+
+/* Without a width or a height, a missing image would be 0×0: the placeholder gives it a size. */
+.od-viewport img[data-od-missing="unsized"] {
+  content: url("data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20width%3D%2224%22%20height%3D%2224%22%3E%3Crect%20width%3D%2224%22%20height%3D%2224%22%20fill%3D%22%23e4e4e4%22%2F%3E%3Cpath%20d%3D%22M0%2024L24%200%22%20stroke%3D%22%239a9a9a%22%2F%3E%3C%2Fsvg%3E") !important;
+  /* 24×24 in any parent: a flex column (a new artboard, #122) would stretch it or size it by its
+     width. */
+  width: 24px !important;
+  height: 24px !important;
+  flex: none !important;
+}
+
+/* Properties (#61, #169). One rhythm: a row is 28px high and its field 24px, its label in a column
+   of 84px (`--od-label`), every field from there to the edge. */
+.od-panel-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.od-properties {
+  --od-label: 84px;
+
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 12px;
+}
+
+.od-section {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-section[data-folded] {
+  padding-bottom: 0;
+}
+
+/* A section's title, which folds it: as wide as the heading leaves, for a large target. */
+.od-section-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--od-ui-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.od-section-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The arrow shows under the pointer, and always on a folded section. */
+.od-section-toggle .od-icon {
+  flex: none;
+  color: var(--od-ui-icon);
+}
+
+.od-section:not(:hover, [data-folded]) .od-section-toggle:not(:focus-visible) .od-icon {
+  opacity: 0;
+}
+
+.od-section-toggle:focus-visible,
+.od-token-bound:focus-visible,
+.od-swatch:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -2px;
+}
+
+.od-control,
+.od-raw {
+  padding: 2px 10px;
+}
+
+.od-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 4px;
+  min-height: 24px;
+}
+
+.od-row + .od-row {
+  margin-top: 4px;
+}
+
+.od-label,
+.od-raw-property {
+  flex: none;
+  box-sizing: border-box;
+  width: var(--od-label);
+  padding-right: 4px;
+  overflow: hidden;
+  color: var(--od-ui-text-secondary);
+  font-size: 11px;
+  line-height: 24px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: none;
+}
+
+/* Two or three words of CSS (`mix-blend-mode`): wider than the labels' column. */
+.od-raw-property {
+  width: 96px;
+  font-family: ui-monospace, monospace;
+}
+
+[data-scrub] {
+  cursor: ew-resize;
+}
+
+[data-scrub]:hover {
+  color: var(--od-ui-text);
+}
+
+/* A label with the button that opens its sides or corners, at the end of the labels' column. */
+.od-label-box {
+  display: flex;
+  flex: none;
+  align-items: center;
+  width: var(--od-label);
+}
+
+.od-label-box .od-label {
+  flex: 1;
+  width: auto;
+  padding-right: 0;
+}
+
+.od-label-box .od-sides {
+  margin-right: 4px;
+}
+
+.od-sides[aria-pressed="true"],
+.od-flag[aria-pressed="true"],
+.od-flag[aria-pressed="mixed"] {
+  color: var(--od-ui-accent);
+}
+
+.od-panel-action:disabled {
+  background: transparent;
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* Controls that only show values (`Writing`): as legible as the others, with nothing to press. */
+.od-read-only {
+  display: contents;
+}
+
+.od-read-only .od-panel-action,
+.od-section:has(> .od-read-only:empty) {
+  display: none;
+}
+
+.od-read-only :disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.od-read-only .od-dropdown:disabled {
+  color: var(--od-ui-text);
+}
+
+.od-read-only .od-segment:not([aria-pressed="true"]):hover {
+  background: transparent;
+  color: var(--od-ui-text-secondary);
+}
+
+/* Every field of the panel: typed text, a list's button, and a box of several parts. */
+.od-field,
+.od-dropdown,
+.od-cell,
+.od-segmented {
+  flex: 1;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 24px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: var(--od-ui-field);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+}
+
+.od-field {
+  padding: 0 5px;
+}
+
+/* The browser's own gray is hard to read on the dark surfaces. */
+.od-field::placeholder,
+.od-comment-field::placeholder,
+.od-palette-input::placeholder {
+  color: var(--od-ui-text-muted);
+  opacity: 1;
+}
+
+.od-field:hover,
+.od-dropdown:enabled:hover,
+.od-cell:hover {
+  border-color: var(--od-ui-border-strong);
+}
+
+.od-field:focus,
+.od-cell:has(.od-field:focus) {
+  border-color: var(--od-ui-accent);
+  outline: none;
+  background: var(--od-ui-surface);
+}
+
+.od-dropdown:focus-visible,
+.od-dropdown[aria-expanded="true"] {
+  border-color: var(--od-ui-accent);
+  outline: none;
+}
+
+/* A field and what shows over its end under the pointer: the button of the tokens it accepts. */
+.od-box,
+.od-grow {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+
+.od-dropdown {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 3px 0 5px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.od-dropdown:disabled {
+  color: var(--od-ui-text-muted);
+  cursor: default;
+}
+
+.od-dropdown-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-dropdown-text[data-empty] {
+  color: var(--od-ui-text-muted);
+}
+
+.od-dropdown .od-icon {
+  flex: none;
+  color: var(--od-ui-icon);
+}
+
+/* A short set, side by side: the one set is raised; the one that applies unset only has a line. */
+.od-segmented {
+  display: flex;
+  gap: 1px;
+  padding: 1px;
+}
+
+.od-segment {
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 20px;
+  padding: 0 4px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--od-ui-text-secondary);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.od-segment-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-segment:hover {
+  background: var(--od-ui-control-hover);
+  color: var(--od-ui-text);
+}
+
+.od-segment[data-fallback] {
+  border-color: var(--od-ui-border-strong);
+}
+
+.od-segment[aria-pressed="true"] {
+  border-color: var(--od-ui-border);
+  background: var(--od-ui-surface);
+  color: var(--od-ui-accent);
+}
+
+.od-segment:focus-visible,
+.od-align-cell:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -1px;
+}
+
+/* Fields that share a row, two per line: each its icon, or its swatch, and its value. A token needs
+   the whole line. */
+.od-cells {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+
+.od-cells > :has(.od-token-chip) {
+  grid-column: 1 / -1;
+}
+
+.od-size-cells {
+  grid-template-columns: minmax(0, 1fr) 58px;
+}
+
+/* Beside its size, or below when a token takes the line. */
+.od-sizing {
+  grid-column: 2;
+}
+
+.od-cell {
+  display: flex;
+  align-items: center;
+}
+
+.od-cell .od-field {
+  height: 22px;
+  padding: 0 2px 0 3px;
+  border: 0;
+  background: transparent;
+}
+
+.od-cell .od-token-chip {
+  height: 22px;
+}
+
+.od-cell-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 22px;
+  color: var(--od-ui-icon);
+}
+
+/* The alignment grid: as wide as a field. */
+.od-align {
+  display: grid;
+  flex: 1;
+  box-sizing: border-box;
+  grid-template-columns: repeat(3, 1fr);
+  height: 60px;
+  padding: 2px;
+  border-radius: 4px;
+  background: var(--od-ui-field);
+}
+
+.od-align-cell {
+  position: relative;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.od-align-cell::after {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--od-ui-border-strong);
+  content: "";
+  transform: translate(-50%, -50%);
+}
+
+.od-align-cell:hover {
+  background: var(--od-ui-control-hover);
+}
+
+.od-align-cell[data-on]::after {
+  width: 9px;
+  height: 9px;
+  background: var(--od-ui-accent);
+}
+
+.od-field-message,
+.od-field-note {
+  margin: 4px 0 2px;
+  padding: 4px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.od-field-message {
+  background: var(--od-ui-danger-surface);
+  color: var(--od-ui-danger);
+}
+
+.od-field-note {
+  background: var(--od-ui-field);
+  color: var(--od-ui-text-secondary);
+}
+
+.od-button {
+  flex: 1;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 4px;
+  background: var(--od-ui-surface);
+  color: inherit;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.od-button:enabled:hover {
+  background: var(--od-ui-surface-hover);
+}
+
+.od-button:focus-visible {
+  border-color: var(--od-ui-accent);
+  outline: none;
+}
+
+.od-button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.od-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  line-height: 24px;
+}
+
+/* A heading row of a list: its label takes what its buttons leave. */
+.od-spacer {
+  flex: 1;
+}
+
+.od-mixed {
+  color: var(--od-ui-text-muted);
+  line-height: 24px;
+}
+
+.od-row > .od-panel-action,
+.od-row > .od-token-picker,
+.od-row > .od-swatch {
+  align-self: center;
+}
+
+.od-list-item {
+  padding: 2px 0 2px 8px;
+  border-left: 2px solid var(--od-ui-border-soft);
+  margin: 2px 0;
+}
+
+.od-swatch {
+  /* Fixed colors: the checkerboard shows a color's alpha as designs are seen, on light. */
+  flex: none;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid var(--od-ui-swatch-border);
+  border-radius: 4px;
+  /* The color (`--od-swatch`, set inline) over a checkerboard that shows its alpha. */
+  background-color: #fff;
+  background-image:
+    linear-gradient(var(--od-swatch, transparent), var(--od-swatch, transparent)),
+    linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%),
+    linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%);
+  background-position:
+    0 0,
+    0 0,
+    4px 4px;
+  background-size:
+    auto,
+    8px 8px,
+    8px 8px;
+  cursor: pointer;
+}
+
+/* A swatch that only shows its color: nothing to click. */
+.od-swatch-static {
+  cursor: default;
+}
+
+.od-swatch[data-empty] {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--od-ui-surface) 0 3px,
+    var(--od-ui-border) 3px 6px
+  );
+}
+
+.od-token-chip {
+  display: inline-flex;
+  flex: 1;
+  align-items: center;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 24px;
+  padding-right: 2px;
+  border-radius: 4px;
+  background: var(--od-ui-accent-soft);
+  font-size: 11px;
+}
+
+.od-token-bound {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.od-token-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--od-ui-accent-text);
+  font-family: ui-monospace, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-token-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--od-ui-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A gradient token's value, drawn along what its name leaves. */
+.od-token-gradient {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 24px;
+  height: 14px;
+}
+
+/* The swatch beside it shows a color's value. */
+.od-cell > .od-swatch + .od-token-chip .od-token-value {
+  display: none;
+}
+
+.od-token-picker {
+  display: flex;
+  flex: none;
+}
+
+/* Over the end of its field, before a list's arrow, and only when wanted. */
+.od-box .od-token-picker {
+  position: absolute;
+  top: 50%;
+  right: 2px;
+  border-radius: 4px;
+  background: var(--od-ui-field);
+  transform: translateY(-50%);
+}
+
+.od-box .od-dropdown ~ .od-token-picker {
+  right: 17px;
+}
+
+.od-box:not(:hover, :focus-within) .od-token-picker:not([data-open]) {
+  opacity: 0;
+}
+
+/* What opens from a control (`popup.tsx`), in the top layer: below it, from its left edge if there
+   is room, else from its right one, else above. */
+.od-popup {
+  position: fixed;
+  inset: auto;
+  position-area: bottom span-right;
+  position-try-fallbacks:
+    flip-inline,
+    flip-block,
+    flip-block flip-inline;
+  box-sizing: border-box;
+  min-width: max(anchor-size(width), 96px);
+  max-width: 280px;
+  margin: 2px 0;
+  padding: 4px;
+  overflow: hidden;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 6px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 4px 16px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  font-size: 12px;
+}
+
+.od-options {
+  max-height: 280px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  outline: none;
+  list-style: none;
+}
+
+.od-option {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  box-sizing: border-box;
+  height: 24px;
+  padding: 0 8px 0 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.od-option[data-active] {
+  background: var(--od-ui-surface-selected);
+}
+
+.od-option[aria-disabled="true"] {
+  color: var(--od-ui-text-disabled);
+  cursor: default;
+}
+
+.od-option[aria-disabled="true"] .od-icon,
+.od-option[aria-disabled="true"] .od-option-hint {
+  color: inherit;
+}
+
+/* The start of a group, apart from the one before. */
+.od-option[data-starts] {
+  position: relative;
+  margin-top: 9px;
+}
+
+.od-option[data-starts]::before {
+  position: absolute;
+  inset: -5px 0 auto;
+  height: 1px;
+  background: var(--od-ui-border-soft);
+  content: "";
+}
+
+.od-option-check {
+  display: flex;
+  flex: none;
+  width: 14px;
+  color: var(--od-ui-accent);
+}
+
+.od-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.od-option-hint {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--od-ui-text-muted);
+  text-align: right;
+  text-overflow: ellipsis;
+}
+
+.od-option .od-token-name {
+  flex: none;
+  max-width: 160px;
+  font-size: 11px;
+}
+
+/* The font picker (`font-picker.tsx`): a search, a virtualized list, the whole stack as text. */
+.od-font-popup {
+  width: 260px;
+}
+
+.od-font-popup .od-field {
+  width: 100%;
+}
+
+.od-fonts {
+  position: relative;
+  height: 280px;
+  margin: 4px 0;
+  overflow-y: auto;
+}
+
+.od-fonts-content {
+  position: relative;
+}
+
+.od-font {
+  position: absolute;
+  right: 0;
+  left: 0;
+}
+
+.od-font .od-option-label {
+  font-size: 14px;
+  line-height: 28px;
+}
+
+/* To download: in the interface's font, quieter. */
+.od-font[data-source="google"] {
+  color: var(--od-ui-text-secondary);
+}
+
+.od-font[data-source="google"] .od-option-label {
+  font-size: 12px;
+}
+
+.od-font > .od-icon {
+  flex: none;
+  color: var(--od-ui-icon);
+}
+
+.od-fonts .od-panel-empty {
+  position: absolute;
+  inset: 0;
+}
+
+.od-font-stack .od-label {
+  width: 40px;
+  padding-left: 4px;
+}
+
+/* The tokens: a row each, its name then a column per mode, as wide as the panel or wider, then
+   scrolled sideways under the names. */
+.od-tokens {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.od-token-row,
+.od-token-new {
+  display: grid;
+  align-items: center;
+  gap: 4px;
+}
+
+.od-token-row {
+  grid-template-columns: minmax(84px, 1fr) repeat(var(--od-token-modes), minmax(84px, 1fr)) 20px;
+  min-width: calc(40px + 84px + var(--od-token-modes) * 88px + 4px);
+  box-sizing: border-box;
+  padding: 2px 6px 2px 10px;
+}
+
+.od-token-row > :first-child {
+  position: sticky;
+  z-index: 1;
+  left: 10px;
+}
+
+/* Edited in place: a name is text until the pointer is on it. */
+.od-token-row > .od-field,
+.od-token-head .od-field {
+  width: 100%;
+  background: var(--od-ui-surface);
+}
+
+.od-token-row > .od-field {
+  left: 6px;
+  width: calc(100% + 4px);
+  margin-left: -4px;
+  padding: 0 3px;
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+}
+
+.od-token-head .od-label {
+  width: auto;
+  background: var(--od-ui-surface);
+}
+
+.od-token-head .od-field {
+  color: var(--od-ui-text-secondary);
+  font-size: 11px;
+}
+
+.od-token-head .od-panel-action {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  background: var(--od-ui-surface);
+}
+
+.od-token-head .od-box:not(:hover, :focus-within) .od-panel-action,
+.od-token-row:not(:hover, :focus-within) .od-token-delete {
+  opacity: 0;
+}
+
+.od-token-group {
+  position: sticky;
+  left: 0;
+  width: fit-content;
+  padding: 6px 10px 2px;
+  color: var(--od-ui-text-muted);
+  font-size: 11px;
+}
+
+/* As wide as the panel, whatever the columns. */
+.od-token-picking {
+  position: sticky;
+  left: 0;
+  box-sizing: border-box;
+  max-width: 260px;
+  padding: 0 10px;
+}
+
+.od-token > .od-field-message,
+.od-tokens > .od-field-message,
+.od-section > .od-field-message {
+  margin: 2px 10px;
+}
+
+.od-token-new {
+  grid-template-columns: minmax(0, 1fr) 78px minmax(0, 1fr) 20px;
+}
+
+.od-cell .od-swatch {
+  width: 16px;
+  height: 16px;
+  margin-left: 3px;
+}
+
+/* The color picker. */
+.od-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 4px 0;
+  padding: 8px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 4px;
+  background: var(--od-ui-surface);
+}
+
+.od-picker .od-label {
+  width: 32px;
+}
+
+.od-picker-area {
+  /* Fixed colors: the color space itself. */
+  position: relative;
+  height: 140px;
+  border-radius: 3px;
+  background-image:
+    linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.od-picker-slider {
+  position: relative;
+  height: 10px;
+  border-radius: 5px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.od-picker-hue {
+  /* Fixed colors: the color space itself. */
+  background: linear-gradient(
+    to right,
+    #f00 0%,
+    #ff0 16.67%,
+    #0f0 33.33%,
+    #0ff 50%,
+    #00f 66.67%,
+    #f0f 83.33%,
+    #f00 100%
+  );
+}
+
+.od-picker-alpha {
+  /* Fixed colors: a color's alpha, seen on light as designs are. */
+  background-color: #eee;
+}
+
+.od-picker-thumb {
+  /* Fixed colors: over any color, in both appearances. */
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px #00000066;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.od-picker-swatches {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+/* The command palette and the shortcut list (#77): one overlay above the whole window. */
+.od-palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 16px 16px;
+  background: var(--od-ui-scrim);
+}
+
+.od-palette {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(520px, 100%);
+  max-height: 70vh;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 8px;
+  background: var(--od-ui-surface);
+  color: var(--od-ui-text);
+  box-shadow: 0 8px 32px var(--od-ui-shadow);
+  overflow: hidden;
+}
+
+.od-palette-input {
+  box-sizing: border-box;
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: 14px var(--od-font);
+}
+
+.od-palette-list {
+  margin: 0;
+  padding: 4px 0;
+  list-style: none;
+  overflow-y: auto;
+}
+
+.od-palette-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  cursor: default;
+}
+
+/* The shortcut list's first row of each section carries its heading. */
+.od-palette-row[data-section] {
+  flex-wrap: wrap;
+}
+
+.od-palette-row[data-section]::before {
+  content: attr(data-section);
+  flex-basis: 100%;
+  margin: 4px 0 2px;
+  color: var(--od-ui-text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.od-palette-row[aria-selected="true"] {
+  background: var(--od-ui-accent-soft);
+}
+
+.od-palette-row[aria-disabled="true"] {
+  color: var(--od-ui-text-disabled);
+}
+
+.od-palette-title {
+  flex: 1;
+}
+
+.od-palette-section {
+  color: var(--od-ui-text-faint);
+  font-size: 11px;
+}
+
+.od-palette-keys {
+  display: flex;
+  gap: 4px;
+}
+
+.od-palette-keys kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 4px;
+  background: var(--od-ui-backdrop);
+  color: var(--od-ui-text-secondary);
+  font: 11px var(--od-font);
+}
+
+.od-palette-none {
+  margin: 0;
+  padding: 10px 12px;
+  color: var(--od-ui-text-faint);
+}
+
+/* The Library screen (#71): over the document, which stays laid out behind it. */
+/* Over the document, under the palette (10): the banners above the stage stay in sight. */
+.od-library-area {
+  position: absolute;
+  inset: 0;
+  z-index: 5;
+  display: flex;
+  background: var(--od-ui-backdrop);
+}
+
+.od-library {
+  flex: 1;
+  overflow: auto;
+  padding: 16px 24px;
+  outline: none;
+}
+
+.od-library-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.od-library-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.od-library-summary {
+  margin: 8px 0 4px;
+  font-weight: 600;
+}
+
+.od-library-note {
+  margin: 4px 0;
+  color: var(--od-ui-text-secondary);
+}
+
+.od-library-warning {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--od-ui-danger-border);
+  background: var(--od-ui-danger-surface);
+  color: var(--od-ui-danger);
+}
+
+.od-library-message {
+  margin: 8px 0;
+  padding: 8px 12px;
+  border: 1px solid var(--od-ui-success-border);
+  background: var(--od-ui-success-surface);
+  color: var(--od-ui-success);
+}
+
+.od-library-actions {
+  display: flex;
+  gap: 8px;
+  margin: 12px 0;
+}
+
+.od-library-confirm {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--od-ui-border);
+  background: var(--od-ui-surface);
+}
+
+.od-library-confirm-list {
+  max-height: 240px;
+  margin: 8px 0;
+  padding-left: 20px;
+  overflow: auto;
+  font-family: ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.od-library-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-library-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 8px;
+  border: 1px solid var(--od-ui-border-soft);
+  background: var(--od-ui-surface);
+}
+
+.od-library-row[data-unused] {
+  border-style: dashed;
+}
+
+.od-library-thumb {
+  flex: none;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: var(--od-ui-sunken);
+}
+
+.od-library-details {
+  min-width: 0;
+}
+
+.od-library-users {
+  overflow: hidden;
+  color: var(--od-ui-text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Home (#166): every project as a card. Its end leaves room for the bar that floats over it, and so
+   does what scrolls into view (a card that takes the focus). */
+.od-home {
+  flex: 1;
+  overflow: auto;
+  padding: 36px 48px 80px;
+  scroll-padding: 16px 0 80px;
+  outline: none;
+}
+
+.od-home[data-dropping] {
+  box-shadow: inset 0 0 0 3px var(--od-ui-accent);
+}
+
+.od-home-header {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  align-items: baseline;
+  margin-bottom: 24px;
+}
+
+.od-home-header .od-home-buttons {
+  margin-left: auto;
+}
+
+.od-home-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 32px;
+}
+
+.od-home-account {
+  overflow: hidden;
+  max-width: 24ch;
+  color: var(--od-ui-text-muted);
+  line-height: 28px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-home-files {
+  color: var(--od-ui-text-muted);
+}
+
+.od-home-folder {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+  margin: 0 0 0 auto;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-home-folder .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-home-path {
+  overflow: hidden;
+  max-width: 40vw;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-home-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--od-ui-link);
+  font: inherit;
+  cursor: pointer;
+}
+
+.od-home-link:hover {
+  text-decoration: underline;
+}
+
+.od-home-link:focus-visible {
+  border-radius: 2px;
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: 1px;
+}
+
+.od-home-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* In sight wherever the cards are scrolled, as the bar it answers is: 12 px from the top, which is
+   counted from inside Home's padding. One that names many files scrolls rather than hide the
+   cards. */
+.od-home-message {
+  position: sticky;
+  top: -24px;
+  z-index: 1;
+  box-sizing: border-box;
+  max-height: min(112px, 25vh);
+  margin: 0 0 16px;
+  padding: 8px 12px;
+  overflow: auto;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 8px;
+  background: var(--od-ui-surface);
+}
+
+.od-home-note {
+  margin: 12px 0;
+  color: var(--od-ui-text-muted);
+}
+
+.od-home-first {
+  max-width: 520px;
+  margin: 48px auto;
+  padding: 28px 32px;
+  border: 1px solid var(--od-ui-border-soft);
+  border-radius: 10px;
+  background: var(--od-ui-surface);
+}
+
+.od-home-first h2 {
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.od-home-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 24px;
+}
+
+.od-home-search {
+  width: 300px;
+  max-width: 100%;
+}
+
+/* Over the cards, 12 px above the bar whose button asked for it. */
+.od-home-confirm {
+  position: absolute;
+  right: 0;
+  bottom: 68px;
+  left: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  width: fit-content;
+  min-width: min(360px, calc(100% - 32px));
+  max-width: min(520px, calc(100% - 32px));
+  max-height: calc(100% - 84px);
+  margin: 0 auto;
+  padding: 14px 16px;
+  overflow: auto;
+  border: 1px solid var(--od-ui-danger-border);
+  border-radius: 12px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 24px var(--od-ui-shadow);
+}
+
+.od-home-confirm p {
+  margin: 0;
+}
+
+.od-home-confirm-list {
+  max-height: 200px;
+  margin: 8px 0 12px;
+  padding-left: 20px;
+  overflow: auto;
+}
+
+.od-home-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 20px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-home-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--od-ui-border-soft);
+  border-radius: 12px;
+  background: var(--od-ui-surface);
+  cursor: default;
+  outline: none;
+  user-select: none;
+}
+
+.od-home-card:hover {
+  border-color: var(--od-ui-border-strong);
+}
+
+.od-home-card:focus-visible,
+.od-home-card[data-selected] {
+  border-color: var(--od-ui-accent);
+  box-shadow: 0 0 0 1px var(--od-ui-accent);
+}
+
+.od-home-card[data-missing] {
+  border-style: dashed;
+}
+
+.od-home-card-head {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 11px 14px 10px;
+}
+
+.od-home-name {
+  overflow: hidden;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-home-meta {
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-home-card[data-missing] .od-home-meta {
+  color: var(--od-ui-danger);
+}
+
+/* The field is taller than the name it replaces: the margins take the room from the space around it,
+   so that the cards below hardly move. */
+.od-home-rename {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: -9px 0 -2px;
+}
+
+.od-home-problem {
+  margin-bottom: 2px;
+  color: var(--od-ui-danger);
+  font-size: 12px;
+}
+
+.od-home-thumb {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200px;
+  padding: 16px;
+  background: var(--od-ui-sunken);
+}
+
+.od-home-thumb img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+  box-shadow: 0 2px 10px var(--od-ui-shadow);
+}
+
+.od-home-placeholder {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+/* The Agents panel (#172), at the right of what the window shows, over it. */
+.od-agents-area {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 6;
+  width: min(380px, 100%);
+}
+
+.od-agents {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  border-left: 1px solid var(--od-ui-border);
+  background: var(--od-ui-surface);
+  box-shadow: -4px 0 16px var(--od-ui-shadow);
+  font-size: 12px;
+  outline: none;
+}
+
+.od-agents-title {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 6px 4px 10px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-agents-title h2 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.od-agents-content {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.od-agents-server {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  margin: 0;
+  padding: 10px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+  overflow-wrap: anywhere;
+}
+
+.od-agents-server code {
+  user-select: text;
+}
+
+.od-agents-off {
+  background: var(--od-ui-notice-surface);
+  color: var(--od-ui-notice);
+}
+
+.od-agents-connect {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 10px 6px;
+}
+
+.od-agents-connect .od-segmented {
+  flex: none;
+}
+
+.od-agents-note {
+  margin: 0;
+  color: var(--od-ui-text-muted);
+}
+
+.od-section > .od-agents-note {
+  padding: 2px 10px 6px;
+}
+
+.od-agents-snippet {
+  border: 1px solid var(--od-ui-border-soft);
+  border-radius: 6px;
+}
+
+.od-agents-snippet-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-left: 8px;
+  color: var(--od-ui-text-secondary);
+}
+
+.od-agents-snippet pre {
+  margin: 0;
+  padding: 6px 8px 8px;
+  color: var(--od-ui-text);
+  font-family: ui-monospace, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+
+.od-agents-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-agents-row {
+  padding: 4px 10px;
+}
+
+.od-agents-line {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.od-agents-line > :last-child {
+  flex: none;
+}
+
+.od-agents-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-agents-detail,
+.od-agents-outcome,
+.od-agents-line time {
+  color: var(--od-ui-text-muted);
+  font-size: 11px;
+}
+
+/* The color of the agents' working marks on the canvas. */
+.od-agents-working {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 5px;
+  border-radius: 4px;
+  background: var(--od-ui-working);
+}
+
+.od-agents-row[data-state="failed"] .od-agents-outcome {
+  color: var(--od-ui-danger);
+}
+
+.od-agents-failure {
+  display: -webkit-box;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--od-ui-danger);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+}
+
+/* What stands before the page: a sign-in, the projects of a server (`sign-in.tsx`). Over the
+   palette, which is of the page behind. */
+.od-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 11;
+  overflow: auto;
+  box-sizing: border-box;
+  padding: 16vh 16px 16px;
+  outline: none;
+  background: var(--od-ui-backdrop);
+}
+
+.od-gate-card {
+  box-sizing: border-box;
+  max-width: 440px;
+  margin: 0 auto;
+  padding: 28px 32px;
+  border: 1px solid var(--od-ui-border-soft);
+  border-radius: 10px;
+  background: var(--od-ui-surface);
+}
+
+.od-gate-title {
+  overflow-wrap: anywhere;
+  margin: 0 0 8px;
+  font-size: 18px;
+  font-weight: 500;
+}
+
+.od-gate-text {
+  margin: 0 0 16px;
+  color: var(--od-ui-text-secondary);
+}
+
+.od-gate-form {
+  display: flex;
+  gap: 8px;
+}
+
+.od-gate-field {
+  flex: 1;
+  min-width: 0;
+}
+
+.od-gate-problem {
+  margin: 12px 0 0;
+  color: var(--od-ui-danger);
+}
+
+.od-gate-problem:empty {
+  margin: 0;
+}
+
+.od-gate-list {
+  margin: 12px -10px;
+  padding: 0;
+  list-style: none;
+}
+
+.od-gate-link {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  padding: 8px 10px;
+  border-radius: 6px;
+  color: var(--od-ui-text);
+  text-decoration: none;
+}
+
+.od-gate-link:hover {
+  background: var(--od-ui-surface-hover);
+}
+
+.od-gate-link:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+}
+
+.od-gate-name {
+  overflow: hidden;
+  flex: 1;
+  text-overflow: ellipsis;
+}
+
+.od-gate-note {
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-gate-foot {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}

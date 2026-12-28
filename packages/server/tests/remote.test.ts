@@ -1,0 +1,1689 @@
+// Who may reach what of a remote server (#269), through a reverse proxy on this machine. What each
+// tool does is tested on a local one; the build on Node, in `smoke/remote.ts`.
+
+import {
+  AGENT_WAIT_MS,
+  fontPath,
+  HOST_EVENTS_PATH,
+  HOST_PATH,
+  hostActionPath,
+  hostListPath,
+  imagePath,
+  libraryImagePath,
+  missingImagesPath,
+  openDocument,
+  parseMainMessage,
+  parseSyncServerMessage,
+  readAccount,
+  snapshotPath,
+  SYNC_SOCKET_PATH,
+  type SyncClient,
+  thumbnailPath,
+} from "@opendesign/core";
+import { sha256 } from "@opendesign/mcp";
+import type { Agent } from "@opendesign/mcp/testing";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import { createServer, request, type Server } from "node:http";
+import { type AddressInfo, connect } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { refusedRemoteAddress } from "../src/address-rule.ts";
+import { withDesignLock } from "../src/file-lock.ts";
+import { IMAGE_BYTES_ACTION } from "../src/host-protocol.ts";
+import { newDocument } from "../src/new-document.ts";
+import { catalogueProject } from "../src/project-folder.ts";
+import { createRemoteClient, readRemoteAddress } from "../src/remote-client.ts";
+import { serveRemote } from "../src/serve-remote.ts";
+import {
+  NO_RENDERS,
+  output,
+  type Remote,
+  refused,
+  sameDesign,
+  startRemote,
+} from "./remote-fixtures.ts";
+import { until } from "./sync-sockets.ts";
+
+const FIXTURES = join(import.meta.dir, "../../core/tests/fixtures/images");
+const PNG = new Uint8Array(await fs.readFile(join(FIXTURES, "image.png")));
+const PHOTO = new Uint8Array(await fs.readFile(join(FIXTURES, "photo.png")));
+const DAY = 24 * 60 * 60_000;
+
+let remote: Remote;
+let logged: ReturnType<typeof spyOn<Console, "error">>;
+beforeEach(async () => {
+  logged = spyOn(console, "error").mockImplementation(() => undefined);
+  remote = await startRemote();
+});
+afterEach(async () => {
+  await remote.close();
+  logged.mockRestore();
+});
+
+const call = async (agent: Agent, tool: string, args?: Record<string, unknown>) =>
+  output(await agent.call(tool, args));
+const live = (view: SyncClient) => until(() => view.status.state === "live");
+/** `path` as list_files gives it, of the only design. */
+async function onlyFile(agent: Agent): Promise<string> {
+  const { files } = (await call(agent, "list_files")) as { files: { path: string }[] };
+  expect(files).toHaveLength(1);
+  return files[0]?.path ?? "";
+}
+const statusOf = async (path: string, init?: RequestInit) =>
+  (await fetch(remote.url + path, init)).status;
+const post = (
+  headers: Record<string, string>,
+  body: Uint8Array | ReadableStream | string = "{}",
+): RequestInit => ({
+  method: "POST",
+  headers,
+  body: body as never,
+});
+
+test("MCP upload instructions follow the configured origin the agent used", async () => {
+  await remote.restart({ urls: ["https://primary.invalid", remote.url] });
+  const { shop } = remote.projects;
+  const { token } = remote.token("agent", "Tester", { shop: "write" });
+  const agent = await remote.agent(token, shop);
+  expect(agent.client.getInstructions()).toContain(remote.url + "/projects/" + shop + "/images");
+});
+
+describe("credentials", () => {
+  test("a valid one is served; one missing, unknown, expired or revoked is not", async () => {
+    const { shop } = remote.projects;
+    const { token, id, bearer } = remote.token("agent", "claude", { shop: "write" });
+    const agent = await remote.agent(token, shop);
+    await call(agent, "create_file", { name: "card" });
+    const path = `/projects/${shop}/mcp`;
+    const status = (headers: Record<string, string>) => statusOf(path, post(headers));
+    const unknown = `od_agent_${"A".repeat(43)}`;
+    expect(
+      await Promise.all([
+        status({}),
+        status({ authorization: `Bearer ${unknown}` }),
+        status({ authorization: `Basic ${btoa(`claude:${token}`)}` }),
+        status({ authorization: token }),
+        // In a URL, it would be in the logs of every proxy.
+        statusOf(`${path}?token=${token}`, post({})),
+      ]),
+    ).toEqual([401, 401, 401, 401, 401]);
+    const refusal = await fetch(remote.url + path, post({}));
+    expect(refusal.headers.get("www-authenticate")).toBe("Bearer");
+
+    const second = remote.store.issue(remote.store.principals()[0]?.id ?? "", 2);
+    remote.pass(DAY);
+    expect(await status(bearer)).toBe(401);
+    await expect(agent.call("list_files")).rejects.toThrow();
+    const after = await remote.agent(second.token, shop);
+    await call(after, "list_files");
+    remote.store.revoke(second.id);
+    await expect(after.call("list_files")).rejects.toThrow();
+    expect(remote.store.revoke(id)).toBe(true);
+  });
+
+  test("a project not given, or that is not there, is the same 404", async () => {
+    const { bearer } = remote.token("agent", "claude", { shop: "write" });
+    const answers = await Promise.all(
+      [remote.projects.bank, "0".repeat(16), "..%2f", "card"].map(async (id) => {
+        const response = await fetch(`${remote.url}/projects/${id}/mcp`, post(bearer));
+        return `${response.status} ${await response.text()}`;
+      }),
+    );
+    expect(new Set(answers).size).toBe(1);
+    expect(answers[0]).toStartWith("404 ");
+  });
+
+  test("an agent's opens no view and no session, and a person's calls no tool", async () => {
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write" });
+    const person = remote.token("person", "Ann", { shop: "write" });
+    const origin = { origin: remote.url };
+    const signIn = (token: string) => post(origin, JSON.stringify({ token }));
+    expect(await statusOf("/auth/session", signIn(agent.token))).toBe(403);
+    expect(await statusOf(`/projects/${shop}/mcp`, post(person.bearer))).toBe(403);
+    expect(await statusOf(`/projects/${shop}/sync/documents/x`, { headers: agent.bearer })).toBe(
+      403,
+    );
+    expect(await opens(shop, agent.bearer)).toBe(false);
+    expect(await opens(shop, person.bearer)).toBe(true);
+  });
+
+  test("a read access reads and opens files, and changes nothing", async () => {
+    const { shop } = remote.projects;
+    const { pageId, text } = await sameDesign(remote);
+    const { token, bearer } = remote.token("agent", "reader", { shop: "read" });
+    const agent = await remote.agent(token, shop);
+    const { tools } = await agent.client.listTools();
+    const names = tools.map(({ name }) => name);
+    const others = tools.filter(({ annotations }) => annotations?.readOnlyHint !== true);
+    expect(others.map(({ name }) => name)).toEqual(["open_file"]);
+    expect(names).toContain("get_tree");
+    expect(names).toContain("open_file");
+    for (const name of ["create_file", "create_page", "add_image", "claim_comment", "checkpoint"]) {
+      expect(names).not.toContain(name);
+    }
+    const path = await onlyFile(agent);
+    await call(agent, "open_file", { path });
+    expect(JSON.stringify(await call(agent, "get_tree"))).toContain(pageId);
+    await agent.call("create_page", { name: "Mine" }).catch(() => undefined);
+    expect(await statusOf(`/projects/${shop}/images`, post(bearer, PNG))).toBe(403);
+
+    const person = remote.token("person", "Bob", { shop: "read" });
+    const view = remote.view(person.token, shop, path);
+    await live(view);
+    expect(await view.execute("renamePage", { pageId, name: "Mine" })).toMatchObject({ ok: false });
+
+    // By hand, past the client: neither the role of the editor, nor a hold on the agents' writes.
+    const writer = remote.token("person", "Ann", { shop: "write" });
+    const editor = remote.view(writer.token, shop, path);
+    await live(editor);
+    await until(() => editor.editor === "self");
+    const command = {
+      name: "renamePage",
+      input: { pageId, name: "Mine" },
+      copied: [],
+      created: [],
+    };
+    const edit = { kind: "edit", ids: "reader1", entry: "gesture", commands: [command] };
+    const heard = await talk(shop, person.bearer, path, (generation) => [
+      { type: "take-over" },
+      { type: "reserve", generation, n: 1 },
+      { type: "operation", generation, n: 2, base: 0, operation: edit },
+    ]);
+    expect(heard[0]).toMatchObject({ type: "welcome", features: ["presence", "state"] });
+    expect(heard.some(({ type }) => type === "editor")).toBe(false);
+    expect(heard.at(-1)).toMatchObject({ type: "result", outcome: { reason: "not-allowed" } });
+    expect(editor.editor).toBe("self");
+    expect(await fs.readFile(join(remote.folder("shop"), "card.opendesign"), "utf8")).toBe(text);
+  });
+});
+
+test("a view of another machine is told of the document's file by its reference alone", async () => {
+  const { shop } = remote.projects;
+  const { pageId } = await sameDesign(remote);
+  const agent = await remote.agent(remote.token("agent", "a", { shop: "write" }).token, shop);
+  const path = await onlyFile(agent);
+  const person = remote.token("person", "Ann", { shop: "write" });
+  const view = remote.view(person.token, shop, path);
+  await live(view);
+  await until(() => view.state !== null);
+  expect(view.state).toMatchObject({ path, saveError: null });
+  // Its folder cannot be written to: why is said without where.
+  const folder = remote.folder("shop");
+  await fs.chmod(folder, 0o500);
+  try {
+    const outcome = await view.execute("renamePage", { pageId, name: "Mine" });
+    expect(outcome.ok).toBe(false);
+    expect(JSON.stringify([outcome, view.state])).not.toContain(remote.base);
+  } finally {
+    await fs.chmod(folder, 0o700);
+  }
+});
+
+/** Whether a socket opens there. */
+function opens(project: string, headers: Record<string, string>): Promise<boolean> {
+  return new Promise((resolve) => {
+    const url = `${remote.url.replace("http", "ws")}/projects/${project}${SYNC_SOCKET_PATH}`;
+    const socket = new WebSocket(url, { headers } as never);
+    socket.addEventListener("open", () => {
+      socket.close();
+      resolve(true);
+    });
+    socket.addEventListener("error", () => resolve(false));
+    socket.addEventListener("close", () => resolve(false));
+  });
+}
+
+/** What a view gets that asks for everything, then sends `messages` once it is welcome. */
+function talk(
+  project: string,
+  headers: Record<string, string>,
+  path: string,
+  messages: (generation: number) => object[],
+): Promise<Record<string, unknown>[]> {
+  return new Promise((resolve) => {
+    const heard: Record<string, unknown>[] = [];
+    const url = `${remote.url.replace("http", "ws")}/projects/${project}${SYNC_SOCKET_PATH}`;
+    const socket = new WebSocket(url, { headers } as never);
+    socket.addEventListener("open", () => {
+      const opened = openDocument(newDocument().text);
+      const hello = {
+        type: "hello",
+        protocols: [2],
+        schema: opened.ok ? opened.document.schema : 0,
+        features: ["write", "presence", "state"],
+        environment: null,
+        document: { id: null, path },
+        resume: null,
+        focused: false,
+        editing: true,
+      };
+      socket.send(JSON.stringify(hello));
+    });
+    socket.addEventListener("message", ({ data }) => {
+      const message = JSON.parse(String(data)) as Record<string, unknown>;
+      heard.push(message);
+      if (message.type === "welcome") {
+        for (const each of messages(message.generation as number)) {
+          socket.send(JSON.stringify(each));
+        }
+      }
+      if (message.type === "result") socket.close();
+    });
+    socket.addEventListener("close", () => resolve(heard));
+  });
+}
+
+describe("two agents of the same name", () => {
+  test("have separate claims, checkpoints, undo and transactions", async () => {
+    const { shop } = remote.projects;
+    const [one, two] = await Promise.all(
+      [1, 2].map(() =>
+        remote.agent(remote.token("agent", "claude", { shop: "write" }).token, shop),
+      ),
+    );
+    if (one === undefined || two === undefined) throw new Error("No agent.");
+    const { path, pageId } = (await call(one, "create_file", { name: "card" })) as Record<
+      string,
+      string
+    >;
+    const board = async (agent: Agent, name: string) =>
+      (await call(agent, "create_artboard", { file: path, pageId, name, width: 9, height: 9 }))
+        .nodeId as string;
+    const first = await board(one, "One's");
+    const { checkpointId } = await call(one, "checkpoint", { file: path, name: "before" });
+    const second = await board(two, "Two's");
+
+    // A comment of the person, and who has it.
+    const person = remote.token("person", "Ann", { shop: "write" });
+    const view = remote.view(person.token, shop, path as string);
+    await live(view);
+    expect(await view.execute("addComment", { nodeId: first, text: "Bigger" })).toMatchObject({
+      ok: true,
+    });
+    const [commentId] = Object.keys(view.document?.comments ?? {});
+    await call(one, "claim_comment", { file: path, commentId });
+    const taken = await refused(two, "claim_comment", { file: path, commentId });
+    expect(taken).toMatchObject({ kind: "claim" });
+    expect(taken.message).toMatch(/claude#[0-9a-f]{12}/);
+
+    expect((await call(two, "list_checkpoints", { file: path })).checkpoints).toEqual([]);
+    expect(await refused(two, "undo_my_changes", { file: path, to: checkpointId })).toMatchObject({
+      kind: "undo",
+    });
+    const { transactionId } = await call(one, "begin_transaction", { file: path });
+    for (const tool of ["commit_transaction", "get_transaction_diff", "rollback_transaction"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const { kind, reason } = await refused(two, tool, { transactionId });
+      expect({ tool, kind, reason }).toEqual({
+        tool,
+        kind: "transaction",
+        reason: "unknown-transaction",
+      });
+    }
+    expect(await refused(two, "create_page", { name: "Theirs", transactionId })).toMatchObject({
+      reason: "unknown-transaction",
+    });
+    await call(one, "rollback_transaction", { transactionId });
+
+    await call(two, "undo_my_changes", { file: path });
+    const tree = JSON.stringify(await call(one, "get_tree", { file: path }));
+    expect(tree).toContain(first);
+    expect(tree).not.toContain(second);
+  });
+
+  test("a name a client declares gives nothing", async () => {
+    const { shop } = remote.projects;
+    const [mine, theirs] = [
+      remote.token("agent", "claude", { shop: "write" }),
+      remote.token("agent", "codex", { shop: "write" }),
+    ];
+    const agent = await remote.agent(mine.token, shop);
+    const { path, pageId } = await call(agent, "create_file", { name: "card" });
+    await call(agent, "create_page", { file: path, name: "Mine" });
+    const signature = `claude#${mine.principal.slice(0, 12)}`;
+    const other = await remote.agent(theirs.token, shop, signature);
+    expect(other.client.getInstructions()).toContain(`codex#${theirs.principal.slice(0, 12)}`);
+    await other.call("undo_my_changes", { file: path });
+    const { pages } = (await call(other, "get_tree", { file: path })) as {
+      pages: { id: string }[];
+    };
+    expect(pages.map(({ id }) => id)).toContain(pageId as string);
+    expect(pages).toHaveLength(2);
+  });
+});
+
+describe("two projects with the same IDs", () => {
+  test("a call reaches its own, whatever it names, and no hint tells of the other", async () => {
+    const { shop, bank } = remote.projects;
+    const { pageId, text } = await sameDesign(remote);
+    // The same agent has an access to both: the project is what the URL says.
+    const { token } = remote.token("agent", "claude", { shop: "write", bank: "write" });
+    const [inShop, inBank] = [await remote.agent(token, shop), await remote.agent(token, bank)];
+    const [ours, theirs] = [await onlyFile(inShop), await onlyFile(inBank)];
+    expect(ours).toStartWith(`opendesign://${shop}/`);
+    expect(theirs).toStartWith(`opendesign://${bank}/`);
+    await Promise.all([
+      call(inShop, "open_file", { path: ours }),
+      call(inBank, "open_file", { path: theirs }),
+    ]);
+    // Two files of the same IDs open in one project would be asked which.
+    await call(inShop, "rename_page", { pageId, name: "Shop's" });
+    expect(await fs.readFile(join(remote.folder("bank"), "card.opendesign"), "utf8")).toBe(text);
+    const { checkpointId } = await call(inShop, "checkpoint", { name: "Shop's" });
+    await call(inShop, "create_page", { name: "Secret of the shop" });
+    const { transactionId } = await call(inShop, "begin_transaction");
+
+    const errors = await Promise.all([
+      refused(inBank, "commit_transaction", { transactionId }),
+      refused(inBank, "undo_my_changes", { to: checkpointId }),
+      refused(inBank, "open_file", { path: ours }),
+      refused(inBank, "get_tree", { file: ours }),
+      refused(inBank, "get_node", { nodeIds: ["none"] }),
+    ]);
+    expect((await call(inBank, "list_checkpoints")).checkpoints).toEqual([]);
+    const said = JSON.stringify([
+      errors,
+      await call(inBank, "get_document_info"),
+      await call(inBank, "wait_for_changes", { timeoutMs: 0, authors: "all" }),
+    ]);
+    for (const secret of [`opendesign://${shop}`, "Secret of the shop", "Shop's", remote.base]) {
+      expect(said.split(ours).join("")).not.toContain(secret);
+    }
+    expect((await call(inBank, "undo_my_changes")).undone ?? 0).toBeFalsy();
+  });
+
+  test("a view of one is no view of the other, nor of another person", async () => {
+    const { shop, bank } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write", bank: "write" });
+    const path = await onlyFile(await remote.agent(agent.token, shop));
+    const ann = remote.token("person", "Ann", { shop: "write", bank: "write" });
+    const bob = remote.token("person", "Bob", { shop: "write" });
+    const view = remote.view(ann.token, shop, path);
+    await live(view);
+    expect(view.document?.pages[pageId]).toBeDefined();
+    const { scope } = view;
+    if (scope === null) throw new Error("Not connected.");
+    const snapshot = snapshotPath(scope);
+    const at = (project: string, headers: Record<string, string>) =>
+      statusOf(`/projects/${project}${snapshot}`, { headers });
+    expect(
+      await Promise.all([
+        at(shop, ann.bearer),
+        at(shop, bob.bearer),
+        at(shop, {}),
+        at(bank, ann.bearer),
+        at(bank, bob.bearer),
+      ]),
+    ).toEqual([200, 403, 401, 403, 404]);
+
+    const elsewhere = remote.view(ann.token, bank, path);
+    await until(() => elsewhere.status.state === "failed");
+    expect(elsewhere.status).toMatchObject({ reason: "cannot-open" });
+    // The document's own ID says nothing there either, and another's view cannot be taken over.
+    for (const [project, { bearer }] of [
+      [bank, ann],
+      [shop, bob],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const first = await firstMessage(project, bearer, {
+        environment: scope.environment,
+        document: { id: scope.document, path: null },
+        resume: { view: scope.view, generation: scope.generation, revision: null },
+      });
+      if (project === bank) expect(first).toMatchObject({ reason: "unknown-document" });
+      else {
+        expect(first).toMatchObject({ type: "welcome", resumed: false });
+        expect((first as { view: string }).view).not.toBe(scope.view);
+      }
+    }
+    expect(view.status.state).toBe("live");
+  });
+});
+
+/** What is answered to a `hello` with those fields. */
+function firstMessage(
+  project: string,
+  headers: Record<string, string>,
+  fields: Record<string, unknown>,
+): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const url = `${remote.url.replace("http", "ws")}/projects/${project}${SYNC_SOCKET_PATH}`;
+    const socket = new WebSocket(url, { headers } as never);
+    socket.addEventListener("open", () => {
+      const opened = openDocument(newDocument().text);
+      const schema = opened.ok ? opened.document.schema : 0;
+      const hello = { type: "hello", protocols: [2], schema, features: [], focused: false };
+      socket.send(JSON.stringify({ ...hello, editing: false, ...fields }));
+    });
+    socket.addEventListener("message", ({ data }) => {
+      const message = parseSyncServerMessage(JSON.parse(String(data)));
+      socket.close();
+      resolve(message.ok ? message.value : message);
+    });
+    socket.addEventListener("error", () => reject(new Error("The socket did not open.")));
+  });
+}
+
+describe("revocation", () => {
+  test("ends the waits and the views that are open, and refuses what comes next", async () => {
+    const { shop } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write" });
+    const kept = remote.token("agent", "claude", { shop: "write" });
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    const bob = remote.token("person", "Bob", { shop: "write" });
+    const mcp = await remote.agent(agent.token, shop);
+    const path = await onlyFile(mcp);
+    await call(mcp, "open_file", { path });
+    const other = await remote.agent(kept.token, shop);
+    const [annView, bobView] = [
+      remote.view(ann.token, shop, path),
+      remote.view(bob.token, shop, path),
+    ];
+    await Promise.all([live(annView), live(bobView)]);
+
+    const { cursor } = await call(mcp, "wait_for_changes", { timeoutMs: 0 });
+    const ended = mcp.call("wait_for_changes", { since: cursor, timeoutMs: 40_000 }).then(
+      () => "answered",
+      () => "ended",
+    );
+    // It runs: the server has it.
+    await Bun.sleep(100);
+    remote.store.revoke(agent.id);
+    remote.store.grant(ann.principal, shop, null);
+    expect(await ended).toBe("ended");
+    await until(() => annView.status.state === "failed");
+    expect(annView.status).toMatchObject({ reason: "access-ended" });
+    await call(other, "rename_page", { file: path, pageId, name: "After" });
+    await until(() => bobView.document?.pages[pageId]?.name === "After");
+    expect(annView.document?.pages[pageId]?.name).not.toBe("After");
+    expect(await opens(shop, ann.bearer)).toBe(false);
+  });
+
+  test("a live person's grant changes release the editor and renegotiate writing", async () => {
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const bot = remote.token("agent", "Bot", { shop: "read" });
+    const path = await onlyFile(await remote.agent(bot.token, shop));
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    const bob = remote.token("person", "Bob", { shop: "write" });
+    const first = remote.view(ann.token, shop, path);
+    await until(() => first.editor === "self");
+    const id = first.scope?.view;
+    remote.store.grant(ann.principal, shop, "read");
+    await until(() => first.status.state === "live" && !first.features.includes("write"));
+    expect(first.editor).toBe("nobody");
+    expect(first.scope?.view).toBe(id);
+    const second = remote.view(bob.token, shop, path);
+    await until(() => second.editor === "self");
+    remote.store.grant(ann.principal, shop, "write");
+    await until(() => first.features.includes("write") && first.editor === "other");
+    expect(second.editor).toBe("self");
+    first.takeOver();
+    await until(() => first.editor === "self" && second.editor === "other");
+  });
+
+  test("between two looks at what is open, nothing more is sent or made", async () => {
+    await remote.restart({ checkEveryMs: 60_000 });
+    const { shop } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write" });
+    const mcp = await remote.agent(agent.token, shop);
+    const path = await onlyFile(mcp);
+    await call(mcp, "open_file", { path });
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    const [follows, writes] = [
+      remote.view(ann.token, shop, path),
+      remote.view(ann.token, shop, path),
+    ];
+    await Promise.all([live(follows), live(writes)]);
+    // Taken down to reading: the view goes on, and changes nothing more.
+    remote.store.grant(ann.principal, shop, "read");
+    expect(await writes.execute("renamePage", { pageId, name: "Late" })).toMatchObject({
+      ok: false,
+      reason: "not-allowed",
+    });
+    // Nor does it hold what agents write, or take the place of who edits.
+    writes.reserve(writes.begin());
+    follows.takeOver();
+    await Bun.sleep(100);
+    const started = performance.now();
+    await call(mcp, "rename_page", { pageId, name: "Page 1" });
+    expect(performance.now() - started).toBeLessThan(AGENT_WAIT_MS / 2);
+    expect([writes.editor, follows.editor].filter((who) => who === "self")).toHaveLength(1);
+    remote.store.grant(ann.principal, shop, null);
+    await call(mcp, "rename_page", { pageId, name: "Secret" });
+    await until(() => follows.status.state === "failed" && writes.status.state === "failed");
+    expect(follows.document?.pages[pageId]?.name).toBe("Page 1");
+  });
+
+  test("a write that waited for an image is not made once the access ended", async () => {
+    const { shop } = remote.projects;
+    const pictures = await startPictures();
+    await remote.restart({ network: pictures.network, checkEveryMs: 60_000 });
+    const { token, id } = remote.token("agent", "claude", { shop: "write" });
+    const agent = await remote.agent(token, shop);
+    const { pageId } = await call(agent, "create_file", { name: "card" });
+    const { nodeId } = await call(agent, "create_artboard", {
+      pageId,
+      name: "B",
+      width: 90,
+      height: 90,
+    });
+    const file = join(remote.folder("shop"), "card.opendesign");
+    const before = await fs.readFile(file, "utf8");
+    pictures.before = async () => void remote.store.revoke(id);
+    const html = `<img src="${pictures.url}/image.png" style="width: 5px; height: 3px">`;
+    await agent.call("insert_html", { parent: nodeId, html }).then(
+      (result) => expect(result.isError).toBe(true),
+      () => undefined,
+    );
+    expect(await fs.readFile(file, "utf8")).toBe(before);
+    // Nor is the image kept, asked for alone or by the HTML.
+    const second = remote.token("agent", "claude", { shop: "write" });
+    const other = await remote.agent(second.token, shop);
+    pictures.before = async () => void remote.store.revoke(second.id);
+    await other.call("add_image", { source: `${pictures.url}/image.png` }).catch(() => undefined);
+    const assets = await fs.readdir(join(remote.data, "projects", shop, "assets"));
+    expect(assets.filter((name) => /^[0-9a-f]{64}$/.test(name))).toEqual([]);
+    await pictures.close();
+  });
+
+  test("what waits its turn when the access ends is not made, whoever asked it", async () => {
+    await remote.restart({ checkEveryMs: 60_000 });
+    const { shop } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const file = join(remote.folder("shop"), "card.opendesign");
+    const made = async (name: string) => {
+      const { token, principal } = remote.token("agent", name, { shop: "write" });
+      return { principal, agent: await remote.agent(token, shop) };
+    };
+    const [first, writer, undoer, committer, creator] = await Promise.all(
+      ["first", "writer", "undoer", "committer", "creator"].map(made),
+    );
+    if (!first || !writer || !undoer || !committer || !creator) throw new Error("No agent.");
+    const path = await onlyFile(first.agent);
+    await call(first.agent, "open_file", { path });
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    const view = remote.view(ann.token, shop, path);
+    await live(view);
+    await call(undoer.agent, "create_page", { name: "Undone by no one" });
+    const { transactionId } = await call(committer.agent, "begin_transaction");
+    await call(committer.agent, "create_page", { name: "Staged", transactionId });
+
+    const answers: Promise<unknown>[] = [];
+    const later = (agent: Agent, tool: string, args: Record<string, unknown>) =>
+      answers.push(agent.call(tool, args).catch(() => undefined));
+    await withDesignLock(file, async () => {
+      // This one has begun, and waits for the disk: the others wait for it.
+      later(first.agent, "create_page", { name: "First" });
+      await Bun.sleep(100);
+      // Taken back before the commit's turn: the document is again the one its block was made on.
+      later(first.agent, "undo_my_changes", {});
+      answers.push(view.execute("renamePage", { pageId, name: "Late" }));
+      later(writer.agent, "create_page", { name: "Late" });
+      later(undoer.agent, "undo_my_changes", {});
+      later(committer.agent, "commit_transaction", { transactionId });
+      await Bun.sleep(100);
+      for (const { principal } of [ann, writer, undoer, committer]) {
+        remote.store.grant(principal, shop, "read");
+      }
+      return { ok: true };
+    });
+    await Promise.all(answers);
+    const text = await fs.readFile(file, "utf8");
+    expect(text).toContain("Undone by no one");
+    expect(text).not.toContain("Late");
+    expect(text).not.toContain("Staged");
+
+    const created = join(remote.folder("shop"), "late.opendesign");
+    await withDesignLock(created, async () => {
+      later(creator.agent, "create_file", { name: "late" });
+      await Bun.sleep(100);
+      remote.store.grant(creator.principal, shop, "read");
+      return { ok: true };
+    });
+    await Promise.all(answers);
+    expect(await fs.readdir(remote.folder("shop"))).not.toContain("late.opendesign");
+  });
+
+  test("a writer taken down to reading ends what it runs, and changes nothing more", async () => {
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const { token, principal } = remote.token("agent", "claude", { shop: "write" });
+    const mcp = await remote.agent(token, shop);
+    const path = await onlyFile(mcp);
+    await call(mcp, "open_file", { path });
+    const { cursor } = await call(mcp, "wait_for_changes", { timeoutMs: 0 });
+    const ended = mcp.call("wait_for_changes", { since: cursor, timeoutMs: 40_000 }).then(
+      () => "answered",
+      () => "ended",
+    );
+    await Bun.sleep(100);
+    remote.store.grant(principal, shop, "read");
+    expect(await ended).toBe("ended");
+    expect((await call(mcp, "get_document_info", {})).document).toMatchObject({ path });
+  });
+
+  test("a call whose end comes once the access ended does nothing", async () => {
+    const pictures = await startPictures();
+    await remote.restart({ network: pictures.network, checkEveryMs: 60_000 });
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const { token, principal, bearer } = remote.token("agent", "claude", { shop: "write" });
+    const mcp = await remote.agent(token, shop);
+    await call(mcp, "open_file", { path: await onlyFile(mcp) });
+    const { transactionId } = await call(mcp, "begin_transaction");
+    await call(mcp, "create_page", { name: "Late", transactionId });
+
+    const headers = {
+      ...bearer,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    };
+    /** Its headers and half of its body leave now, the rest after `rest`. */
+    const slowly = (name: string, args: Record<string, unknown>, rest: Promise<void>) => {
+      const message = { jsonrpc: "2.0", id: 1, method: "tools/call" };
+      const bytes = Buffer.from(JSON.stringify({ ...message, params: { name, arguments: args } }));
+      const body = new ReadableStream({
+        async start(controller) {
+          controller.enqueue(bytes.subarray(0, 20));
+          await rest;
+          controller.enqueue(bytes.subarray(20));
+          controller.close();
+        },
+      });
+      return fetch(remote.mcp(shop), post(headers, body)).then((response) => response.text());
+    };
+    const { promise, resolve } = Promise.withResolvers<void>();
+    const answers = [
+      slowly("commit_transaction", { transactionId }, promise),
+      slowly("add_image", { source: `${pictures.url}/a.png` }, promise),
+      slowly("create_file", { name: "late" }, promise),
+    ];
+    await Bun.sleep(300);
+    remote.store.grant(principal, shop, "read");
+    resolve();
+    for (const answer of await Promise.all(answers)) expect(answer).toContain("access-ended");
+    expect(await fs.readdir(remote.folder("shop"))).toEqual(["card.opendesign"]);
+    const text = await fs.readFile(join(remote.folder("shop"), "card.opendesign"), "utf8");
+    expect(text).not.toContain("Late");
+    expect(pictures.hits).toEqual([]);
+  });
+
+  test("a project removed is served no more, and its views end", async () => {
+    let ended = 0;
+    await remote.restart({ renderer: { ...NO_RENDERS, close: async () => void ended++ } });
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write" });
+    const path = await onlyFile(await remote.agent(agent.token, shop));
+    const view = remote.view(remote.token("person", "Ann", { shop: "read" }).token, shop, path);
+    await live(view);
+    // Two agents have a transaction open there.
+    const other = remote.token("agent", "claude", { shop: "write" });
+    for (const { token } of [agent, other]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const client = await remote.agent(token, shop);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await call(client, "open_file", { path });
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await call(client, "begin_transaction", { file: path });
+    }
+    remote.store.removeProject(shop);
+    await until(() => view.status.state === "failed");
+    await until(() => ended === 1);
+    expect(logged).not.toHaveBeenCalled();
+    expect(await statusOf(`/projects/${shop}/mcp`, post(agent.bearer))).toBe(404);
+  });
+});
+
+describe("the files of the machine", () => {
+  test("no path leads to one, inside the project or out of it", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const secret = join(remote.base, "secret.opendesign");
+    await fs.writeFile(secret, newDocument().text);
+    const folder = remote.folder("shop");
+    // Links out of the project, to a file, a folder and another project.
+    await fs.symlink(secret, join(folder, "file.opendesign"));
+    await fs.symlink(remote.base, join(folder, "folder"));
+    await fs.symlink(
+      join(remote.folder("bank"), "card.opendesign"),
+      join(folder, "bank.opendesign"),
+    );
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "write", bank: "write" }).token,
+      shop,
+    );
+    const path = await onlyFile(agent);
+    const theirs = await onlyFile(
+      await remote.agent(remote.token("agent", "x", { bank: "read" }).token, bank),
+    );
+    const id = path.split("/").at(-1) ?? "";
+    const paths = [
+      secret,
+      join(remote.base, "none.opendesign"),
+      join(folder, "card.opendesign"),
+      join(folder, "file.opendesign"),
+      `${folder}/../secret.opendesign`,
+      pathToFileURL(secret).href,
+      "card.opendesign",
+      "../secret.opendesign",
+      theirs,
+      `opendesign://${shop}/../${bank}/${theirs.split("/").at(-1)}`,
+      `opendesign://${shop}/${id}/../../secret`,
+      `opendesign://${shop}/file.opendesign`,
+      `opendesign://${shop}/%2e%2e`,
+      "/etc/passwd",
+      "",
+    ];
+    // Nor does any tool ask for one.
+    const { tools } = await agent.client.listTools();
+    expect(JSON.stringify(tools)).not.toMatch(/absolute path|local file/i);
+    const errors = await Promise.all(
+      paths.flatMap((each) => [
+        refused(agent, "open_file", { path: each }),
+        refused(agent, "get_tree", { file: each }),
+      ]),
+    );
+    // One answer: whether something is there is not told.
+    expect(new Set(errors.map((error) => JSON.stringify(error))).size).toBe(1);
+    expect(errors[0]).toMatchObject({ kind: "file", reason: "invalid-path" });
+    expect(await refused(agent, "create_file", { path: secret })).toMatchObject({ kind: "schema" });
+    for (const name of ["../new", "a/b", "/tmp/new", ".hidden", "file"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      expect((await refused(agent, "create_file", { name })).kind).toBe("file");
+    }
+    expect((await fs.readdir(remote.base)).toSorted()).toEqual([
+      "bank",
+      "data",
+      "secret.opendesign",
+      "shop",
+    ]);
+    const person = remote.token("person", "Ann", { shop: "write" });
+    for (const each of [secret, join(folder, "card.opendesign"), theirs]) {
+      const view = remote.view(person.token, shop, each);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await until(() => view.status.state === "failed");
+      expect(view.status).toMatchObject({ reason: "cannot-open" });
+    }
+  });
+
+  test("a design whose file became a link is opened no more", async () => {
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "write" }).token,
+      shop,
+    );
+    const path = await onlyFile(agent);
+    const file = join(remote.folder("shop"), "card.opendesign");
+    await fs.rm(file);
+    await fs.symlink(join(remote.folder("bank"), "card.opendesign"), file);
+    const error = await refused(agent, "open_file", { path });
+    expect(error).toMatchObject({ kind: "file", reason: "invalid-path" });
+    expect(error.message).not.toContain(remote.base);
+  });
+
+  test("no answer tells where anything is on the machine", async () => {
+    const { shop } = remote.projects;
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "write" }).token,
+      shop,
+    );
+    const said: unknown[] = [];
+    const { path, pageId } = await call(agent, "create_file", { name: "card" });
+    said.push(path, await refused(agent, "create_file", { name: "card" }));
+    await call(agent, "create_artboard", { pageId, name: "B", width: 9, height: 9 });
+    said.push(await call(agent, "get_document_info"), await call(agent, "list_files"));
+    // The renderer of these tests fails, and says where it is.
+    const { reason, message } = await refused(agent, "screenshot", {
+      nodeId: ((await call(agent, "find_nodes", { name: "B" })).matches as { id?: string }[])[0]
+        ?.id,
+    });
+    expect(reason).toBe("render-failed");
+    expect(message).not.toContain("/opt");
+    // Its file goes: a save fails, and keeps the change aside.
+    const file = join(remote.folder("shop"), "card.opendesign");
+    await fs.writeFile(file, newDocument().text);
+    const failed = await refused(agent, "create_page", { name: "Lost" });
+    expect(failed.reason).toBe("save-failed");
+    const info = await call(agent, "get_document_info");
+    said.push(failed, info);
+    const text = JSON.stringify(said);
+    expect(text).not.toContain(remote.base);
+    expect(text).toContain("save-failed");
+    // The version kept aside has a name too, and opens.
+    const { drafts = [] } = info.document as { drafts?: string[] };
+    expect(drafts).toHaveLength(1);
+    expect(failed.message).toContain(drafts[0] ?? "?");
+    await call(agent, "open_file", { path: drafts[0] });
+    await fs.writeFile(file, "not a design");
+    expect(JSON.stringify(await refused(agent, "open_file", { path }))).not.toContain(remote.base);
+  });
+
+  test("a folder that now leads to another project is not served", async () => {
+    await fs.rm(remote.folder("shop"), { recursive: true });
+    await fs.symlink(remote.folder("bank"), remote.folder("shop"));
+    const { bearer } = remote.token("agent", "claude", { shop: "write" });
+    const response = await fetch(
+      `${remote.url}/projects/${remote.projects.shop}/mcp`,
+      post(bearer),
+    );
+    expect(response.status).toBe(503);
+    expect(await response.text()).not.toContain(remote.base);
+  });
+
+  test("listing after rebuilding a moved open design never registers its missing path again", async () => {
+    const { shop } = remote.projects;
+    const { token } = remote.token("agent", "Tester", { shop: "write" });
+    const agent = await remote.agent(token, shop);
+    const { path } = (await call(agent, "create_file", { name: "Source" })) as { path: string };
+    const person = remote.token("person", "Ann", { shop: "read" });
+    const view = remote.view(person.token, shop, path);
+    await live(view);
+    const dir = remote.folder("shop");
+    await fs.rename(join(dir, "Source.opendesign"), join(dir, "Moved.opendesign"));
+    const rebuild = () => catalogueProject(remote.store, remote.store.project(shop)!);
+    expect(await rebuild()).toEqual({ added: 1, removed: 1 });
+    const moved = await onlyFile(agent);
+    expect(moved).not.toBe(path);
+    const info = await call(agent, "get_document_info");
+    expect(info.tabs).toEqual([]);
+    expect(view.status.state).toBe("live");
+    expect(await rebuild()).toEqual({ added: 0, removed: 0 });
+
+    // A grant change reconnects the view by its in-memory document ID.
+    const before = view.scope?.view;
+    remote.store.grant(person.principal, shop, "write");
+    await until(() => view.status.state === "live" && view.features.includes("write"));
+    expect(view.scope?.view).toBe(before);
+    expect(remote.store.documents(shop)).toEqual(["Moved.opendesign"]);
+    expect(await onlyFile(agent)).toBe(moved);
+    expect((await call(agent, "get_document_info")).tabs).toEqual([]);
+    expect(await rebuild()).toEqual({ added: 0, removed: 0 });
+    expect((await agent.call("get_tree", { file: path })).isError).toBe(true);
+  });
+
+  test("the catalogue rebuilt while it serves keeps the names, and gives no access", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const { token, bearer } = remote.token("agent", "claude", { shop: "write" });
+    const agent = await remote.agent(token, shop);
+    const path = await onlyFile(agent);
+    await fs.writeFile(join(remote.folder("shop"), "more.opendesign"), newDocument().text);
+    for (const project of remote.store.projects()) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await catalogueProject(remote.store, project);
+    }
+    const { files } = (await call(agent, "list_files")) as { files: { path: string }[] };
+    expect(files.map((file) => file.path)).toContain(path);
+    expect(files).toHaveLength(2);
+    expect(await statusOf(`/projects/${bank}/mcp`, post(bearer))).toBe(404);
+  });
+});
+
+type Pictures = {
+  url: string;
+  network: {
+    resolveHost(name: string): Promise<{ address: string; family: 4 }[]>;
+    refuses(address: string): string | null;
+  };
+  /** Run before each answer. */
+  before(): Promise<void>;
+  hits: string[];
+  close(): Promise<void>;
+};
+/** Images on this machine, at a name of the tests that passes for a public one. */
+async function startPictures(): Promise<Pictures> {
+  const hits: string[] = [];
+  const server: Server = createServer((req, res) => {
+    hits.push(req.url ?? "");
+    void pictures.before().then(() => {
+      if (req.url === "/away") return res.writeHead(302, { location: "http://10.0.0.7/" }).end();
+      return res.end(PNG);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const pictures: Pictures = {
+    url: `http://pictures.test:${(server.address() as AddressInfo).port}`,
+    network: {
+      resolveHost: async () => [{ address: "127.0.0.1", family: 4 }],
+      refuses: (address) => (address === "127.0.0.1" ? null : refusedRemoteAddress(address)),
+    },
+    before: async () => undefined,
+    hits,
+    async close() {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    },
+  };
+  return pictures;
+}
+
+describe("images and fonts", () => {
+  test("one is given to the project that has it, whoever knows its hash", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const { token, bearer } = remote.token("agent", "claude", { shop: "write" });
+    const eve = remote.token("agent", "eve", { bank: "write" });
+    const uploaded = await fetch(`${remote.url}/projects/${shop}/images`, post(bearer, PHOTO));
+    expect(uploaded.status).toBe(201);
+    const hash = sha256(PHOTO);
+    const src = `asset://${hash}`;
+    expect(await uploaded.json()).toMatchObject({ src, type: "image/png" });
+    const inShop = await remote.agent(token, shop);
+    const inBank = await remote.agent(eve.token, bank);
+    const insert = async (agent: Agent, image: string) => {
+      const path = await onlyFile(agent);
+      await call(agent, "open_file", { path });
+      const { pages } = (await call(agent, "get_tree")) as { pages: { id: string }[] };
+      const size = { width: 90, height: 90 };
+      const { nodeId } = await call(agent, "create_artboard", {
+        pageId: pages[0]?.id,
+        name: "B",
+        ...size,
+      });
+      const html =
+        `<div><img src="${image}" style="width: 8px; height: 8px">` +
+        `<div style="width: 9px; height: 9px; background-image: url(${image})"></div></div>`;
+      const { diagnostics } = await call(agent, "insert_html", { parent: nodeId, html });
+      return { path, diagnostics };
+    };
+    const ours = await insert(inShop, src);
+    expect(ours.diagnostics).toEqual([]);
+    // There, it is an image that nobody has, not one it may not see.
+    const unknown = "0".repeat(64);
+    const theirs = JSON.stringify((await insert(inBank, src)).diagnostics);
+    expect(theirs).toContain(hash);
+    expect(theirs.replaceAll(hash, unknown).replaceAll(/"nodeId":"[^"]+"/g, "")).toBe(
+      JSON.stringify((await insert(inBank, `asset://${unknown}`)).diagnostics).replaceAll(
+        /"nodeId":"[^"]+"/g,
+        "",
+      ),
+    );
+    expect(await fs.readdir(join(remote.data, "projects", bank, "assets"))).not.toContain(hash);
+
+    // Through a view of its own project, and of a design that shows it.
+    const ann = remote.token("person", "Ann", { shop: "read", bank: "write" });
+    const [here, there] = [
+      remote.view(ann.token, shop, ours.path),
+      remote.view(ann.token, bank, await onlyFile(inBank)),
+    ];
+    await Promise.all([live(here), live(there)]);
+    if (here.scope === null || there.scope === null) throw new Error("Not connected.");
+    const at = (project: string, path: string, headers: Record<string, string> = ann.bearer) =>
+      statusOf(`/projects/${project}${path}`, { headers });
+    expect(
+      await Promise.all([
+        at(shop, imagePath(here.scope, hash)),
+        at(shop, imagePath(here.scope, hash), {}),
+        at(shop, imagePath(here.scope, hash), eve.bearer),
+        at(bank, imagePath(here.scope, hash)),
+        at(bank, imagePath(there.scope, hash)),
+        at(shop, imagePath(here.scope, sha256(PNG))),
+        at(shop, missingImagesPath(here.scope)),
+        at(bank, missingImagesPath(here.scope)),
+        at(shop, missingImagesPath(here.scope), {}),
+      ]),
+    ).toEqual([200, 401, 404, 403, 404, 404, 200, 403, 401]);
+  });
+
+  test("a font of one project is of no other", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const bytes = new TextEncoder().encode("a font");
+    const hash = sha256(bytes);
+    const fonts = join(remote.data, "projects", shop, "fonts");
+    await fs.mkdir(fonts, { recursive: true });
+    await fs.writeFile(join(fonts, hash), bytes);
+    const ann = remote.token("person", "Ann", { shop: "read", bank: "read" });
+    const eve = remote.token("person", "Eve", { bank: "write" });
+    const at = (project: string, path: string, headers: Record<string, string> = ann.bearer) =>
+      statusOf(`/projects/${project}${path}`, { headers });
+    expect(
+      await Promise.all([
+        at(shop, fontPath(hash)),
+        at(bank, fontPath(hash)),
+        at(shop, fontPath(hash), eve.bearer),
+        at(shop, fontPath(hash), {}),
+        at(shop, hostListPath("fonts")),
+        at(shop, hostListPath("fonts"), eve.bearer),
+      ]),
+    ).toEqual([200, 404, 404, 401, 200, 404]);
+  });
+
+  test("the lists of a project name its designs by their references, and no path", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    await fs.writeFile(join(remote.folder("bank"), "secret.opendesign"), newDocument().text);
+    const agent = await remote.agent(remote.token("agent", "a", { shop: "write" }).token, shop);
+    const path = await onlyFile(agent);
+    await call(agent, "open_file", { path });
+    const ann = remote.token("person", "Ann", { shop: "read" });
+    const eve = remote.token("person", "Eve", { bank: "write" });
+    const at = async (list: string, headers = ann.bearer, project = shop) => {
+      const answer = await fetch(`${remote.url}/projects/${project}${list}`, { headers });
+      const text = await answer.text();
+      expect(text).not.toContain(remote.base);
+      return { status: answer.status, value: answer.ok ? (JSON.parse(text) as never) : null };
+    };
+    const lists = ["files", "library", "agents", "fonts"] as const;
+    const [files, library, agents, fonts] = await Promise.all(
+      lists.map((list) => at(hostListPath(list))),
+    );
+    expect(files?.value).toMatchObject({
+      folder: "Shop",
+      home: "/",
+      projects: [{ path, name: "card", missing: false }],
+    });
+    expect(library?.value).toMatchObject({ images: [], files: [{ path, vanished: false }] });
+    expect(agents?.value).toMatchObject({
+      agents: [{ name: expect.stringMatching(/^a#/), document: { name: "card", path } }],
+      calls: [{ tool: "open_file" }, { tool: "list_files" }],
+    });
+    expect(fonts?.value).toEqual([] as never);
+    // As the page and the app read them.
+    for (const [type, report] of [
+      ["projects", files],
+      ["library", library],
+    ] as const) {
+      const read = parseMainMessage({ type, report: report?.value, message: null });
+      expect(read.ok ? null : read.message).toBeNull();
+    }
+
+    const paths = [
+      ...lists.map((list) => hostListPath(list)),
+      HOST_PATH,
+      HOST_EVENTS_PATH,
+      thumbnailPath("0".repeat(64)),
+      libraryImagePath("0".repeat(64)),
+    ];
+    const statuses = (headers: Record<string, string>, project = shop) =>
+      Promise.all(paths.map(async (each) => (await at(each, headers, project)).status));
+    const all = (status: number) => paths.map(() => status);
+    expect(await statuses({})).toEqual(all(401));
+    expect(await statuses(eve.bearer)).toEqual(all(404));
+    expect(await statuses(ann.bearer, bank)).toEqual(all(404));
+    expect(await statuses(remote.token("agent", "b", { shop: "write" }).bearer)).toEqual(all(403));
+  });
+
+  test("an image and a thumbnail are given for a design of the project alone", async () => {
+    await remote.close();
+    remote = await startRemote({
+      renderer: { ...NO_RENDERS, capture: async () => ({ ok: true, bytes: PNG, warnings: [] }) },
+    } as never);
+    const { shop, bank } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const writer = remote.token("agent", "a", { shop: "write" });
+    const agent = await remote.agent(writer.token, shop);
+    await call(agent, "open_file", { path: await onlyFile(agent) });
+    const added = await fetch(`${remote.url}/projects/${shop}/images`, post(writer.bearer, PNG));
+    const { src } = (await added.json()) as { src: string };
+    await call(agent, "insert_html", {
+      parent: pageId,
+      html: `<div data-name="Card" style="width:40px;height:40px;background-image:url('${src}')"></div>`,
+    });
+    const ann = remote.token("person", "Ann", { shop: "read", bank: "read" });
+    const get = (project: string, path: string) =>
+      fetch(`${remote.url}/projects/${project}${path}`, { headers: ann.bearer });
+    let thumbnail = "";
+    await until(async () => {
+      const report = (await (await get(shop, hostListPath("files"))).json()) as {
+        projects: { thumbnail: string | null }[];
+      };
+      thumbnail = report.projects[0]?.thumbnail ?? "";
+      return thumbnail !== "";
+    });
+    const image = libraryImagePath(src.replace("asset://", ""));
+    expect((await get(shop, thumbnailPath(thumbnail))).status).toBe(200);
+    expect((await get(shop, image)).status).toBe(200);
+    expect((await get(bank, thumbnailPath(thumbnail))).status).toBe(404);
+    expect((await get(bank, image)).status).toBe(404);
+  });
+
+  test("the app of someone let in opens and makes designs of the project, and nothing else", async () => {
+    const { shop, bank } = remote.projects;
+    const file = join(remote.folder("shop"), "card.opendesign");
+    await sameDesign(remote);
+    const text = await fs.readFile(file, "utf8");
+    const ann = remote.token("person", "Ann", { shop: "write", bank: "read" });
+    const bob = remote.token("person", "Bob", { shop: "read" });
+    const agent = remote.token("agent", "a", { shop: "write" });
+    const path = await onlyFile(await remote.agent(agent.token, shop));
+    const act = async (
+      action: string,
+      input: unknown,
+      headers: Record<string, string> = ann.bearer,
+      project = shop,
+    ) => {
+      const answer = await fetch(
+        `${remote.url}/projects/${project}${hostActionPath(action)}`,
+        post(headers, JSON.stringify(input)),
+      );
+      const said = await answer.text();
+      expect(said).not.toContain(remote.base);
+      return { status: answer.status, said };
+    };
+    const host = await fetch(`${remote.url}/projects/${shop}${HOST_PATH}`, { headers: bob.bearer });
+    expect(await host.json()).toMatchObject({ kind: "project", folder: "Shop" });
+
+    for (const who of [ann, bob]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const opened = await act("open", { path }, who.bearer);
+      expect(JSON.parse(opened.said)).toMatchObject({ ok: true, document: { path } });
+    }
+    for (const other of [file, "../bank/card.opendesign", path.replace(shop, bank)]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      expect(JSON.parse((await act("open", { path: other })).said)).toMatchObject({ ok: false });
+    }
+    const made = await act("new", {});
+    expect(JSON.parse(made.said)).toMatchObject({ ok: true });
+    expect(made.said).toContain(`opendesign://${shop}/`);
+    expect(await fs.readdir(remote.folder("shop"))).toHaveLength(2);
+
+    expect((await act("new", {}, bob.bearer)).status).toBe(403);
+    expect((await act("new", {}, ann.bearer, bank)).status).toBe(403);
+    expect((await act("new", {}, bob.bearer, bank)).status).toBe(404);
+    expect((await act("new", {}, agent.bearer)).status).toBe(403);
+    expect((await act("new", {}, {})).status).toBe(401);
+    // A page of a browser, even of here.
+    const own = { ...ann.bearer, origin: remote.url };
+    expect((await act("new", {}, own)).status).toBe(403);
+    for (const [action, input] of [
+      ["trash", { paths: [file] }],
+      ["export", { document: "d", to: file }],
+      ["release", { path: file }],
+      ["rename", { path, name: "x" }],
+      [IMAGE_BYTES_ACTION, {}],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      expect((await act(action, input)).status).toBe(404);
+    }
+    expect(await fs.readdir(remote.folder("shop"))).toHaveLength(2);
+    expect(await fs.readdir(remote.folder("bank"))).toHaveLength(1);
+    expect(await fs.readFile(file, "utf8")).toBe(text);
+  });
+
+  test("the app is told in words why an action was refused", async () => {
+    const { shop } = remote.projects;
+    const bob = remote.token("person", "Bob", { shop: "read" });
+    const at = readRemoteAddress(`${remote.url}/projects/${shop}`);
+    if (typeof at === "string") throw new Error(at);
+    const client = createRemoteClient(at, () => bob.token);
+    const why = () => client.act("new", {}).catch((error: Error) => error.message);
+    expect(await why()).toBe("Your access to this project is to read it.");
+    // One it has not got is no refusal.
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    const writer = createRemoteClient(at, () => ann.token);
+    expect(await writer.act("trash", { paths: [] })).toBeNull();
+    remote.store.grant(bob.principal, shop, null);
+    expect(await why()).toContain("no access to it");
+  });
+
+  test("who listens to a project is told of its changes, until the access ends", async () => {
+    const { shop } = remote.projects;
+    // Longer than the test: the stream itself asks.
+    await remote.restart({ checkEveryMs: 600_000 });
+    const ann = remote.token("person", "Ann", { shop: "read" });
+    const answer = await fetch(`${remote.url}/projects/${shop}${HOST_EVENTS_PATH}`, {
+      headers: ann.bearer,
+    });
+    expect(answer.headers.get("content-type")).toBe("text/event-stream");
+    let heard = "";
+    const ended = (async () => {
+      const decoder = new TextDecoder();
+      for await (const chunk of answer.body as never as AsyncIterable<Uint8Array>) {
+        heard += decoder.decode(chunk);
+      }
+    })().catch(() => undefined);
+    const agent = await remote.agent(remote.token("agent", "a", { shop: "write" }).token, shop);
+    await call(agent, "create_file", { name: "New" });
+    await until(() => heard.includes("data: files"));
+    heard = "";
+    remote.store.revoke(ann.id);
+    await call(agent, "create_file", { name: "Later" });
+    await Promise.race([ended, until(() => heard.includes("data:"))]);
+    expect(heard).not.toContain("data:");
+  });
+
+  test("a tool and its HTML download from public addresses alone, and read no file", async () => {
+    const { shop } = remote.projects;
+    const pictures = await startPictures();
+    await remote.restart({ network: pictures.network });
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "write" }).token,
+      shop,
+    );
+    const { pageId } = await call(agent, "create_file", { name: "card" });
+    const size = { width: 90, height: 90 };
+    const { nodeId } = await call(agent, "create_artboard", { pageId, name: "B", ...size });
+    const file = join(remote.base, "image.png");
+    await fs.writeFile(file, PNG);
+    expect(await call(agent, "add_image", { source: `${pictures.url}/image.png` })).toMatchObject({
+      src: `asset://${sha256(PNG)}`,
+    });
+    const sources = [
+      `${pictures.url}/away`,
+      "http://10.0.0.7/a.png",
+      "http://169.254.169.254/latest/meta-data",
+      "http://[::1]:7421/mcp",
+      file,
+      pathToFileURL(file).href,
+    ];
+    for (const source of sources) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const added = await refused(agent, "add_image", { source });
+      expect({ source, ...added }).toMatchObject({ source, kind: "image", reason: "not-allowed" });
+      const html =
+        `<div><img src="${source}" style="width: 5px; height: 3px"><div style="width: 5px; ` +
+        `height: 3px; background-image: url('${source}')"></div></div>`;
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const { diagnostics } = await call(agent, "insert_html", { parent: nodeId, html });
+      expect((diagnostics as unknown[]).length).toBeGreaterThan(1);
+    }
+    expect(pictures.hits.filter((path) => path !== "/image.png" && path !== "/away")).toEqual([]);
+    const assets = await fs.readdir(join(remote.data, "projects", shop, "assets"));
+    expect(assets.filter((name) => /^[0-9a-f]{64}$/.test(name))).toEqual([sha256(PNG)]);
+    await pictures.close();
+  });
+
+  test("one cut on its way leaves nothing, and is sent again whole", async () => {
+    const { projects, url, data } = remote;
+    const { bearer } = remote.token("agent", "cut-short", { shop: "write" });
+    const kept = async () =>
+      (await fs.readdir(data, { recursive: true }))
+        .filter((name) => /assets.*[0-9a-f]{64}/.test(name))
+        .toSorted();
+    const bytes = PHOTO;
+    const before = await kept();
+    const to = new URL(`${url}/projects/${projects.shop}/images`);
+    const sent = request(to, {
+      method: "POST",
+      headers: { ...bearer, "content-length": bytes.byteLength },
+    });
+    const gone = new Promise((resolve) => sent.once("error", resolve));
+    sent.write(bytes.subarray(0, bytes.byteLength - 5));
+    await Bun.sleep(100);
+    sent.destroy();
+    await gone;
+    await Bun.sleep(100);
+    expect(await kept()).toEqual(before);
+    const whole = await fetch(to, { method: "POST", headers: bearer, body: bytes });
+    expect(whole.status).toBe(201);
+    expect((await kept()).length).toBe(before.length + 1);
+  });
+
+  test("what is no image, or too large, is not kept", async () => {
+    await remote.restart({ limits: { imageBytes: PHOTO.byteLength - 1 } });
+    const { bearer } = remote.token("agent", "claude", { shop: "write" });
+    const path = `/projects/${remote.projects.shop}/images`;
+    // Its size is not said before it comes.
+    const chunked = new ReadableStream({
+      start(controller) {
+        controller.enqueue(PHOTO);
+        controller.close();
+      },
+    });
+    expect(
+      await Promise.all([
+        statusOf(path, post(bearer, "<svg/>")),
+        statusOf(path, post(bearer, PHOTO)),
+        statusOf(path, { ...post(bearer, chunked), duplex: "half" } as RequestInit),
+        statusOf(path, post(bearer, PNG)),
+        statusOf(path, { headers: bearer }),
+      ]),
+    ).toEqual([415, 413, 413, 201, 405]);
+  });
+});
+
+describe("the browser and the proxy", () => {
+  test("only the addresses it was given pass, and nothing forwarded counts", async () => {
+    const { shop } = remote.projects;
+    const { bearer } = remote.token("agent", "claude", { shop: "write" });
+    const at = (headers: Record<string, string>, base = remote.url) =>
+      fetch(`${base}/projects/${shop}/mcp`, post({ ...bearer, ...headers })).then(
+        ({ status }) => status,
+      );
+    const { local } = remote.service;
+    const { host } = new URL(remote.url);
+    const passed = await at({ host });
+    expect(passed).not.toBe(403);
+    expect(
+      await Promise.all([
+        // The proxy's own address, as one that writes `Host` over would send.
+        at({}, local),
+        at({ host: "evil.example" }),
+        at({ host, origin: "https://evil.example" }),
+        at({ host, origin: "null" }),
+        at({ host: "evil.example", "x-forwarded-host": host }, local),
+      ]),
+    ).toEqual([403, 403, 403, 403, 403]);
+    // From this machine, with what a proxy or a local client says of itself, and no credential.
+    const claims = {
+      host,
+      "x-forwarded-for": "127.0.0.1",
+      forwarded: "for=127.0.0.1",
+      "x-real-ip": "127.0.0.1",
+      "tailscale-user-login": "owner@example.com",
+      "cf-access-authenticated-user-email": "owner@example.com",
+    };
+    expect(await statusOf(`/projects/${shop}/mcp`, post(claims))).toBe(401);
+    expect(await fetch(`${local}/mcp`, post({ host })).then(({ status }) => status)).toBe(404);
+  });
+
+  test("a session is a cookie of this site, good for its own pages alone", async () => {
+    const { shop } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write" });
+    const path = await onlyFile(await remote.agent(agent.token, shop));
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    const origin = { origin: remote.url };
+    const body = JSON.stringify({ token: ann.token });
+    expect(
+      await Promise.all([
+        statusOf("/auth/session", post({}, body)),
+        statusOf("/auth/session", post({ origin: "https://evil.example" }, body)),
+        statusOf("/auth/session", post(origin, JSON.stringify({ token: "od_person_x" }))),
+        statusOf("/auth/session", post(origin, "null")),
+        statusOf("/auth/session", post(origin, "x".repeat(5000))),
+        statusOf("/auth/session", { headers: origin }),
+      ]),
+    ).toEqual([403, 403, 401, 401, 413, 401]);
+    const signed = await fetch(`${remote.url}/auth/session`, post(origin, body));
+    expect(signed.status).toBe(200);
+    const [set = ""] = signed.headers.getSetCookie();
+    expect(set).toMatch(
+      /^__Host-opendesign=[\w-]{43}; Path=\/; Max-Age=\d+; Secure; HttpOnly; SameSite=Strict$/,
+    );
+    expect(await signed.text()).not.toContain(ann.token);
+    const cookie = { cookie: set.split(";")[0] ?? "" };
+
+    // Whose it is, and what they were given: for the page, and for no other site's.
+    const account = await fetch(`${remote.url}/auth/session`, { headers: cookie });
+    expect(readAccount(await account.json())).toMatchObject({
+      name: "Ann",
+      projects: [{ id: shop, name: "Shop", writes: true }],
+    });
+    expect(
+      await Promise.all([
+        statusOf("/auth/session", { headers: { ...cookie, "sec-fetch-site": "cross-site" } }),
+        statusOf("/auth/session", { headers: agent.bearer }),
+        statusOf("/auth/session", { headers: ann.bearer }),
+        statusOf("/auth/session", { method: "PUT", headers: { ...cookie, ...origin } }),
+      ]),
+    ).toEqual([403, 403, 200, 405]);
+
+    const page = { ...cookie, ...origin };
+    const view = remote.view("", shop, path, page);
+    await live(view);
+    expect(await view.execute("renamePage", { pageId, name: "Ann's" })).toMatchObject({ ok: true });
+    expect(await opens(shop, page)).toBe(true);
+    expect(await opens(shop, cookie)).toBe(false);
+    expect(await opens(shop, { ...cookie, origin: "https://evil.example" })).toBe(false);
+    const upload = (headers: Record<string, string>) =>
+      statusOf(`/projects/${shop}/images`, post(headers, PNG));
+    expect(
+      await Promise.all([
+        upload(page),
+        upload(cookie),
+        upload({ ...page, "sec-fetch-site": "same-site" }),
+        // A wrong token is not made up for by the cookie.
+        upload({ ...page, authorization: "Bearer od_person_x" }),
+        statusOf(`/projects/${shop}/mcp`, post(page)),
+      ]),
+    ).toEqual([201, 403, 403, 401, 403]);
+
+    const out = await fetch(`${remote.url}/auth/session`, { method: "DELETE", headers: page });
+    expect(out.status).toBe(204);
+    await until(() => view.status.state === "failed");
+    expect(await opens(shop, page)).toBe(false);
+  });
+
+  test("the page is the same for anyone, and may load what its project gives alone", async () => {
+    await remote.close();
+    const page = await fs.mkdtemp(join(tmpdir(), "opendesign-page-"));
+    try {
+      const html =
+        '<html><head><link rel="preload" href="renderer.woff2" as="font" /><link rel="stylesheet" href="renderer.css" /><script type="module" src="renderer.js"></script></head></html>';
+      await fs.writeFile(join(page, "index.html"), html);
+      await fs.writeFile(join(page, "renderer.js"), "1;");
+      await fs.writeFile(join(page, "renderer.css"), "a{}");
+      await fs.writeFile(join(page, "renderer.woff2"), "font");
+      await fs.writeFile(join(page, "other.txt"), "not handed out");
+      remote = await startRemote({ page });
+      const { shop } = remote.projects;
+      const at = async (path: string) => {
+        const answer = await fetch(remote.url + path);
+        return { status: answer.status, text: await answer.text(), headers: answer.headers };
+      };
+      const [home, one, none, script, font] = await Promise.all([
+        at("/"),
+        at(`/projects/${shop}`),
+        at("/projects/0123456789abcdef"),
+        at("/renderer.js"),
+        at("/renderer.woff2"),
+      ]);
+      expect([home, one, none, script, font].map(({ status }) => status)).toEqual([
+        200, 200, 200, 200, 200,
+      ]);
+      expect(home.text).toContain('name="opendesign-sign-in" content="/auth/session"');
+      expect(home.text).toContain('src="/renderer.js"');
+      expect(home.text).toContain('href="/renderer.woff2"');
+      expect(one.text).toBe(home.text);
+      expect(none.text).toBe(home.text);
+      const policy = one.headers.get("content-security-policy") ?? "";
+      const own = `${remote.url}/projects/${shop}/sync/`;
+      expect(policy).toContain(
+        `connect-src ${own} ${own.replace("http", "ws")} ${remote.url}/auth/session;`,
+      );
+      expect(policy).toContain(`font-src ${remote.url}/renderer.woff2 ${own};`);
+      expect(policy).toContain("frame-ancestors 'none'");
+      expect(policy).not.toContain("sandbox");
+      expect(home.headers.get("content-security-policy")).toContain(
+        `font-src ${remote.url}/renderer.woff2; connect-src ${remote.url}/auth/session;`,
+      );
+      for (const path of ["/other.txt", "/index.html", "/projects", `/projects/${shop}/x`]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const { status } = await at(path);
+        expect([401, 404]).toContain(status);
+      }
+      expect(await statusOf("/", { headers: { host: "evil.example" } })).toBe(403);
+      expect(await statusOf("/", post({ origin: remote.url }))).toBe(404);
+    } finally {
+      await fs.rm(page, { recursive: true, force: true });
+    }
+  });
+
+  test("an address with no TLS, or with a path, is not one to serve", async () => {
+    const results = await Promise.all(
+      [["http://design.example.com"], ["https://design.example.com/app"], ["design"], []].map(
+        (urls) => serveRemote({ data: remote.data, urls, port: 0 }),
+      ),
+    );
+    expect(results.map(({ ok }) => ok)).toEqual([false, false, false, false]);
+    const none = await serveRemote({ data: remote.base, urls: [remote.url], port: 0 });
+    expect(none.ok).toBe(false);
+    // It made none: that would be a server that lets no one in.
+    expect(await fs.readdir(remote.base)).not.toContain("access.sqlite");
+  });
+});
+
+/** The message of a `create_file` for "N1", "N2"… */
+const create = (id: number) => ({
+  jsonrpc: "2.0",
+  id,
+  method: "tools/call",
+  params: { name: "create_file", arguments: { name: `N${id}` } },
+});
+
+describe("limits", () => {
+  test("one who asks too much waits, and no one else", async () => {
+    await remote.restart({
+      limits: { requests: { burst: 5, perSecond: 0.1 }, sockets: 1, running: 2 },
+    });
+    const { shop } = remote.projects;
+    const [one, two] = [
+      remote.token("agent", "claude", { shop: "write" }),
+      remote.token("agent", "claude", { shop: "write" }),
+    ];
+    const path = `/projects/${shop}/images`;
+    const many = await Promise.all(
+      Array.from({ length: 8 }, () => fetch(remote.url + path, { headers: one.bearer })),
+    );
+    const limited = many.filter(({ status }) => status === 429);
+    expect(limited.length).toBeGreaterThanOrEqual(3);
+    expect(Number(limited[0]?.headers.get("retry-after"))).toBeGreaterThan(0);
+    expect(await statusOf(path, { headers: two.bearer })).toBe(405);
+  });
+
+  test("the reads of a page wait for each other, where another call is told to", async () => {
+    await remote.close();
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    remote = await startRemote({
+      limits: { running: 2 },
+      renderer: {
+        ...NO_RENDERS,
+        capture: async () => {
+          await held;
+          return { ok: true, bytes: PNG, warnings: [] };
+        },
+      },
+    } as never);
+    const { shop } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const agent = await remote.agent(remote.token("agent", "a", { shop: "write" }).token, shop);
+    await call(agent, "open_file", { path: await onlyFile(agent) });
+    await call(agent, "insert_html", {
+      parent: pageId,
+      html: `<div data-name="Card" style="width:40px;height:40px;background-color:#fff"></div>`,
+    });
+    const { bearer } = remote.token("person", "Ann", { shop: "write" });
+    const get = (path: string) =>
+      fetch(`${remote.url}/projects/${shop}${path}`, { headers: bearer });
+    let thumbnail: string | null = null;
+    await until(async () => {
+      const report = (await (await get(hostListPath("files"))).json()) as {
+        projects: { thumbnail: string | null }[];
+      };
+      thumbnail = report.projects[0]?.thumbnail ?? null;
+      return thumbnail !== null;
+    });
+    const reads = Array.from({ length: 12 }, () => get(thumbnailPath(thumbnail ?? "")));
+    // Two run: a call that changes something does not wait behind them.
+    await until(async () => {
+      const made = `/projects/${shop}${hostActionPath("new")}`;
+      return (await statusOf(made, post(bearer, "{}"))) === 429;
+    });
+    release();
+    expect((await Promise.all(reads)).map(({ status }) => status)).toEqual(reads.map(() => 200));
+    // Every place was given back.
+    expect((await get(hostListPath("files"))).status).toBe(200);
+  });
+
+  test("several calls in one request are refused: each counts", async () => {
+    const { shop } = remote.projects;
+    const { bearer } = remote.token("agent", "claude", { shop: "write" });
+    const headers = {
+      ...bearer,
+      "content-type": "application/json",
+      accept: "application/json, text/event-stream",
+    };
+    const send = (body: string) =>
+      fetch(remote.mcp(shop), { method: "POST", headers, body }).then(({ status }) => status);
+    expect(await send(JSON.stringify([create(1), create(2)]))).toBe(400);
+    expect(await send("not JSON")).toBe(400);
+    expect(await send(JSON.stringify("x".repeat(5 * 1024 * 1024)))).toBe(413);
+    expect(await fs.readdir(remote.folder("shop"))).toEqual([]);
+    expect(await send(JSON.stringify(create(3)))).toBe(200);
+    expect(await fs.readdir(remote.folder("shop"))).toEqual(["N3.opendesign"]);
+  });
+
+  test("one who sends too much is told so, though the rest is still on its way", async () => {
+    const { bearer } = remote.token("agent", "claude", { shop: "write" });
+    const sent = 6 * 1024 * 1024;
+    const socket = connect(Number(new URL(remote.service.local).port), "127.0.0.1");
+    let answer = "";
+    let failure: Error | null = null;
+    socket.on("data", (chunk) => (answer += chunk.toString()));
+    socket.on("error", (error) => (failure = error));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    const lines = [
+      `POST /projects/${remote.projects.shop}/mcp HTTP/1.1`,
+      `Host: ${new URL(remote.url).host}`,
+      `Authorization: ${bearer["authorization"]}`,
+      "Content-Type: application/json",
+      `Content-Length: ${sent}`,
+    ];
+    socket.write(`${lines.join("\r\n")}\r\n\r\n`);
+    socket.write(Buffer.alloc(sent / 2, "x"));
+    await until(() => answer.includes("At most"));
+    expect(answer).toStartWith("HTTP/1.1 413");
+    // Closed now, the connection would be reset, and a proxy that still sends may lose the answer.
+    await Bun.sleep(100);
+    expect(socket.closed).toBe(false);
+    socket.write(Buffer.alloc(sent / 2, "x"));
+    await closed;
+    expect(failure).toBeNull();
+  });
+
+  test("the calls that run, the views and the downloads are counted too", async () => {
+    const pictures = await startPictures();
+    await remote.restart({
+      network: pictures.network,
+      limits: { sockets: 1, running: 1, downloads: { burst: 1, perSecond: 0.01 } },
+    });
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const agent = remote.token("agent", "claude", { shop: "write" });
+    const mcp = await remote.agent(agent.token, shop);
+    const path = await onlyFile(mcp);
+    await call(mcp, "open_file", { path });
+    expect((await mcp.call("add_image", { source: `${pictures.url}/a.png` })).isError).toBeFalsy();
+    expect(await refused(mcp, "add_image", { source: `${pictures.url}/b.png` })).toMatchObject({
+      kind: "image",
+      reason: "too-many-requests",
+    });
+    expect(pictures.hits).toEqual(["/a.png"]);
+    const { cursor } = await call(mcp, "wait_for_changes", { timeoutMs: 0 });
+    const waiting = mcp.call("wait_for_changes", { since: cursor, timeoutMs: 1000 });
+    await until(
+      async () => (await statusOf(`/projects/${shop}/images`, { headers: agent.bearer })) === 429,
+    );
+    await waiting;
+    const ann = remote.token("person", "Ann", { shop: "write" });
+    await live(remote.view(ann.token, shop, path));
+    expect(await opens(shop, ann.bearer)).toBe(false);
+    await pictures.close();
+  });
+
+  test("a view that sends too fast is read slower, and loses nothing", async () => {
+    await remote.restart({ limits: { messages: { burst: 3, perSecond: 40 } } });
+    const { shop } = remote.projects;
+    const { pageId } = await sameDesign(remote);
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "write" }).token,
+      shop,
+    );
+    const view = remote.view(
+      remote.token("person", "Ann", { shop: "write" }).token,
+      shop,
+      await onlyFile(agent),
+    );
+    await live(view);
+    const start = performance.now();
+    const made = await Promise.all(
+      Array.from({ length: 20 }, (_, i) => view.execute("renamePage", { pageId, name: `N${i}` })),
+    );
+    expect(made.every(({ ok }) => ok)).toBe(true);
+    // Seventeen too many: what comes after them waits its time.
+    expect(await view.execute("renamePage", { pageId, name: "Last" })).toMatchObject({ ok: true });
+    expect(performance.now() - start).toBeGreaterThan(300);
+  });
+});

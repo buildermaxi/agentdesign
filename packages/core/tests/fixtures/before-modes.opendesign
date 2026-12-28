@@ -1,0 +1,273 @@
+{
+  "meta": {},
+  "nodes": {
+    "2-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Card",
+      "styles": {
+        "background-color": "#ffffff",
+        "height": "300px",
+        "width": "390px"
+      },
+      "tag": "div",
+      "type": "Frame"
+    },
+    "3-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Card",
+      "styles": {
+        "background-color": "#fff",
+        "border-bottom-color": "#e5e7eb",
+        "border-bottom-left-radius": "12px",
+        "border-bottom-right-radius": "12px",
+        "border-bottom-style": "solid",
+        "border-bottom-width": "1px",
+        "border-left-color": "#e5e7eb",
+        "border-left-style": "solid",
+        "border-left-width": "1px",
+        "border-right-color": "#e5e7eb",
+        "border-right-style": "solid",
+        "border-right-width": "1px",
+        "border-top-color": "#e5e7eb",
+        "border-top-left-radius": "12px",
+        "border-top-right-radius": "12px",
+        "border-top-style": "solid",
+        "border-top-width": "1px",
+        "column-gap": "12px",
+        "display": "flex",
+        "flex-direction": "column",
+        "padding-bottom": "16px",
+        "padding-left": "24px",
+        "padding-right": "24px",
+        "padding-top": "16px",
+        "row-gap": "12px"
+      },
+      "tag": "div",
+      "type": "Frame"
+    },
+    "4-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Frame",
+      "styles": {
+        "align-items": "center",
+        "display": "flex",
+        "justify-content": "space-between"
+      },
+      "tag": "header",
+      "type": "Frame"
+    },
+    "5-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Title",
+      "styles": {
+        "color": "var(--ink)",
+        "font-size": "18px",
+        "font-weight": "600"
+      },
+      "tag": "h2",
+      "text": "Send bitcoin",
+      "type": "Text"
+    },
+    "6-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Step",
+      "styles": {
+        "font-size": "12px"
+      },
+      "tag": "span",
+      "text": "Step 1 of 2",
+      "type": "Text"
+    },
+    "7-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Text",
+      "styles": {
+        "line-height": "20px"
+      },
+      "tag": "p",
+      "text": "Choose an amount & a recipient.",
+      "type": "Text"
+    },
+    "8-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Amount",
+      "styles": {
+        "column-gap": "8px",
+        "display": "flex",
+        "row-gap": "8px"
+      },
+      "tag": "div",
+      "type": "Frame"
+    },
+    "9-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Text",
+      "styles": {},
+      "tag": "label",
+      "text": "Amount",
+      "type": "Text"
+    },
+    "a-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Value",
+      "styles": {
+        "font-weight": "700"
+      },
+      "tag": "span",
+      "text": "0.015 BTC",
+      "type": "Text"
+    },
+    "b-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Frame",
+      "styles": {
+        "display": "flex",
+        "justify-content": "flex-end"
+      },
+      "tag": "footer",
+      "type": "Frame"
+    },
+    "c-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Cancel",
+      "styles": {
+        "border-bottom-color": "#d1d5db",
+        "border-bottom-style": "solid",
+        "border-bottom-width": "1px",
+        "border-left-color": "#d1d5db",
+        "border-left-style": "solid",
+        "border-left-width": "1px",
+        "border-right-color": "#d1d5db",
+        "border-right-style": "solid",
+        "border-right-width": "1px",
+        "border-top-color": "#d1d5db",
+        "border-top-style": "solid",
+        "border-top-width": "1px",
+        "padding-bottom": "8px",
+        "padding-left": "16px",
+        "padding-right": "16px",
+        "padding-top": "8px"
+      },
+      "tag": "button",
+      "text": "Cancel",
+      "type": "Text"
+    },
+    "d-f": {
+      "hidden": false,
+      "locked": false,
+      "name": "Send",
+      "styles": {
+        "background-color": "var(--brand)",
+        "border-bottom-left-radius": "8px",
+        "border-bottom-right-radius": "8px",
+        "border-top-left-radius": "8px",
+        "border-top-right-radius": "8px",
+        "color": "#fff",
+        "padding-bottom": "8px",
+        "padding-left": "16px",
+        "padding-right": "16px",
+        "padding-top": "8px"
+      },
+      "tag": "button",
+      "text": "Send",
+      "type": "Text"
+    }
+  },
+  "pages": {
+    "1-f": {
+      "name": "Page 1",
+      "sortKey": "a0"
+    }
+  },
+  "relations": {
+    "2-f": {
+      "parent": "1-f",
+      "position": {
+        "x": 0,
+        "y": 0
+      },
+      "sortKey": "a0"
+    },
+    "3-f": {
+      "parent": "2-f",
+      "sortKey": "a0"
+    },
+    "4-f": {
+      "parent": "3-f",
+      "sortKey": "a0"
+    },
+    "5-f": {
+      "parent": "4-f",
+      "sortKey": "a0"
+    },
+    "6-f": {
+      "parent": "4-f",
+      "sortKey": "a1"
+    },
+    "7-f": {
+      "parent": "3-f",
+      "sortKey": "a1"
+    },
+    "8-f": {
+      "parent": "3-f",
+      "sortKey": "a2"
+    },
+    "9-f": {
+      "parent": "8-f",
+      "sortKey": "a0"
+    },
+    "a-f": {
+      "parent": "8-f",
+      "sortKey": "a1"
+    },
+    "b-f": {
+      "parent": "3-f",
+      "sortKey": "a3"
+    },
+    "c-f": {
+      "parent": "b-f",
+      "sortKey": "a0"
+    },
+    "d-f": {
+      "parent": "b-f",
+      "sortKey": "a1"
+    }
+  },
+  "schema": 5,
+  "tokens": {
+    "items": {
+      "--brand": {
+        "type": "color",
+        "values": {
+          "default": "#3366ff"
+        }
+      },
+      "--ink": {
+        "type": "color",
+        "values": {
+          "default": "#111827"
+        }
+      },
+      "--space": {
+        "type": "dimension",
+        "values": {
+          "default": "12px"
+        }
+      }
+    },
+    "modes": [
+      "default"
+    ]
+  }
+}

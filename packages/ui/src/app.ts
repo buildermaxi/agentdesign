@@ -1,0 +1,1382 @@
+import {
+  actionById,
+  type AgentsReport,
+  type AgentsStatus,
+  type Author,
+  type BridgeApi,
+  type CachedFontFace,
+  type ChosenImage,
+  type CommandName,
+  type CommandOutput,
+  type CommentId,
+  type ExecuteResult,
+  type FontAdded,
+  type FontFamilies,
+  type InstalledFonts,
+  type LibraryReport,
+  type MainActionId,
+  type MainMessage,
+  MAX_LIBRARY_PATH_LENGTH,
+  type NodeId,
+  type PageId,
+  type ProjectsReport,
+  parseMainMessage,
+  type Patch,
+  readMainAction,
+  type ResolvedImage,
+  type RunnableActionId,
+  type Session,
+  type TabsReport,
+  type Timers,
+} from "@opendesign/core";
+import {
+  type CommandRefusal,
+  type CommandRun,
+  createEditor,
+  type Editor,
+  type EditorOptions,
+  type CanvasActionId,
+  type CanvasTool,
+  type GestureHost,
+  type SelectedText,
+  type ViewState,
+} from "./editor.ts";
+import { actionsFor, APP_CAPABILITIES, type Capabilities, WRITING } from "./capabilities.ts";
+import { fontUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
+import { createGate, SignIn } from "./sign-in.tsx";
+import type { CommentWork, UndoCommentRun } from "./comments.ts";
+import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
+import { type Actions, createActions } from "./actions.ts";
+import { type Signal, signal } from "@preact/signals";
+import { h, render } from "preact";
+import { CULLING_HOOK, CULLING_MIN_NODES } from "./culling.ts";
+import { type PendingField, pendingFields, settleDrafts } from "./drafts.ts";
+import {
+  createPanelLayout,
+  type PanelFonts,
+  type PanelGesture,
+  type PanelHost,
+} from "./panel-host.ts";
+import { createPanelStore, type PanelStore } from "./panel-store.ts";
+import { Shell } from "./panels.tsx";
+import type { ToolbarHost } from "./toolbar.tsx";
+import { AgentsItem, AgentsPanel, type CopiedSnippet, focusAgents } from "./agents-panel.tsx";
+import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
+import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
+import { TabBar } from "./tabs.tsx";
+import {
+  createFontRegistry,
+  type FontSet,
+  listInstalledFonts,
+  type MakeFontFace,
+} from "./fonts.ts";
+
+/**
+ * How long a gesture may go without input before it ends on its own (#58): it is committed, saved
+ * and one history entry. A drag that goes on after it starts a new gesture.
+ */
+export const GESTURE_IDLE_MS = 3000;
+
+/**
+ * The renderer: shows the document it is given (`follow`) as a scene, and turns what the person does
+ * into commands of its session. The document itself, its history and its file are a server's (#268):
+ * what follows it there is `following.ts`. One runs in each page (#167): the window's own, and each
+ * open document's.
+ */
+export type RendererOptions = {
+  bridge: BridgeApi;
+  /**
+   * Which page this is: the window's own, with the tab bar and Home (the default), or a document's,
+   * laid out below the bar.
+   */
+  page?: "window" | "document";
+  /** Where the app draws itself; usually `document.body`. */
+  container: HTMLElement;
+  /** Milliseconds, for the session's history merging. */
+  now?: () => number;
+  /** What the editor measures and times with; the DOM's and the window's by default. */
+  editor?: Pick<EditorOptions, "measure" | "timers" | "isMac" | "metrics">;
+  /** The gestures' idle timer; the window's by default. */
+  timers?: Timers;
+  /**
+   * How the installed fonts are listed and the cache's faces registered: Local Font Access,
+   * `document.fonts` and the page's `FontFace` by default.
+   */
+  fonts?: {
+    list?: () => Promise<InstalledFonts>;
+    set?: FontSet;
+    make?: MakeFontFace;
+  };
+  /** Who the page is for, on a server where one signs in (#270): Home says it. */
+  account?: PageAccount;
+  /** What the page may do and has around it (#266): everything of the app by default. */
+  capabilities?: Capabilities;
+  /** Where images and fonts load from; the server's address for what needs no document by default. */
+  resources?: ResourceUrls;
+  /** Called after the canvas's selection changed, with the new one. */
+  onSelection?: (ids: readonly NodeId[]) => void;
+  /** Called after the person changed the document. */
+  onEdited?: () => void;
+  /** Called once a font file did not load (`Renderer.failedFonts`). */
+  onFontFailed?: () => void;
+};
+
+/** What a page does with the renderer it started. */
+export type Renderer = {
+  /**
+   * Shows a document kept by someone else, in place of the one shown. What the person does goes to
+   * its `session`, and the renderer is told of what else changes (`followed`).
+   */
+  follow(target: Followed): void;
+  /** The document followed holds `patches` now, which its `session` did not return. */
+  followed(patches: readonly Patch[]): void;
+  /** What its host tells beside its text changed: who works in it, what may be undone. */
+  stateChanged(): void;
+  /** Shows no document any more: what the person was in the middle of is kept, as by `settle`. */
+  leave(): void;
+  /** The gesture going on in the document followed was taken back: the editor stops there. */
+  stopped(): void;
+  /** Ends what the person is in the middle of, kept: their typing, their drag. */
+  settle(): void;
+  /** What would be lost if the panels were replaced without committing. */
+  pendingFields(): PendingField[];
+  /**
+   * As `settle`, and the person changes nothing more until `release`. Gives the texts that
+   * were refused, which stay in their fields.
+   */
+  hold(): string[];
+  release(): void;
+  /** Undo or Redo, as the app's menu does: in a text field, the field's. */
+  history(kind: "undo" | "redo"): void;
+  /** What is shown of the open document now, to `follow` it again as it was left. */
+  viewState(): ViewState | undefined;
+  /** Asks again for the images of the document that did not load. */
+  reloadImages(): void;
+  /** Asks again for the font files that did not load. */
+  reloadFonts(): void;
+  /** The keys (`fontFamilyKey`) of the families whose file did not load. */
+  failedFonts(): ReadonlySet<string>;
+  /** Shows `message` over the canvas until it is closed; `null` takes away the one shown. */
+  say(message: CanvasMessage | null): void;
+  /** The message shown, unless the person closed it. */
+  said(): CanvasMessage | null;
+};
+
+export type Followed = {
+  /** Tells it from the documents shown before. */
+  generation: number;
+  /** Its document is changed in place before each `followed`. */
+  session: HumanSession;
+  view?: ViewState | undefined;
+};
+
+/** A document as the person's hand changes it, and what its host tells of it. */
+export type HumanSession = Pick<
+  Session,
+  | "document"
+  | "gesture"
+  | "canUndo"
+  | "canRedo"
+  | "beginGesture"
+  | "commitGesture"
+  | "cancelGesture"
+  | "undo"
+  | "redo"
+> & {
+  execute<N extends string>(
+    name: N,
+    input: unknown,
+    meta: { author: Author; time: number },
+  ): ExecuteResult<CommandOutput<N>>;
+  /** Whether the person may change the document now. */
+  readonly writable: boolean;
+  /** Input came in the open gesture. */
+  renewGesture(time: number): void;
+  /** The nodes each agent said it works on. */
+  working(): readonly { agent: string; nodeIds: readonly NodeId[] }[];
+  /** The agent that took comment `id`, if one did. */
+  claimedBy(id: CommentId): string | undefined;
+  /** What can still be undone of what was made for comment `id` (#206). */
+  commentWork(id: CommentId): CommentWork;
+  /** Undoes it, whoever made it, as the person's own change. */
+  undoComment(id: CommentId): Promise<UndoCommentRun>;
+};
+
+/** How long the Agents panel says that a snippet was copied. */
+export const COPIED_MS = 2000;
+
+type Open = {
+  generation: number;
+  session: HumanSession;
+  /** The person could change it when it was shown: the editor and the panels are built for one. */
+  writable: boolean;
+  editor: Editor;
+  /** The document is about to be closed (`Renderer.hold`): no human edit runs. */
+  held: boolean;
+  /** The open gesture's idle timer. */
+  idle: unknown;
+  /** What the panels read: the document from patches, the editor's state as signals. */
+  store: PanelStore;
+  selection: Signal<readonly NodeId[]>;
+  shownPage: Signal<PageId | null>;
+  /** The token mode the canvas shows: view state, never saved. */
+  shownMode: Signal<string>;
+  working: Signal<ReadonlyMap<NodeId, readonly string[]>>;
+  /** The part of a text selected in the text editor. */
+  selectedText: Signal<SelectedText | null>;
+};
+
+const HUMAN: Author = { kind: "human" };
+
+const HELD: CommandRefusal = {
+  ok: false,
+  reason: "held",
+  message: "The document is being saved or closed: it cannot change now.",
+};
+
+const READ_ONLY: CommandRefusal = {
+  ok: false,
+  reason: "not-allowed",
+  message: "This page only shows the design for now: it cannot change it.",
+};
+
+const NO_DOCUMENT: CommandRefusal = {
+  ok: false,
+  reason: "no-document-open",
+  message: "No document is open: open or create a file in the app first.",
+};
+
+/** The `<input>` types the user types text in. */
+const TEXT_INPUT_TYPES: ReadonlySet<string> = new Set([
+  "text",
+  "search",
+  "url",
+  "tel",
+  "email",
+  "password",
+  "number",
+]);
+
+export function startRenderer(options: RendererOptions): Renderer {
+  const { bridge, container } = options;
+  const capabilities = options.capabilities ?? APP_CAPABILITIES;
+  const { native } = capabilities;
+  const resources = options.resources ?? SERVER_RESOURCES;
+  const thereActions = actionsFor(capabilities);
+  const there: ReadonlySet<string> = new Set(thereActions.map(({ id }) => id));
+  const inWindow = options.page !== "document";
+  const now = options.now ?? (() => Date.now());
+  const dom = container.ownerDocument;
+  const timers: Timers = options.timers ?? {
+    setTimeout: (run, ms) => setTimeout(run, ms),
+    clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  };
+
+  const status = dom.createElement("div");
+  status.className = "od-status";
+  status.setAttribute("role", "alert");
+  status.hidden = true;
+  // About the app, not the document: opening or closing one leaves it in place.
+  const notice = dom.createElement("div");
+  notice.className = "od-notice";
+  notice.setAttribute("role", "status");
+  notice.hidden = true;
+  // Home (#166): what the window's own page shows while no document's tab is.
+  const empty = dom.createElement("div");
+  empty.className = "od-empty";
+  empty.hidden = !inWindow;
+  const tabBar = dom.createElement("div");
+  const documentArea = dom.createElement("div");
+  documentArea.className = "od-document";
+  documentArea.hidden = true;
+  // The Library screen (#71): over the document, which stays open and laid out behind it.
+  const libraryArea = dom.createElement("div");
+  libraryArea.className = "od-library-area";
+  libraryArea.hidden = true;
+  // The stage, below the banners: the Library screen covers it, never the status or the notice.
+  const stage = dom.createElement("div");
+  stage.className = "od-stage";
+  // The Agents panel (#172): at the right, over any of them, which stay in use.
+  const agentsArea = dom.createElement("div");
+  agentsArea.className = "od-agents-area";
+  agentsArea.hidden = true;
+  stage.append(empty, documentArea, libraryArea, agentsArea);
+  if (inWindow) container.append(tabBar);
+  container.append(notice, status, stage);
+  // The canvas sits between the panels; the editor of each document draws into it.
+  const canvas = dom.createElement("div");
+  canvas.className = "od-canvas";
+  // The panels' layout is the page's: it outlives its editor.
+  const layout = createPanelLayout();
+  const panels = signal<PanelHost | null>(null);
+  const isMac = options.editor?.isMac ?? /Mac/.test(dom.defaultView?.navigator.platform ?? "");
+  /** The main process's actions it cannot run now (`unavailable`). */
+  let mainUnavailable: ReadonlySet<MainActionId> = new Set();
+  const actions: Actions = createActions(container, {
+    platform: isMac ? "mac" : "other",
+    actions: thereActions,
+    menu: native,
+    available: (id, focus) => available(id, focus),
+    run: (id) => runAction(id),
+    sendAvailability: (ids) => bridge.send({ type: "availability", available: ids }),
+  });
+
+  // The canvas's toolbar (#171), over its bottom: what it shows of the open document's editor.
+  const canvasTool = signal<CanvasTool>("move");
+  const canvasZoom = signal(1);
+  const canvasMessage = signal<CanvasMessage | null>(null);
+  const toolbar: ToolbarHost = {
+    platform: isMac ? "mac" : "other",
+    tool: canvasTool,
+    zoom: canvasZoom,
+    message: canvasMessage,
+    version: actions.version,
+    has: (id) => there.has(id) && (open?.writable !== false || !WRITING.has(id)),
+    available: (id) => possible(id, null),
+    arrangeable: () => open?.editor.arrangeable("align-left") ?? "few",
+    run: (id) => actions.run(id),
+    dismiss: () => (canvasMessage.value = null),
+  };
+  render(h(Shell, { layout, host: panels, canvas, toolbar, isMac }), documentArea);
+
+  const view = dom.defaultView;
+  const fontRegistry = createFontRegistry(
+    options.fonts?.set ?? dom.fonts,
+    options.fonts?.make ??
+      ((family, source, descriptors) => new FontFace(family, source, descriptors)),
+    // The main process downloads the Google Fonts families among them that the app lacks.
+    (families) => bridge.send({ type: "fonts-used", families }),
+    (source) => fontUrl(resources, source),
+    options.onFontFailed,
+  );
+
+  const fontFamilies = signal<FontFamilies | null>(null);
+  const cachedFonts = signal<readonly CachedFontFace[]>([]);
+  let askedForFonts = false;
+  /** The families asked of the main process (`font-add`), by request ID. */
+  const addingFonts = new Map<number, (result: FontAdded) => void>();
+  let fontAddId = 0;
+  const panelFonts: PanelFonts = {
+    families: fontFamilies,
+    cached: cachedFonts,
+    load() {
+      // Asked again when the installed fonts could not be listed: the window may have them now.
+      const known = fontFamilies.peek();
+      if (askedForFonts || (known !== null && known.installedError === null)) return;
+      askedForFonts = true;
+      bridge.send({ type: "font-families-read" });
+    },
+    preview: (family) => fontRegistry.preview(family),
+    add(family) {
+      const id = ++fontAddId;
+      return new Promise((resolve) => {
+        addingFonts.set(id, resolve);
+        bridge.send({ type: "font-add", id, family });
+      });
+    },
+  };
+
+  let open: Open | null = null;
+  const tabsReport = signal<TabsReport | null>(null);
+  /** The tab whose name is a field in the bar (#168). */
+  const tabEditing = signal<number | null>(null);
+  const agentsStatus = signal<AgentsStatus | null>(null);
+  const agentsReport = signal<AgentsReport | null>(null);
+  const copiedSnippet = signal<CopiedSnippet | null>(null);
+  let copiedTimer: unknown = null;
+  /** Opens the Agents panel, or closes it: the main process has it, for every page. */
+  const toggleAgents = () => bridge.send({ type: "run-action", action: "agents" });
+  function drawTabBar(makes: boolean): void {
+    render(
+      h(TabBar, {
+        ...(native ? { end: h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }) } : {}),
+        report: tabsReport,
+        // The app's bar is its window's title bar: a browser has its own.
+        isMac: isMac && native,
+        activate(id) {
+          if (!native) closeLibrary();
+          bridge.send({ type: "tab-activate", id });
+        },
+        close: (id) => bridge.send({ type: "tab-close", id }),
+        move: (id, index) => bridge.send({ type: "tab-move", id, index }),
+        editing: tabEditing,
+        ...(native
+          ? {
+              ...(makes
+                ? { newFile: () => bridge.send({ type: "run-action", action: "new" }) }
+                : {}),
+              edit: (id: number) => bridge.send({ type: "tab-edit", id }),
+            }
+          : {}),
+        rename(id, name) {
+          if (tabEditing.value !== id) return;
+          tabEditing.value = null;
+          // Cut far past the longest name allowed, so that what is pasted is refused as too long.
+          bridge.send({
+            type: "tab-rename",
+            id,
+            name: name === null ? null : name.slice(0, MAX_LIBRARY_PATH_LENGTH),
+          });
+        },
+      }),
+      tabBar,
+    );
+  }
+  if (inWindow) drawTabBar(true);
+  // For `bun run perf` and the smoke test, which compare the canvas with culling on and off: a
+  // number of nodes from which the open document's page is culled (0: always, `Infinity`: never,
+  // none: the default). Nothing else reads or writes it.
+  if (view !== null) {
+    Object.defineProperty(view, CULLING_HOOK, {
+      value: (nodes?: number) => open?.editor.setCullingFrom(nodes ?? CULLING_MIN_NODES),
+    });
+  }
+  const projectsReport = signal<ProjectsReport | null>(null);
+  const projectsMessage = signal<string | null>(null);
+  /** True from an action on disk until its outcome arrives. */
+  const projectsPending = signal(false);
+  /** Asks the main process for Home's list again. */
+  const readProjects = () => bridge.send({ type: "projects-read" });
+  /** Sends a Home action that changes the disk: one at a time. */
+  const projectsAction = (message: Parameters<typeof bridge.send>[0]) => {
+    if (projectsPending.value) return;
+    projectsPending.value = true;
+    bridge.send(message);
+  };
+  const homeFiles: HomeFiles = {
+    rename: (path, name) => projectsAction({ type: "projects-rename", path, name }),
+    duplicate: (path) => projectsAction({ type: "projects-duplicate", path }),
+    reveal: (path) => bridge.send({ type: "projects-reveal", path }),
+    trash: (paths) => projectsAction({ type: "projects-trash", paths }),
+    forget: (paths) => projectsAction({ type: "projects-forget", paths }),
+    newFile: () => bridge.send({ type: "run-action", action: "new" }),
+    openPicker: () => bridge.send({ type: "run-action", action: "open" }),
+    connectAgent() {
+      if (agentsStatus.peek()?.open !== true) toggleAgents();
+    },
+    chooseFolder: () => bridge.send({ type: "projects-folder" }),
+    pathForFile: (file) => bridge.pathForFile?.(file) ?? "",
+    say: (text) => (projectsMessage.value = text),
+  };
+  /** Who signed in, to a server elsewhere: the page's, or the window's once its main process says. */
+  const account = signal<PageAccount | null>(options.account ?? null);
+  const gate = createGate(container);
+  function drawHome(elsewhere: boolean): void {
+    render(
+      h(HomeView, {
+        report: projectsReport,
+        message: projectsMessage,
+        pending: projectsPending,
+        isMac,
+        now,
+        timers,
+        open: (path) => bridge.send({ type: "projects-open", path }),
+        thumbnailUrl: (hash) => resources.thumbnail(hash),
+        copyMcpUrl: () => actions.run("copy-mcp-url"),
+        // Those of a server elsewhere are not files of this machine.
+        files: native && !elsewhere ? homeFiles : null,
+        account,
+      }),
+      empty,
+    );
+  }
+  if (inWindow) {
+    drawHome(false);
+    // Back to the window: files may have changed on disk meanwhile.
+    view?.addEventListener("focus", () => {
+      if (!empty.hidden) readProjects();
+    });
+  }
+  /** Home's search field, while it has files to search. */
+  const homeSearch = () => empty.querySelector<HTMLInputElement>(".od-home-search input");
+  /** Home shows while neither a document nor, in the window, another tab does. */
+  function showHome(): void {
+    const shown = inWindow && open === null && (tabsReport.peek()?.active ?? null) === null;
+    // Shown again, it starts without the message of its last action.
+    if (shown && empty.hidden) projectsMessage.value = null;
+    empty.hidden = !shown;
+  }
+  /** Tells the panels' signals apart per document: a new one renders new panels. */
+  let panelKey = 0;
+  const libraryReport = signal<LibraryReport | null>(null);
+  const libraryMessage = signal<string | null>(null);
+  const libraryStep = signal<LibraryStep>("list");
+  /** True from a confirmation until its outcome arrives. */
+  const libraryPending = signal(false);
+  let libraryShown = false;
+  /**
+   * While the Library screen is shown, the keys stop at it: the canvas behind, which listens on
+   * the window, never gets them. Escape closes it. The palette, over it, keeps its own keys.
+   */
+  const libraryKeys = (event: KeyboardEvent) => {
+    if (actions.mode() !== null) return;
+    // Immediate: a key sent to the window itself reaches its other listeners otherwise.
+    event.stopImmediatePropagation();
+    if (event.key === "Escape") {
+      event.preventDefault();
+      // The Agents panel is over the screen: with the focus in it, it closes first.
+      if (agentsArea.contains(event.target as Node | null)) toggleAgents();
+      else closeLibrary();
+    }
+  };
+
+  /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
+  function showAgents(content: AgentsReport | null, focus: boolean): void {
+    const shown = !agentsArea.hidden;
+    agentsReport.value = content;
+    if (content === null) {
+      if (!shown) return;
+      const focused = agentsArea.contains(dom.activeElement);
+      render(null, agentsArea);
+      agentsArea.hidden = true;
+      copiedSnippet.value = null;
+      // Home's keys are its own, not the window's as the canvas's: they go back to it.
+      if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
+      return;
+    }
+    if (!shown) {
+      agentsArea.hidden = false;
+      render(
+        h(AgentsPanel, {
+          report: agentsReport,
+          copied: copiedSnippet,
+          now,
+          pick: (client) => bridge.send({ type: "agents-client", client }),
+          copy: (client, form) => bridge.send({ type: "copy-snippet", client, form }),
+          close: toggleAgents,
+        }),
+        agentsArea,
+      );
+    }
+    if (!focus) return;
+    // The human is done with what they were typing or dragging.
+    if (open !== null) settleHuman(open);
+    focusAgents(agentsArea);
+  }
+
+  /** Says for a moment that a snippet was copied, or could not be. */
+  function showCopied(snippet: CopiedSnippet): void {
+    if (copiedTimer !== null) timers.clearTimeout(copiedTimer);
+    copiedSnippet.value = snippet;
+    copiedTimer = timers.setTimeout(() => {
+      copiedTimer = null;
+      copiedSnippet.value = null;
+    }, COPIED_MS);
+  }
+
+  const libraryCleanup: LibraryCleanupActions = {
+    deleteUnused(hashes, forget) {
+      if (libraryPending.value) return;
+      libraryPending.value = true;
+      bridge.send({ type: "library-delete", hashes, forget });
+    },
+    empty(hashes) {
+      if (libraryPending.value) return;
+      libraryPending.value = true;
+      bridge.send({ type: "library-empty", hashes });
+    },
+  };
+
+  /** Shows the Library screen at `step`, its report asked of the main process again. */
+  function showLibrary(step: LibraryStep): void {
+    if (open !== null) {
+      // A gesture ends, its changes saved: the report counts what they use.
+      open.editor.leaveText();
+      endGesture(open, true);
+    }
+    libraryStep.value = step;
+    if (!libraryShown) {
+      libraryShown = true;
+      libraryReport.value = null;
+      libraryMessage.value = null;
+      libraryPending.value = false;
+      libraryArea.hidden = false;
+      view?.addEventListener("keydown", libraryKeys, true);
+      render(
+        h(LibraryView, {
+          report: libraryReport,
+          message: libraryMessage,
+          step: libraryStep,
+          pending: libraryPending,
+          imageUrl: (hash) => resources.libraryImage(hash),
+          cleanup: native ? libraryCleanup : null,
+          close: closeLibrary,
+        }),
+        libraryArea,
+      );
+    }
+    bridge.send({ type: "library-read" });
+    actions.changed();
+  }
+
+  function closeLibrary(): void {
+    if (!libraryShown) return;
+    libraryShown = false;
+    view?.removeEventListener("keydown", libraryKeys, true);
+    render(null, libraryArea);
+    libraryArea.hidden = true;
+    actions.changed();
+  }
+
+  /** The images asked of the main process (`choose-image`, `add-image`), by request ID. */
+  const choosing = new Map<number, (result: ChosenImage) => void>();
+  /** The images of pasted HTML asked of it (`resolve-images`). */
+  const resolving = new Map<number, (results: ResolvedImage[]) => void>();
+  let imageId = 0;
+
+  function chooseImage(): Promise<ChosenImage> {
+    const id = ++imageId;
+    return new Promise((resolve) => {
+      choosing.set(id, resolve);
+      bridge.send({ type: "choose-image", id });
+    });
+  }
+
+  const inserter: Inserter = createInserter({
+    target: () => open,
+    chooseImage,
+    addImage(bytes) {
+      const id = ++imageId;
+      return new Promise((resolve) => {
+        choosing.set(id, resolve);
+        bridge.send({ type: "add-image", id, bytes });
+      });
+    },
+    resolveImages(sources) {
+      const id = ++imageId;
+      return new Promise((resolve) => {
+        resolving.set(id, resolve);
+        bridge.send({ type: "resolve-images", id, sources });
+      });
+    },
+    say: (message) => (canvasMessage.value = message),
+    timers,
+  });
+
+  /**
+   * A paste on the canvas (#171): of what the clipboard holds, while a design shows and nothing else
+   * takes it (a field, a text or a comment being written, what covers the canvas).
+   */
+  function onPaste(event: ClipboardEvent): void {
+    const { clipboardData, defaultPrevented } = event;
+    const focus = dom.activeElement;
+    if (open?.writable === false) return;
+    if (clipboardData === null || defaultPrevented || open === null) return;
+    if (actions.mode() !== null || libraryShown || isTyping(focus)) return;
+    if (agentsArea.contains(focus)) return;
+    event.preventDefault();
+    void inserter.paste(clipboardData);
+  }
+  dom.addEventListener("paste", onPaste);
+
+  /**
+   * The text field the user types in, if one has the focus. A checkbox, a button or a slider is
+   * no text field: Undo and Select All there are the document's.
+   */
+  function textField(
+    active: Element | null = dom.activeElement,
+  ): HTMLInputElement | HTMLTextAreaElement | null {
+    if (active?.localName === "textarea") return active as HTMLTextAreaElement;
+    if (active?.localName !== "input") return null;
+    const input = active as HTMLInputElement;
+    return TEXT_INPUT_TYPES.has(input.type) ? input : null;
+  }
+
+  /**
+   * Whether action `id` may run now, the focus on `focus`. While a text is edited (on the canvas,
+   * in a field) or the comments have the focus, no canvas action does (#77).
+   */
+  function available(id: RunnableActionId, focus: Element | null): boolean {
+    return !(actionById(id).scope === "canvas" && isTyping(focus)) && possible(id, focus);
+  }
+
+  /** Whether a text is edited, on the canvas or in what has the focus (`focus`). */
+  function isTyping(focus: Element | null): boolean {
+    return (
+      textField(focus) !== null ||
+      open?.editor.editingText() === true ||
+      inComments(focus) ||
+      (focus as HTMLElement | null)?.isContentEditable === true
+    );
+  }
+
+  /** Whether `id` has something to act on: `available`, whatever is being typed. */
+  function possible(id: RunnableActionId, focus: Element | null): boolean {
+    const field = textField(focus);
+    // The Library screen covers the canvas: only what does not act on it runs.
+    if (libraryShown && !OVER_LIBRARY.has(id))
+      return id === "undo" || id === "redo" || id === "select-all" ? field !== null : false;
+    const current = open;
+    if (current?.writable === false && WRITING.has(id) && field === null) return false;
+    switch (id) {
+      case "new":
+      case "open":
+      case "command-palette":
+      case "keyboard-shortcuts":
+      case "image-library":
+      case "delete-unused-images":
+      case "empty-image-library":
+      case "agents":
+        return true;
+      case "search-files":
+        // The list, not the field, which is drawn a moment after the list arrives.
+        return !empty.hidden && (projectsReport.peek()?.projects.length ?? 0) > 0;
+      case "rename":
+      case "move-to":
+      case "save-copy":
+      case "export-bundle":
+      case "home":
+        return current !== null;
+      case "copy-mcp-url":
+      case "next-tab":
+      case "previous-tab":
+      case "tab-1":
+      case "tab-2":
+      case "tab-3":
+      case "tab-4":
+      case "tab-5":
+      case "tab-6":
+      case "tab-7":
+      case "tab-8":
+      case "tab-9":
+        return !mainUnavailable.has(id);
+      case "select-all":
+        // In a field, its text; in the comments, nothing.
+        return field !== null || (current !== null && !inComments(focus));
+      case "undo":
+      case "redo": {
+        // In a field, the field's, a document open or not; during a gesture, it cancels it.
+        if (field !== null) return true;
+        if (current === null) return false;
+        const { session } = current;
+        const can = id === "undo" ? session.canUndo : session.canRedo;
+        return can || session.gesture !== null;
+      }
+      case "close":
+      case "zoom-in":
+      case "zoom-out":
+      case "zoom-to-100":
+      case "zoom-to-fit":
+      case "zoom-to-selection":
+        return current !== null;
+      case "duplicate":
+      case "delete":
+        return current !== null && current.editor.selection().length > 0;
+      case "move-tool":
+      case "frame-tool":
+      case "text-tool":
+      case "comment-tool":
+      case "hand-tool":
+      case "place-image":
+        return current !== null && current.editor.shownPage() !== null;
+      case "align-left":
+      case "align-center":
+      case "align-right":
+      case "align-top":
+      case "align-middle":
+      case "align-bottom":
+      case "distribute-horizontally":
+      case "distribute-vertically":
+        return current?.editor.arrangeable(id) === "ok";
+      case "edit-text": {
+        const selected = current?.editor.selection() ?? [];
+        const only = selected.length === 1 ? selected[0] : undefined;
+        return only !== undefined && current?.session.document.nodes[only]?.type === "Text";
+      }
+    }
+  }
+
+  /** Runs action `id`, which may run: the main process's through the bridge. */
+  function runAction(id: RunnableActionId): void {
+    const main = readMainAction(id);
+    if (main !== undefined) {
+      bridge.send({ type: "run-action", action: main });
+      return;
+    }
+    if (id === "image-library") return showLibrary("list");
+    if (id === "delete-unused-images") return showLibrary("delete");
+    if (id === "empty-image-library") return showLibrary("empty");
+    if (id === "search-files") {
+      const search = homeSearch();
+      search?.focus();
+      search?.select();
+      // A field that has the focus already is not scrolled to.
+      search?.scrollIntoView?.({ block: "nearest" });
+      return;
+    }
+    if (id === "place-image") {
+      // What is being typed is done: the image goes after its text.
+      open?.editor.leaveText();
+      void inserter.placeImage();
+      return;
+    }
+    if (id === "select-all") {
+      const field = textField();
+      if (field !== null) field.select();
+      else if (!inComments(dom.activeElement)) open?.editor.run(id);
+      return;
+    }
+    open?.editor.run(id as CanvasActionId);
+  }
+
+  function showStatus(message: string | null): void {
+    // Told again, it is read out once.
+    if (!status.hidden && status.textContent === message) return;
+    status.textContent = message ?? "";
+    status.hidden = message === null;
+  }
+
+  function closeDocument(): void {
+    if (open !== null) {
+      // A gesture always ends: before the document goes, its changes are saved, the text being
+      // typed included.
+      open.editor.leaveText();
+      endGesture(open, true);
+    }
+    open?.editor.destroy();
+    open = null;
+    fontRegistry.setDocument(null);
+    panels.value = null;
+    canvasMessage.value = null;
+    documentArea.hidden = true;
+    showHome();
+  }
+
+  /** Shows the document of `session`, once no other is. */
+  function present({ generation, session, view: seen }: Followed, held: boolean): void {
+    const { writable } = session;
+    // Its faces first, so the scene lays its text out with them as soon as they load.
+    fontRegistry.setDocument(session.document);
+    // Shown first, so the editor measures a laid out scene.
+    empty.hidden = true;
+    documentArea.hidden = false;
+    let created: Open | undefined;
+    const editor = editorFor(session, () => created, seen);
+    created = {
+      generation,
+      session,
+      writable,
+      editor,
+      held,
+      idle: null,
+      store: createPanelStore(session.document),
+      selection: signal(editor.selection()),
+      shownPage: signal(editor.shownPage()),
+      shownMode: signal(editor.shownMode()),
+      working: signal(editor.working()),
+      selectedText: signal(null),
+    };
+    open = created;
+    const target = created;
+    canvasTool.value = editor.tool();
+    canvasZoom.value = editor.zoom();
+    panels.value = {
+      key: ++panelKey,
+      store: target.store,
+      doc: session.document,
+      selection: target.selection,
+      shownPage: target.shownPage,
+      shownMode: target.shownMode,
+      working: target.working,
+      selectedText: target.selectedText,
+      writable,
+      select: (ids) => target.editor.select(ids),
+      showPage: (pageId) => target.editor.showPage(pageId),
+      showMode(mode) {
+        if (open !== target) return;
+        target.editor.showMode(mode);
+        target.shownMode.value = target.editor.shownMode();
+      },
+      run: (name, input) => (open === target ? runHuman(target, name, input) : NO_DOCUMENT),
+      gesture: gestureHost(session, () => (open === target ? target : undefined)),
+      measure: (id) => (open === target ? target.editor.measure(id) : null),
+      computed: (id) => (open === target ? target.editor.computed(id) : null),
+      chooseImage,
+      fonts: panelFonts,
+    };
+  }
+
+  /**
+   * The editor of `session`'s document, whose open document is `current()`: the editor's own
+   * commands run as the human and are saved as any other change, or within a gesture.
+   */
+  function editorFor(
+    session: HumanSession,
+    current: () => Open | undefined,
+    seen?: ViewState,
+  ): Editor {
+    return createEditor(canvas, session.document, {
+      ...options.editor,
+      readOnly: !session.writable,
+      resources,
+      ...(seen === undefined ? {} : { view: seen }),
+      runCommand(name: CommandName, input: unknown): CommandRun {
+        const target = current();
+        return target === undefined ? NO_DOCUMENT : runHuman(target, name, input);
+      },
+      gesture: gestureHost(session, current),
+      working: session.working,
+      claimedBy: session.claimedBy,
+      commentWork: session.commentWork,
+      async undoComment(id) {
+        const target = current();
+        if (target === undefined) return NO_DOCUMENT;
+        if (!session.writable) return READ_ONLY;
+        if (target.held) return HELD;
+        endGesture(target, true);
+        return session.undoComment(id);
+      },
+      onSelection(ids) {
+        const target = current();
+        if (target !== undefined) target.selection.value = ids;
+        options.onSelection?.(ids);
+        actions.changed();
+      },
+      onPageShown(pageId) {
+        const target = current();
+        if (target !== undefined) target.shownPage.value = pageId;
+        // The tools need a page.
+        actions.changed();
+      },
+      onModeShown(mode) {
+        const target = current();
+        if (target !== undefined) target.shownMode.value = mode;
+      },
+      onTool: (tool) => (canvasTool.value = tool),
+      onZoom: (zoom) => (canvasZoom.value = zoom),
+      onFiles: (files, place) => void inserter.drop(files, place),
+      onTextSelection(selection) {
+        const target = current();
+        if (target === undefined) return;
+        const was = target.selectedText.peek();
+        const same =
+          was === selection ||
+          (was !== null &&
+            selection !== null &&
+            was.nodeId === selection.nodeId &&
+            was.start === selection.start &&
+            was.end === selection.end);
+        if (!same) target.selectedText.value = selection;
+      },
+      onWorking() {
+        const target = current();
+        if (target === undefined) return;
+        // Told after every change while marks exist: the panels hear only of a real one.
+        const next = target.editor.working();
+        if (!sameWorking(target.working.peek(), next)) target.working.value = next;
+      },
+    });
+  }
+
+  /** How many times a gesture was ended by something else than its drag. */
+  const interrupted = signal(0);
+  /** Ends what the human is in the middle of, kept: their typing, their gesture, their drag. */
+  function settle(): string[] {
+    if (open === null) return [];
+    const refused = settleDrafts(documentArea);
+    settleHuman(open);
+    return refused;
+  }
+
+  function settleHuman(current: Open): void {
+    current.editor.leaveText();
+    endGesture(current, true);
+    interrupt(current);
+  }
+
+  /** The gesture going on is over: whatever drag it was of, on the canvas or in a panel, ends. */
+  function interrupt(current: Open): void {
+    current.editor.interrupt();
+    interrupted.value++;
+  }
+
+  /**
+   * Where the human's gestures run on `session`'s document, whose open document is `current()`:
+   * the editor's drags and the panels' scrubs alike.
+   */
+  function gestureHost(
+    session: HumanSession,
+    current: () => Open | undefined,
+  ): GestureHost & PanelGesture {
+    return {
+      interrupted,
+      begin() {
+        const target = current();
+        if (target === undefined || target.held || !session.writable) return;
+        if (session.gesture === null) session.beginGesture({ author: HUMAN, time: now() });
+        touch(target);
+        // Undo now cancels the gesture.
+        actions.changed();
+      },
+      run(name, input) {
+        const target = current();
+        if (target === undefined) return NO_DOCUMENT;
+        if (!session.writable) return READ_ONLY;
+        if (target.held) return HELD;
+        if (session.gesture === null) session.beginGesture({ author: HUMAN, time: now() });
+        touch(target);
+        actions.changed();
+        const result = session.execute(name, input, { author: HUMAN, time: now() });
+        if (!result.ok) return { ok: false, reason: result.reason, message: result.message };
+        if (result.patches.length > 0) show(target, result.patches);
+        return { ok: true, output: result.output };
+      },
+      end(keep) {
+        const target = current();
+        if (target !== undefined) endGesture(target, keep);
+      },
+      touch() {
+        const target = current();
+        if (target !== undefined && session.gesture !== null) touch(target);
+      },
+      active: () => session.gesture !== null,
+      history(kind) {
+        const target = current();
+        if (target !== undefined && !target.held && session.writable) history(target, kind);
+      },
+    };
+  }
+
+  /** Runs a command as the human, outside any gesture: its own history entry. */
+  function runHuman(target: Open, name: CommandName, input: unknown): CommandRun {
+    if (!target.session.writable) return READ_ONLY;
+    if (target.held) return HELD;
+    // A change outside the gesture is its own entry: the gesture ends first.
+    endGesture(target, true);
+    const result = target.session.execute(name, input, { author: HUMAN, time: now() });
+    if (!result.ok) return { ok: false, reason: result.reason, message: result.message };
+    changed(target, result.patches);
+    return { ok: true, output: result.output };
+  }
+
+  /** Input in the open gesture: it ends after `GESTURE_IDLE_MS` without more. */
+  function touch(current: Open): void {
+    current.session.renewGesture(now());
+    if (current.idle !== null) timers.clearTimeout(current.idle);
+    current.idle = timers.setTimeout(() => {
+      current.idle = null;
+      if (open === current) endGesture(current, true);
+    }, GESTURE_IDLE_MS);
+  }
+
+  /**
+   * Ends `current`'s open gesture, if any: committed, it is one history entry; cancelled, the scene
+   * goes back to where it was.
+   */
+  function endGesture(current: Open, keep: boolean): void {
+    if (current.idle !== null) {
+      timers.clearTimeout(current.idle);
+      current.idle = null;
+    }
+    const { session } = current;
+    if (session.gesture === null) return;
+    // A burst of typing back on the text it began with is dropped: no entry, Redo kept.
+    const ended =
+      keep && current.editor.keepsGesture() ? session.commitGesture() : session.cancelGesture();
+    if (ended.patches.length > 0) show(current, ended.patches);
+    if (ended.committed.length > 0) options.onEdited?.();
+    actions.changed();
+  }
+
+  /**
+   * The human's Undo or Redo, from the menu or from the text editor's keys. During a gesture, it
+   * cancels the gesture and does nothing else.
+   */
+  function history(current: Open, kind: "undo" | "redo"): void {
+    const { session } = current;
+    const during = session.gesture !== null;
+    const result = kind === "undo" ? session.undo() : session.redo();
+    if (during) {
+      if (result.ok && result.patches.length > 0) show(current, result.patches);
+      interrupt(current);
+      endGesture(current, false);
+    } else if (result.ok) {
+      // One of the host's history comes later, as a change (`followed`).
+      changed(current, result.patches);
+    }
+  }
+
+  /**
+   * Brings the panels and the scene in line with `patches`; a store or a scene that cannot follow
+   * is built again.
+   */
+  function show(current: Open, patches: readonly Patch[]): void {
+    fontRegistry.changed(current.session.document, patches);
+    try {
+      current.store.applyPatches(patches);
+    } catch {
+      current.store.rebuild();
+    }
+    try {
+      current.editor.applyPatches(patches);
+    } catch {
+      current.editor.destroy();
+      current.editor = editorFor(current.session, () => current);
+      canvasTool.value = current.editor.tool();
+      canvasZoom.value = current.editor.zoom();
+      // The window's choice of mode outlives the editor, as long as the document has it.
+      current.editor.showMode(current.shownMode.peek());
+      current.selection.value = current.editor.selection();
+      current.shownPage.value = current.editor.shownPage();
+      current.shownMode.value = current.editor.shownMode();
+      current.working.value = current.editor.working();
+    }
+  }
+
+  /** After a change by the person: the panels and the scene follow. */
+  function changed(current: Open, patches: readonly Patch[]): void {
+    if (patches.length > 0) {
+      show(current, patches);
+      options.onEdited?.();
+    }
+    actions.changed();
+  }
+
+  /** Undo or Redo of the menu: in a text field, the field's, and the document stays. */
+  function undoOrRedo(kind: "undo" | "redo"): void {
+    if (textField() !== null) dom.execCommand?.(kind);
+    else if (open !== null && !open.held && open.session.writable) history(open, kind);
+  }
+
+  function handle(message: MainMessage): void {
+    switch (message.type) {
+      case "status":
+        showStatus(message.message);
+        return;
+      case "status-gone":
+        if (status.textContent === message.message) showStatus(null);
+        return;
+      case "notice":
+        notice.textContent = message.message ?? "";
+        notice.hidden = message.message === null;
+        return;
+      case "menu":
+        actions.run(message.action);
+        return;
+      case "unavailable":
+        mainUnavailable = new Set(message.actions);
+        return;
+      case "history":
+        undoOrRedo(message.kind);
+        return;
+      case "background":
+        // Nobody is left to end it: an agent's write would wait for it.
+        if (open !== null) settleHuman(open);
+        return;
+      case "tabs":
+        // In the app each tab is a page, with its own Library screen; here they share this one.
+        if (!native && message.report.active !== tabsReport.peek()?.active) closeLibrary();
+        tabsReport.value = message.report;
+        if (!message.report.tabs.some((tab) => tab.id === tabEditing.value))
+          tabEditing.value = null;
+        // What Home said is read once a document shows: it would still be there on the way back.
+        if (message.report.active !== null) showStatus(null);
+        showHome();
+        return;
+      case "agents-status":
+        agentsStatus.value = message.status;
+        return;
+      case "sign-in": {
+        const { ask } = message;
+        if (ask === null) return gate.hide();
+        const signIn = (token: string) => bridge.send({ type: "sign-in", token });
+        return gate.show(h(SignIn, { ...ask, signIn }));
+      }
+      case "account":
+        account.value = {
+          name: message.name,
+          project: message.project,
+          ...(message.writes ? { newFile: homeFiles.newFile } : {}),
+          signOut: () => bridge.send({ type: "sign-out" }),
+        };
+        drawHome(true);
+        drawTabBar(message.writes);
+        return;
+      case "agents":
+        showAgents(message.report, message.focus);
+        return;
+      case "snippet-copied":
+        showCopied({ client: message.client, form: message.form, ok: message.ok });
+        return;
+      case "tab-name":
+        // Another tab's field is left, so what was typed there is its name. Removed, it gets no blur.
+        if (tabEditing.value !== message.id)
+          tabBar.querySelector<HTMLElement>(".od-tab-rename input")?.blur();
+        tabEditing.value = message.id;
+        return;
+      case "image-chosen": {
+        const resolve = choosing.get(message.id);
+        choosing.delete(message.id);
+        resolve?.(message.result);
+        return;
+      }
+      case "images-resolved": {
+        const resolve = resolving.get(message.id);
+        resolving.delete(message.id);
+        resolve?.(message.results);
+        return;
+      }
+      case "fonts":
+        fontRegistry.setFaces(message.faces);
+        cachedFonts.value = message.faces;
+        return;
+      case "font-families":
+        askedForFonts = false;
+        fontFamilies.value = message.families;
+        return;
+      case "font-added": {
+        const resolve = addingFonts.get(message.id);
+        addingFonts.delete(message.id);
+        resolve?.(message.result);
+        return;
+      }
+      case "projects":
+        projectsReport.value = message.report;
+        // A list that answers no action (a thumbnail rendered) keeps the message, and the action
+        // sent still waits for its answer.
+        if (message.message !== null) {
+          projectsMessage.value = message.message === "" ? null : message.message;
+          projectsPending.value = false;
+        }
+        return;
+      case "library":
+        if (!libraryShown) return;
+        libraryReport.value = message.report;
+        libraryMessage.value = message.message;
+        // After a cleanup, back to the list it changed; a plain read is no outcome.
+        if (message.message !== null) {
+          libraryPending.value = false;
+          libraryStep.value = "list";
+        }
+        return;
+    }
+  }
+
+  bridge.onMessage((raw) => {
+    const parsed = parseMainMessage(raw);
+    if (!parsed.ok) return;
+    handle(parsed.value);
+    // What may run follows the document, its history and the main process.
+    actions.changed();
+  });
+  // A reload or a closing window: what the person was in the middle of is sent before the page goes.
+  dom.defaultView?.addEventListener("pagehide", () => {
+    if (open === null) return;
+    open.editor.leaveText();
+    endGesture(open, true);
+  });
+  bridge.send({ type: "ready" });
+  if (inWindow) readProjects();
+  if (inWindow && native) {
+    // Listed once, by the window's page: what is installed does not change while the app runs.
+    void (options.fonts?.list ?? (() => listInstalledFonts(view)))().then((result) =>
+      bridge.send({ type: "installed-fonts", result }),
+    );
+  }
+  return {
+    follow(target) {
+      // Shown again for a change of who edits it, it is still about to be closed.
+      const again = open?.generation === target.generation;
+      const held = again && open?.held === true;
+      // A design opened (a bundle, say) is what the human wants to see.
+      // What was said before is of another one, but not when the same is shown again: that its server
+      // was started again, say.
+      if (!again) {
+        closeLibrary();
+        showStatus(null);
+      }
+      // The document it was shown from may be another object by now: nothing more is written there.
+      if (open !== null) open.held = true;
+      closeDocument();
+      present(target, held);
+      actions.changed();
+    },
+    followed(patches) {
+      if (open === null) return;
+      show(open, patches);
+      actions.changed();
+    },
+    stateChanged() {
+      open?.editor.stateChanged();
+      actions.changed();
+    },
+    leave() {
+      closeDocument();
+      showStatus(null);
+      actions.changed();
+    },
+    stopped() {
+      if (open === null) return;
+      if (open.idle !== null) timers.clearTimeout(open.idle);
+      open.idle = null;
+      interrupt(open);
+      actions.changed();
+    },
+    pendingFields: () => pendingFields(documentArea),
+    settle,
+    hold() {
+      const refused = settle();
+      if (open !== null) open.held = true;
+      return refused;
+    },
+    release() {
+      if (open !== null) open.held = false;
+    },
+    history: undoOrRedo,
+    viewState: () => open?.editor.viewState(),
+    reloadImages: () => open?.editor.reloadImages(),
+    reloadFonts: () => fontRegistry.retry(),
+    failedFonts: () => fontRegistry.failed(),
+    say: (message) => (canvasMessage.value = message),
+    said: () => canvasMessage.peek(),
+  };
+}
+
+/** The actions that may run while the Library screen is shown: none acts on the canvas. */
+const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
+  "new",
+  "open",
+  "close",
+  "home",
+  "rename",
+  "move-to",
+  "save-copy",
+  "export-bundle",
+  "command-palette",
+  "keyboard-shortcuts",
+  "agents",
+  "copy-mcp-url",
+  "image-library",
+  "delete-unused-images",
+  "empty-image-library",
+  "next-tab",
+  "previous-tab",
+  "tab-1",
+  "tab-2",
+  "tab-3",
+  "tab-4",
+  "tab-5",
+  "tab-6",
+  "tab-7",
+  "tab-8",
+  "tab-9",
+]);
+
+/** Whether `focus` is in the comments (a pin, a popover): not the canvas either. */
+function inComments(focus: Element | null): boolean {
+  return (focus?.closest(".od-comments") ?? null) !== null;
+}
+
+/** True when two working views name the same agents on the same artboards. */
+function sameWorking(
+  a: ReadonlyMap<NodeId, readonly string[]>,
+  b: ReadonlyMap<NodeId, readonly string[]>,
+): boolean {
+  if (a.size !== b.size) return false;
+  for (const [id, agents] of a) {
+    const other = b.get(id);
+    if (other === undefined || other.length !== agents.length) return false;
+    if (agents.some((agent, i) => agent !== other[i])) return false;
+  }
+  return true;
+}

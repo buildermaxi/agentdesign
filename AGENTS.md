@@ -1,0 +1,121 @@
+# opendesign — agent guide
+
+Agent-first interface design tool: Electron desktop app, TypeScript end to end, MCP as the main product.
+
+## Product
+opendesign is an interface design tool, close to Paper. Its main user is an agent (Claude Code, Codex, Cursor…)
+working through the MCP, which is the product; the human watches, comments and adjusts on the canvas.
+
+- **The document is HTML with inline styles.** What is on the canvas is exactly the exported code, rendered by
+  Chrome: we write no layout, text or GPU engine. No stylesheets or classes in a design, so no `@media` and no
+  `:hover` (a state is its own artboard; dark mode is a token mode).
+- **Agents get honest feedback.** A write reports what it refused and why, never a silent loss, and the app checks
+  the result for the agent in a hidden render window: screenshots, `lint` (overflow, contrast, alignment…),
+  breakpoints, token modes, the accessibility tree.
+- **Every change is a command**, human or agent: undoable, saved, and in the history under its author. An agent can
+  undo its own work without touching the human's, and a human gesture is never overwritten by an agent mid-drag.
+- **A design is a local `.opendesign` file** of canonical JSON, readable without the app. Images live in a local
+  library and fonts in a local cache, so a design never depends on the internet.
+- **The CSS subset grows by need**: a property comes when a real screen or gesture needs it, with a test against
+  Chrome, not for completeness.
+- **The human editor is focused, not Figma-sized**: select, move and resize (translated into clean CSS), edit text,
+  layers and properties, comments. Its feel matters more than its feature count.
+- **Polish over breadth.** The quality of what exists (feel, edge cases, error messages, an agent's ergonomics) comes
+  before new scope.
+- We reuse ideas from other tools (Paper's architecture above all), never their proprietary code.
+
+**Out of scope**, the owner's decision to change: mobile app; multiplayer and cloud sync; Figma-style components,
+prototyping, vector networks; hover and focus states; AI image generation; several windows or split view. Later:
+shaders and video export, an advanced pen tool, Figma import, headless mode.
+
+Decisions about a feature live in its issue and in the code's comments, not in this file.
+
+## Stack
+- TypeScript on Bun workspaces. Use `bun` only (`bun add`, `bunx`, `bun test`, `bun run`): never `npm`, `npx`, `yarn` or `pnpm`.
+- Oxc for lint (`oxlint`) and format (`oxfmt`), `tsc` for types.
+- Electron goes in `packages/desktop` only. Its binary downloads on first use (`bun run dev` or `smoke`).
+
+## Commands
+- `bun install`, then once per clone: `git config core.hooksPath .githooks`
+- `bun run check`: format check + lint + typecheck + tests. CI runs it, on Linux only: macOS is tested by hand.
+- `bun run smoke`: builds the app and runs the smoke test in real Electron (under `xvfb-run` on Linux with no
+  display). When `packages/desktop` or `packages/ui` change, it is a gate too, and CI runs it. Never with
+  `--no-sandbox`: if the OS blocks Chromium's sandbox, change the OS setting (see `.github/workflows/ci.yml`).
+  It shows a real window and takes the focus: leave the machine alone meanwhile. A failure that says the window
+  was hidden or lost the focus may be only that: run it again before you look further. `-- --only=<group>,<group>` runs
+  some of its groups (`smoke/main.ts`) while you work; the gate is the whole of it. It needs `install-browser` once.
+- `bun run serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]`: the MCP server with no Electron, on Node,
+  and the editor for a browser at its address.
+  `bun run install-browser`, once per machine, downloads the headless Chromium of its screenshots.
+- `bun run serve --remote <data folder> --url <https URL>`: the same for agents and people of other machines, who
+  authenticate; `bun run access <data folder> …` says who they are. The rules: `docs/server-migration.md`. On a server of
+  one's own: `docs/self-hosting.md`, and `bun run build:serve`, which builds that alone.
+- `bun run smoke:serve`: that server end to end, with a real MCP client and that Chromium, the page included. A gate when
+  `packages/server` or `packages/ui` changes, and CI runs it.
+- `bun run parity [--only=<fixture>]`: the six rendering tools on that Chromium and on the app's render window, within
+  the tolerances of `docs/server-migration.md`. A gate when either renderer changes, and CI runs it.
+- `bun run dev [-- path/to/file.opendesign]`: builds into `dist/` and launches the app. `-- --join=<address>`: on the
+  `opendesign serve` there, on this machine, or a project of one elsewhere.
+- `bun run rehearse <file>`: a copy of a design from the app's server to `opendesign serve` and back, checked at each step.
+- `bun run perf`: measures generated test files in real Electron against `scripts/perf-budgets.json`. By hand
+  only, not in `check` or CI.
+- `bun run latency`: the page on a host 150 ms away, in real Electron (`docs/shared-editing.md`). By hand only.
+- `bun test` for all tests, `bun test packages/core` for one package, `bun run fmt` to format.
+
+## Map
+| Package | Role | May depend on |
+|---|---|---|
+| `packages/core` | nodes, CSS subset, commands, patches, undo, file format | nothing: no DOM, Node, Bun or Electron |
+| `packages/mcp` | MCP tool definitions and transports | `core`, Node |
+| `packages/server` | the documents and all that is around them: files on disk, image library, fonts, bundles, Home; the server the app starts, `opendesign serve` with captures and no Electron, the remote server and its access | `core`, `mcp`, Node, `playwright-core`, `ws` |
+| `packages/desktop` | Electron main process: windows, tabs, menu, dialogs, the render window; a client of the server it starts or joins | `core`, `mcp`, `server`, Node, Electron |
+| `packages/ui` | renderer: scene, HUD, panels | `core`, DOM |
+
+Each package has `src/` (entry `src/index.ts`), `tests/` (`*.test.ts`, Bun APIs allowed there) and its own `tsconfig.json`.
+`desktop` and `server` never import `ui`: the build bundles the renderer once, and both load it as files. It has one entry:
+what a browser lacks is a capability given to it (`packages/ui/src/capabilities.ts`), never a test of where it runs.
+No document lives in the window or its main process: `docs/server-migration.md`, "The app and its server".
+The IPC contract (message types and validators) lives in `core` (`bridge.ts`); channel names and anything that
+touches Electron stay in `desktop`. The network contract of a view and its client live there too (`sync-protocol.ts`,
+`sync-client.ts`), the network itself given by who runs the client: `docs/server-migration.md` has its rules. `@opendesign/server`'s entry never loads `playwright-core`: it would end up in
+the app's bundle. `@opendesign/core/testing` holds the generators of the property tests.
+`@opendesign/mcp/testing` holds the trace every MCP host must pass and the tool inventory: `docs/server-migration.md`
+says how to add a tool or a host, and which package changes of the server migration (#258) need approval.
+
+## Hard invariants
+- The table above is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
+  (isolated installs, see `bunfig.toml`) and by lint. Editing any of those to make an import compile changes the
+  architecture: ask first.
+- Import another package as `@opendesign/<name>`, never by relative path.
+- What a remote caller names is looked for in the project of its URL alone, and its access is asked of the store again
+  before each write and each answer. A message for one says no path of the machine. A new route or tool gets its refusals
+  in `packages/server/tests/remote.test.ts`.
+- Anything entering `core` from outside (file, MCP call, IPC message) is `unknown` until validated.
+- UI that might be reused (a control, a dialog, a card, a message…) is a shared component in `packages/ui`, never
+  markup and styles local to one screen. Look for an existing one first: `controls.tsx` holds `Button`, `TextInput`
+  and `Select`, `icon.tsx` holds `Icon`; a new one gets a file of its own name next to them in `packages/ui/src`.
+  `bun run lint:controls` refuses a raw control whose class does not draw its box.
+- A color of the editor is a role of the palette in `renderer.css` (`--od-ui-*`, light and dark): `lint:colors`
+  refuses a raw one.
+- Every icon of the editor comes from Lucide, imported by name and shown by the shared `Icon`, never a hand-drawn
+  `<svg>` or a text character. Icons inside a user's design are not concerned.
+- Run `bun run check` and read the actual output before claiming work is done.
+- Never weaken `check`, add unjustified lint/type suppressions, or bypass hooks (`--no-verify`).
+- Never run `git add -A` blindly and never commit `.env` or secrets.
+- Follow `.github/PULL_REQUEST_TEMPLATE.md` for PRs, including with `gh pr create --body`. List only commands
+  actually run on `HEAD`.
+- When fixing a bug, write a failing test first and confirm it fails before implementing the fix.
+- `check` often runs beside other checks, which slows tests 3 to 10 times, so `bun run test` gives each test 60 s.
+  A test over 5 s alone sets `}, 60_000)` for plain `bun test` (less only to catch a hang). A speed test
+  compares two input sizes (`growthRatio`) unless its limit is 50 times its time alone, and a time budget
+  counts CPU time (`cpuMs`), never the wall clock.
+- When addressing review comments, verify each finding in code first: fix real issues, reject false positives with
+  evidence, then re-run `check`.
+
+## Dependencies
+Prefer built-in Bun / Web / JS APIs and a few lines of inline code over micro-packages. Add a library only when it is
+well established, actively maintained and genuinely needed, and add it to the one package that uses it.
+
+## Maintenance loop
+When a bug or review exposes a recurring agent mistake, turn it into a check, a lint rule or a one-line rule here.
+Delete rules that go stale.

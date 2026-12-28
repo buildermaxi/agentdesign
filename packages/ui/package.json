@@ -1,0 +1,24 @@
+{
+  "name": "@opendesign/ui",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json"
+  },
+  "dependencies": {
+    "@opendesign/core": "workspace:*",
+    "@preact/signals": "^2.12.0",
+    "lucide-preact": "^1.92.0",
+    "preact": "^11.3.0",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-view": "^1.44.3"
+  },
+  "devDependencies": {
+    "happy-dom": "^21.0.4"
+  }
+}

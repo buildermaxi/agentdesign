@@ -1,0 +1,318 @@
+# Running opendesign on a server
+
+The same designs from a browser, from the app and by agents, on a machine that is always on. The server is
+`opendesign serve --remote`: no display, no Electron. It listens on 127.0.0.1 only; Tailscale Serve or Cloudflare
+Tunnel, on the same machine, gives it an address with TLS. Who may reach what is in
+[server-migration.md](server-migration.md#the-remote-server).
+
+Everything in `<…>` is to replace. The addresses below use `design.example.com`.
+
+- [What it needs](#what-it-needs)
+- [Install](#install)
+- [Projects and access](#projects-and-access)
+- [An address: Tailscale Serve](#an-address-tailscale-serve)
+- [An address: Cloudflare Tunnel](#an-address-cloudflare-tunnel)
+- [Connect: browser, app, agents](#connect-browser-app-agents)
+- [What is on the disk](#what-is-on-the-disk)
+- [Back up, restore](#back-up-restore)
+- [Upgrade, and go back](#upgrade-and-go-back)
+- [Move a project there, and back](#move-a-project-there-and-back)
+- [When something is wrong](#when-something-is-wrong)
+
+## What it needs
+
+- Linux with systemd, 2 GB of memory (a screenshot runs Chromium), Node 24 at `/usr/bin/node`. Debian's own `nodejs` is
+  too old.
+- Bun and git, to build.
+- Chromium's sandbox needs user namespaces for programs that are not root. Debian allows them. Ubuntu 24.04 and
+  later restrict them: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, kept in a file of
+  `/etc/sysctl.d/`. Never turn the sandbox off.
+
+## Install
+
+As root, a user of its own, the code, and the browser of the screenshots:
+
+```sh
+useradd --system --create-home --home-dir /var/lib/opendesign --shell /usr/sbin/nologin opendesign
+chmod 700 /var/lib/opendesign
+git clone https://github.com/buildermaxi/agentdesign.git /opt/opendesign
+cd /opt/opendesign
+bun install --frozen-lockfile
+bun run build:serve
+export PLAYWRIGHT_BROWSERS_PATH=/opt/opendesign/browsers
+bun run install-browser
+bun run --cwd packages/server playwright-core install-deps chromium-headless-shell
+```
+
+The last line installs the system libraries Chromium needs, with `apt`. `build:serve` writes `dist/`: `serve.mjs`, its
+page in `renderer/`, `access.mjs` and `mcp.mjs`, which run on Node alone.
+
+`/etc/systemd/system/opendesign.service`:
+
+```ini
+[Unit]
+Description=opendesign server
+After=network.target
+
+[Service]
+User=opendesign
+Environment=PLAYWRIGHT_BROWSERS_PATH=/opt/opendesign/browsers
+ExecStart=/usr/bin/node /opt/opendesign/dist/serve.mjs --remote /var/lib/opendesign/data --url https://design.example.com --port 7421
+Restart=always
+RestartSec=2
+TimeoutStopSec=60
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/opendesign
+
+[Install]
+WantedBy=multi-user.target
+```
+
+`--url` is the address people type, and the only one it answers at; give it again for a second one. Do not add
+`RestrictNamespaces` or `MemoryDenyWriteExecute`: Chromium's sandbox and Node need what they forbid.
+
+The server needs a first project before it starts.
+
+## Projects and access
+
+A project is a folder of designs. `opendesign access` says which there are and who may reach them; it is run on the server,
+as the server's user, and takes effect at once, the server running or not. A short name for it, in root's shell:
+
+```sh
+access() { runuser -u opendesign -- node /opt/opendesign/dist/access.mjs /var/lib/opendesign/data "$@"; }
+
+install -d -o opendesign -g opendesign -m 700 /var/lib/opendesign/designs/shop
+access project add Shop /var/lib/opendesign/designs/shop
+access person add Ann
+access grant Ann Shop write          # or: read
+access token Ann --days 90           # shown once: give it to Ann
+access agent add claude
+access grant claude Shop write
+access token claude --days 30
+
+systemctl daemon-reload
+systemctl enable --now opendesign
+systemctl status opendesign
+```
+
+- `access list` shows projects, grants, and the ID and end of each token, never a token. `revoke <token ID>`,
+  `deny <who> <project>` and `remove <who>` take effect within a second, on what is open too.
+- **To renew a token**, make the new one, give it, then `revoke` the former: both work in between. A browser or a window
+  whose token ended asks for the new one and goes on with what it had.
+- Give each agent its own name: that is what the history shows.
+
+## An address: Tailscale Serve
+
+For the devices of your tailnet alone. The machine is in it, and HTTPS certificates are enabled in the admin console.
+
+```sh
+tailscale serve --bg --https=443 http://127.0.0.1:7421
+tailscale serve status
+```
+
+The address is `https://<machine>.<tailnet>.ts.net`: that is the `--url` of the service. On another port,
+`--https=8443`, it is part of it: `--url https://<machine>.<tailnet>.ts.net:8443`. It stays after a restart of the
+machine; `tailscale serve --https=443 off` ends it. Do not use `tailscale funnel`, which opens it to the internet.
+
+Being in the tailnet gives no right in opendesign: the headers with a person's name that Tailscale adds are not read, and
+each still signs in with a token.
+
+## An address: Cloudflare Tunnel
+
+A public name, with no open port. Put Cloudflare Access before it: opendesign then only sees those it let in, and still asks
+each for a token.
+
+```sh
+cloudflared tunnel login
+cloudflared tunnel create opendesign
+cloudflared tunnel route dns opendesign design.example.com
+```
+
+`/etc/cloudflared/config.yml`:
+
+```yaml
+tunnel: <tunnel ID>
+credentials-file: /etc/cloudflared/<tunnel ID>.json
+ingress:
+  - hostname: design.example.com
+    service: http://127.0.0.1:7421
+  - service: http_status:404
+```
+
+```sh
+cloudflared --config /etc/cloudflared/config.yml service install
+systemctl restart cloudflared
+```
+
+- **Leave the `Host` as it is**: no `httpHostHeader`, no rule that rewrites it. The server refuses a request for another
+  name.
+- **In Access**, make a self-hosted application for `design.example.com`, whole, with a policy `Allow` for people. For the
+  app and agents, which open no sign-in page, make a service token and a second policy with the action `Service Auth`.
+- **They send it** as two headers, from a file only you can read:
+
+  ```
+  CF-Access-Client-Id: <client ID>.access
+  CF-Access-Client-Secret: <client secret>
+  ```
+
+- WebSockets need no setting. A call is answered within 45 s at most, and Cloudflare waits 125 s. Turn off what changes
+  pages (Rocket Loader, Email Obfuscation) for this name.
+
+## Connect: browser, app, agents
+
+**A browser** opens `https://design.example.com`, takes the person's token once, and lists their projects. A project has
+its own address, `https://design.example.com/projects/<project ID>`, to keep or send. The session is a cookie of 7 days at most.
+
+**The app** joins one project by that address:
+
+```sh
+bun run dev -- --join=https://design.example.com/projects/<project ID>
+bun run dev -- --join=https://design.example.com/projects/<project ID> --join-headers=<file>   # behind Cloudflare Access
+```
+
+It asks for the same token, and keeps it with the system's keeper of secrets; where there is none, it asks again at each
+start. The window has that project alone. When the server does not answer, it waits and says so: it never starts a server
+of its own, and nothing is written on this machine. One person edits in one view at a time: "Edit here" takes over from another.
+
+**An agent** has the MCP of one project, `https://design.example.com/projects/<project ID>/mcp`, with its own token:
+
+```sh
+claude mcp add --transport http opendesign https://design.example.com/projects/<project ID>/mcp \
+  --header "Authorization: Bearer <agent's token>"
+```
+
+Behind Cloudflare Access, add the two headers above, each with its `--header`. A client that only speaks stdio, or whose
+configuration should hold no secret, runs the bridge with a file of headers:
+
+```sh
+claude mcp add opendesign -- node <clone>/dist/mcp.mjs \
+  --url https://design.example.com/projects/<project ID>/mcp --headers <file>
+```
+
+```
+Authorization: Bearer <agent's token>
+CF-Access-Client-Id: <client ID>.access
+CF-Access-Client-Secret: <client secret>
+```
+
+It needs no view: the agent writes, takes its screenshots and reads the comments with every browser and window closed.
+
+## What is on the disk
+
+| Path | Holds | Lost |
+|---|---|---|
+| `/var/lib/opendesign/designs/<project>` | the designs, one `.opendesign` file each, readable without opendesign; what a failed save kept, in `.opendesign-recovery` | the work |
+| `/var/lib/opendesign/data/access.sqlite` | the catalogue (which folder is which project, the ID of each design), the people and agents, their grants, the hashes of their tokens | everyone gets a new access, and links to projects and designs change |
+| `/var/lib/opendesign/data/projects/<ID>/assets` | the images of the project | images show as missing until added again |
+| `/var/lib/opendesign/data/projects/<ID>/fonts` | its downloaded fonts, only read | text shows in the next font named |
+| `/opt/opendesign` | the code, `dist/` and the browser | installed again |
+| `/etc/systemd/system/opendesign.service`, `/etc/cloudflared` | the configuration | written again |
+
+The undo history, the checkpoints and the transactions not committed are in memory: a restart ends them. Every change was on the
+disk before it was answered, so a crash or a `kill -9` loses none; views link again on their own, and an agent opens its file
+again.
+
+A design added, moved or removed in the folder by hand is found by `access rebuild`.
+
+## Back up, restore
+
+The designs, the images and the database go together. Stopped, they agree; it takes seconds, and views wait:
+
+```sh
+systemctl stop opendesign
+tar -C /var/lib -czf /root/opendesign-$(date +%F).tar.gz opendesign
+systemctl start opendesign
+```
+
+The archive holds everything, hashes of tokens but no token. Keep it as private as the designs. To restore:
+
+```sh
+systemctl stop opendesign
+mv /var/lib/opendesign /var/lib/opendesign.before
+tar -C /var/lib -xzpf /root/opendesign-<date>.tar.gz
+systemctl start opendesign
+```
+
+A restore brings the accesses of that day back too: a token revoked since is valid again. Look at `access list`, and revoke
+it. Remove `opendesign.before` once the designs were looked at.
+
+## Upgrade, and go back
+
+Back up first. Then, as root:
+
+```sh
+cd /opt/opendesign
+git rev-parse HEAD                   # to go back to
+systemctl stop opendesign
+git pull --ff-only
+bun install --frozen-lockfile
+bun run build:serve
+PLAYWRIGHT_BROWSERS_PATH=/opt/opendesign/browsers bun run install-browser
+systemctl start opendesign
+systemctl status opendesign
+```
+
+The app and the server must speak the same version of their protocol: one that does not is refused with a message that names
+both versions. Browsers get the new page when they are reloaded.
+
+To go back, `git checkout <commit>` and the same from `bun install` on. A design or a database that the newer version
+wrote in a newer format is refused by the older one, not read wrong: restore the backup then.
+
+## Move a project there, and back
+
+The designs name their images by content, so a project moves by copying files. To try it, use a folder of copies.
+
+On the machine with the app, quit it, then send the designs, its images and its fonts. Its data folder is
+`~/.config/Electron` on Linux and `~/Library/Application Support/Electron` on a Mac:
+
+```sh
+rsync -a ~/designs/shop/ root@<server>:/var/lib/opendesign/designs/shop/
+rsync -a ~/.config/Electron/assets ~/.config/Electron/fonts root@<server>:/root/from-app/
+```
+
+On the server:
+
+```sh
+chown -R opendesign: /var/lib/opendesign/designs/shop
+install -d -o opendesign -m 700 /var/lib/opendesign/moving
+cp -r /root/from-app/. /var/lib/opendesign/moving/ && chown -R opendesign: /var/lib/opendesign/moving
+access project add Shop /var/lib/opendesign/designs/shop      # or, for one that is there: access rebuild
+access project import Shop --assets /var/lib/opendesign/moving/assets --fonts /var/lib/opendesign/moving/fonts
+systemctl restart opendesign                                  # it reads the fonts when it starts
+rm -r /var/lib/opendesign/moving /root/from-app
+```
+
+`project import` copies the images and fonts that the designs of the project use, and no other. It names each image it did not
+find: the design shows it as missing on both sides. Grant the access, open each design once, then work there only: the copy
+left on the first machine does not follow.
+
+To go back, or to leave:
+
+```sh
+install -d -o opendesign -m 700 /var/lib/opendesign/moving
+access project export Shop --assets /var/lib/opendesign/moving/assets --fonts /var/lib/opendesign/moving/fonts
+access project remove Shop                                    # no one can change it any more; its files stay
+```
+
+Then copy the folder of designs and `moving/assets` back with `rsync`, the images into the app's `assets` with the app closed:
+it finds them when it starts, and downloads the Google fonts again on its own.
+
+## When something is wrong
+
+`journalctl -u opendesign` has what the messages leave out: they never name a path of the server.
+
+| What shows | Why |
+|---|---|
+| 403, "invalid Host header" | the proxy changed the `Host`, or `--url` is not exactly the address used, its port included |
+| The page asks to sign in in another tab | the session of Cloudflare Access ended: it is not opendesign's. The page goes on once you are in |
+| The app says something else answers there | Cloudflare Access, with no `--join-headers`, or with a service token that ended |
+| "Chromium did not start" | the browser is not installed under `PLAYWRIGHT_BROWSERS_PATH`, a library is missing, or user namespaces are restricted |
+| A font is said to be missing | only the fonts of the machine and of the project's `fonts` folder show: import them as above |
+| 429 | too much at once: it says when to try again |
+
+Not there: adding an image from the browser's page (the app and agents can), downloading fonts on the server, and a limit on what
+a project holds on the disk.

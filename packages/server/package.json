@@ -1,0 +1,23 @@
+{
+  "name": "@opendesign/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./chromium": "./src/chromium.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tests/tsconfig.json",
+    "install-browser": "playwright-core install --only-shell chromium"
+  },
+  "dependencies": {
+    "@opendesign/core": "workspace:*",
+    "@opendesign/mcp": "workspace:*",
+    "playwright-core": "1.66.1",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/ws": "^8.18.2"
+  }
+}

@@ -1,0 +1,236 @@
+import { type Account, type HostList, projectPath } from "@opendesign/core";
+import {
+  createRemoteClient,
+  type HostIdentity,
+  incompatibility,
+  type NotThere,
+  type RemoteAddress,
+  type RemoteClient,
+} from "@opendesign/server";
+import type { Reached, ServerLink } from "./server-link.ts";
+
+/**
+ * The project of a server elsewhere that a window was started on (#270). It is this one or none: a
+ * server that does not answer, or no longer lets the person in, is waited for, and nothing asked
+ * meanwhile goes anywhere else, least of all to a server of this machine.
+ */
+export type RemoteLinkOptions = {
+  /** Why it cannot be one, when it cannot. */
+  address: RemoteAddress | string;
+  /** Sent with each request, for what is in front of the server. */
+  headers: Readonly<Record<string, string>>;
+  tokens: TokenStore;
+  /** Asks the person for their token, `null` once it is no longer asked. */
+  ask(asked: { message: string | null; busy: boolean } | null): void;
+  /** Who is signed in, once known. */
+  onAccount(account: { name: string; project: string; writes: boolean }): void;
+  onReached(reached: Reached, again: boolean): void;
+  report(message: string): void;
+  withdraw(message: string): void;
+  onFailed(message: string): void;
+  onChanged(list: HostList): void;
+  /** Tests give shorter ones. */
+  retryMs?: number;
+};
+
+/** Keeps the token of the person, for the next start. */
+export type TokenStore = {
+  read(): string | null;
+  keep(token: string): void;
+  forget(): void;
+};
+
+export type RemoteLink = ServerLink & {
+  /** The person typed `token`. */
+  signIn(token: string): Promise<void>;
+  /** Forgets the token kept: the window goes on until it closes. */
+  forget(): void;
+};
+
+/** Between two looks at a server that does not answer: longer each time, up to the most. */
+const RETRY_MS = 1000;
+const MAX_RETRY_MS = 30_000;
+
+const noop = () => {};
+
+/** What a look at the server found. */
+type Found =
+  | { is: "there"; identity: HostIdentity; account: Account }
+  | { is: "nobody" }
+  | { is: "refused"; reason: NotThere["reason"]; message: string };
+
+async function look(server: RemoteClient): Promise<Found> {
+  const there = await server.identity();
+  if (!there.ok) {
+    const { reason, message } = there;
+    return reason === "signed-out" ? { is: "nobody" } : { is: "refused", reason, message };
+  }
+  try {
+    const account = await server.account();
+    if (account !== null) return { is: "there", identity: there.identity, account };
+    return { is: "nobody" };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { is: "refused", reason: "nothing", message };
+  }
+}
+
+export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
+  const { address, headers, tokens, retryMs = RETRY_MS } = options;
+  let token: string | null = null;
+  /** Whose window it is, once one signed in: what it holds is theirs. */
+  let person: string | null = null;
+  let now: Reached | null = null;
+  const first = Promise.withResolvers<Reached | null>();
+  let reachedOnce = false;
+  let ending = false;
+  let asking = false;
+  let stopListening = noop;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
+  /** What was said since the server was last there. */
+  let said: string | null = null;
+
+  const client: RemoteClient | null =
+    typeof address === "string" ? null : createRemoteClient(address, () => token, headers);
+
+  function say(message: string | null): void {
+    if (message === said) return;
+    if (said !== null) options.withdraw(said);
+    said = message;
+    if (message !== null) options.report(message);
+  }
+
+  function ask(message: string | null, busy = false): void {
+    // One word about it at a time.
+    say(null);
+    asking = true;
+    options.ask({ message, busy });
+  }
+
+  function up(server: RemoteClient, { identity, account }: Extract<Found, { is: "there" }>): void {
+    person = account.id;
+    failures = 0;
+    say(null);
+    if (asking) options.ask(null);
+    asking = false;
+    const given = account.projects.find(({ id }) => server.address.endsWith(projectPath(id)));
+    const writes = given?.writes === true;
+    options.onAccount({ name: account.name, project: identity.folder, writes });
+    const reached: Reached = {
+      client: server,
+      owned: false,
+      agents: { on: true, url: `${server.address}/mcp` },
+      environment: identity.environment,
+    };
+    now = reached;
+    stopListening = server.listen(options.onChanged, () => {
+      if (now !== reached || ending) return;
+      // Its views make their own links again: only the rest waits for this one.
+      now = null;
+      again(server, 0);
+    });
+    const before = reachedOnce;
+    reachedOnce = true;
+    first.resolve(reached);
+    options.onReached(reached, before);
+  }
+
+  function again(server: RemoteClient, ms: number): void {
+    clearTimeout(retry);
+    retry = setTimeout(() => void lookAgain(server), ms);
+  }
+
+  async function lookAgain(server: RemoteClient): Promise<void> {
+    const used = token;
+    const found = await look(server);
+    // Another token was typed meanwhile, or the window goes.
+    if (ending || used !== token || now !== null) return;
+    if (found.is === "there") {
+      const why = whyNot(found);
+      if (why === null) return up(server, found);
+      say(why);
+    } else if (found.is === "nobody") {
+      tokens.forget();
+      token = null;
+      return ask(used === null ? null : "Your access ended: sign in again to go on.");
+    } else if (found.reason === "no-access") {
+      // It may be given back: it is looked at again, and another token may be typed.
+      ask(`${found.message} The owner of the server gives the access.`);
+    } else {
+      say(`${found.message} ${found.reason === "nothing" ? "It is asked again." : BEHIND}`);
+    }
+    again(server, Math.min(retryMs * 2 ** failures, MAX_RETRY_MS));
+    failures = Math.min(failures + 1, 10);
+  }
+
+  function whyNot({ identity, account }: Extract<Found, { is: "there" }>): string | null {
+    if (person !== null && account.id !== person) {
+      return `This window is another person's: close it, and start it again to be ${account.name}.`;
+    }
+    const why = incompatibility(identity);
+    if (why !== undefined) return `The server cannot be used: ${why}`;
+    return identity.kind === "project" ? null : "The server is not one for other machines.";
+  }
+
+  return {
+    get now() {
+      return now;
+    },
+    joined: true,
+    remote: true,
+    // Once it was there, nothing waits for it: what is asked while it is away is refused, not made
+    // later without a word.
+    reach: () => (reachedOnce ? Promise.resolve(now) : first.promise),
+    async start() {
+      if (client === null) {
+        first.resolve(null);
+        return options.onFailed(address as string);
+      }
+      token = tokens.read();
+      if (token === null) return ask(null);
+      await lookAgain(client);
+    },
+    async signIn(typed) {
+      if (client === null || now !== null || ending) return;
+      clearTimeout(retry);
+      const former = token;
+      ask(null, true);
+      token = typed;
+      const found = await look(client);
+      if (ending || token !== typed) return;
+      const refuse = (message: string) => {
+        token = former;
+        ask(message);
+        if (former !== null) again(client, retryMs);
+      };
+      if (found.is === "nobody") {
+        return refuse(
+          "This token is not valid: it was not copied whole, or it ended. The owner of the server " +
+            "can give you another.",
+        );
+      }
+      if (found.is === "refused") {
+        return refuse(found.reason === "elsewhere" ? `${found.message} ${BEHIND}` : found.message);
+      }
+      const why = whyNot(found);
+      if (why !== null) return refuse(why);
+      tokens.keep(typed);
+      up(client, found);
+    },
+    forget: () => tokens.forget(),
+    shown: () => undefined,
+    installedFonts: () => undefined,
+    async quit() {
+      ending = true;
+      clearTimeout(retry);
+      stopListening();
+      first.resolve(null);
+      return { ok: true };
+    },
+  };
+}
+
+/** What to do about what is in front of the server. */
+const BEHIND =
+  "For Cloudflare Access, start the app with `--join-headers=<file>`: docs/self-hosting.md says how.";

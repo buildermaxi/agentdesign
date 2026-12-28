@@ -1,0 +1,816 @@
+// The editor in a real browser (#266): the page `dist/serve.mjs` hands out, on the designs of its
+// folder, while a person edits them there and an agent works on them through the MCP. Part of
+// `bun run smoke:serve`.
+
+import { parseSyncServerMessage } from "@opendesign/core";
+import { decodePng, sha256 } from "@opendesign/mcp";
+import { type Agent, connectAgent, encodePng } from "@opendesign/mcp/testing";
+import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
+import * as fs from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
+import { buildServe, DIST } from "../../../../scripts/build.ts";
+import { FONT_INDEX_FILE, FONT_INDEX_VERSION } from "../../src/font-cache.ts";
+import { until } from "../sync-sockets.ts";
+
+const FONT = join(import.meta.dir, "../fixtures/fonts/Redacted-Regular.ttf");
+/** One color each, so that a capture tells which one shows. */
+const RED = encodePng({ width: 1, height: 1, data: new Uint8Array([255, 0, 0, 255]) });
+const BLUE = encodePng({ width: 1, height: 1, data: new Uint8Array([0, 0, 255, 255]) });
+/** Named by a design, and nowhere. */
+const LOST = "0a".repeat(32);
+/** In the library, of a design of another folder. */
+const PRIVATE = encodePng({ width: 1, height: 1, data: new Uint8Array([9, 9, 9, 255]) });
+
+type Server = { url: URL; child: Bun.Subprocess<"ignore", "pipe", "inherit"> };
+
+let browser: Browser;
+let base: string;
+let server: Server;
+let agent: Agent;
+let context: BrowserContext;
+/** What each page wrote on its console: an error, a refused resource. */
+let said: string[];
+
+beforeAll(async () => {
+  expect(await buildServe()).toBe(true);
+  browser = await chromium.launch({ chromiumSandbox: true, timeout: 20_000 });
+});
+afterAll(() => browser.close());
+
+async function start(port = "0"): Promise<Server> {
+  const folders = [join(base, "designs"), "--assets", join(base, "assets")];
+  const child = Bun.spawn(
+    ["node", join(DIST, "serve.mjs"), ...folders, "--fonts", join(base, "fonts"), "--port", port],
+    { stdin: "ignore", stdout: "pipe", stderr: "inherit" },
+  );
+  let line = "";
+  for await (const chunk of child.stdout) {
+    line += new TextDecoder().decode(chunk);
+    if (line.includes("\n")) break;
+  }
+  return { url: new URL(/(http:\S+)\n$/.exec(line)?.[1] ?? ""), child };
+}
+
+beforeEach(async () => {
+  base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-browser-")));
+  await Promise.all(["designs", "assets", "fonts"].map((name) => fs.mkdir(join(base, name))));
+  await Promise.all(
+    [RED, BLUE, PRIVATE].map((bytes) => fs.writeFile(join(base, "assets", sha256(bytes)), bytes)),
+  );
+  const font = new Uint8Array(await fs.readFile(FONT));
+  const hash = sha256(font);
+  await fs.writeFile(join(base, "fonts", hash), font);
+  const faces = [{ weight: 400, style: "normal", hash, type: "font/ttf" }];
+  await fs.writeFile(
+    join(base, "fonts", FONT_INDEX_FILE),
+    JSON.stringify({ version: FONT_INDEX_VERSION, families: [{ family: "Redacted", faces }] }),
+  );
+  server = await start();
+  agent = await connectAgent(server.url.href, "smoke");
+  context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  context.setDefaultTimeout(10_000);
+  said = [];
+});
+afterEach(async () => {
+  await context.close();
+  await agent.close();
+  server.child.kill("SIGTERM");
+  expect(await server.child.exited).toBe(0);
+  await fs.rm(base, { recursive: true, force: true });
+});
+
+async function visit(hash = ""): Promise<Page> {
+  const page = await context.newPage();
+  page.on("console", (message) => {
+    if (message.type() === "error" || message.type() === "warning") said.push(message.text());
+  });
+  page.on("pageerror", (error) => said.push(error.message));
+  await page.goto(new URL(`/${hash}`, server.url).href);
+  return page;
+}
+
+async function call<T = Record<string, string>>(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<T> {
+  const result = await agent.call(name, args);
+  if (result.isError === true) throw new Error(JSON.stringify(result.content));
+  return result.structuredContent as T;
+}
+
+const file = (name: string) => join(base, `designs/${name}.opendesign`);
+
+/** A design of one 400 by 300 artboard holding `html`, whose first node is `first`. */
+async function design(name: string, html: string) {
+  const { pageId = "" } = await call("create_file", { path: file(name) });
+  const { nodeId: board = "" } = await call("create_artboard", {
+    pageId,
+    name: `${name} board`,
+    width: 400,
+    height: 300,
+  });
+  const written = await call<{ diagnostics: unknown[]; nodeIds: string[] }>("insert_html", {
+    parent: board,
+    html,
+  });
+  expect(written.diagnostics).toEqual([]);
+  return { pageId, board, first: written.nodeIds[0] as string };
+}
+
+const words = (text: string, font = "Redacted, monospace") =>
+  `<p style="margin: 0; width: max-content; font: 20px ${font}">${text}</p>`;
+
+/** What a layer of the canvas shows, by its text: as many as hold it. */
+const layer = (page: Page, text: string) =>
+  page.locator(".od-canvas [data-od-id]", { hasText: text });
+
+/** Presses the canvas where a layer is: the layers themselves take no pointer. */
+async function press(page: Page, text: string): Promise<void> {
+  const box = await layer(page, text).last().boundingBox();
+  if (box === null) throw new Error(`${text} is not shown.`);
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+}
+
+async function openFromHome(page: Page, name: string): Promise<void> {
+  await page.getByRole("button", { name: "Home", exact: true }).click();
+  await page.locator(".od-home-card", { hasText: name }).dblclick();
+}
+
+const tab = (page: Page, name: string) =>
+  page.locator(".od-tabs").getByRole("button", { name, exact: true });
+
+/** The artboards as the page draws them, each image by its reference: its address is the page's. */
+async function drawn(page: Page): Promise<string[]> {
+  const artboards = await page
+    .locator(".od-canvas [data-od-id]:not(.od-canvas [data-od-id] *)")
+    .evaluateAll((all) => all.map((element) => element.outerHTML));
+  return artboards.map((html) =>
+    html.replaceAll(/\/sync\/documents\/[^"]+\/images\/([0-9a-f]{64})\?view=[^"&]+/g, "asset://$1"),
+  );
+}
+
+/** Waits until `count` images of `selector` have come. */
+const pictures = (page: Page, selector: string, count = 1) =>
+  until(async () => {
+    const come = await page.evaluate(
+      `[...document.querySelectorAll(${JSON.stringify(selector)})].filter(
+        (image) => image.complete && image.naturalWidth > 0,
+      ).length`,
+    );
+    return come === count;
+  });
+
+/** The color of the pixel in the middle of `element`, as the page shows it. */
+async function colorOf(page: Page, selector: string): Promise<number[]> {
+  const box = await page.locator(selector).first().boundingBox();
+  if (box === null) throw new Error(`${selector} is not shown.`);
+  const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2, width: 1, height: 1 };
+  return [...(decodePng(await page.screenshot({ clip: middle }))?.data.subarray(0, 3) ?? [])];
+}
+
+const selection = () => agent.call("get_selection");
+
+test("a hidden browser page keeps its selected design for MCP until the person goes Home", async () => {
+  const { first } = await design("card", words("Hello"));
+  await design("other", words("Other"));
+  const page = await visit();
+  await openFromHome(page, "other");
+  await layer(page, "Other").last().waitFor();
+  const opening = page.waitForEvent("websocket");
+  await openFromHome(page, "card");
+  const socket = await opening;
+  await layer(page, "Hello").last().waitFor();
+  await press(page, "Hello");
+  const selected = { file: file("card"), nodes: [{ id: first }] };
+  await until(async () => {
+    const nodes = (await selection()).structuredContent?.nodes;
+    return Array.isArray(nodes) && nodes.length === 1;
+  });
+  expect((await selection()).structuredContent).toMatchObject(selected);
+
+  // Headless Chromium keeps every page visible. Deliver the event of a switch to another app.
+  // Wait for the host to acknowledge the change before asking through a different connection.
+  const hidden = socket.waitForEvent("framereceived", ({ payload }) => {
+    const message = parseSyncServerMessage(JSON.parse(String(payload)));
+    return (
+      message.ok &&
+      message.value.type === "presence" &&
+      message.value.views.some((view) => view.self && !view.focused && view.nodeIds.includes(first))
+    );
+  });
+  await page.evaluate(`Object.defineProperty(document, 'visibilityState', {value:'hidden', configurable:true});
+    document.dispatchEvent(new Event('visibilitychange'))`);
+  await hidden;
+  const info = await call<{ tabs: { active: boolean; path: string }[] }>("get_document_info", {});
+  expect(info.tabs.find((entry) => entry.active)?.path).toBe(file("card"));
+  expect(info).toMatchObject({ document: { path: file("card") } });
+  expect((await selection()).structuredContent).toMatchObject(selected);
+  await page.evaluate(
+    `delete document.visibilityState; document.dispatchEvent(new Event('visibilitychange'))`,
+  );
+  await button(page, "Home").click();
+  await until(async () => (await selection()).isError === true);
+  expect((await selection()).structuredContent).toMatchObject({
+    error: { reason: "no-document-open" },
+  });
+  expect(said).toEqual([]);
+}, 60_000);
+
+test("each page has its own tabs and follows what agents change, whatever the others show", async () => {
+  const { pageId, board } = await design("card", words("Hello"));
+  await design("other", words("Other"));
+  const [here, there] = [await visit(), await visit()];
+  await openFromHome(there, "other");
+  await layer(there, "Other").last().waitFor();
+  await openFromHome(here, "card");
+  await layer(here, "Hello").last().waitFor();
+
+  // Selected here: the panel says so, and nothing of it reaches the other page.
+  await press(here, "Hello");
+  await here.getByLabel("Font", { exact: true }).waitFor();
+  expect(await there.locator('.od-layer-row[aria-selected="true"]').count()).toBe(0);
+
+  await call("insert_html", { parent: board, html: words("Added live") });
+  await layer(here, "Added live").last().waitFor();
+
+  await openFromHome(here, "other");
+  await layer(here, "Other").last().waitFor();
+  expect(await layer(here, "Hello").count()).toBe(0);
+  // The agent goes on in the design it worked in, which no page of the browser shows now.
+  await call("insert_html", { parent: board, html: words("Added behind") });
+  await call("rename_page", { pageId, name: "Renamed" });
+  expect(await there.title()).toBe("other — opendesign");
+  expect(await tab(there, "card").count()).toBe(0);
+
+  await tab(here, "card").click();
+  await layer(here, "Added behind").last().waitFor();
+  await here.getByText("Renamed").waitFor();
+  // What was selected still is.
+  expect(await here.locator('.od-layer-row[aria-selected="true"]').textContent()).toBe("Hello");
+
+  // The address and the tabs outlive a reload; Back goes to the design shown before.
+  await here.reload();
+  await layer(here, "Added behind").last().waitFor();
+  expect(await tab(here, "other").count()).toBe(1);
+  await tab(here, "other").click();
+  await layer(here, "Other").last().waitFor();
+  await here.goBack();
+  await layer(here, "Hello").last().waitFor();
+  expect(said).toEqual([]);
+}, 60_000);
+
+/** The fonts a page draws the text of the first element of `selector` with, as Chromium says. */
+async function drawnWith(page: Page, selector: string): Promise<unknown[]> {
+  const session = await context.newCDPSession(page);
+  try {
+    await session.send("DOM.enable");
+    await session.send("CSS.enable");
+    const { root } = await session.send("DOM.getDocument");
+    const { nodeId } = await session.send("DOM.querySelector", { nodeId: root.nodeId, selector });
+    const { fonts } = await session.send("CSS.getPlatformFontsForNode", { nodeId });
+    return fonts.map(({ familyName, isCustomFont }) => [familyName, isCustomFont]);
+  } finally {
+    await session.detach();
+  }
+}
+
+test("the interface is in the font the page brings, and its labels on the canvas from the first", async () => {
+  await design("card", words("Hello"));
+  // Late, as on a slow network: nothing may be drawn in another font meanwhile.
+  let asked = 0;
+  await context.route("**/renderer.woff2", async (route) => {
+    asked++;
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    await route.continue();
+  });
+  await context.addInitScript(`
+    window.labels = [];
+    const { fillText } = CanvasRenderingContext2D.prototype;
+    CanvasRenderingContext2D.prototype.fillText = function (text, ...rest) {
+      window.labels.push([text, this.font, document.fonts.check(this.font)]);
+      return fillText.call(this, text, ...rest);
+    };`);
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "Hello").last().waitFor();
+  const labels = () => page.evaluate<[string, string, boolean][]>("window.labels");
+  await until(async () => (await labels()).length > 0);
+  for (const [text, font, loaded] of await labels()) {
+    expect([text, loaded]).toEqual(["card board", true]);
+    expect(font).toStartWith('11px "opendesign UI"');
+  }
+  await press(page, "Hello");
+  await page.getByLabel("Font", { exact: true }).waitFor();
+  for (const selector of [".od-tab-label", ".od-layer-row", ".od-label"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    expect([selector, ...(await drawnWith(page, selector))]).toEqual([
+      selector,
+      ["Inter Variable", true],
+    ]);
+  }
+  // Preloaded, and used from there.
+  expect(asked).toBe(1);
+  expect(said).toEqual([]);
+}, 60_000);
+
+test("a design in Inter is still said to miss it, though the interface is in it", async () => {
+  await design("card", words("Hello", "Inter, monospace"));
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "Hello").last().waitFor();
+  await page.waitForLoadState("networkidle");
+  // On a computer that has the font, there is nothing to say: its text is not in the page's.
+  if ((await drawnWith(page, ".od-canvas p[data-od-id]")).flat().includes("Inter")) return;
+  const line = page.locator(".od-message-box li");
+  await line.waitFor();
+  expect(await line.allTextContents()).toEqual([
+    expect.stringMatching(/^The font “Inter” is not .* its text shows in “monospace”/),
+  ]);
+}, 60_000);
+
+test("images, backgrounds, thumbnails and fonts load by the addresses given to the page alone", async () => {
+  const red = sha256(RED);
+  const blue = sha256(BLUE);
+  const { board } = await design(
+    "card",
+    `${words("Cached")}<img src="asset://${red}" style="width: 40px; height: 40px">` +
+      `<div style="width: 40px; height: 40px; background-image: url(asset://${blue})"></div>`,
+  );
+  const page = await visit();
+  await pictures(page, ".od-home-card img");
+  await openFromHome(page, "card");
+  await layer(page, "Cached").last().waitFor();
+  await pictures(page, ".od-canvas img");
+  await page.waitForLoadState("networkidle");
+  expect(await colorOf(page, ".od-canvas img")).toEqual([255, 0, 0]);
+  expect(await colorOf(page, '.od-canvas [style*="background-image"]')).toEqual([0, 0, 255]);
+  expect(
+    await page.evaluate("[...document.fonts].map(({ family, status }) => [family, status])"),
+  ).toEqual([
+    ["opendesign UI", "loaded"],
+    ["Redacted", "loaded"],
+  ]);
+  expect(await page.locator(".od-message-box").count()).toBe(0);
+
+  await page.keyboard.press("Control+K");
+  await page.keyboard.type("Image Library");
+  await page.keyboard.press("Enter");
+  await pictures(page, ".od-library-thumb", 2);
+  // An image of the library that no design here uses is not given, to this page either.
+  const status = (path: string) =>
+    page.evaluate(async (asked) => (await fetch(asked)).status, path);
+  expect(await status(`/sync/library/${red}`)).toBe(200);
+  expect(await status(`/sync/library/${sha256(PRIVATE)}`)).toBe(404);
+  expect(said.splice(0)).toHaveLength(1);
+
+  // The design keeps its own references, in its file and in what is exported.
+  const saved = await fs.readFile(file("card"), "utf8");
+  expect(saved).toContain(`asset://${red}`);
+  const { html } = await call("export_html", { nodeId: board });
+  expect(html).toContain(`asset://${red}`);
+  for (const text of [saved, html]) expect(text).not.toMatch(/\/sync\/|view=/);
+
+  // Nothing but the server is reached, nor the MCP beside the page: its policy says so.
+  for (const target of ["/mcp", "https://example.com/"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    const reached = await page.evaluate(
+      (asked) =>
+        fetch(asked).then(
+          () => true,
+          () => false,
+        ),
+      target,
+    );
+    expect(reached).toBe(false);
+  }
+  expect(said.filter((line) => line.includes("Content Security Policy"))).not.toEqual([]);
+}, 60_000);
+
+test("a missing font and a missing image are explained, and no longer once they are gone", async () => {
+  const lost = `<img src="asset://${LOST}" style="width: 40px; height: 40px">`;
+  const { board } = await design("card", words("Fallback", "'Nowhere Sans', Redacted"));
+  const { nodeIds } = await call<{ nodeIds: string[] }>("insert_html", {
+    parent: board,
+    html: lost,
+  });
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  const box = page.locator(".od-message-box");
+  await box.waitFor();
+  expect(await box.locator("li").allTextContents()).toEqual([
+    expect.stringMatching(/^The font “Nowhere Sans” is not .* its text shows in “Redacted”/),
+    expect.stringMatching(/^An image of “.*” is not in the server's image library/),
+  ]);
+  await call("delete_nodes", { nodeIds });
+  await until(async () => (await box.locator("li").count()) === 1);
+  await box.getByLabel("Close").click();
+  await call("insert_html", { parent: board, html: words("More") });
+  await layer(page, "More").last().waitFor();
+  // Read once: a change that leaves it as it is does not say it again.
+  await page.waitForTimeout(1000);
+  expect(await box.count()).toBe(0);
+}, 60_000);
+
+/** The network of the pages: each message takes 75 ms, and what the server says can be held back. */
+async function farAway() {
+  let links: { close(): unknown }[] | null = [];
+  let held: (() => void)[] | null = null;
+  await context.routeWebSocket("**/*", (link) => {
+    if (links === null) return void link.close();
+    links.push(link);
+    const host = link.connectToServer();
+    link.onMessage((message) => void setTimeout(() => host.send(message), 75));
+    host.onMessage((message) => {
+      const pass = () => void setTimeout(() => link.send(message), 75);
+      if (held === null) pass();
+      else held.push(pass);
+    });
+  });
+  return {
+    /** From now on the pages hear nothing: what shows is not the server's. */
+    hold: () => void (held = []),
+    release() {
+      for (const pass of held?.splice(0) ?? []) pass();
+      held = null;
+    },
+    cut() {
+      const cut = links ?? [];
+      links = null;
+      held = null;
+      for (const link of cut) link.close();
+    },
+    restore: () => void (links = []),
+  };
+}
+
+const saved = (name = "card") => fs.readFile(file(name), "utf8");
+const savedOnce = (text: string) => async () => (await saved()).split(text).length === 2;
+const sharing = (page: Page) => page.locator(".od-sharing");
+const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+/** Ctrl and a click: the deepest layer there, not the artboard it is in. */
+async function pick(page: Page, text: string): Promise<{ x: number; y: number }> {
+  await page.keyboard.down("Control");
+  await press(page, text);
+  await page.keyboard.up("Control");
+  const { x, y, width, height } = (await layer(page, text).last().boundingBox())!;
+  return { x: x + width / 2, y: y + height / 2 };
+}
+async function drag(page: Page, from: { x: number; y: number }, by: [number, number]) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + by[0], from.y + by[1], { steps: 8 });
+}
+/** The T tool, then a click in the artboard, near its foot. */
+async function newText(page: Page): Promise<void> {
+  const box = (await page.locator(".od-canvas [data-od-id]").first().boundingBox())!;
+  await page.keyboard.press("t");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 40);
+  // Empty, it has no width: not visible, as it is told here.
+  await page.locator(".od-text").waitFor({ state: "attached" });
+}
+
+const PLACED = `<div style="position: absolute; left: 40px; top: 120px; width: 90px; height: 60px; background-color: #3b82f6">Card</div>`;
+
+test("what a person does shows with no word from the server, and is one step for it", async () => {
+  await design("card", words("Hello") + PLACED);
+  const network = await farAway();
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "Hello").last().waitFor();
+  const keys = await context.newCDPSession(page);
+  const styleOf = (text: string) => layer(page, text).last().getAttribute("style");
+  const corner = async () => {
+    const { x, y, width, height } = (await layer(page, "Card").last().boundingBox())!;
+    return { x: x + width, y: y + height };
+  };
+
+  const style = await styleOf("Card");
+  const steps: [string, () => Promise<unknown>, () => Promise<boolean>][] = [
+    [
+      "a new text, typed in at once",
+      async () => {
+        await newText(page);
+        await page.keyboard.type("Typed far away");
+        await page.keyboard.press("Escape");
+      },
+      async () => (await layer(page, "Typed far away").count()) > 0,
+    ],
+    [
+      "a text composed with an input method",
+      async () => {
+        await newText(page);
+        for (const text of ["に", "にほ", "にほん"]) {
+          const at = { selectionStart: text.length, selectionEnd: text.length };
+          // oxlint-disable-next-line no-await-in-loop -- as it is composed
+          await keys.send("Input.imeSetComposition", { text, ...at });
+          // oxlint-disable-next-line no-await-in-loop -- as it is composed
+          expect(await page.locator(".od-text").textContent()).toBe(text);
+        }
+        await keys.send("Input.insertText", { text: "日本" });
+        await page.keyboard.type("!");
+        await page.keyboard.press("Escape");
+      },
+      async () => (await layer(page, "日本!").count()) > 0,
+    ],
+    [
+      "a copy dragged with Alt",
+      async () => {
+        const at = await pick(page, "Card");
+        await page.keyboard.down("Alt");
+        await drag(page, at, [120, 0]);
+        await page.mouse.up();
+        await page.keyboard.up("Alt");
+      },
+      // The artboard, the card and its copy.
+      async () => (await layer(page, "Card").count()) === 3,
+    ],
+    [
+      "a resize",
+      async () => {
+        await pick(page, "Card");
+        await drag(page, await corner(), [33, 27]);
+        await page.mouse.up();
+      },
+      async () => !(await styleOf("Card"))!.includes("width: 90px"),
+    ],
+    [
+      "a property scrubbed",
+      async () => {
+        await pick(page, "Card");
+        const label = page.locator('.od-panel[data-side="right"] [data-scrub]').first();
+        const { x, y } = (await label.boundingBox())!;
+        await drag(page, { x: x + 3, y: y + 3 }, [25, 0]);
+        await page.mouse.up();
+      },
+      async () => (await styleOf("Card")) !== style,
+    ],
+    [
+      "a paste",
+      async () => {
+        await pick(page, "Card");
+        await page.evaluate(`(() => {
+          const clipboardData = new DataTransfer();
+          clipboardData.setData("text/html", "<p>Pasted far away</p>");
+          const init = { clipboardData, bubbles: true, cancelable: true };
+          document.body.dispatchEvent(new ClipboardEvent("paste", init));
+        })()`);
+        await layer(page, "Pasted far away").last().waitFor();
+      },
+      async () => (await layer(page, "Pasted far away").count()) > 0,
+    ],
+  ];
+  for (const [name, act, shows] of steps) {
+    // oxlint-disable no-await-in-loop -- one after the other, as a person does
+    const before = await saved();
+    const canvas = await drawn(page);
+    network.hold();
+    await act();
+    expect({ name, shows: await shows() }).toEqual({ name, shows: true });
+    network.release();
+    await until(async () => (await saved()) !== before);
+    // Everything is answered once this is made: one step takes all of it back.
+    await page.keyboard.press("Control+z");
+    await until(async () => (await saved()) === before);
+    await until(async () => JSON.stringify(await drawn(page)) === JSON.stringify(canvas));
+    // oxlint-enable no-await-in-loop
+  }
+  expect(await page.locator(".od-sharing-row").count()).toBe(0);
+  expect(said).toEqual([]);
+}, 60_000);
+
+test("during a gesture an agent reads what was there, and its write waits; Escape leaves nothing", async () => {
+  const { board } = await design("card", words("Hello") + PLACED);
+  await farAway();
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "Hello").last().waitFor();
+  const before = await saved();
+  const at = await pick(page, "Card");
+  await drag(page, at, [60, 0]);
+  // The server knows of the gesture by now.
+  await page.waitForTimeout(500);
+  let written = false;
+  const writing = call("insert_html", { parent: board, html: words("Waited") }).then(
+    () => (written = true),
+  );
+  const { html } = await call("export_html", { nodeId: board });
+  expect(html).toContain("left: 40px");
+  await page.waitForTimeout(500);
+  expect(written).toBe(false);
+  expect(await saved()).toBe(before);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await writing;
+  await layer(page, "Waited").last().waitFor();
+  const after = await saved();
+  expect(after).toContain('"left": "40px"');
+  // What the person did not do is not in the history: there is nothing of theirs to undo.
+  expect(await layer(page, "Card").last().getAttribute("style")).toContain("left: 40px");
+}, 60_000);
+
+test("a link cut around a commit makes it once; a text someone else changed is kept aside", async () => {
+  const { first } = await design("card", words("Hello"));
+  const network = await farAway();
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "Hello").last().waitFor();
+
+  // Made by the server, whose answer is lost.
+  await newText(page);
+  await page.keyboard.type("Exactly once");
+  network.hold();
+  await page.keyboard.press("Escape");
+  await until(savedOnce("Exactly once"));
+  network.cut();
+  await page.getByText("The link to the server is down").waitFor();
+  // Typed meanwhile, over what is known here, and sent once it is back.
+  await pick(page, "Exactly once");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("End");
+  await page.keyboard.type(", and more");
+  await page.keyboard.press("Escape");
+  network.restore();
+  await until(savedOnce("Exactly once, and more"));
+  expect(await layer(page, "Exactly once").count()).toBe(2);
+
+  await page.getByText("The link to the server is down").waitFor({ state: "hidden" });
+  network.cut();
+  await page.getByText("The link to the server is down").waitFor();
+  await pick(page, "Hello");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("The person's");
+  await page.keyboard.press("Escape");
+  await call("set_text", { nodeId: first, text: "The agent's" });
+  network.restore();
+  await sharing(page).getByText("Someone else changed the same thing first").waitFor();
+  await layer(page, "The agent's").last().waitFor();
+  expect(await sharing(page).textContent()).toContain("The person's");
+  await page.waitForTimeout(500);
+  expect(await saved()).not.toContain("The person's");
+  await button(page, "Make it again").click();
+  await until(savedOnce("The person's"));
+  expect(await page.locator(".od-sharing-row").count()).toBe(0);
+}, 60_000);
+
+test("a field still being typed survives another page taking over", async () => {
+  await design("card", words("Hello"));
+  const address = `#${encodeURIComponent(file("card"))}`;
+  const here = await visit(address);
+  await layer(here, "Hello").last().waitFor();
+  const there = await visit(address);
+  await button(there, "Edit here").waitFor();
+  await here.bringToFront();
+  await pick(here, "Hello");
+  const width = here.getByRole("textbox", { name: "width", exact: true });
+  await width.fill("353px");
+  await width.press("Enter");
+  await until(savedOnce("353px"));
+  await width.fill("361px");
+  await button(there, "Edit here").click();
+  await sharing(here).getByText("361px").waitFor();
+  expect(await saved()).not.toContain("361px");
+  await button(here, "Discard").click();
+  expect(await sharing(here).textContent()).not.toContain("361px");
+  expect(await saved()).toContain("353px");
+  expect(said).toEqual([]);
+}, 60_000);
+
+test("one page edits at a time: another takes over, and what was being typed is kept", async () => {
+  await design("card", words("Hello"));
+  await farAway();
+  const address = `#${encodeURIComponent(file("card"))}`;
+  const here = await visit(address);
+  await layer(here, "Hello").last().waitFor();
+  const there = await visit(address);
+  await layer(there, "Hello").last().waitFor();
+  await sharing(there).getByText("Another view is editing this design").waitFor();
+  const before = await saved();
+  await press(there, "Hello");
+  await there.keyboard.press("Delete");
+  expect(await button(there, "Text Tool").count()).toBe(0);
+
+  await here.bringToFront();
+  await newText(here);
+  await here.keyboard.type("Half way");
+  await button(there, "Edit here").click();
+  await sharing(here).getByText("Another view took over").waitFor();
+  expect(await sharing(here).textContent()).toContain("Half way");
+  expect(await layer(here, "Half way").count()).toBe(0);
+  expect(await saved()).toBe(before);
+
+  await newText(there);
+  await there.keyboard.type("From there");
+  await there.keyboard.press("Escape");
+  await layer(here, "From there").last().waitFor();
+  await button(here, "Edit here").click();
+  await button(here, "Make it again").click();
+  await layer(there, "Half way").last().waitFor();
+  await until(savedOnce("Half way"));
+  await sharing(there).getByText("Another view is editing this design").waitFor();
+  expect(said).toEqual([]);
+}, 60_000);
+
+test("a page that missed changes, or a restart of the server, shows what the host has", async () => {
+  const picture = `<img src="asset://${sha256(RED)}" style="width: 40px; height: 40px">`;
+  const { board } = await design("card", words("Hello") + picture);
+  const address = `#${encodeURIComponent(file("card"))}`;
+  /** The links of the pages, for the test to cut: `null` once none is let through. */
+  let links: { close(): unknown }[] | null = [];
+  await context.routeWebSocket("**/*", (link) => {
+    if (links === null) return void link.close();
+    links.push(link);
+    link.connectToServer();
+  });
+  const page = await visit(address);
+  await layer(page, "Hello").last().waitFor();
+  await press(page, "Hello");
+
+  const same = async () => {
+    const fresh = await visit(address);
+    await layer(fresh, "Hello").last().waitFor();
+    const [seen, host] = [await drawn(page), await drawn(fresh)];
+    expect(host.join("")).toContain(`src="asset://${sha256(RED)}"`);
+    await fresh.close();
+    expect(seen).toEqual(host);
+  };
+  const cut = links;
+  links = null;
+  for (const link of cut) link.close();
+  await page.getByText("The link to the server is down").waitFor();
+  await call("insert_html", { parent: board, html: words("Missed") });
+  await call("set_styles", { nodeIds: [board], style: "background-color: #eeeeee" });
+  expect(await layer(page, "Missed").count()).toBe(0);
+  links = [];
+  await layer(page, "Missed").last().waitFor();
+  await same();
+
+  // Killed, and started again on what it saved: another opening, read whole.
+  const port = server.url.port;
+  await agent.close();
+  server.child.kill("SIGKILL");
+  await server.child.exited;
+  await page.getByText("The link to the server is down").waitFor();
+  server = await start(port);
+  agent = await connectAgent(server.url.href, "smoke");
+  await call("open_file", { path: file("card") });
+  await call("insert_html", { parent: board, html: words("After") });
+  await layer(page, "After").last().waitFor();
+  expect(await page.locator(".od-notice:visible").count()).toBe(0);
+  expect(await page.locator('.od-layer-row[aria-selected="true"]').textContent()).toBe("Hello");
+  await same();
+  await pictures(page, ".od-canvas img");
+}, 60_000);
+
+test("what was first shown while the link was down comes once it is back", async () => {
+  const [red, blue] = [sha256(RED), sha256(BLUE)];
+  await design("card", words("Hello"));
+  // Written by hand: valid CSS, not as the app writes it.
+  const { board } = await design(
+    "other",
+    `${words("Other")}<img src="asset://${red}" style="width: 40px; height: 40px">` +
+      `<div style="width: 40px; height: 40px; background-image: url(asset://${blue})"></div>`,
+  );
+  const text = await fs.readFile(file("other"), "utf8");
+  const byHand = text.replaceAll(/url\(([^)]*asset:[^)]*)\)/g, "URL( $1 )");
+  expect(byHand).not.toBe(text);
+  await fs.writeFile(file("other"), byHand);
+  await call("open_file", { path: file("other") });
+  let links: { close(): unknown }[] | null = [];
+  await context.routeWebSocket("**/*", (link) => {
+    if (links === null) return void link.close();
+    links.push(link);
+    link.connectToServer();
+  });
+  const page = await visit(`#${encodeURIComponent(file("other"))}`);
+  await openFromHome(page, "card");
+  await layer(page, "Hello").last().waitFor();
+  await page.reload();
+  await layer(page, "Hello").last().waitFor();
+  await page.waitForLoadState("networkidle");
+  // Nothing of it was drawn since the reload, and the cache of the browser may not help either.
+  const session = await context.newCDPSession(page);
+  await session.send("Network.clearBrowserCache");
+  const cut = links;
+  links = null;
+  for (const link of cut) link.close();
+  await page.getByText("The link to the server is down").waitFor();
+  await tab(page, "other").click();
+  await page.locator(".od-canvas img[data-od-missing]").waitFor();
+  links = [];
+  await pictures(page, ".od-canvas img");
+  await until(async () => {
+    const color = await colorOf(page, '.od-canvas [style*="background-image"]');
+    return color.join() === "0,0,255";
+  });
+  expect(await colorOf(page, ".od-canvas img")).toEqual([255, 0, 0]);
+  expect((await call("export_html", { nodeId: board })).html).toContain(`asset://${blue}`);
+}, 60_000);
+
+test("a downloaded font whose file is damaged is explained", async () => {
+  const name = (await fs.readdir(join(base, "fonts"))).find((one) => one.length === 64)!;
+  await fs.writeFile(join(base, "fonts", name), "damaged");
+  await design("card", words("Hello"));
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  const line = page.locator(".od-message-box li");
+  await line.waitFor();
+  expect(await line.allTextContents()).toEqual([
+    expect.stringMatching(/^The file of the font “Redacted” did not load .* in “monospace”/),
+  ]);
+}, 60_000);

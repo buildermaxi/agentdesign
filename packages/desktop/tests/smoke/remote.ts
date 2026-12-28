@@ -1,0 +1,488 @@
+// The app on a project of a server of another machine (#270): the built `serve.mjs --remote` at the
+// address of a proxy of `scripts/smoke.ts` that asks who comes first, reached by the window and by a page of it in Chromium, one
+// person at both. Two runs of Electron, as a person who leaves and returns: in the first both views
+// close and an agent goes on; the second starts before the server does and finds what the agent left.
+
+import { commentsInOrder, openDocument } from "@opendesign/core";
+import { connectAgent } from "@opendesign/mcp/testing";
+import { readHeaders } from "@opendesign/server";
+import { app, BrowserWindow, type WebContents } from "electron";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { readdir, readFile, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import type { AppOptions } from "../../src/app.ts";
+import type { RunningApp } from "../driver.ts";
+import {
+  assert,
+  assertEqual,
+  check,
+  drawn,
+  menuAction,
+  type Snapshot,
+  typed,
+  waitFor,
+} from "./harness.ts";
+import { click, key, sendEvents } from "./input.ts";
+import { output } from "./mcp.ts";
+import { NEXT_FRAMES, NODE_RECTS, SCENE_IMAGES, SNAPSHOT, STATUS } from "./scripts.ts";
+
+/** What the first run leaves for the second. */
+type Left = { project: string; path: string; personalId: string };
+export type RemotePlace = {
+  distDir: string;
+  folder: string;
+  port: number;
+  /** What it is reached at: a proxy's address, or its own. */
+  origin: string;
+  /** What the proxy asks for before anything: the cookie of its sign-in, or the headers of a file. */
+  door: string | null;
+  headers: string | null;
+};
+
+const hostOf = ({ origin }: RemotePlace) => new URL(origin).host;
+const shopOf = (folder: string) => join(folder, "shop");
+const leftIn = (folder: string) => join(folder, "left.json");
+
+/** Hides nothing: the system's keeper of secrets needs a session this test may not have. */
+export const TEST_VAULT: NonNullable<AppOptions["vault"]> = {
+  safe: true,
+  encryptString: (text) => Buffer.from([...text].toReversed().join("")),
+  decryptString: (bytes) => [...bytes.toString()].toReversed().join(""),
+};
+
+/** `opendesign access`, in a process of its own: what it says. */
+function access({ distDir, folder }: RemotePlace, ...args: string[]): string {
+  const asked = [join(distDir, "access.mjs"), join(folder, "data"), ...args];
+  const { stdout, stderr, status } = spawnSync("node", asked, { encoding: "utf8" });
+  assertEqual(status, 0, `opendesign access ${args[0]}: ${stderr}`);
+  return stdout;
+}
+/** A token of `name`, and what it is known by. */
+function tokenOf(place: RemotePlace, name: string): { token: string; id: string } {
+  const [token = "", said = ""] = access(place, "token", name).split("\n");
+  const id = /The token ([0-9a-f]{16})/.exec(said)?.[1];
+  assert(id !== undefined, "no token was given", said);
+  return { token, id };
+}
+
+async function startRemote({ distDir, folder, port, origin }: RemotePlace) {
+  const asked = ["--remote", join(folder, "data"), "--url", origin];
+  const child = spawn("node", [join(distDir, "serve.mjs"), ...asked, "--port", String(port)], {
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  // A run that fails midway leaves none behind.
+  process.once("exit", () => child.kill());
+  const exited = new Promise<number | null>((resolve) => child.once("exit", resolve));
+  let line = "";
+  for await (const chunk of child.stdout) {
+    line += String(chunk);
+    if (line.includes("\n")) break;
+  }
+  assert(line.startsWith("Serving"), "the remote server did not start", line);
+  return {
+    async stop() {
+      child.kill("SIGTERM");
+      return exited;
+    },
+  };
+}
+
+/** The project, by its ID, and who may reach it. Synchronous: the app starts before it is ready. */
+export function prepareRemote(place: RemotePlace): string {
+  const { folder } = place;
+  mkdirSync(shopOf(folder), { recursive: true });
+  const said = access(place, "project", "add", "Shop", shopOf(folder));
+  const project = /\(([0-9a-f]{16})\)/.exec(said)?.[1];
+  assert(project !== undefined, "no project was added", said);
+  access(place, "agent", "add", "claude");
+  access(place, "person", "add", "Ann");
+  access(place, "grant", "claude", "Shop", "write");
+  access(place, "grant", "Ann", "Shop", "write");
+  return project;
+}
+
+const agentOf = (place: RemotePlace, project: string) =>
+  connectAgent(`${place.origin}/projects/${project}/mcp`, "claude", {
+    ...headersOf(place),
+    authorization: `Bearer ${tokenOf(place, "claude").token}`,
+  });
+
+function headersOf({ headers }: RemotePlace): Record<string, string> {
+  if (headers === null) return {};
+  const read = readHeaders(readFileSync(headers, "utf8"));
+  assert(read.ok, "the headers of the proxy", read);
+  return read.headers;
+}
+
+/** A page of Chromium on the server, with a cookie jar that outlives the window. */
+async function openPage(running: RunningApp, { origin, door }: RemotePlace) {
+  const [width, height] = running.window.getContentSize() as [number, number];
+  const other = new BrowserWindow({
+    show: false,
+    width,
+    height,
+    webPreferences: { offscreen: true, sandbox: true, partition: "persist:remote-page" },
+  });
+  const [name = "", value] = door?.split("=") ?? [];
+  if (value !== undefined) {
+    await other.webContents.session.cookies.set({ url: origin, name, value });
+  }
+  const problems: string[] = [];
+  other.webContents.on("console-message", ({ level, message }) => {
+    if (level === "error" || level === "warning") problems.push(message);
+  });
+  return { page: other.webContents, problems, close: () => other.destroy() };
+}
+
+const gateOf = (page: WebContents) =>
+  page.executeJavaScript(`document.querySelector(".od-gate")?.textContent ?? null`) as Promise<
+    string | null
+  >;
+
+/** Types `token` where `page` asks for one, on `place`. */
+async function signIn(page: WebContents, place: string, token: string): Promise<void> {
+  const asked = await waitFor("the sign-in", async () => (await gateOf(page)) ?? undefined);
+  assert(asked.includes(`Sign in to ${place}`), "what is asked", asked);
+  await waitFor("its field", async () =>
+    (await page.executeJavaScript(`document.activeElement?.type === "password"`)) === true
+      ? true
+      : undefined,
+  );
+  await page.insertText(token);
+  await page.executeJavaScript(NEXT_FRAMES);
+  // The character too: it is what sends a form.
+  const enter = { keyCode: "Return" };
+  await sendEvents(page, [
+    { type: "keyDown", ...enter },
+    { type: "char", ...enter },
+    { type: "keyUp", ...enter },
+  ]);
+  await waitFor("the sign-in to go", async () =>
+    (await gateOf(page)) === null ? true : undefined,
+  );
+}
+
+/** The scene, each image by its reference: its address is the view's. */
+async function sceneOf(page: WebContents): Promise<Snapshot> {
+  const shot = JSON.stringify(await page.executeJavaScript(SNAPSHOT));
+  return JSON.parse(
+    shot.replaceAll(
+      /(?:\/projects\/[0-9a-f]+)?\/sync\/documents\/[^"\\]+\/images\/([0-9a-f]{64})\?view=[\w-]+/g,
+      "asset://$1",
+    ),
+  ) as Snapshot;
+}
+const showing = (page: WebContents, text: string) =>
+  waitFor(`“${text}” on the canvas`, async () =>
+    (await sceneOf(page)).nodes.some((node) => node.text === text) ? true : undefined,
+  );
+
+const nameShown = (page: WebContents, name: string) =>
+  waitFor(`the page “${name}”`, async () =>
+    (await sceneOf(page)).pages.some((one) => one.name === name) ? true : undefined,
+  );
+
+const pinsOf = (page: WebContents) =>
+  page.executeJavaScript(
+    `[...document.querySelectorAll("[data-od-comment]")].map((pin) => pin.dataset.odComment)`,
+  ) as Promise<string[]>;
+
+/** Presses the button that says `label`, once it may be. */
+async function press(page: WebContents, label: string): Promise<void> {
+  await waitFor(`“${label}”`, async () =>
+    (await page.executeJavaScript(`(() => {
+      const found = [...document.querySelectorAll("button")].find(
+        (button) =>
+          button.textContent === ${JSON.stringify(label)} && button.checkVisibility() && !button.disabled,
+      );
+      found?.click();
+      return found !== undefined;
+    })()`)) === true
+      ? true
+      : undefined,
+  );
+}
+
+async function renamePage(page: WebContents, name: string): Promise<void> {
+  await waitFor("the page name field", async () =>
+    (await page.executeJavaScript(`(() => {
+      const field = document.querySelector('[aria-label="Page name"]');
+      field?.focus();
+      field?.select();
+      return field !== null && document.activeElement === field && field.value !== "";
+    })()`)) === true
+      ? true
+      : undefined,
+  );
+  await typed(page, name);
+  await key(page, "Return");
+}
+
+/** No server and no design of this machine: what the window would have made, had it gone there. */
+async function nothingHere(running: RunningApp, own: string): Promise<void> {
+  let started = true;
+  try {
+    void running.process;
+  } catch {
+    started = false;
+  }
+  assert(!started, "the window started a server of its own");
+  const made = existsSync(own) ? await readdir(own, { recursive: true }) : [];
+  assertEqual(
+    made.filter((name) => /\.opendesign$|projects\.json$|^assets/.test(name)),
+    [],
+    "what was written on this machine",
+  );
+}
+
+async function designOf(folder: string) {
+  const opened = openDocument(await readFile(join(shopOf(folder), "card.opendesign"), "utf8"));
+  assert(opened.ok, "the design on the server does not open", opened);
+  return opened.document;
+}
+
+/** Waits until the design on the server has a page called `name`. */
+const savedPage = (folder: string, name: string) =>
+  waitFor(`the page “${name}” on the server`, async () =>
+    Object.values((await designOf(folder)).pages).some((page) => page.name === name)
+      ? true
+      : undefined,
+  );
+
+export async function leaveRemote(
+  running: RunningApp,
+  place: RemotePlace,
+  project: string,
+  own: string,
+): Promise<void> {
+  const { folder } = place;
+  const server = await startRemote(place);
+  const agent = await agentOf(place, project);
+  const call = async (tool: string, given: Record<string, unknown>) =>
+    output<Record<string, string>>(await agent.call(tool, given));
+  const { token, id: personalId } = tokenOf(place, "Ann");
+  let path = "";
+  let board = "";
+  const web = await openPage(running, place);
+  const { page } = web;
+
+  await check("the window asks who signs in, and has the project of the server alone", async () => {
+    const made = await call("create_file", { name: "card" });
+    path = made.path ?? "";
+    const size = { width: 400, height: 300 };
+    board =
+      (await call("create_artboard", { pageId: made.pageId, name: "Board", ...size })).nodeId ?? "";
+    await call("insert_html", {
+      parent: board,
+      html: `<p style="margin: 0; font: 20px monospace">From an agent</p>`,
+    });
+    const contents = running.window.webContents;
+    await signIn(contents, hostOf(place), token);
+    const home = await waitFor("Home, with the design", async () => {
+      const text = (await contents.executeJavaScript(
+        `document.querySelector(".od-empty").textContent`,
+      )) as string;
+      return text.includes("card") ? text : undefined;
+    });
+    assert(home.includes("Ann") && home.includes("Shop"), "whose Home it is", home);
+    assert(await running.openPath(path), "the design did not open");
+    await showing(running.page, "From an agent");
+    assertEqual(
+      await running.openPath(join(folder, "left.json.opendesign")),
+      false,
+      "a local file",
+    );
+    await nothingHere(running, own);
+  });
+
+  await check("a browser signs in too, edits and comments, and the window takes over", async () => {
+    await page.loadURL(`${place.origin}/projects/${project}#${encodeURIComponent(path)}`);
+    await signIn(page, hostOf(place), token);
+    await showing(page, "From an agent");
+    // The window was first: it is the one that edits until the page asks.
+    await press(page, "Edit here");
+    await renamePage(page, "From the web");
+    await nameShown(running.page, "From the web");
+
+    await page.executeJavaScript(NEXT_FRAMES);
+    const rects = (await page.executeJavaScript(NODE_RECTS)) as Record<
+      string,
+      [number, number, number, number]
+    >;
+    const rect = rects[board];
+    assert(rect !== undefined, "the artboard is not on the page", rects);
+    // The canvas has the keys, not the field.
+    await page.executeJavaScript("document.activeElement.blur()");
+    await key(page, "C");
+    await click(page, [rect[0] + rect[2] / 2, rect[1] + rect[3] / 2]);
+    await waitFor("the comment's field", async () =>
+      (await page.executeJavaScript(
+        `document.activeElement?.classList.contains("od-comment-field") === true`,
+      )) === true
+        ? true
+        : undefined,
+    );
+    await typed(page, "Warmer, please");
+    await key(page, "Return");
+    await waitFor("the comment in the window", async () =>
+      (await pinsOf(running.page)).length === 1 ? true : undefined,
+    );
+
+    await press(running.page, "Edit here");
+    await drawn(running);
+    menuAction("place-image");
+    await waitFor("the image in the window", async () => {
+      const images = (await running.page.executeJavaScript(SCENE_IMAGES)) as { loaded: boolean }[];
+      return images.length === 1 && images[0]?.loaded === true ? true : undefined;
+    });
+    // It is selected: the page's own properties show again.
+    await key(running.page, "Escape");
+    await renamePage(running.page, "From the app");
+    await nameShown(page, "From the app");
+    await waitFor("the image on the page", async () => {
+      const images = (await page.executeJavaScript(SCENE_IMAGES)) as { loaded: boolean }[];
+      return images.length === 1 && images[0]?.loaded === true ? true : undefined;
+    });
+    await nothingHere(running, own);
+  });
+
+  await check("both closed, an agent goes on in the design, and sees it", async () => {
+    web.close();
+    app.once("will-quit", (event) => event.preventDefault());
+    const closed = new Promise<void>((resolve) => running.window.once("closed", () => resolve()));
+    running.window.close();
+    await closed;
+    const { transactionId } = await call("begin_transaction", { file: path });
+    await call("insert_html", {
+      parent: board,
+      html: `<p style="margin: 0; font: 20px monospace">While you were away</p>`,
+      transactionId,
+    });
+    await call("commit_transaction", { transactionId });
+    const shot = await agent.call("screenshot", { nodeId: board });
+    assert(
+      shot.content.some(({ type }) => type === "image"),
+      "no screenshot",
+      shot,
+    );
+    await agent.close();
+    const left: Left = { project, path, personalId };
+    await writeFile(leftIn(folder), JSON.stringify(left));
+    assertEqual(await server.stop(), 0, "how the server ended");
+    assertEqual(web.problems, [], "the page's console");
+  });
+}
+
+/** The project of the first run, for the second. */
+export const leftBehind = (folder: string): Left =>
+  JSON.parse(readFileSync(leftIn(folder), "utf8")) as Left;
+
+export async function returnToRemote(
+  running: RunningApp,
+  place: RemotePlace,
+  { project, path, personalId }: Left,
+  own: string,
+): Promise<void> {
+  const { folder } = place;
+  let server: Awaited<ReturnType<typeof startRemote>> | undefined;
+  const away = () =>
+    waitFor("that the server does not answer, in the window", async () => {
+      const text = (await running.page.executeJavaScript(
+        `document.querySelector(".od-status")?.textContent ?? ""`,
+      )) as string;
+      return text.includes(hostOf(place)) ? text : undefined;
+    });
+
+  await check(
+    "a server that does not answer is waited for, and nothing goes elsewhere",
+    async () => {
+      await away();
+      await nothingHere(running, own);
+    },
+  );
+
+  await check("both views return to what the agent left, signed in as they were", async () => {
+    server = await startRemote(place);
+    await waitFor(
+      "the window on it",
+      async () => running.link.now ?? undefined,
+      Date.now() + 40_000,
+    );
+    assertEqual(await gateOf(running.window.webContents), null, "the sign-in");
+    assert(await running.openPath(path), "the design did not open");
+    const web = await openPage(running, place);
+    const { page } = web;
+    await page.loadURL(`${place.origin}/projects/${project}#${encodeURIComponent(path)}`);
+    const saved = await designOf(folder);
+    const comments = commentsInOrder(saved).map(([id]) => id);
+    assertEqual(comments.length, 1, "the comments saved");
+    const scenes = await Promise.all(
+      [running.page, page].map(async (view) => {
+        await showing(view, "While you were away");
+        await waitFor("the image", async () => {
+          const images = (await view.executeJavaScript(SCENE_IMAGES)) as { loaded: boolean }[];
+          return images.length === 1 && images[0]?.loaded === true ? true : undefined;
+        });
+        assertEqual(await pinsOf(view), comments, "the comments shown");
+        const { nodes, pages } = await sceneOf(view);
+        assertEqual(
+          pages.map(({ name }) => name),
+          ["From the app"],
+          "the pages",
+        );
+        return nodes;
+      }),
+    );
+    assertEqual(scenes[0], scenes[1], "what the two show");
+    const shown = scenes[0]?.map(({ id }) => id).toSorted();
+    const kept = Object.keys(saved.nodes).filter((id) => shown?.includes(id) === true);
+    assertEqual(kept.length, shown?.length, "the nodes shown that are saved");
+    assertEqual(web.problems, [], "the page's console");
+    web.close();
+  });
+
+  await check(
+    "while it is away nothing is written, there or here, and then it goes on",
+    async () => {
+      const before = await designOf(folder);
+      assertEqual(await server?.stop(), 0, "how the server ended");
+      await away();
+      assertEqual(await running.openPath(path.replace("card", "other")), false, "another design");
+      await nothingHere(running, own);
+      assertEqual(await designOf(folder), before, "the design");
+      await renamePage(running.page, "Typed while it was away");
+      server = await startRemote(place);
+      await waitFor(
+        "the window on it again",
+        async () => running.link.now ?? undefined,
+        Date.now() + 40_000,
+      );
+      // The server read the file again since: the person says whether the change still stands.
+      await press(running.page, "Make it again");
+      await savedPage(folder, "Typed while it was away");
+      const status = await running.page.executeJavaScript(STATUS);
+      assertEqual(status, null, "what is still said of the server");
+    },
+  );
+
+  await check("a token taken back asks for another, and the design goes on with it", async () => {
+    access(place, "revoke", personalId);
+    const contents = running.window.webContents;
+    const said = await waitFor("why, in the window", async () => {
+      const text = await gateOf(contents);
+      return text?.includes("ended") === true ? text : undefined;
+    });
+    assert(said.includes("sign in again"), "what is said", said);
+    const { token } = tokenOf(place, "Ann");
+    await signIn(contents, hostOf(place), token);
+    await waitFor("the design in front again", async () =>
+      running.tabs.active?.path === path ? true : undefined,
+    );
+    await renamePage(running.page, "Signed in again");
+    await savedPage(folder, "Signed in again");
+    await nothingHere(running, own);
+  });
+
+  assertEqual(await server?.stop(), 0, "how the server ended");
+}

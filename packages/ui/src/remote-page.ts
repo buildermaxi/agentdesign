@@ -1,0 +1,248 @@
+import {
+  type Account,
+  projectPath,
+  readAccount,
+  SESSION_PATH,
+  type Timers,
+} from "@opendesign/core";
+import { h } from "preact";
+import {
+  type BrowserView,
+  type BrowserViewOptions,
+  fetchPage,
+  startBrowserView,
+} from "./browser.ts";
+import { Button } from "./controls.tsx";
+import { createGate, GateMessage, ProjectList, SignIn } from "./sign-in.tsx";
+
+/**
+ * The page of a server that others than its machine reach (#270): who opens it signs in, then has
+ * the designs of one project (`/projects/<id>`), as `startBrowserView` shows them. The session is a
+ * cookie this page never sees. When it ends, it is asked for again over the page, which keeps all
+ * the person did.
+ */
+export type RemotePageOptions = Pick<
+  BrowserViewOptions,
+  "container" | "editor" | "fonts" | "connect" | "get" | "installed" | "newSuffix" | "now"
+> & {
+  /** The server's: `https://design.example.com`. */
+  origin: string;
+  timers?: Timers;
+  /** The network of the page by default. */
+  ask?: Ask;
+  /** Opens an address of the server in place of this page: the browser's own by default. */
+  go?: (path: string) => void;
+  /** Loads this page again: the browser's own by default. */
+  reload?: () => void;
+};
+
+/** What the server answers to one request about the session; `null` when it does not. */
+export type Ask = (
+  method: "GET" | "POST" | "DELETE",
+  body?: string,
+) => Promise<{ status: number; text: string } | null>;
+
+/** How often a server that does not answer is asked again. */
+export const AGAIN_MS = 5_000;
+
+/** A project's page. */
+const PROJECT = /^\/projects\/([0-9a-f]+)\/?$/;
+
+type Answer =
+  | { is: "in"; account: Account }
+  | { is: "out" }
+  /** What is in front of the server wants its own sign-in, which only a page load shows. */
+  | { is: "elsewhere" }
+  | { is: "away" };
+
+export type RemotePage = {
+  /** The designs of the project, once the person is in. */
+  readonly view: BrowserView | null;
+};
+
+export function startRemotePage(options: RemotePageOptions): RemotePage {
+  const { origin, container } = options;
+  const dom = container.ownerDocument;
+  const view = dom.defaultView!;
+  const timers: Timers = options.timers ?? {
+    setTimeout: (run, ms) => setTimeout(run, ms),
+    clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  };
+  const ask = options.ask ?? askPage(origin);
+  const go = options.go ?? ((path) => view.location.assign(path));
+  const reload = options.reload ?? (() => view.location.reload());
+  const gate = createGate(container);
+  const project = PROJECT.exec(view.location.pathname)?.[1] ?? null;
+  const place = new URL(origin).host;
+
+  let shown: BrowserView | null = null;
+  /** Whose page it is, once someone signed in. */
+  let person: string | null = null;
+  let asking = false;
+  /** Counts the sign-ins: a look at the session from before one says nothing of what is now. */
+  let signIns = 0;
+  let signingIn = false;
+  let again: unknown = null;
+
+  async function look(): Promise<Answer> {
+    const answer = await ask("GET").catch(() => null);
+    if (answer === null) return { is: "away" };
+    if (answer.status === 401) return { is: "out" };
+    if (answer.status >= 300 && answer.status < 400) return { is: "elsewhere" };
+    const account = answer.status === 200 ? readAccount(parsed(answer.text)) : undefined;
+    return account === undefined ? { is: "away" } : { is: "in", account };
+  }
+
+  /** Asks who is signed in, and shows what goes with it. `lost`: the page was refused something. */
+  async function check(lost = false): Promise<void> {
+    if (asking || signingIn) return;
+    asking = true;
+    const waited = again !== null;
+    if (again !== null) timers.clearTimeout(again);
+    again = null;
+    const since = signIns;
+    const answer = await look();
+    asking = false;
+    if (since !== signIns) return;
+    // Over the page, only what the person has to do: what is away comes back by itself.
+    if (shown !== null && answer.is === "away") {
+      if (waited) again = timers.setTimeout(() => void check(), AGAIN_MS);
+      return;
+    }
+    if (shown === null || lost || gate.shown) meet(answer);
+  }
+
+  function meet(answer: Answer): void {
+    switch (answer.is) {
+      case "in":
+        return enter(answer.account);
+      case "out":
+        return askToken(person === null ? null : "Your session ended. Sign in again to go on.");
+      case "elsewhere":
+        gate.show(
+          h(GateMessage, {
+            title: "Sign in again",
+            text:
+              `What protects ${place} asks you to sign in there again. Do it in another tab: ` +
+              "this page then goes on by itself, with all that is on it.",
+            children: h(Button, {
+              variant: "primary",
+              onClick: () => void view.open(`${origin}/`, "_blank", "noopener"),
+              children: "Sign in in another tab",
+            }),
+          }),
+        );
+        again = timers.setTimeout(() => void check(), AGAIN_MS);
+        return;
+      case "away":
+        gate.show(
+          h(GateMessage, {
+            title: "The server does not answer",
+            text: `${place} is asked again every few seconds.`,
+          }),
+        );
+        again = timers.setTimeout(() => void check(), AGAIN_MS);
+    }
+  }
+
+  function askToken(message: string | null, busy = false): void {
+    dom.title = shown === null ? "Sign in — opendesign" : dom.title;
+    gate.show(h(SignIn, { place, message, busy, signIn: (token) => void signIn(token) }));
+  }
+
+  async function signIn(token: string): Promise<void> {
+    askToken(null, true);
+    signIns++;
+    signingIn = true;
+    const answer = await ask("POST", JSON.stringify({ token })).catch(() => null);
+    signingIn = false;
+    const account = answer?.status === 200 ? readAccount(parsed(answer.text)) : undefined;
+    if (account !== undefined) return enter(account);
+    if (answer !== null && answer.status >= 300 && answer.status < 400) {
+      return meet({ is: "elsewhere" });
+    }
+    askToken(WHY_NOT[answer?.status ?? 0] ?? "The server does not answer. Try again.");
+  }
+
+  function enter(account: Account): void {
+    if (person !== null && account.id !== person) {
+      // What is on the page is of someone else. Its own address, with a fragment, loads nothing.
+      return reload();
+    }
+    person = account.id;
+    const given = account.projects.find(({ id }) => id === project);
+    const back = gate.shown;
+    if (shown !== null) {
+      // One whose project was taken back keeps what is on the page, which says so.
+      gate.hide();
+      if (given !== undefined && (back || shown.refused)) shown.renew();
+      return;
+    }
+    if (given === undefined) return list(account);
+    gate.hide();
+    shown = startBrowserView({
+      ...options,
+      base: origin + projectPath(given.id),
+      timers,
+      account: {
+        name: account.name,
+        project: given.name,
+        showProjects: () => go("/"),
+        signOut: () => void signOut(),
+      },
+      onRefused: () => void check(true),
+    });
+  }
+
+  function list(account: Account): void {
+    dom.title = "Projects — opendesign";
+    gate.show(
+      h(ProjectList, {
+        account,
+        message: project === null ? null : "This project is not here, or you have no access to it.",
+        href: projectPath,
+        signOut: () => void signOut(),
+      }),
+    );
+  }
+
+  async function signOut(): Promise<void> {
+    if (shown?.unsent === true && !view.confirm("Some changes were not sent. Sign out?")) return;
+    const answer = await ask("DELETE").catch(() => null);
+    // Not known to be over, the session is not said to be.
+    if (answer?.status === 204 || answer?.status === 401) {
+      shown?.abandon();
+      return go("/");
+    }
+    view.alert("The server does not answer: you are still signed in.");
+  }
+
+  void check();
+  return {
+    get view() {
+      return shown;
+    },
+  };
+}
+
+const WHY_NOT: Readonly<Record<number, string>> = {
+  401: "This token is not valid: it was not copied whole, or it ended. The owner of the server can give you another.",
+  403: "This token is an agent's. Sign in with the one you were given for yourself.",
+  413: "This is no token: it is too long.",
+  429: "Too many requests: wait a moment, then try again.",
+};
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+const askPage =
+  (origin: string): Ask =>
+  async (method, body) => {
+    const init = { method, ...(body === undefined ? {} : { body }) };
+    return fetchPage(origin + SESSION_PATH, init);
+  };

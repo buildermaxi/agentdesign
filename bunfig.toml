@@ -1,0 +1,4 @@
+[install]
+# Each package only sees the dependencies its own package.json declares.
+# This is what enforces the dependency table in AGENTS.md, so keep it.
+linker = "isolated"

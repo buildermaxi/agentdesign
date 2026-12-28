@@ -1,0 +1,232 @@
+/** @jsxImportSource preact */
+import type { TabEntry, TabsReport } from "@opendesign/core";
+import type { ReadonlySignal } from "@preact/signals";
+import { File, LayoutGrid, Plus, X } from "lucide-preact";
+import type { ComponentChildren } from "preact";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { Icon } from "./icon.tsx";
+import { RenameField } from "./rename-field.tsx";
+
+/**
+ * The tab bar (#167), at the top of the window: Home, then one tab per open
+ * document. The main process says what it shows (`tabs`); the bar only asks.
+ */
+export type TabBarProps = {
+  /** `null` until the main process said: Home alone. */
+  report: ReadonlySignal<TabsReport | null>;
+  /** The bar is the window's title bar (a Mac): it moves the window where nothing is. */
+  isMac: boolean;
+  activate(id: number | null): void;
+  close(id: number): void;
+  /** Puts tab `id` at `index` among the documents' tabs. */
+  move(id: number, index: number): void;
+  /** Creates a file and opens it in a tab; none where no file can be made. */
+  newFile?: (() => void) | undefined;
+  /** The tab whose name is a field, or `null`. */
+  editing: ReadonlySignal<number | null>;
+  /** Asks for the field over a tab's name; none where no file can be renamed. */
+  edit?: ((id: number) => void) | undefined;
+  /** The field closed: the file gets `name`, or keeps its own with `null`. */
+  rename(id: number, name: string | null): void;
+  /** What the bar's end holds, about the whole window. */
+  end?: ComponentChildren;
+};
+
+/** The side of the icon before a tab's name, in pixels. */
+const TAB_ICON_PX = 14;
+/** How far the pointer goes before a press on a tab is a drag, in pixels. */
+const DRAG_PX = 4;
+
+/** A tab being dragged: where each other one was when it began, and where it would go now. */
+type Drag = {
+  id: number;
+  from: number;
+  moved: boolean;
+  others: readonly { id: number; center: number }[];
+  index: number;
+};
+
+/** `tabs` with tab `id` at `index` among them. */
+export function withMoved(tabs: readonly TabEntry[], id: number, index: number): TabEntry[] {
+  const moved = tabs.find((tab) => tab.id === id);
+  if (moved === undefined) return [...tabs];
+  return tabs.filter((tab) => tab !== moved).toSpliced(index, 0, moved);
+}
+
+export function TabBar(props: TabBarProps) {
+  const report = props.report.value;
+  const tabs = report?.tabs ?? [];
+  const active = report?.active ?? null;
+  const editing = props.editing.value;
+  const list = useRef<HTMLDivElement>(null);
+  const [drag, setDrag] = useState<Drag | null>(null);
+  /** A drag that just ended: the click it sends picks no tab. */
+  const dragged = useRef(false);
+
+  // The tab shown is always in sight, however many there are.
+  useEffect(() => {
+    list.current?.querySelector('[data-active="true"]')?.scrollIntoView?.({ inline: "nearest" });
+  }, [active, tabs.length]);
+
+  const dragging = drag?.moved === true && tabs.some((tab) => tab.id === drag.id) ? drag : null;
+  const shown = dragging === null ? tabs : withMoved(tabs, dragging.id, dragging.index);
+
+  function onPointerDown(event: PointerEvent, id: number): void {
+    dragged.current = false;
+    if (event.button !== 0) return;
+    const elements = [...(list.current?.querySelectorAll<HTMLElement>("[data-tab]") ?? [])];
+    const others = elements.flatMap((element) => {
+      const other = Number(element.dataset.tab);
+      const box = element.getBoundingClientRect();
+      return other === id ? [] : [{ id: other, center: box.left + box.width / 2 }];
+    });
+    const index = tabs.findIndex((tab) => tab.id === id);
+    setDrag({ id, from: event.clientX, moved: false, others, index });
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (drag === null) return;
+    // Let go where the bar does not see it (over the document, out of the window): no drag.
+    if ((event.buttons & 1) === 0) {
+      setDrag(null);
+      return;
+    }
+    if (!drag.moved) {
+      if (Math.abs(event.clientX - drag.from) < DRAG_PX) return;
+      // From here the pointer is the drag's, wherever it goes.
+      list.current?.setPointerCapture?.(event.pointerId);
+    }
+    const index = drag.others.filter((other) => other.center < event.clientX).length;
+    if (!drag.moved || index !== drag.index) setDrag({ ...drag, moved: true, index });
+  }
+
+  function onPointerUp(): void {
+    if (dragging !== null) {
+      dragged.current = true;
+      if (tabs[dragging.index]?.id !== dragging.id) props.move(dragging.id, dragging.index);
+    }
+    setDrag(null);
+  }
+
+  function pick(id: number): void {
+    if (!dragged.current) props.activate(id);
+    dragged.current = false;
+  }
+
+  return (
+    <div
+      class="od-tabs"
+      data-title-bar={props.isMac ? "" : undefined}
+      data-window-buttons={report?.windowButtons === true ? "" : undefined}
+    >
+      <button
+        type="button"
+        class="od-tab od-tab-home"
+        data-active={active === null}
+        aria-current={active === null ? "page" : undefined}
+        onClick={() => props.activate(null)}
+      >
+        <Icon of={LayoutGrid} size={TAB_ICON_PX} />
+        Home
+      </button>
+      <span class="od-tabs-line" aria-hidden="true" />
+      <div
+        class="od-tabs-list"
+        ref={list}
+        role="group"
+        aria-label="Open documents"
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={() => setDrag(null)}
+        onLostPointerCapture={() => setDrag(null)}
+        onWheel={(event) => {
+          // A wheel that only turns up and down goes along the bar.
+          if (event.deltaX === 0) event.currentTarget.scrollLeft += event.deltaY;
+        }}
+      >
+        {shown.map((tab) => (
+          <div
+            key={tab.id}
+            class="od-tab"
+            data-tab={tab.id}
+            data-active={tab.id === active}
+            data-dragging={dragging?.id === tab.id ? "" : undefined}
+            title={tab.path}
+            onPointerDown={(event) => onPointerDown(event, tab.id)}
+            onMouseDown={(event) => {
+              // The middle button closes: it does not start scrolling.
+              if (event.button === 1) event.preventDefault();
+            }}
+            onAuxClick={(event) => {
+              if (event.button === 1) props.close(tab.id);
+            }}
+          >
+            {tab.id === editing ? (
+              // The middle button pastes in the field: it does not close the tab.
+              <span
+                class="od-tab-rename"
+                onMouseDown={(event) => event.stopPropagation()}
+                onAuxClick={(event) => event.stopPropagation()}
+              >
+                <Icon of={File} size={TAB_ICON_PX} />
+                <RenameField
+                  name={tab.name}
+                  onDone={(name) => props.rename(tab.id, name)}
+                  onCancel={() => props.rename(tab.id, null)}
+                />
+              </span>
+            ) : (
+              <button
+                type="button"
+                class="od-tab-name"
+                aria-current={tab.id === active ? "page" : undefined}
+                onClick={() => pick(tab.id)}
+                onDblClick={() => props.edit?.(tab.id)}
+              >
+                <Icon of={File} size={TAB_ICON_PX} />
+                <span class="od-tab-label">{tab.name}</span>
+              </button>
+            )}
+            {tab.agents.length === 0 ? null : (
+              <span class="od-tab-agents" role="img" {...labelled(working(tab.agents))} />
+            )}
+            {tab.unsaved ? (
+              <span class="od-tab-unsaved" role="img" {...labelled("Not saved yet")} />
+            ) : null}
+            <button
+              type="button"
+              class="od-tab-close"
+              aria-label={`Close ${tab.name}`}
+              title="Close"
+              // A press on it never drags the tab.
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={() => props.close(tab.id)}
+            >
+              <Icon of={X} />
+            </button>
+          </div>
+        ))}
+      </div>
+      {props.newFile === undefined ? null : (
+        <button
+          type="button"
+          class="od-tab-new"
+          aria-label="New file"
+          title="New file"
+          onClick={props.newFile}
+        >
+          <Icon of={Plus} />
+        </button>
+      )}
+      {props.end === undefined ? null : <div class="od-tabs-end">{props.end}</div>}
+    </div>
+  );
+}
+
+function labelled(text: string) {
+  return { title: text, "aria-label": text };
+}
+
+function working(agents: readonly string[]): string {
+  return agents.length === 1 ? `${agents[0]} works here` : `${agents.join(", ")} work here`;
+}

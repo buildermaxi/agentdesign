@@ -1,0 +1,449 @@
+import {
+  type CallToolResult,
+  Client,
+  type Implementation,
+  ProtocolError,
+  SdkHttpError,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
+import { CLIENT_INFO_META_KEY, Server, type Transport } from "@modelcontextprotocol/server";
+import {
+  type StdioServerHandle,
+  StdioServerTransport,
+  serveStdio,
+} from "@modelcontextprotocol/server/stdio";
+import { DEFAULT_PORT, MCP_PATH } from "./endpoint.ts";
+import type { ToolError } from "./tools.ts";
+
+/** The app's endpoint unless the bridge is given another. */
+export const DEFAULT_MCP_URL = `http://127.0.0.1:${DEFAULT_PORT}${MCP_PATH}`;
+
+/** How often the bridge looks for the app once it has refused an agent the tool list. */
+export const APP_RETRY_MS = 1000;
+
+/** How long the bridge waits for the app to answer its opening exchange. */
+export const APP_OPEN_TIMEOUT_MS = 5000;
+
+/**
+ * A backstop only: the agent's own time limit and cancellation govern a relayed request, and the
+ * app bounds its own work.
+ */
+const RELAY_TIMEOUT_MS = 60 * 60_000;
+
+/** How long the bridge waits, once its agent is gone, for the app to roll back its transactions. */
+export const ROLLBACK_ON_CLOSE_TIMEOUT_MS = 2000;
+
+/** The JSON-RPC error code of a request other than a tool call that could not be relayed. */
+export const RELAY_FAILED_CODE = -32000;
+
+/**
+ * The largest message the bridge reads from the agent, well above what the app accepts in one
+ * request (4 MiB): a larger request reaches the app, which refuses it with an answer the agent
+ * gets, rather than closing the connection as the SDK's default limit (10 MiB) does.
+ */
+export const STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
+
+/**
+ * The bridge's own name: its `serverInfo` in the opening exchange, and its client's name toward the
+ * app (overridden on every tool call by the agent's). Never an author.
+ */
+const BRIDGE_INFO: Implementation = { name: "opendesign-stdio", version: "0.0.0" };
+
+/** The instructions of a bridge that opened while the app could not be reached. */
+export const NOT_RUNNING_INSTRUCTIONS =
+  "opendesign is not running, so its tools are not available yet. Ask the user to start the " +
+  "opendesign app: its tools and instructions appear once it is open.";
+
+export type BridgeOptions = {
+  /** The app's MCP endpoint. Defaults to `DEFAULT_MCP_URL`. */
+  url?: string;
+  /** Sent with each request, for a server elsewhere: the agent's token (`Authorization`). */
+  headers?: Readonly<Record<string, string>>;
+  /** Defaults to the process's stdin and stdout. */
+  transport?: Transport;
+  /** Out-of-band failures, for a log: never written to the agent. */
+  onerror?: (error: Error) => void;
+};
+
+/**
+ * Serves MCP over stdio and relays it to the HTTP server of the open app (`opendesign mcp`). The
+ * tool list, the prompts, the instructions and every result are the app's, passed through: the
+ * bridge has no tool of its own. Each tool call reaches the app under the name the agent declared (on its
+ * `initialize`, or on the request's own envelope), so its writes are its own in the history.
+ *
+ * The bridge never needs the app to start or to stay up: while the app cannot be reached, the
+ * opening exchange gets `NOT_RUNNING_INSTRUCTIONS`, `tools/list` and `prompts/list` an empty list (an
+ * error there makes some agents show a broken server), `prompts/get` a JSON-RPC error
+ * (`RELAY_FAILED_CODE`) and a tool call an error result (`host`, `app-not-running`), both saying to
+ * start opendesign. A call whose reply was lost (the app went away while it ran) gets
+ * `outcome-unknown` instead: it may have been done. An agent given an empty list is sent that list's `list_changed` notification
+ * once the app answers again. A request the app refuses at the HTTP level (too large, say) gets an
+ * error result (`host`, `request-refused`) for a tool call, a JSON-RPC error for the others.
+ */
+export function serveBridge(options: BridgeOptions = {}): StdioServerHandle {
+  const url = new URL(options.url ?? DEFAULT_MCP_URL);
+  const onerror = options.onerror ?? (() => {});
+  const transport =
+    options.transport ??
+    new StdioServerTransport(process.stdin, process.stdout, {
+      maxBufferSize: STDIO_MAX_MESSAGE_BYTES,
+    });
+  return serveStdio(() => createBridgeServer(url, options.headers, onerror), {
+    transport,
+    onerror,
+  });
+}
+
+/** One agent connection: a server on its side, and a client of the app on the other. */
+async function createBridgeServer(
+  url: URL,
+  headers: BridgeOptions["headers"],
+  onerror: (error: Error) => void,
+): Promise<Server> {
+  const app = createAppConnection(url, headers, onerror);
+  const opened = await app.connect().catch(() => undefined);
+  const instructions = opened === undefined ? NOT_RUNNING_INSTRUCTIONS : opened.getInstructions();
+  const server = new Server(BRIDGE_INFO, {
+    capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
+    ...(instructions === undefined ? {} : { instructions }),
+  });
+
+  const failed = (error: unknown) => onerror(asError(error));
+  /** The lists the agent was given empty, the app being down: it holds nothing of them. */
+  const owed = new Set<"tools" | "prompts">();
+  let watch: ReturnType<typeof setInterval> | undefined;
+  const stopWatching = () => {
+    clearInterval(watch);
+    watch = undefined;
+  };
+  /** An agent given an empty list is told when the app answers again. */
+  const watchForApp = (list: "tools" | "prompts") => {
+    owed.add(list);
+    if (watch !== undefined) return;
+    watch = setInterval(() => {
+      app.connect().then(
+        () => {
+          if (watch === undefined) return;
+          stopWatching();
+          if (owed.has("tools")) server.sendToolListChanged().catch(failed);
+          if (owed.has("prompts")) server.sendPromptListChanged().catch(failed);
+          owed.clear();
+        },
+        () => {},
+      );
+    }, APP_RETRY_MS);
+    // A bridge whose agent is gone exits: the watch never keeps it alive.
+    watch.unref();
+  };
+  /** The agent has `list` now: it needs no notice of it when the watch sees the app. */
+  const settle = (list: "tools" | "prompts") => {
+    owed.delete(list);
+    if (owed.size === 0) stopWatching();
+  };
+
+  server.setRequestHandler("tools/list", async (request, ctx) => {
+    const cursor = request.params?.cursor;
+    const relayed = await relay(app, url, ctx.mcpReq.signal, (client, options) =>
+      client.listTools(cursor === undefined ? {} : { cursor }, options),
+    );
+    if (!relayed.ok) {
+      if (relayed.failure.reason === "request-refused") throw relayError(relayed.failure);
+      watchForApp("tools");
+      return { tools: [] };
+    }
+    settle("tools");
+    const { tools, nextCursor } = relayed.value;
+    return { tools, ...(nextCursor === undefined ? {} : { nextCursor }) };
+  });
+
+  server.setRequestHandler("prompts/list", async (request, ctx) => {
+    const cursor = request.params?.cursor;
+    const relayed = await relay(app, url, ctx.mcpReq.signal, (client, options) =>
+      client.listPrompts(cursor === undefined ? {} : { cursor }, options),
+    );
+    if (!relayed.ok) {
+      if (relayed.failure.reason === "request-refused") throw relayError(relayed.failure);
+      watchForApp("prompts");
+      return { prompts: [] };
+    }
+    settle("prompts");
+    const { prompts, nextCursor } = relayed.value;
+    return { prompts, ...(nextCursor === undefined ? {} : { nextCursor }) };
+  });
+
+  server.setRequestHandler("prompts/get", async (request, ctx) => {
+    const { name, arguments: args } = request.params;
+    const relayed = await relay(app, url, ctx.mcpReq.signal, (client, options) =>
+      client.getPrompt({ name, ...(args === undefined ? {} : { arguments: args }) }, options),
+    );
+    if (!relayed.ok) throw relayError(relayed.failure);
+    const { description, messages } = relayed.value;
+    return { messages, ...(description === undefined ? {} : { description }) };
+  });
+
+  /**
+   * The transactions this agent began through the bridge and did not end, with the identity it
+   * began each under: rolled back when the agent goes away (#73). Only these: a client with the
+   * same name elsewhere keeps its own.
+   */
+  const begun = new Map<string, Record<string, unknown>>();
+
+  server.setRequestHandler("tools/call", async (request, ctx) => {
+    const { name, arguments: args } = request.params;
+    // An agent that declared no name stays nameless: the app authors its writes as it would
+    // over HTTP, never as the bridge.
+    const meta = { [CLIENT_INFO_META_KEY]: agentInfo(ctx.mcpReq.envelope, server) };
+    const relayed = await relay(app, url, ctx.mcpReq.signal, (client, options) =>
+      client.callTool(
+        { name, ...(args === undefined ? {} : { arguments: args }), _meta: meta },
+        options,
+      ),
+    );
+    if (!relayed.ok) return failureResult(callFailure(url, relayed.failure));
+    trackTransaction(begun, name, args, relayed.value, meta);
+    return server.projectCallToolResult(relayed.value, undefined);
+  });
+
+  // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the SDK's only close hook
+  server.onclose = () => {
+    stopWatching();
+    void rollBackBegun(app, begun).finally(() => app.close());
+  };
+  return server;
+}
+
+/** Keeps `begun` up to date with a tool call relayed to the app and its result. */
+function trackTransaction(
+  begun: Map<string, Record<string, unknown>>,
+  name: string,
+  args: Record<string, unknown> | undefined,
+  result: unknown,
+  meta: Record<string, unknown>,
+): void {
+  const { isError, structuredContent } = (result ?? {}) as {
+    isError?: unknown;
+    structuredContent?: unknown;
+  };
+  if (isError === true || typeof structuredContent !== "object" || structuredContent === null) {
+    return;
+  }
+  const { transactionId } = structuredContent as { transactionId?: unknown };
+  if (name === "begin_transaction" && typeof transactionId === "string") {
+    begun.set(transactionId, meta);
+  } else if (name === "rollback_transaction" && typeof transactionId === "string") {
+    begun.delete(transactionId);
+  } else if (name === "commit_transaction" && typeof args?.transactionId === "string") {
+    begun.delete(args.transactionId);
+  }
+}
+
+/**
+ * Rolls back, in the app, the transactions the agent began through the bridge and left open: its
+ * process is gone. Best effort, briefly: a bridge killed outright sends nothing, and the app ends
+ * them after their idle time.
+ */
+async function rollBackBegun(
+  app: AppConnection,
+  begun: ReadonlyMap<string, Record<string, unknown>>,
+): Promise<void> {
+  if (begun.size === 0) return;
+  let client: Client;
+  try {
+    client = await app.connect();
+  } catch {
+    return;
+  }
+  await Promise.allSettled(
+    [...begun].map(([transactionId, meta]) =>
+      client.callTool(
+        { name: "rollback_transaction", arguments: { transactionId }, _meta: meta },
+        { timeout: ROLLBACK_ON_CLOSE_TIMEOUT_MS },
+      ),
+    ),
+  );
+}
+
+/** The agent's declared identity: on the request's envelope, or on its `initialize`. */
+function agentInfo(envelope: unknown, server: Server): Implementation | undefined {
+  if (typeof envelope === "object" && envelope !== null) {
+    const info: unknown = (envelope as Record<string, unknown>)[CLIENT_INFO_META_KEY];
+    if (isImplementation(info)) return info;
+  }
+  // A 2025-era agent declares itself once, on `initialize`, which this accessor keeps.
+  return server.getClientVersion();
+}
+
+function isImplementation(value: unknown): value is Implementation {
+  if (typeof value !== "object" || value === null) return false;
+  const { name, version } = value as Record<string, unknown>;
+  return typeof name === "string" && name !== "" && typeof version === "string";
+}
+
+type AppConnection = {
+  /** The app's client, connected first if it is not yet. Rejects while the app cannot be reached. */
+  connect(): Promise<Client>;
+  /**
+   * Forgets `client` if it is still the connection: the next request connects again, to whatever
+   * app then answers. The requests in flight on it finish on their own, and a newer connection is
+   * kept.
+   */
+  reset(client: Client): void;
+  close(): Promise<void>;
+};
+
+function createAppConnection(
+  url: URL,
+  headers: BridgeOptions["headers"],
+  onerror: (error: Error) => void,
+): AppConnection {
+  let current: Promise<Client> | undefined;
+  let connected: Client | undefined;
+  return {
+    connect() {
+      if (current !== undefined) return current;
+      const client = new Client(BRIDGE_INFO, {
+        versionNegotiation: { mode: "auto" },
+        logger: STDERR_LOGGER,
+      });
+      // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the SDK's only error hook
+      client.onerror = onerror;
+      const connecting = client
+        .connect(
+          new StreamableHTTPClientTransport(
+            url,
+            headers === undefined ? {} : { requestInit: { headers } },
+          ),
+          { timeout: APP_OPEN_TIMEOUT_MS },
+        )
+        .then(() => {
+          if (current === connecting) connected = client;
+          return client;
+        });
+      current = connecting;
+      connecting.catch(() => {
+        if (current === connecting) current = undefined;
+      });
+      return connecting;
+    },
+    reset(client) {
+      if (connected !== client) return;
+      current = undefined;
+      connected = undefined;
+    },
+    async close() {
+      const previous = current;
+      current = undefined;
+      connected = undefined;
+      await previous?.then((client) => client.close()).catch(() => {});
+    },
+  };
+}
+
+/** Why a request was not relayed, and the message that tells the agent what to do. */
+type RelayFailure = {
+  reason: "app-not-running" | "request-refused" | "outcome-unknown";
+  message: string;
+  /** The app was reached, and stopped answering before its reply: it may have done what was asked. */
+  replyLost?: true;
+};
+
+type Relayed<T> = { ok: true; value: T } | { ok: false; failure: RelayFailure };
+
+/**
+ * Runs `request` on the app's client. A JSON-RPC error from the app is the agent's, rethrown
+ * unchanged. An HTTP refusal (a status, such as 413 for a request too large) comes from an app
+ * that runs: the connection stays. Any other failure means the app cannot be reached, and the
+ * next request connects again.
+ */
+async function relay<T>(
+  app: AppConnection,
+  url: URL,
+  signal: AbortSignal,
+  request: (client: Client, options: { signal: AbortSignal; timeout: number }) => Promise<T>,
+): Promise<Relayed<T>> {
+  let client: Client;
+  try {
+    client = await app.connect();
+  } catch (cause) {
+    return { ok: false, failure: relayFailure(url, cause) };
+  }
+  try {
+    return { ok: true, value: await request(client, { signal, timeout: RELAY_TIMEOUT_MS }) };
+  } catch (error) {
+    // The agent cancelled: nothing reads the answer, and the app is not at fault.
+    if (error instanceof ProtocolError || signal.aborted) throw error;
+    const failure = relayFailure(url, error);
+    if (failure.reason === "app-not-running") {
+      app.reset(client);
+      if (!neverSent(error)) failure.replyLost = true;
+    }
+    return { ok: false, failure };
+  }
+}
+
+function relayFailure(url: URL, cause: unknown): RelayFailure {
+  if (cause instanceof SdkHttpError) {
+    return {
+      reason: "request-refused",
+      message: `opendesign at ${url.href} refused the request (HTTP ${cause.status}): ${cause.message}`,
+    };
+  }
+  return { reason: "app-not-running", message: notRunningMessage(url, cause) };
+}
+
+/**
+ * `failure` as a tool call's answer. A call whose reply was lost may have changed the document and
+ * its file: told as such, never as an app to start and call again (#263).
+ */
+function callFailure(url: URL, failure: RelayFailure): RelayFailure {
+  if (failure.replyLost !== true) return failure;
+  return {
+    reason: "outcome-unknown",
+    message:
+      `opendesign at ${url.href} stopped answering while this call ran: what it asks may or may ` +
+      "not have been done. Do not make a change again before you know: once opendesign runs, open " +
+      "the file with open_file and read it.",
+  };
+}
+
+/** The codes of a connection that was never made, in Node and in Bun. */
+const NOT_CONNECTED: ReadonlySet<unknown> = new Set(["ECONNREFUSED", "ConnectionRefused"]);
+
+/** Whether `error` says that the request never left: the app cannot have done it. */
+function neverSent(error: unknown): boolean {
+  for (let cause = error; cause instanceof Error; cause = cause.cause) {
+    if (NOT_CONNECTED.has((cause as { code?: unknown }).code)) return true;
+  }
+  return false;
+}
+
+function notRunningMessage(url: URL, cause: unknown): string {
+  return (
+    `opendesign is not running, or does not answer at ${url.href}: start the opendesign app, ` +
+    `then try again. (${asError(cause).message})`
+  );
+}
+
+function relayError({ message }: RelayFailure): ProtocolError {
+  return new ProtocolError(RELAY_FAILED_CODE, message);
+}
+
+function failureResult({ reason, message }: RelayFailure): CallToolResult {
+  const error: ToolError = { kind: "host", reason, message };
+  const body = { error };
+  return {
+    isError: true,
+    content: [{ type: "text", text: JSON.stringify(body) }],
+    structuredContent: body,
+  };
+}
+
+function asError(error: unknown): Error {
+  return error instanceof Error ? error : new Error(String(error));
+}
+
+/** The SDK's diagnostics, on stderr: stdout carries protocol messages only. */
+const STDERR_LOGGER = {
+  debug: (...args: unknown[]) => console.error(...args),
+  warn: (...args: unknown[]) => console.error(...args),
+};

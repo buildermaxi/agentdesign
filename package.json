@@ -1,0 +1,38 @@
+{
+  "name": "opendesign",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "type": "module",
+  "scripts": {
+    "fmt": "oxfmt .",
+    "fmt:check": "oxfmt --check .",
+    "lint:escapes": "./scripts/check-escapes.sh",
+    "lint:controls": "bun scripts/check-controls.ts",
+    "lint:colors": "bun scripts/check-colors.ts",
+    "lint": "oxlint --deny-warnings . && bun run lint:escapes && bun run lint:controls && bun run lint:colors",
+    "typecheck": "bun run --filter './packages/*' typecheck && tsc --noEmit -p scripts",
+    "test": "bun test --parallel --no-isolate --timeout 60000",
+    "check": "bun run fmt:check && bun run lint && bun run typecheck && bun run test",
+    "build": "bun scripts/build.ts",
+    "build:serve": "bun scripts/build.ts --serve",
+    "dev": "bun scripts/dev.ts",
+    "mcp": "bun packages/mcp/src/stdio-main.ts",
+    "serve": "bun scripts/serve.ts serve",
+    "access": "bun scripts/serve.ts access",
+    "rehearse": "bun packages/server/tests/rehearse.ts",
+    "install-browser": "bun run --cwd packages/server install-browser",
+    "smoke": "bun scripts/smoke.ts",
+    "smoke:serve": "bun test --timeout 60000 ./packages/server/tests/smoke/serve.ts ./packages/server/tests/smoke/render.ts ./packages/server/tests/smoke/sync.ts ./packages/server/tests/smoke/browser.ts ./packages/server/tests/smoke/remote.ts",
+    "parity": "bun scripts/parity.ts",
+    "perf": "bun scripts/perf.ts",
+    "latency": "bun scripts/latency.ts"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.4.5",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
+    "typescript": "^7.0.2"
+  }
+}

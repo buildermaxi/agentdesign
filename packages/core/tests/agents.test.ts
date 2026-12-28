@@ -1,0 +1,205 @@
+import { describe, expect, test } from "bun:test";
+import {
+  AGENT_CLIENTS,
+  type AgentCall,
+  type AgentsReport,
+  connectSnippet,
+  isRemoteServer,
+  MAX_AGENT_CALLS,
+  MAX_AGENT_MESSAGE_LENGTH,
+  MAX_AGENT_NAME_LENGTH,
+  parseMainMessage,
+  parseRendererMessage,
+  readAgentsReport,
+  readAgentsStatus,
+  SNIPPET_FORMS,
+} from "../src/index.ts";
+
+const AT = { url: "http://127.0.0.1:50123/mcp", bridge: "/opt/opendesign/mcp.mjs" };
+const ON = { state: "on", url: AT.url } as const;
+const OFF = { state: "off", reason: "port-taken", message: "Port 7421 is taken." } as const;
+const CALL: AgentCall = {
+  id: 1,
+  tool: "get_tree",
+  agent: "claude-code",
+  time: "2026-12-15T10:00:00.000Z",
+  duration: 12.5,
+  failure: null,
+};
+const WALLET = { name: "Wallet", path: "/d/Wallet.opendesign" };
+const AGENT = {
+  name: "claude-code",
+  lastCall: "2026-12-15T10:00:00.000Z",
+  document: WALLET,
+  working: [WALLET],
+};
+const REPORT: AgentsReport = {
+  server: ON,
+  bridge: AT.bridge,
+  client: "cursor",
+  agents: [AGENT],
+  calls: [CALL],
+};
+
+describe("connectSnippet", () => {
+  test("Claude Code and Codex get a command, Cursor its configuration, any other the bare form", () => {
+    const of = (client: (typeof AGENT_CLIENTS)[number]) =>
+      SNIPPET_FORMS.map((form) => connectSnippet(client, form, AT));
+    expect(of("claude-code")).toEqual([
+      "claude mcp add --transport http opendesign http://127.0.0.1:50123/mcp",
+      "claude mcp add opendesign -- node /opt/opendesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
+    ]);
+    expect(of("codex")).toEqual([
+      "codex mcp add opendesign --url http://127.0.0.1:50123/mcp",
+      "codex mcp add opendesign -- node /opt/opendesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
+    ]);
+    expect(of("cursor").map((text) => JSON.parse(text))).toEqual([
+      { mcpServers: { opendesign: { url: AT.url } } },
+      {
+        mcpServers: {
+          opendesign: { command: "node", args: [AT.bridge, "--url", AT.url] },
+        },
+      },
+    ]);
+    expect(of("other")).toEqual([
+      AT.url,
+      "node /opt/opendesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
+    ]);
+  });
+
+  test.each([
+    ["/Applications/Open Design.app/mcp.mjs", "'/Applications/Open Design.app/mcp.mjs'"],
+    ["/home/o'neil/$x/mcp.mjs", String.raw`'/home/o'\''neil/$x/mcp.mjs'`],
+    ["/home/a;b/mcp.mjs", "'/home/a;b/mcp.mjs'"],
+    [String.raw`C:\apps\mcp.mjs`, String.raw`C:\apps\mcp.mjs`],
+    [String.raw`C:\Program Files\mcp.mjs`, String.raw`"C:\Program Files\mcp.mjs"`],
+    [String.raw`\\share\my files\mcp.mjs`, String.raw`"\\share\my files\mcp.mjs"`],
+  ])("the bridge at %s is one argument of the command", (bridge, word) => {
+    expect(connectSnippet("other", "stdio", { ...AT, bridge })).toBe(
+      `node ${word} --url ${AT.url}`,
+    );
+    const cursor = JSON.parse(connectSnippet("cursor", "stdio", { ...AT, bridge }));
+    expect(cursor.mcpServers.opendesign.args[0]).toBe(bridge);
+  });
+
+  test("every snippet names the address given, so it follows the server", () => {
+    for (const client of AGENT_CLIENTS) {
+      for (const form of SNIPPET_FORMS) {
+        expect(connectSnippet(client, form, AT)).toContain(AT.url);
+      }
+    }
+  });
+});
+
+describe("connectSnippet for a server elsewhere", () => {
+  const FAR = { ...AT, url: "https://design.example.com/projects/5a0b/mcp" };
+
+  test("says where the agent's token goes, and holds none", () => {
+    expect(isRemoteServer(FAR.url)).toBe(true);
+    expect(isRemoteServer(AT.url)).toBe(false);
+    expect(connectSnippet("claude-code", "http", FAR)).toBe(
+      `claude mcp add --transport http opendesign ${FAR.url} --header "Authorization: Bearer AGENT_TOKEN"`,
+    );
+    expect(connectSnippet("codex", "http", FAR)).toBe(
+      `codex mcp add opendesign --url ${FAR.url} --bearer-token-env-var OPENDESIGN_TOKEN`,
+    );
+    expect(JSON.parse(connectSnippet("cursor", "http", FAR))).toEqual({
+      mcpServers: {
+        opendesign: { url: FAR.url, headers: { Authorization: "Bearer AGENT_TOKEN" } },
+      },
+    });
+    for (const client of AGENT_CLIENTS) {
+      expect(connectSnippet(client, "stdio", FAR)).toContain("HEADERS_FILE");
+    }
+  });
+});
+
+describe("the agents messages", () => {
+  test.each([
+    { type: "agents-status", status: { server: ON, open: false } },
+    { type: "agents-status", status: { server: OFF, open: true } },
+    { type: "agents", report: null, focus: false },
+    { type: "agents", report: REPORT, focus: true },
+    {
+      type: "agents",
+      report: {
+        server: OFF,
+        bridge: AT.bridge,
+        client: "claude-code",
+        agents: [{ ...AGENT, name: "", document: null, working: [] }],
+        calls: [
+          { ...CALL, id: 3, duration: null },
+          { ...CALL, id: 2, failure: { reason: null, message: "Tool x not found" } },
+          { ...CALL, failure: { reason: "file-required", message: "Which file?" } },
+        ],
+      },
+      focus: false,
+    },
+    { type: "snippet-copied", client: "cursor", form: "stdio", ok: true },
+  ])("accepts %j", (message) => {
+    expect<unknown>(parseMainMessage(message)).toEqual({ ok: true, value: message });
+  });
+
+  test.each([
+    { type: "agents-status", status: { server: ON } },
+    { type: "agents", report: REPORT },
+    { type: "agents", report: {}, focus: false },
+    { type: "agents", report: REPORT, focus: 1 },
+    { type: "snippet-copied", client: "emacs", form: "http", ok: true },
+    { type: "snippet-copied", client: "codex", form: "http", ok: "yes" },
+  ])("rejects %j", (message) => {
+    expect(parseMainMessage(message).ok).toBe(false);
+  });
+
+  test("copy-snippet names a client and a form, never a text", () => {
+    const message = { type: "copy-snippet", client: "codex", form: "http" };
+    expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
+    for (const bad of [{ client: "emacs" }, { form: "tcp" }, { text: "rm -rf /" }]) {
+      expect(parseRendererMessage({ ...message, ...bad }).ok).toBe(false);
+    }
+  });
+
+  test("agents-client names a client", () => {
+    const message = { type: "agents-client", client: "codex" };
+    expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
+    for (const bad of [{ client: "emacs" }, { client: 1 }, { form: "http" }]) {
+      expect(parseRendererMessage({ ...message, ...bad }).ok).toBe(false);
+    }
+  });
+
+  test.each([
+    { open: 1 },
+    { server: null },
+    { server: { state: "on" } },
+    { server: { state: "off", url: AT.url } },
+    { server: { ...OFF, reason: "bored" } },
+    { server: { ...OFF, message: 1 } },
+  ])("a status with %j is none", (partial) => {
+    expect(readAgentsStatus({ server: ON, open: true, ...partial })).toBeUndefined();
+  });
+
+  test.each([
+    { bridge: "" },
+    { client: "emacs" },
+    { server: { ...ON, extra: 1 } },
+    { agents: [{ ...AGENT, lastCall: "yesterday" }] },
+    { agents: [{ ...AGENT, document: { name: "x", path: "" } }] },
+    { agents: [{ ...AGENT, working: [null] }] },
+    { agents: [{ ...AGENT, name: "x".repeat(MAX_AGENT_NAME_LENGTH + 1) }] },
+    { calls: [{ ...CALL, id: 0 }] },
+    { calls: [{ ...CALL, duration: -1 }] },
+    { calls: [{ ...CALL, tool: 1 }] },
+    { calls: [{ ...CALL, failure: { reason: 1, message: "" } }] },
+    // A call that runs has not failed yet.
+    { calls: [{ ...CALL, duration: null, failure: { reason: null, message: "" } }] },
+    {
+      calls: [
+        { ...CALL, failure: { reason: null, message: "x".repeat(MAX_AGENT_MESSAGE_LENGTH + 1) } },
+      ],
+    },
+    { calls: Array.from({ length: MAX_AGENT_CALLS + 1 }, () => CALL) },
+  ])("a report with %j is none", (partial) => {
+    expect(readAgentsReport(REPORT)).toEqual(REPORT);
+    expect(readAgentsReport({ ...REPORT, ...partial })).toBeUndefined();
+  });
+});

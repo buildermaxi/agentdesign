@@ -1,0 +1,331 @@
+import { createDocument, importHtml } from "@opendesign/core";
+import { afterEach, describe, expect, test } from "bun:test";
+import {
+  buildGuide,
+  createMemoryAssetStore,
+  GUIDE_SECTIONS,
+  GUIDE_TOPIC_NAMES,
+  GUIDE_TOPICS,
+  type GuideTopic,
+  IMPORT_REWRITES,
+  LINT_RULES,
+  PROMPTS,
+  rewriteHtml,
+  SERVER_INSTRUCTIONS,
+  TOOLS,
+} from "../src/index.ts";
+import {
+  connect,
+  type Connection,
+  encodePng,
+  expectSchemaRefusal,
+  failingHost,
+  memoryFixture,
+  output,
+} from "./helpers.ts";
+
+const open: Connection[] = [];
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((connection) => connection.close()));
+});
+
+async function connectTo(...args: Parameters<typeof connect>): Promise<Connection> {
+  const connection = await connect(...args);
+  open.push(connection);
+  return connection;
+}
+
+describe("the server's instructions", () => {
+  test("stay short: the essentials only, details are the guide's and the tools' (#176)", () => {
+    expect(SERVER_INSTRUCTIONS.length).toBeLessThanOrEqual(2_200);
+  });
+
+  test("name the guide and its topics, and the way to work", () => {
+    for (const topic of ["review", "lint", "devices", "import"]) {
+      expect(SERVER_INSTRUCTIONS).toContain(`\`${topic}\``);
+    }
+    for (const text of ["get_guide", "get_tree", "insert_html", "diagnostics", "screenshot"]) {
+      expect(SERVER_INSTRUCTIONS).toContain(text);
+    }
+    expect(SERVER_INSTRUCTIONS).toContain("lint");
+  });
+});
+
+describe("get_guide's topics", () => {
+  test.each(GUIDE_TOPIC_NAMES)("`%s` answers its own text, without a document", async (topic) => {
+    const { call } = await connectTo(failingHost("no-document-open"));
+    const { guide } = output<{ guide: string }>(await call("get_guide", { topic }));
+    expect(guide).toBe(buildGuide(topic));
+    const own: Record<GuideTopic, string> = {
+      workflow: "## How to work",
+      css: GUIDE_SECTIONS.properties,
+      review: "## The loop",
+      lint: "## Rules",
+      devices: "## Status bar",
+      import: "## From JSX to HTML",
+    };
+    for (const [name, heading] of Object.entries(own)) {
+      expect({ name, held: guide.includes(`${heading}\n`) }).toEqual({
+        name,
+        held: name === topic,
+      });
+    }
+  });
+
+  test("with none: the workflow, the CSS, and what the other topics hold", async () => {
+    const { call } = await connectTo(memoryFixture().host);
+    const { guide } = output<{ guide: string }>(await call("get_guide"));
+    expect(guide).toContain(buildGuide("css"));
+    const workflow = buildGuide("workflow");
+    expect(guide).toContain(workflow.slice(workflow.indexOf("## How to work")));
+    const start = guide.indexOf(`${GUIDE_SECTIONS.topics}\n`);
+    const topics = guide.slice(start, guide.indexOf("\n\n", start));
+    for (const topic of ["review", "lint", "devices", "import"] as const) {
+      expect(topics).toContain(`- \`${topic}\`: ${GUIDE_TOPICS[topic]}`);
+      expect(guide).not.toContain(buildGuide(topic));
+    }
+  });
+
+  test("an unknown topic is refused, listing the topics", async () => {
+    const { call } = await connectTo(memoryFixture().host);
+    const refused = await call("get_guide", { topic: "colors" });
+    expectSchemaRefusal(refused);
+    for (const topic of GUIDE_TOPIC_NAMES) expect(refused.content[0]?.text).toContain(topic);
+    expectSchemaRefusal(await call("get_guide", { topic: null }));
+    expectSchemaRefusal(await call("get_guide", { topics: ["css"] }));
+  });
+
+  test("names only tools that exist", () => {
+    const names = new Set(TOOLS.map((tool) => tool.name));
+    const verbs = new Set([...names].map((name) => name.split("_")[0]));
+    const text = [SERVER_INSTRUCTIONS, buildGuide(), ...GUIDE_TOPIC_NAMES.map(buildGuide)].join(
+      " ",
+    );
+    const named = [...text.matchAll(/(?<![\w-])[a-z]+(?:_[a-z]+)+(?![\w-])/g)]
+      .map(([name]) => name)
+      .filter((name) => verbs.has(name.split("_")[0] as string));
+    expect(named.length).toBeGreaterThan(20);
+    for (const name of named) expect(names).toContain(name);
+  });
+
+  test("`review` is written for lint: it covers what the rules leave out", () => {
+    const review = buildGuide("review");
+    for (const tool of ["screenshot", "lint", "render_breakpoints", "render_modes"]) {
+      expect(review).toContain(tool);
+    }
+    expect(review).toContain("height: fit-content");
+    expect(LINT_RULES).toContain("contrast");
+    expect(review).toContain("4.5:1");
+    expect(review).toContain("44 × 44");
+  });
+});
+
+const PIXEL = `data:image/png;base64,${Buffer.from(
+  encodePng({ width: 1, height: 1, data: new Uint8Array([0, 0, 0, 255]) }),
+).toString("base64")}`;
+
+const ELEMENT = /^<([a-z][\w-]*)\b[^]*(?:<\/\1>|\/>)$|^<img\s[^>]+>$/;
+const DECLARATION = /^-?[a-z][a-z-]*: \S/;
+/** What looks like a snippet and is none: a tool's argument or output, and what `import` warns against. */
+const NOT_TAUGHT = new Set([
+  'attribute: "style"',
+  'attribute: "src"',
+  'format: "webp"',
+  "<div />",
+  "<path … />",
+]);
+
+/** Every HTML snippet and CSS declaration of `guide`: its `html` blocks and its code spans. */
+function snippets(guide: string): string[] {
+  const blocks = [...guide.matchAll(/```html\n([^]*?)\n```/g)].map((match) => match[1] as string);
+  const prose = guide.replaceAll(/```[^]*?```/g, "");
+  const spans = [...prose.matchAll(/`([^`\n]+)`/g)].map((match) => match[1] as string);
+  return [...blocks, ...spans.filter((span) => ELEMENT.test(span) || DECLARATION.test(span))];
+}
+
+/** A document with what the snippets refer to, and `insert`, the real tool. */
+async function workshop() {
+  const { call } = await connectTo(memoryFixture().host, {
+    assets: createMemoryAssetStore().store,
+  });
+  const { pageId } = output<{ pageId: string }>(await call("create_page", { name: "P" }));
+  const { nodeId: board } = output<{ nodeId: string }>(
+    await call("create_artboard", { pageId, name: "B", width: 390, height: 844 }),
+  );
+  const { src } = output<{ src: string }>(await call("add_image", { source: PIXEL }));
+  const colors = ["--name", "--brand", "--line", "--accent", "--surface", "--token"];
+  const tokens = [
+    ...colors.map((name) => ({ name, type: "color", value: "#111827" })),
+    { name: "--s", type: "dimension", value: "8px" },
+    { name: "--body", type: "fontFamily", value: "Inter" },
+  ];
+  for (const token of tokens) {
+    // oxlint-disable-next-line no-await-in-loop -- one command after the other
+    output(await call("set_token", token));
+  }
+  // What `node="ID"` stands for: a key, or an item whose texts have names (#198).
+  const [key = "", stat = ""] = output<{ nodeIds: string[] }>(
+    await call("insert_html", {
+      parent: board,
+      html:
+        "<button>1</button>" +
+        '<div><p data-od-name="Value">0%</p><p data-od-name="Label">none</p></div>',
+    }),
+  ).nodeIds;
+  return async (snippet: string) => {
+    const html = rewriteHtml(snippet)
+      .replaceAll('node="ID"', `node="${snippet.includes("<od-text") ? stat : key}"`)
+      .replaceAll(/src="(?:asset:\/\/)?…"/g, `src="${src}"`)
+      .replaceAll(": …", ": 10px");
+    const { nodeIds, diagnostics } = output<{ nodeIds: string[]; diagnostics: unknown[] }>(
+      await call("insert_html", { parent: board, html }),
+    );
+    return { inserted: nodeIds.length > 0, diagnostics };
+  };
+}
+
+describe("the guide's snippets", () => {
+  test("each one imports with no diagnostic: the guide teaches nothing the import refuses", async () => {
+    const insert = await workshop();
+    const refused = new Set(IMPORT_REWRITES.map(({ from }) => from));
+    const taught = new Set(
+      GUIDE_TOPIC_NAMES.flatMap((topic) => snippets(buildGuide(topic))).filter(
+        (snippet) => !refused.has(snippet) && !NOT_TAUGHT.has(snippet),
+      ),
+    );
+    expect(taught.size).toBeGreaterThan(40);
+    for (const snippet of taught) {
+      // oxlint-disable-next-line no-await-in-loop -- one command after the other
+      expect({ snippet, ...(await insert(snippet)) }).toEqual({
+        snippet,
+        inserted: true,
+        diagnostics: [],
+      });
+    }
+  }, 60_000);
+
+  test("what `import` says to rewrite is refused, with the diagnostic it quotes", () => {
+    const guide = buildGuide("import");
+    const { tokens } = createDocument();
+    for (const { from, to } of IMPORT_REWRITES) {
+      const line = guide.split("\n").find((text) => text.startsWith(`- \`${from}\`: `));
+      const { diagnostics } = importHtml(rewriteHtml(from), tokens);
+      expect({ from, refused: diagnostics.length > 0 }).toEqual({ from, refused: true });
+      for (const { reason, message } of diagnostics) {
+        expect(line).toContain(`\`${reason}\`, "${message}"`);
+      }
+      if (to !== null) expect(line).toContain(`Write \`${to}\``);
+    }
+  });
+
+  test("`import` has the tokens read before any is set: set_token on a taken name repaints what uses it", async () => {
+    const { call } = await connectTo(memoryFixture().host);
+    const { pageId } = output<{ pageId: string }>(await call("create_page", { name: "P" }));
+    output(await call("set_token", { name: "--brand", type: "color", value: "#0000ff" }));
+    const { nodeId } = output<{ nodeId: string }>(
+      await call("create_artboard", {
+        pageId,
+        name: "Existing",
+        width: 390,
+        height: 844,
+        style: "background-color: var(--brand)",
+      }),
+    );
+    output(await call("set_token", { name: "--brand", type: "color", value: "#ff0000" }));
+    const { html } = output<{ html: string }>(
+      await call("export_html", { nodeId, tokens: "resolved" }),
+    );
+    expect(html).toContain("background-color: #ff0000");
+
+    const step = buildGuide("import")
+      .split("\n")
+      .find((line) => line.startsWith("1. "));
+    expect(step).toMatch(/get_tokens.*set_token/);
+    expect(step).toContain("another name");
+  });
+
+  test("`import` tells apart what a diagnostic left out, changed, and dropped", () => {
+    const guide = buildGuide("import");
+    const { tokens } = createDocument();
+    const kinds = [
+      // The node is there without the declaration.
+      ["Refused", '<div style="width: 100vw">A</div>', { text: "A", styles: {} }],
+      // Applied, otherwise than written.
+      ["Changed", '<div style="width: var(--w, 18px)">A</div>', { styles: { width: "18px" } }],
+      ["Changed", "<form>A</form>", { tag: "div", text: "A" }],
+      // No node to style.
+      ["Dropped", "<input>", undefined],
+    ] as const;
+    for (const [kind, html, kept] of kinds) {
+      const { nodes, diagnostics } = importHtml(html, tokens);
+      expect(diagnostics).toHaveLength(1);
+      if (kept === undefined) expect(nodes).toEqual([]);
+      else expect(nodes).toMatchObject([kept]);
+      const line = guide.split("\n").find((text) => text.includes(`**${kind}**`));
+      expect(line).toContain(`\`${diagnostics[0]?.reason}\``);
+    }
+  });
+
+  test("`import` tells a background that could not be added, its node kept, from a dropped `<img>`", async () => {
+    const { call } = await connectTo(memoryFixture().host, {
+      assets: createMemoryAssetStore().store,
+    });
+    const { pageId } = output<{ pageId: string }>(await call("create_page", { name: "P" }));
+    const { nodeId: parent } = output<{ nodeId: string }>(
+      await call("create_artboard", { pageId, name: "B", width: 390, height: 844 }),
+    );
+    const guide = buildGuide("import").split("\n");
+    for (const [kind, attribute, html, inserted] of [
+      ["Refused", "style", '<div style="background-image: url(./hero.png)">Sale</div>', 1],
+      ["Dropped", "src", '<img src="./hero.png">', 0],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one command after the other
+      const result = await call("insert_html", { parent, html });
+      const { nodeIds, diagnostics } = output<{ nodeIds: string[]; diagnostics: unknown[] }>(
+        result,
+      );
+      expect(nodeIds).toHaveLength(inserted);
+      expect(diagnostics).toMatchObject([{ reason: "image-not-added", attribute }]);
+      const line = guide.find((text) => text.includes(`**${kind}**`));
+      expect(line).toContain(`\`image-not-added\` with \`attribute: "${attribute}"\``);
+    }
+  });
+
+  test("the pitfalls `import` says no diagnostic warns of have none", () => {
+    const { tokens } = createDocument();
+    expect(importHtml('<p>{"Hello"}</p>', tokens)).toMatchObject({
+      nodes: [{ text: '{"Hello"}' }],
+      diagnostics: [],
+    });
+    expect(importHtml("<div /><p>After</p>", tokens)).toMatchObject({
+      nodes: [{ tag: "div", children: [{ tag: "p", text: "After" }] }],
+      diagnostics: [],
+    });
+  });
+});
+
+describe("prompts", () => {
+  test.each(["modern", "legacy"] as const)(
+    "a %s client lists them, and gets the guide's own text as a request",
+    async (era) => {
+      const { client } = await connectTo(memoryFixture().host, { era });
+      const { prompts } = await client.listPrompts();
+      expect(prompts.map(({ name, title, description }) => ({ name, title, description }))).toEqual(
+        PROMPTS.map(({ name, title, description }) => ({ name, title, description })),
+      );
+      for (const [name, topic] of [
+        ["design-review", "review"],
+        ["port-a-screen", "import"],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- two calls
+        const { messages } = await client.getPrompt({ name });
+        expect(messages).toHaveLength(1);
+        expect(messages[0]).toMatchObject({ role: "user", content: { type: "text" } });
+        const { text } = (messages[0] as { content: { text: string } }).content;
+        expect(text).toEndWith(buildGuide(topic));
+        expect(text.length).toBeGreaterThan(buildGuide(topic).length);
+      }
+      await expect(client.getPrompt({ name: "no-such-prompt" })).rejects.toThrow("no-such-prompt");
+    },
+  );
+});
