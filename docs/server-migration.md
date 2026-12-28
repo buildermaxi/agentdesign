@@ -388,7 +388,8 @@ design at the end with the first. The smoke test does it with the real window an
 **To the former app.** Neither the file, the library nor Home's record changed of format, so going back to the build before
 #268 is closing this one and starting the other on the same files. Done by hand on 2026-12-27 with the build of
 `fbc8da5`, on a design with an image and one data folder: this build wrote it, that one opened it, found the image,
-rendered it and wrote it, and this one had it again with every change.
+rendered it and wrote it, and this one had it again with every change. Since the app is named agentdesign, the two have a
+data folder each: with both closed, first copy `assets`, `fonts` and `projects.json` from `agentdesign` to `Electron`.
 
 ### For the packaging (#68)
 

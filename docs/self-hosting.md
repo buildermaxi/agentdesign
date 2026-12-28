@@ -259,6 +259,11 @@ systemctl status agentdesign
 The app and the server must speak the same version of their protocol: one that does not is refused with a message that names
 both versions. Browsers get the new page when they are reloaded.
 
+**A server installed when this was opendesign** keeps its paths, its user, its unit and the port of its `--port`: put
+`opendesign` for `agentdesign` in the paths and names of this page, but for the address of the repository
+(`git remote -v` says which one it follows). Each person signs in once more; tokens and projects stay. Update the app and
+the server together: until then the app only says that what answers is no agentdesign server.
+
 To go back, `git checkout <commit>` and the same from `bun install` on. A design or a database that the newer version
 wrote in a newer format is refused by the older one, not read wrong: restore the backup then.
 
