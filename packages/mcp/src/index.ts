@@ -32,18 +32,15 @@ export {
   type MemoryHostState,
 } from "./host.ts";
 export {
-  documentAt,
-  documentOf,
   type FileReferences,
   ID_ARGUMENTS,
-  idsIn,
   type OpenDocument,
   type OpenDocuments,
   type RouteFailure,
   type RouteResult,
   singleDocument,
 } from "./documents.ts";
-export { type Elsewhere, findElsewhere, recoveryHint } from "./unknown-ids.ts";
+export { type Elsewhere, recoveryHint } from "./unknown-ids.ts";
 export {
   buildGuide,
   GUIDE_SECTIONS,
@@ -56,7 +53,6 @@ export type { CallObserver, CallOutcome, CallSubject, CallWatcher } from "./call
 export { PROMPTS } from "./prompts.ts";
 export {
   createTransactions,
-  ENDED_TRANSACTIONS_KEPT,
   TRANSACTION_IDLE_MS,
   type TransactionEnding,
   type TransactionFailure,
@@ -74,7 +70,6 @@ export {
   type ChangeFeedOptions,
   type ChangesFound,
   createChangeFeed,
-  DEFAULT_WAIT_MS,
   MAX_WAIT_MS,
   type WaitForChangesRequest,
   type WaitOutcome,
@@ -82,10 +77,7 @@ export {
 export {
   type AppFile,
   type AppService,
-  DEFAULT_FILES_LIMIT,
   type KnownFile,
-  MAX_FILES_LIMIT,
-  checkFileName,
   checkFilePath,
   FILE_EXTENSION,
   type FileFailure,
@@ -96,19 +88,14 @@ export {
   type LastSave,
 } from "./app.ts";
 export { type AccessibilityEntry, cutAccessibilityTree } from "./accessibility.ts";
-export { contrastRatio, parseComputedColor, relativeLuminance, type Rgba, toHex } from "./color.ts";
-export { type Bitmap, decodePng, MAX_BITMAP_PIXELS } from "./png.ts";
+export { contrastRatio, parseComputedColor, type Rgba, toHex, relativeLuminance } from "./color.ts";
+export { type Bitmap, decodePng } from "./png.ts";
 export {
-  ALIGNED_PX,
-  BOLD_WEIGHT,
   DEFAULT_BREAKPOINTS,
-  GLYPH_OVERFLOW,
   LARGE_BOLD_TEXT_PX,
-  LARGE_TEXT_PX,
   CONTRAST_EDGE_SHARE,
   type ContrastPaint,
   contrastPages,
-  paintArtboard,
   type LintElement,
   type GroupedFinding,
   groupFindings,
@@ -122,27 +109,21 @@ export {
   MAX_BREAKPOINT_WIDTH,
   MAX_BREAKPOINTS,
   MAX_LINT_FINDINGS,
-  MIN_CONTRAST,
-  MIN_CONTRAST_LARGE,
   MIN_TAP_TARGET_PX,
   NEAR_MISS_PX,
   OUTSIDE_ARTBOARD_PX,
-  OVERFLOW_PX,
   fontOf,
   fontsOf,
-  heldAssets,
   missingFonts,
   runLint,
   withArtboardWidth,
 } from "./lint.ts";
 export {
-  checkProperties,
   INHERITED_TEXT_PROPERTIES,
   RARE_TEXT_PROPERTIES,
   MAX_MEASURE_NODES,
   type MeasuredNode,
   type MeasureNodeReason,
-  measureNodes,
 } from "./measure.ts";
 export {
   type LaidOutNode,
@@ -152,13 +133,10 @@ export {
   offsetBoxOf,
 } from "./offset-box.ts";
 export {
-  DEFAULT_FIND_LIMIT,
-  DEFAULT_TREE_DEPTH,
   type FindQuery,
   type FoundNode,
   MAX_FIND_LIMIT,
   MAX_TREE_DEPTH,
-  type NodeDetails,
   type PathEntry,
   type TokenEntry,
   TREE_TEXT_LIMIT,
@@ -179,7 +157,6 @@ export {
 } from "./tools.ts";
 export {
   type AddedFamily,
-  awaitFonts,
   type CatalogEntry,
   createMemoryFontService,
   FONT_WAIT_MS,
@@ -212,9 +189,7 @@ export {
   imageFailure,
   type ImageOrigin,
   type ImageSource,
-  MAX_BYTES_PER_CALL,
   MAX_IMAGE_BYTES,
-  MAX_IMAGE_PIXELS,
   MAX_IMAGES_PER_CALL,
   readImageSource,
   sha256,
@@ -233,7 +208,6 @@ export {
   type CaptureResult,
   DEFAULT_CAPTURE_QUALITY,
   DEFAULT_CAPTURE_SIZE,
-  MAX_CAPTURE_SCALE,
   MAX_CAPTURE_SIDE,
   MAX_SCREENSHOT_NODES,
   type MeasuredElement,
@@ -259,13 +233,4 @@ export {
   type StartMcpServerOptions,
   type StartMcpServerResult,
 } from "./server.ts";
-export {
-  RELAY_FAILED_CODE,
-  APP_OPEN_TIMEOUT_MS,
-  APP_RETRY_MS,
-  type BridgeOptions,
-  DEFAULT_MCP_URL,
-  NOT_RUNNING_INSTRUCTIONS,
-  serveBridge,
-  STDIO_MAX_MESSAGE_BYTES,
-} from "./stdio.ts";
+export { APP_RETRY_MS, type BridgeOptions, NOT_RUNNING_INSTRUCTIONS } from "./stdio.ts";

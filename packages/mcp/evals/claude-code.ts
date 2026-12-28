@@ -13,7 +13,18 @@ export type ClaudeReport = AgentRun & {
 };
 
 /** The run says nothing about our texts: no access, a limit, no answer, a server it did not reach. */
-export class RunError extends Error {}
+export class RunError extends Error {
+  /** What Claude Code printed all the same. */
+  transcript = "";
+
+  /** `dollars`: what it cost all the same. */
+  constructor(
+    message: string,
+    readonly dollars = 0,
+  ) {
+    super(message);
+  }
+}
 
 const SERVER_NAME = "opendesign";
 const TOOL_PREFIX = `mcp__${SERVER_NAME}__`;
@@ -61,11 +72,17 @@ export function claudeCode(options: {
       child.exited,
     ]);
     clearTimeout(timer);
-    if (child.signalCode !== null) throw new RunError(`Ended by ${child.signalCode}, or too long.`);
     try {
+      if (child.signalCode !== null) {
+        // It did not say what it spent: at most this.
+        throw new RunError(`Ended by ${child.signalCode}, or too long.`, maxDollars);
+      }
       return readTranscript(transcript, model);
     } catch (error) {
-      if (error instanceof RunError && errors.trim() !== "") error.message += ` ${errors.trim()}`;
+      if (error instanceof RunError) {
+        error.transcript = transcript;
+        if (errors.trim() !== "") error.message += ` ${errors.trim()}`;
+      }
       throw error;
     }
   };
@@ -95,6 +112,14 @@ type Event =
       total_cost_usd?: number;
     };
 
+function parseEvent(line: string): Event {
+  try {
+    return JSON.parse(line) as Event;
+  } catch {
+    throw new RunError(`Claude Code printed: ${line}`);
+  }
+}
+
 /** What the events of `claude --output-format stream-json` say. Throws a `RunError` when no judge can use them. */
 export function readTranscript(transcript: string, model: string): ClaudeReport {
   const calls = new Map<string, ToolCall>();
@@ -104,13 +129,14 @@ export function readTranscript(transcript: string, model: string): ClaudeReport 
   let end: Extract<Event, { type: "result" }> | undefined;
   for (const line of transcript.split("\n")) {
     if (line.trim() === "") continue;
-    const event = JSON.parse(line) as Event;
+    const event = parseEvent(line);
     if (event.type === "system" && event.subtype === "init") {
       connected = event.mcp_servers?.some(
         ({ name, status }) => name === SERVER_NAME && status === "connected",
       ) as boolean;
     } else if (event.type === "assistant") {
-      models.add(event.message.model);
+      // A notice of Claude Code itself, a limit say, may come as an answer of `<synthetic>`.
+      if (event.message.model !== "<synthetic>") models.add(event.message.model);
       for (const block of event.message.content) {
         if (block.type === "text") answer = block.text;
         if (block.type !== "tool_use") continue;
@@ -126,16 +152,18 @@ export function readTranscript(transcript: string, model: string): ClaudeReport 
     } else if (event.type === "result") end = event;
   }
   if (end === undefined) throw new RunError("Claude Code ended without a result.");
+  const dollars = end.total_cost_usd ?? 0;
   const outOfBudget = end.subtype === "error_max_budget_usd";
-  if (end.is_error && !outOfBudget) throw new RunError(end.result ?? end.subtype);
-  if (!connected) throw new RunError("Claude Code did not reach the server.");
-  // An alias (`opus`) names no version to compare; a full ID does.
-  const other = [...models].find((one) => /\d/.test(model) && !one.startsWith(model));
-  if (other !== undefined) throw new RunError(`${other} answered, not ${model}.`);
+  if (end.is_error && !outOfBudget) throw new RunError(end.result ?? end.subtype, dollars);
+  if (!connected) throw new RunError("Claude Code did not reach the server.", dollars);
+  // An alias (`opus`) names no version to compare; a full ID does, less its `[1m]`.
+  const id = model.replace(/\[.*\]$/, "");
+  const other = [...models].find((one) => /\d/.test(id) && !one.startsWith(id));
+  if (other !== undefined) throw new RunError(`${other} answered, not ${model}.`, dollars);
   return {
     calls: [...calls.values()],
     answer: end.result ?? answer,
-    dollars: end.total_cost_usd ?? 0,
+    dollars,
     finished: !outOfBudget,
     models: [...models],
     transcript,

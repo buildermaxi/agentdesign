@@ -11,12 +11,11 @@ export type Timers = {
 /** Agent `agent` (its self-reported name) took comment `commentId`. */
 export type CommentClaim = { commentId: CommentId; agent: string };
 
+export type ClaimResult = { ok: true } | ClaimFailure;
 /**
  * Why a claim was not taken or given back. `unknown-comment`: the document has no such comment.
  * `comment-resolved`: nothing is left to work on. `already-claimed`: another agent has it.
  */
-export type ClaimFailureReason = "unknown-comment" | "comment-resolved" | "already-claimed";
-export type ClaimResult = { ok: true } | ClaimFailure;
 export type ClaimFailure =
   | { ok: false; reason: "unknown-comment" | "comment-resolved"; message: string }
   | { ok: false; reason: "already-claimed"; message: string; claimedBy: string };

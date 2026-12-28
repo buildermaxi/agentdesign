@@ -3,11 +3,15 @@
   // `bun run lint:unused`: code nothing uses. An entry is a file something starts by its path, which Knip
   // cannot see: the bundles of `scripts/build.ts`, and the programs tests spawn.
   "ignoreExportsUsedInFile": true,
+  // The packages are private: what an `index.ts` exports and no other file takes is unused too.
+  "includeEntryExports": true,
+  // But for types: one that a signature of the package needs has a name there, used or not.
+  "ignoreIssues": { "packages/*/src/{index,testing}.ts": ["types"] },
   // Two names of one value may be two limits that happen to be equal (`bridge.ts`).
   "exclude": ["duplicates"],
   "workspaces": {
     ".": {
-      "entry": ["scripts/*.ts"],
+      "entry": ["scripts/*.test.ts", "scripts/google-fonts.ts"],
       "project": ["scripts/**/*.ts"],
       // `scripts/electron.ts` requires it from `packages/desktop`, which declares it.
       "ignoreDependencies": ["electron"],
@@ -17,13 +21,13 @@
       "project": ["{src,tests}/**/*.ts"],
     },
     "packages/mcp": {
-      "entry": ["tests/*.test.ts", "evals/{run,smoke}.ts"],
+      "entry": ["tests/*.test.ts", "evals/run.ts"],
       "project": ["{src,tests,evals}/**/*.ts"],
     },
     "packages/server": {
       "entry": [
         "src/{main,app-main,access-main}.ts",
-        "tests/{*.test,rehearse,smoke/*,fixtures/*}.ts",
+        "tests/{*.test,fixtures/{crashing-server,write-loop}}.ts",
       ],
       "project": ["{src,tests}/**/*.ts"],
     },

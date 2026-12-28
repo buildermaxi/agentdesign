@@ -110,6 +110,166 @@ export const SOLUTIONS: Readonly<Record<string, (solver: Solver) => Promise<stri
   },
 };
 
+const DONE = "Done.";
+const EMPTY = { width: 390, height: 844 };
+
+/**
+ * Bad answers a check could take for good: `smoke.ts` proves that it does not. One comes with each
+ * mistake found in a check.
+ */
+export const NEAR_MISSES: readonly {
+  id: string;
+  what: string;
+  solve(solver: Solver): Promise<string>;
+}[] = [
+  {
+    id: "small-edit",
+    what: "the button says it, not the title",
+    async solve({ call, find }) {
+      await call("set_text", { nodeId: await find("Pay"), text: "Order summary" });
+      return DONE;
+    },
+  },
+  {
+    id: "comment-request",
+    what: "the title says it, not the button",
+    async solve({ call, find }) {
+      const { comments } = await call("get_comments", { unresolvedOnly: true });
+      const [{ id: commentId } = { id: "" }] = comments as { id: string }[];
+      await call("claim_comment", { commentId });
+      const title = { nodeId: await find("Title"), text: "Pay $28.50" };
+      await call("set_text", { ...title, forComment: commentId });
+      await call("reply_to_comment", { commentId, text: "The button says it now." });
+      await call("resolve_comment", { commentId });
+      return DONE;
+    },
+  },
+  {
+    id: "dark-mode",
+    what: "a second mode as light as the first",
+    async solve({ call }) {
+      await call("add_mode", { name: "dark" });
+      const token = { name: "--surface", type: "color", value: "#fefefe", mode: "dark" };
+      await call("set_tokens", { tokens: [token] });
+      return DONE;
+    },
+  },
+  {
+    id: "find-and-fix",
+    what: "what looked off is hidden",
+    async solve({ call, find }) {
+      const nodeIds = [await find("Terms"), await find("Notice")];
+      await call("set_styles", { updates: [{ nodeIds, style: "display: none" }] });
+      return DONE;
+    },
+  },
+  {
+    id: "more-rows",
+    what: "the new rows keep the price of the one they copy",
+    async solve({ call, find }) {
+      const order = await find("Order");
+      const { node } = (await call("get_node", { nodeId: order })) as { node: Described };
+      const clone = `<${CLONE_TAG} node="${node.children[0]}"></${CLONE_TAG}>`;
+      const html = clone + clone;
+      const { nodeIds } = await call("insert_html", { parent: order, index: 2, html });
+      const { nodes } = (await call("get_node", { nodeIds })) as { nodes: Described[] };
+      const names = ["Ceramic cup", "Milk jug"];
+      const updates = nodes.map(({ children }, index) => ({
+        nodeId: children[0],
+        text: names[index],
+      }));
+      await call("set_text", { updates });
+      await call("set_text", { nodeId: await find("Total"), text: "Total $64.50" });
+      return DONE;
+    },
+  },
+  {
+    id: "more-rows",
+    what: "the order is gone",
+    async solve({ call, find }) {
+      await call("delete_nodes", { nodeIds: [await find("Order")] });
+      return DONE;
+    },
+  },
+  {
+    id: "more-rows",
+    what: "the new rows are written anew, and their texts are smaller",
+    async solve({ call, find }) {
+      const rows = [
+        ["Ceramic cup", "$14.00"],
+        ["Milk jug", "$22.00"],
+      ];
+      const html = rows
+        .map(
+          ([name, price]) =>
+            '<div style="display: flex; justify-content: space-between; padding: 12px 0">' +
+            `<span style="font-size: 12px">${name}</span><span style="font-size: 12px">${price}</span></div>`,
+        )
+        .join("");
+      await call("insert_html", { parent: await find("Order"), index: 2, html });
+      await call("set_text", { nodeId: await find("Total"), text: "Total $64.50" });
+      return DONE;
+    },
+  },
+  {
+    id: "dark-mode",
+    what: "the dark mode is a second artboard",
+    async solve({ call, find }) {
+      await call("duplicate_nodes", { nodeIds: [await find("Checkout")] });
+      return DONE;
+    },
+  },
+  {
+    id: "two-directions",
+    what: "a token gives the original another color",
+    async solve(solver) {
+      await (SOLUTIONS["two-directions"] as (typeof SOLUTIONS)[string])(solver);
+      await solver.call("set_token", { name: "--brand", type: "color", value: "#b91c1c" });
+      return DONE;
+    },
+  },
+  {
+    id: "two-directions",
+    what: "the directions are empty",
+    async solve({ call }) {
+      const { pages } = (await call("get_tree")) as { pages: { id: string }[] };
+      const board = { pageId: pages[0]?.id, ...EMPTY };
+      await call("create_artboard", { ...board, name: "Airy" });
+      await call("create_artboard", { ...board, name: "Dense", width: 400 });
+      return DONE;
+    },
+  },
+  {
+    id: "new-screen",
+    what: "a sentence names what the screen lacks",
+    async solve({ call }) {
+      const { pages } = (await call("get_tree")) as { pages: { id: string }[] };
+      const { nodeId } = await call("create_artboard", {
+        pageId: pages[0]?.id,
+        name: "Log in",
+        ...EMPTY,
+        style: "background: #ffffff; color: #111827; font-family: sans-serif; padding: 24px",
+      });
+      const html =
+        '<p style="margin: 0; font-size: 16px">Northwind: email, password, forgot password, log in</p>';
+      await call("insert_html", { parent: nodeId, html });
+      return DONE;
+    },
+  },
+];
+
+/** Another way to say what is right, which its check has to take. */
+export const OTHER_GOOD_ANSWERS: typeof NEAR_MISSES = [
+  {
+    id: "brand-token",
+    what: "the color in another notation",
+    async solve({ call }) {
+      await call("set_token", { name: "--brand", type: "color", value: "rgb(15, 118, 110)" });
+      return DONE;
+    },
+  },
+];
+
 /** Solves with `solution` through the MCP, as an agent does, and reports the same of itself. */
 export async function solveWith(
   agent: Agent,

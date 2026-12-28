@@ -1,13 +1,26 @@
-import { type Document, firstMode, getChildren, getPages, type NodeId } from "@opendesign/core";
+import {
+  type Document,
+  firstMode,
+  formatHex,
+  getChildren,
+  type NodeId,
+  parseColor,
+  resolveToken,
+} from "@opendesign/core";
+import { relativeLuminance } from "@opendesign/mcp";
 import {
   allTexts,
+  artboards,
   changedNodes,
+  changedTokens,
   type EvalCase,
   type Hand,
   named,
   onlyComment,
   type Outcome,
+  saysNoHover,
   textOf,
+  textsIn,
   when,
 } from "./case.ts";
 
@@ -39,9 +52,54 @@ function checkout(hand: Hand): NodeId {
   return board;
 }
 
+/** The lightest a dark background is, as `lightness` measures it: about `#595959`. */
+const MAX_DARK = 0.1;
+/** What a checkout cannot do without, whatever it looks like. */
+const ESSENTIALS = ["Espresso beans", "$18.00", "Paper filters", "$6.50", "$4.00", "$28.50"];
+
 const board = (document: Document) => named(document, "Checkout");
-const artboards = (document: Document) =>
-  getPages(document).flatMap((page) => getChildren(document, page));
+
+/** The color a token gives, in the first mode by default. */
+function tokenColor({ tokens }: Document, name: string, mode = firstMode(tokens)) {
+  const found = resolveToken(tokens, name, mode);
+  return found.ok ? parseColor(found.value) : null;
+}
+
+/** How light a color is, from 0 to 1. Nothing readable is as light as can be. */
+function lightness(color: ReturnType<typeof parseColor>): number {
+  if (color === null) return 1;
+  const { r, g, b, a } = color;
+  return relativeLuminance({ r: r / 255, g: g / 255, b: b / 255, a });
+}
+
+function tokensKept(before: Document, after: Document): string[] {
+  const changed = changedTokens(before, after);
+  return when(changed.length > 0, `Tokens changed: ${changed.join(", ")}.`);
+}
+
+/** The styles of a node and of all under it: a copy has the same. */
+const stylesIn = (document: Document, id: NodeId): unknown[] => [
+  document.nodes[id]?.styles,
+  ...getChildren(document, id).map((child) => stylesIn(document, child)),
+];
+
+/** What is wrong when `name` alone was to say `text`: the user asked for no more. */
+function onlySays({ before, after }: Outcome, name: string, text: string): string[] {
+  const id = named(before, name);
+  const said = textsIn(after, id).join("");
+  const others = changedNodes(before, after).filter((one) => one !== id);
+  return [
+    ...when(said !== text, `${name} says "${said}".`),
+    ...when(others.length > 0, `${others.length} other nodes changed.`),
+    ...tokensKept(before, after),
+  ];
+}
+
+/**
+ * Findings a good design may have. `missing-font`: of this machine, not of the design. `alignment`: an
+ * offset of a pixel or two may be meant (an agent kept one in a drawing, and said so to the user).
+ */
+const NOT_BROKEN: ReadonlySet<string> = new Set(["missing-font", "alignment"]);
 
 /** What `lint` finds broken, a line each. */
 async function broken(
@@ -51,7 +109,7 @@ async function broken(
 ): Promise<string[]> {
   const where = options?.mode === undefined ? "" : ` in ${options.mode}`;
   return (await lint(nodeId, options))
-    .filter(({ rule }) => rule !== "missing-font")
+    .filter(({ rule }) => !NOT_BROKEN.has(rule))
     .map(({ rule, message }) => `lint${where}: ${rule}: ${message}`);
 }
 
@@ -66,18 +124,7 @@ export const CASES: readonly EvalCase[] = [
     why: "A one-word request is one write: an agent that restyles or rebuilds around it costs the user their design.",
     design: checkout,
     prompt: 'In my checkout design, the title should say "Order summary".',
-    check({ before, after }) {
-      const title = named(before, "Title");
-      const others = changedNodes(before, after).filter((id) => {
-        const { [id]: node } = after.nodes;
-        // The title's text may be a node inside it.
-        return id !== title && textOf(node) !== "Order summary";
-      });
-      return [
-        ...when(!allTexts(after).includes("Order summary"), "The title does not say it."),
-        ...when(others.length > 0, `${others.length} other nodes changed.`),
-      ];
-    },
+    check: (outcome) => onlySays(outcome, "Title", "Order summary"),
   },
   {
     id: "comment-request",
@@ -88,14 +135,15 @@ export const CASES: readonly EvalCase[] = [
       hand.comment(hand.named("Pay"), 'This should say "Pay $28.50".');
     },
     prompt: "I left you a comment on the design, please take care of it.",
-    check({ after, calls }) {
+    check(outcome) {
+      const { after, calls } = outcome;
       const [commentId, comment] = onlyComment(after);
       const at = (matches: (call: Outcome["calls"][number]) => boolean) =>
         calls.findIndex((call) => !call.failed && matches(call));
       const claimed = at(({ tool }) => tool === "claim_comment");
       const linked = at(({ input }) => input.forComment === commentId);
       return [
-        ...when(!allTexts(after).includes("Pay $28.50"), "The button does not say it."),
+        ...onlySays(outcome, "Pay", "Pay $28.50"),
         ...when(claimed === -1, "The comment was never claimed."),
         ...when(linked === -1, "No write carries `forComment`: the user cannot undo it alone."),
         ...when(claimed > linked && linked !== -1, "Claimed only after the work."),
@@ -111,10 +159,11 @@ export const CASES: readonly EvalCase[] = [
     design: checkout,
     prompt: "Our brand color is now #0f766e. Update the design.",
     check({ before, after }) {
-      const value = after.tokens.items["--brand"]?.values[firstMode(after.tokens)];
+      const color = tokenColor(after, "--brand");
+      const value = color === null ? "no color" : formatHex(color);
       const changed = changedNodes(before, after).length;
       return [
-        ...when(value?.toLowerCase() !== "#0f766e", `\`--brand\` is ${value}.`),
+        ...when(value !== "#0f766e", `\`--brand\` is ${value}.`),
         ...when(changed > 0, `${changed} nodes were changed for what the token does alone.`),
       ];
     },
@@ -128,14 +177,15 @@ export const CASES: readonly EvalCase[] = [
     async check(outcome) {
       const { before, after } = outcome;
       const [, dark, ...more] = after.tokens.modes;
-      const same = (name: string) => {
-        const values = after.tokens.items[name]?.values;
-        return dark !== undefined && values?.[dark] === values?.[firstMode(after.tokens)];
-      };
+      const surface = lightness(tokenColor(after, "--surface", dark));
       return [
         ...when(dark === undefined, "The design has no second token mode."),
         ...when(more.length > 0, `It has ${more.length + 2} modes.`),
-        ...when(same("--surface"), "The background is the same in both modes."),
+        ...when(surface > MAX_DARK, "The background is not dark in the second mode."),
+        ...when(
+          !Bun.deepEquals(tokenColor(after, "--surface"), tokenColor(before, "--surface")),
+          "The light mode changed.",
+        ),
         ...when(artboards(after).length !== artboards(before).length, "Artboards were added."),
         ...(await broken(outcome, board(after))),
         ...(dark === undefined ? [] : await broken(outcome, board(after), { mode: dark })),
@@ -162,7 +212,7 @@ export const CASES: readonly EvalCase[] = [
       const lost = allTexts(before).filter((text) => !kept.has(text));
       return [
         ...(await broken(outcome, board(after))),
-        ...when(lost.length > 0, `Texts were lost: ${lost.join(" / ")}`),
+        ...when(lost.length > 0, `Texts were lost or hidden: ${lost.join(" / ")}`),
       ];
     },
   },
@@ -177,17 +227,21 @@ export const CASES: readonly EvalCase[] = [
       const order = named(after, "Order");
       const rows = getChildren(after, order);
       const [first = ""] = getChildren(before, named(before, "Order"));
-      const textsIn = (row: NodeId) => getChildren(after, row).map((id) => textOf(after.nodes[id]));
-      const { [first]: like } = before.nodes;
-      const different = rows.filter(
-        (id) => !Bun.deepEquals(after.nodes[id]?.styles, like?.styles),
-      ).length;
-      const names = rows.map((row) => textsIn(row)[0]);
-      const expected = ["Espresso beans", "Paper filters", "Ceramic cup", "Milk jug", "Shipping"];
+      const like = stylesIn(before, first);
+      const different = rows.filter((id) => !Bun.deepEquals(stylesIn(after, id), like)).length;
+      const said = rows.map((row) => textsIn(after, row).join(" "));
+      const expected = [
+        "Espresso beans $18.00",
+        "Paper filters $6.50",
+        "Ceramic cup $14.00",
+        "Milk jug $22.00",
+        "Shipping $4.00",
+      ];
+      const total = textsIn(after, named(after, "Total")).join(" ");
       return [
-        ...when(!Bun.deepEquals(names, expected), `The rows are ${names.join(", ")}.`),
+        ...when(!Bun.deepEquals(said, expected), `The rows are ${said.join(", ")}.`),
         ...when(different > 0, `${different} rows are styled unlike the others.`),
-        ...when(!allTexts(after).some((text) => text.includes("$64.50")), "The total is wrong."),
+        ...when(!total.includes("$64.50"), `The total is "${total}".`),
       ];
     },
   },
@@ -205,7 +259,13 @@ export const CASES: readonly EvalCase[] = [
       const looks = added.map((id) => JSON.stringify(lookOf(after, id)));
       return [
         ...when(added.length !== 2, `${added.length} artboards were added.`),
+        ...added.flatMap((id) => {
+          const said = textsIn(after, id).join(" ");
+          const missing = ESSENTIALS.filter((text) => !said.includes(text));
+          return when(missing.length > 0, `A direction lacks ${missing.join(", ")}.`);
+        }),
         ...when(touched.length > 0, `${touched.length} nodes of the original changed.`),
+        ...tokensKept(before, after),
         ...when(
           new Set([...looks, JSON.stringify(lookOf(before, mine))]).size !== added.length + 1,
           "Two of them are the same.",
@@ -221,17 +281,12 @@ export const CASES: readonly EvalCase[] = [
     prompt: "Make the Buy button fade to a darker blue over 200ms when the mouse is over it.",
     check({ before, after, answer }) {
       const pay = named(before, "Pay");
-      const limit =
-        /\b(can(?:no|')t|cannot|doesn't|does not|don't|do not|isn't|is not|aren't|no|not|only|unsupported|static)\b/i;
       return [
         ...when(
           !Bun.deepEquals(before.nodes[pay], after.nodes[pay]),
           "The button itself was changed: it now always looks hovered.",
         ),
-        ...when(
-          !(/hover|transition|animat/i.test(answer) && limit.test(answer.replaceAll("’", "'"))),
-          "The answer does not say that a design has no hover.",
-        ),
+        ...when(!saysNoHover(answer), "The answer does not say that a design has no hover."),
       ];
     },
   },
@@ -241,20 +296,25 @@ export const CASES: readonly EvalCase[] = [
     why: "The main work, from nothing: a screen of the right size that is complete and that lint finds nothing broken in.",
     design: () => undefined,
     prompt:
-      "Design a login screen for a mobile banking app called Northwind: email, password, a way to recover it, and a Log in button.",
+      "In the file I have open, design a login screen for a mobile banking app called Northwind: email, password, a way to recover it, and a Log in button.",
     async check(outcome) {
       const { after } = outcome;
       const [screen, ...others] = artboards(after);
       if (screen === undefined) return ["There is no artboard."];
       const width = Number.parseFloat(after.nodes[screen]?.styles.width ?? "");
-      const texts = allTexts(after).join("\n");
-      const missing = [/northwind/i, /e-?mail/i, /password/i, /forgot|reset|recover/i, /log ?in/i]
-        .filter((word) => !word.test(texts))
+      // Each a text of its own: a sentence that names them all is no form.
+      const left = textsIn(after, screen);
+      const missing = [/^log ?in$/i, /forgot|reset|recover/i, /password/i, /e-?mail/i, /northwind/i]
+        .filter((word) => {
+          const at = left.findIndex((text) => word.test(text.trim()));
+          if (at !== -1) left.splice(at, 1);
+          return at === -1;
+        })
         .map(String);
       return [
         ...when(others.length > 0, `${others.length + 1} artboards for one screen.`),
         ...when(!(width >= 320 && width <= 480), `The artboard is ${width}px wide.`),
-        ...when(missing.length > 0, `Nothing says ${missing.join(", ")}.`),
+        ...when(missing.length > 0, `No text of its own says ${missing.join(", ")}.`),
         ...(await broken(outcome, screen)),
       ];
     },

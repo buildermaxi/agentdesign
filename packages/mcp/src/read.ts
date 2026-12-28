@@ -41,7 +41,6 @@ export {
   DEFAULT_TREE_DEPTH,
   entriesOf,
   MAX_TREE_DEPTH,
-  type NodeDetails,
   type ReadFailure,
   TREE_TEXT_LIMIT,
   type TreeEntry,

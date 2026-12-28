@@ -21,34 +21,21 @@ export type {
   NativeSide,
   Unsaved,
 } from "./app-host.ts";
-export {
-  type AssetUsage,
-  openAssetUsage,
-  recordingAccess,
-  USAGE_FILE,
-  writeDesignFile,
-} from "./asset-usage.ts";
+export { type AssetUsage } from "./asset-usage.ts";
 export { defaultAssetsFolder } from "./assets-folder.ts";
 export {
   type AtomicWriteOps,
   type CreateFileOps,
   type CreateResult,
-  createFileAtomic,
-  errorMessage,
-  syncFolder,
-  temporaryFor,
   type WriteResult,
-  writeFileAtomic,
 } from "./atomic-write.ts";
 export {
   BUNDLE_DESIGN,
   BUNDLE_LIMITS,
   bundlePathFor,
   designPathFor,
-  exportBundle,
   type ExportResult,
   isBundlePath,
-  openBundle,
 } from "./bundle.ts";
 export {
   CAPTURE_START_MARGIN_MS,
@@ -65,13 +52,11 @@ export type {
   ServedDocument,
 } from "./document.ts";
 export {
-  createDocumentService,
   type DocumentService,
   type DocumentServiceOptions,
   type DocumentView,
   type LoadedDocument,
 } from "./document-service.ts";
-export { withDesignLock, withLock } from "./file-lock.ts";
 export {
   type CachedFace,
   type CachedFamily,
@@ -79,18 +64,9 @@ export {
   FONT_INDEX_VERSION,
   fontStylesheet,
   type FontType,
-  isFontWeight,
-  MAX_FONT_FILE_BYTES,
-  readFontIndex,
   RENDER_FONT_PATH,
 } from "./font-cache.ts";
-export {
-  backupBeforeMigration,
-  createFolder,
-  type ReadResult,
-  readTextFile,
-  resolvePath,
-} from "./files.ts";
+export { type ReadResult } from "./files.ts";
 export { openFontLibrary } from "./font-library.ts";
 export { createFontService, createInstalledFonts } from "./fonts.ts";
 export { createHostClient, type HostClient, type NotThere } from "./host-client.ts";
@@ -112,12 +88,10 @@ export {
   type HostIdentity,
   incompatibility,
 } from "./host-protocol.ts";
-export { createImageImport } from "./image-import.ts";
 export { type ImageLibrary, libraryFiles, openImageLibrary } from "./image-library.ts";
-export { createLibraryCleanup, type LibraryCleanup } from "./library-cleanup.ts";
+export { type LibraryCleanup } from "./library-cleanup.ts";
 export { type Library, type RenderResources, renderResources } from "./library.ts";
-export { moveFile } from "./move-file.ts";
-export { type NewDocument, newDocument } from "./new-document.ts";
+export { type NewDocument } from "./new-document.ts";
 export {
   accessibilityOf,
   captureDensity,
@@ -128,11 +102,6 @@ export {
   RenderError,
   setDensity,
 } from "./page.ts";
-export { type HowToWrite, saveDesign, type SaveDesign } from "./save-design.ts";
-export {
-  THUMBNAIL_MAX_RATIO,
-  THUMBNAIL_SIDE,
-  thumbnailArtboard,
-  thumbnailPage,
-} from "./thumbnail-page.ts";
+export { type HowToWrite, type SaveDesign } from "./save-design.ts";
+export { THUMBNAIL_MAX_RATIO, THUMBNAIL_SIDE } from "./thumbnail-page.ts";
 export { openZip } from "./zip.ts";

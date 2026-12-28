@@ -514,8 +514,6 @@ export type MainActionId = IdOf<"main">;
 export type RendererActionId = IdOf<"renderer">;
 /** The actions of the text editor's keymap. */
 export type TextActionId = IdOf<"text">;
-/** The keys the canvas handles as gestures. */
-export type KeyActionId = IdOf<"key">;
 
 function idsOf<Kind extends ActionKind>(kind: Kind): readonly IdOf<Kind>[] {
   return ACTIONS.filter((action) => action.kind === kind).map((action) => action.id as IdOf<Kind>);

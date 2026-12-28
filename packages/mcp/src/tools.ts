@@ -193,7 +193,7 @@ export const SERVER_INSTRUCTIONS = [
  * changes conflicts with a later change (`reason` is `conflict`), cannot go back to the checkpoint
  * asked for (`reason` is a `CheckpointFailureReason`) or names no comment (`unknown-comment`), `font` a Google
  * Fonts family could not be added (`reason` is a `FontFailureReason`), `claim` a comment could not
- * be claimed or released (`reason` is a `ClaimFailureReason`).
+ * be claimed or released (`reason` is that of a `ClaimFailure`).
  */
 export type ToolError = {
   kind:

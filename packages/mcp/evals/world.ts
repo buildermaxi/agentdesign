@@ -3,7 +3,14 @@ import { type Agent, connectAgent } from "@opendesign/mcp/testing";
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type AgentRun, drawDesign, type EvalCase, type Finding } from "./case.ts";
+import {
+  type AgentRun,
+  drawDesign,
+  type EvalCase,
+  type Finding,
+  type Outcome,
+  WrongDesign,
+} from "./case.ts";
 
 /** Where the product under test is: `opendesign serve`, built by `bun run evals`. */
 const SERVER = join(import.meta.dir, "../../../dist/serve.mjs");
@@ -48,7 +55,7 @@ export async function runCase<Report extends AgentRun>(
     // Open, as the file the user talks about is.
     await output(grader, "open_file", { path: file });
     const report = await agent({ url, folder, prompt });
-    const problems = await check({
+    const problems = await judge(check, {
       ...report,
       before,
       after: read(await Bun.file(file).text()),
@@ -64,10 +71,20 @@ export async function runCase<Report extends AgentRun>(
     });
     return { problems, report };
   } finally {
-    await grader?.close();
+    // A connection that is broken already keeps neither the server nor the folder.
+    await grader?.close().catch(() => undefined);
     server.kill();
     await server.exited;
     await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function judge(check: EvalCase["check"], outcome: Outcome): Promise<string[]> {
+  try {
+    return await check(outcome);
+  } catch (error) {
+    if (error instanceof WrongDesign) return [error.message];
+    throw error;
   }
 }
 

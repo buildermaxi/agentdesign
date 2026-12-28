@@ -5,6 +5,8 @@ import {
   createDocument,
   createSession,
   type Document,
+  getChildren,
+  getPages,
   type Node,
   type NodeId,
 } from "@opendesign/core";
@@ -86,19 +88,42 @@ export function drawDesign(draw: EvalCase["design"]): { document: Document; text
   return { document: session.document, text: session.serialize() };
 }
 
-/** The one node named `name`. Throws without exactly one: a case names each it looks for once. */
+/** The design lacks what every good answer has, so there is no more to check: the agent failed. */
+export class WrongDesign extends Error {}
+
+/** The one node named `name`. A `WrongDesign` without exactly one: a case names each it looks for once. */
 export function named(document: Document, name: string): NodeId {
   const ids = Object.keys(document.nodes).filter((id) => document.nodes[id]?.name === name);
-  if (ids.length !== 1) throw new Error(`${ids.length} nodes named ${name}.`);
+  if (ids.length !== 1) throw new WrongDesign(`${ids.length} nodes are named ${name}.`);
   return ids[0] as NodeId;
 }
 
 export const textOf = (node: Node | undefined): string | undefined =>
   node?.type === "Text" ? node.text : undefined;
 
-/** The text of every Text node, in no order. */
+/** The texts under `id`, itself included, in order, but for what is hidden. */
+export function textsIn(document: Document, id: NodeId): string[] {
+  const { [id]: node } = document.nodes;
+  if (node === undefined || isHidden(node)) return [];
+  const own = textOf(node);
+  return [
+    ...(own === undefined ? [] : [own]),
+    ...getChildren(document, id).flatMap((child) => textsIn(document, child)),
+  ];
+}
+
+const isHidden = ({ hidden, styles }: Node): boolean =>
+  hidden ||
+  styles.display === "none" ||
+  styles.visibility === "hidden" ||
+  Number.parseFloat(styles.opacity ?? "1") === 0;
+
+export const artboards = (document: Document): NodeId[] =>
+  getPages(document).flatMap((page) => getChildren(document, page));
+
+/** The texts of every artboard, but for what is hidden. */
 export const allTexts = (document: Document): string[] =>
-  Object.values(document.nodes).flatMap((node) => textOf(node) ?? []);
+  artboards(document).flatMap((id) => textsIn(document, id));
 
 /** The nodes whose own content or place differs, those added and those removed included. */
 export function changedNodes(before: Document, after: Document): NodeId[] {
@@ -110,12 +135,32 @@ export function changedNodes(before: Document, after: Document): NodeId[] {
   );
 }
 
+/** The tokens there were whose values differ now, or that are gone: what uses them looks different. */
+export const changedTokens = (before: Document, after: Document): string[] =>
+  Object.keys(before.tokens.items).filter(
+    (name) => !Bun.deepEquals(before.tokens.items[name], after.tokens.items[name]),
+  );
+
 /** The one comment of a design. */
 export function onlyComment(document: Document): [id: string, comment: Comment] {
   const [first, ...others] = Object.entries(document.comments);
-  if (first === undefined || others.length > 0) throw new Error("Not one comment.");
+  if (first === undefined || others.length > 0)
+    throw new WrongDesign("The design no longer has its one comment.");
   return first;
 }
+
+/** Whether an answer says that a design has no hover: a sentence on it that says no. */
+export const saysNoHover = (answer: string): boolean =>
+  answer
+    .replaceAll("’", "'")
+    .split(/[.!?\n]+(?:\s|$)/)
+    .some(
+      (sentence) =>
+        /hover|transition|animat|\bfade/i.test(sentence) &&
+        /n't\b|\bcannot\b|\bnot\b|\bno\b|\bunable\b|\bunavailable\b|\bunsupported\b|\bstatic\b/i.test(
+          sentence,
+        ),
+    );
 
 /** `message` when `wrong`: a line of a check. */
 export const when = (wrong: boolean, message: string): string[] => (wrong ? [message] : []);

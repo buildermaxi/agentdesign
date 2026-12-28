@@ -41,12 +41,14 @@ describe("a run", () => {
     const passes = 'import { test } from "bun:test"; test("passes", () => {});';
     await Bun.write(join(root, "one.test.ts"), passes);
     await Bun.write(join(root, "in/two.test.ts"), passes);
+    await Bun.write(join(root, ".hidden.test.ts"), passes);
     await Bun.write(join(root, "node_modules/x/x.test.ts"), passes);
+    await Bun.write(join(root, ".folder/x.test.ts"), passes);
   });
   afterAll(() => rm(root, { recursive: true }));
 
-  test("lists the files bun runs, and none of a dependency", () => {
-    expect(testFiles(root)).toEqual(["in/two.test.ts", "one.test.ts"]);
+  test("lists the files bun runs, and none of a dependency or a hidden folder", () => {
+    expect(testFiles(root)).toEqual([".hidden.test.ts", "in/two.test.ts", "one.test.ts"]);
   });
 
   test("passes when every file ran", async () => {
@@ -54,10 +56,10 @@ describe("a run", () => {
   }, 60_000);
 
   test("fails, and names the file, when bun left one out and still passed", async () => {
-    // What bun once did by itself (#10): here it is asked for one of the two files.
+    // What bun once did by itself (#10): here it is asked for one of the files.
     expect(await runTests({ root, quiet: true, only: ["one.test.ts"] })).toEqual({
       exitCode: 1,
-      notRun: ["in/two.test.ts"],
+      notRun: [".hidden.test.ts", "in/two.test.ts"],
     });
   }, 60_000);
 

@@ -6,15 +6,18 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** The files `bun test` looks for, dependencies left out as it does. */
+/**
+ * The files `bun test` looks for, a hidden one included; as it does, dependencies and hidden folders are
+ * left out.
+ */
 const TEST_FILES = new Bun.Glob("**/*{.,_}{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}");
 const FLAGS = ["--parallel", "--no-isolate", "--timeout", "60000"];
 
 /** Every test file under `root`, by its path from there. */
 export function testFiles(root: string): string[] {
-  return [...TEST_FILES.scanSync({ cwd: root })]
+  return [...TEST_FILES.scanSync({ cwd: root, dot: true })]
     .map((file) => file.replaceAll("\\", "/"))
-    .filter((file) => !file.split("/").includes("node_modules"))
+    .filter((file) => !/(^|\/)(node_modules|\.[^/]*)\//.test(file))
     .toSorted();
 }
 

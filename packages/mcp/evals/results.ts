@@ -28,6 +28,13 @@ export const needsAnother = (samples: readonly Sample[]): boolean =>
   samples.every(({ problems }) => problems !== undefined) &&
   failed(samples).length === 1;
 
+/** Of `bun run evals`: 2 when a sample was not judged or did not run (`left`), else 1 when a case failed. */
+export function exitCodeOf(samples: readonly Sample[], left: number): 0 | 1 | 2 {
+  if (left > 0 || samples.some(({ problems }) => problems === undefined)) return 2;
+  const cases = [...Map.groupBy(samples, (one) => one.case).values()];
+  return cases.some((own) => verdictOf(own) === "fail") ? 1 : 0;
+}
+
 const failed = (samples: readonly Sample[]) =>
   samples.filter(({ problems = [] }) => problems.length > 0);
 const sum = (values: readonly number[]) => values.reduce((total, value) => total + value, 0);
