@@ -37,7 +37,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 
 ## Commands
 - `bun install`, then once per clone: `git config core.hooksPath .githooks`
-- `bun run check`: format check + lint + typecheck + tests. CI runs it, on Linux only: macOS is tested by hand.
+- `bun run check`: format check + lint + typecheck + tests. CI runs it on Linux, which `main` requires, and with
+  `smoke` on macOS, which it does not: read a failure there all the same.
 - `bun run smoke`: builds the app and runs the smoke test in real Electron (under `xvfb-run` on Linux with no
   display). When `packages/desktop` or `packages/ui` change, it is a gate too, and CI runs it. Never with
   `--no-sandbox`: if the OS blocks Chromium's sandbox, change the OS setting (see `.github/workflows/ci.yml`).
