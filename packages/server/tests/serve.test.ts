@@ -213,7 +213,7 @@ test("--assets takes an image library or an empty folder, and leaves any other a
   expect(await given("logos", logos)).toContain("is not an");
   const counts = { "usage.json": '{"visits":3}', [hash]: "" };
   expect(await given("counts", counts)).toContain("is not an");
-  // Another program's temporary file is not opendesign's to remove.
+  // Another program's temporary file is not agentdesign's to remove.
   expect(await given("empty", { ".unrelated.tmp": "theirs" })).toBeNull();
   const again = await serve({ folder: designs, port: 0, renderer, assets: join(base, "empty") });
   expect(again.ok).toBe(true);

@@ -188,7 +188,7 @@ export async function serverChecks(
   );
 
   await check(
-    "a design goes to opendesign serve and back: one writes it at a time, and nothing is lost",
+    "a design goes to agentdesign serve and back: one writes it at a time, and nothing is lost",
     async () => {
       const added = await running.inside.addImage(new Uint8Array(await readFile(photoPath)));
       assert(added.ok, "the photo was not added", added);
@@ -223,14 +223,14 @@ export async function serverChecks(
         assertEqual(await readFile(manifest.copy, "utf8"), text, "the copy of the design");
 
         const taken = await there.act("take", { manifest });
-        assert(taken?.ok === true, "opendesign serve did not take it", taken);
+        assert(taken?.ok === true, "agentdesign serve did not take it", taken);
         output(await theirs.call("create_page", { name: "Elsewhere", file: path }));
         // The app writes it no more, whoever asks.
         assertEqual(failure(await mine.call("open_file", { path })), "read-failed", "an agent");
         assertEqual(await running.tabs.open(path), false, "the person");
 
         const back = await there.act("release", { path });
-        assert(back?.ok === true, "opendesign serve did not let go of it", back);
+        assert(back?.ok === true, "agentdesign serve did not let go of it", back);
         assertEqual(
           failure(await theirs.call("create_page", { name: "Late", file: path })),
           "file-not-open",
@@ -262,14 +262,14 @@ export async function serverChecks(
         );
       } finally {
         await Promise.all([mine.close(), theirs.close()]);
-        assertEqual(await server.stop(), 0, "how opendesign serve ended");
+        assertEqual(await server.stop(), 0, "how agentdesign serve ended");
       }
     },
   );
 }
 
 /**
- * The window on the `opendesign serve` of `folder` that was there before it (`scripts/smoke.ts`
+ * The window on the `agentdesign serve` of `folder` that was there before it (`scripts/smoke.ts`
  * started it), which it joined on `answers`: the person was asked. It ends with the window closed.
  */
 export async function joinedChecks(

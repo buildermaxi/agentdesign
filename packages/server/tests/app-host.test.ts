@@ -522,7 +522,7 @@ describe("one design from one server to another", () => {
         .digest("hex"),
     );
     expect(await read(manifest.copy)).toBe(await read(path));
-    expect(closed).toEqual(["a.opendesign was handed over to another opendesign server."]);
+    expect(closed).toEqual(["a.opendesign was handed over to another agentdesign server."]);
 
     // This one writes it no more, whoever asks and however.
     const late = await bot.call("create_page", { name: "Late", file: path, transactionId });
@@ -572,7 +572,7 @@ describe("one design from one server to another", () => {
       ok: false,
       message: expect.stringContaining("handed over"),
     });
-    const refused = { ok: false, message: expect.stringContaining("another opendesign server") };
+    const refused = { ok: false, message: expect.stringContaining("another agentdesign server") };
     const replace = { document: full[1]!.id, to: path, replace: true };
     expect(await client.act("copy", replace)).toMatchObject(refused);
     expect(await client.act("move", replace)).toMatchObject(refused);
@@ -663,7 +663,7 @@ describe("one design from one server to another", () => {
     const text = await read(theirs);
     const bundle = join(designs, "theirs.opendesign.zip");
     expect(await client.act("export", { document: id, to: bundle })).toMatchObject({ ok: true });
-    const refused = { ok: false, message: expect.stringContaining("another opendesign server") };
+    const refused = { ok: false, message: expect.stringContaining("another agentdesign server") };
     expect(await client.act("copy", { document: id, to: theirs, replace: true })).toMatchObject(
       refused,
     );

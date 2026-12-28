@@ -196,7 +196,7 @@ describe.each(ERAS)("a %s client over stdio", (era) => {
     expect((await agent.client.listTools()).tools).toEqual([]);
     const down = toolError(await agent.call("create_page", { name: "P" }));
     expect(down).toMatchObject({ kind: "host", reason: "app-not-running" });
-    expect(down.message).toContain("start the opendesign app");
+    expect(down.message).toContain("start the agentdesign app");
     expect(down.message).toContain(url);
 
     const { host: inner } = memoryFixture();
@@ -240,7 +240,7 @@ describe.each(ERAS)("a %s client over stdio", (era) => {
     const agent = await bridged(`http://127.0.0.1:${port}/mcp`, "stdio-agent", era);
     expect((await agent.client.listPrompts()).prompts).toEqual([]);
     await expect(agent.client.getPrompt({ name: "design-review" })).rejects.toThrow(
-      "start the opendesign app",
+      "start the agentdesign app",
     );
     await serve({ documents: singleDocument(memoryFixture().host) }, port);
     await waitFor(() => agent.promptsChanged() === 1);
@@ -393,7 +393,7 @@ describe("the bridge process", () => {
       const run = Bun.spawnSync([process.execPath, BRIDGE, ...args], { stdin: "ignore" });
       expect(run.exitCode).toBe(2);
       expect(run.stdout.toString()).toBe("");
-      expect(run.stderr.toString()).toContain("Usage: opendesign mcp");
+      expect(run.stderr.toString()).toContain("Usage: agentdesign mcp");
     }
   });
 

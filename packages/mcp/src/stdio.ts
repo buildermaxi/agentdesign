@@ -47,12 +47,12 @@ export const STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  * The bridge's own name: its `serverInfo` in the opening exchange, and its client's name toward the
  * app (overridden on every tool call by the agent's). Never an author.
  */
-const BRIDGE_INFO: Implementation = { name: "opendesign-stdio", version: "0.0.0" };
+const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: "0.0.0" };
 
 /** The instructions of a bridge that opened while the app could not be reached. */
 export const NOT_RUNNING_INSTRUCTIONS =
-  "opendesign is not running, so its tools are not available yet. Ask the user to start the " +
-  "opendesign app: its tools and instructions appear once it is open.";
+  "agentdesign is not running, so its tools are not available yet. Ask the user to start the " +
+  "agentdesign app: its tools and instructions appear once it is open.";
 
 export type BridgeOptions = {
   /** The app's MCP endpoint. Defaults to `DEFAULT_MCP_URL`. */
@@ -66,7 +66,7 @@ export type BridgeOptions = {
 };
 
 /**
- * Serves MCP over stdio and relays it to the HTTP server of the open app (`opendesign mcp`). The
+ * Serves MCP over stdio and relays it to the HTTP server of the open app (`agentdesign mcp`). The
  * tool list, the prompts, the instructions and every result are the app's, passed through: the
  * bridge has no tool of its own. Each tool call reaches the app under the name the agent declared (on its
  * `initialize`, or on the request's own envelope), so its writes are its own in the history.
@@ -75,7 +75,7 @@ export type BridgeOptions = {
  * opening exchange gets `NOT_RUNNING_INSTRUCTIONS`, `tools/list` and `prompts/list` an empty list (an
  * error there makes some agents show a broken server), `prompts/get` a JSON-RPC error
  * (`RELAY_FAILED_CODE`) and a tool call an error result (`host`, `app-not-running`), both saying to
- * start opendesign. A call whose reply was lost (the app went away while it ran) gets
+ * start agentdesign. A call whose reply was lost (the app went away while it ran) gets
  * `outcome-unknown` instead: it may have been done. An agent given an empty list is sent that list's `list_changed` notification
  * once the app answers again. A request the app refuses at the HTTP level (too large, say) gets an
  * error result (`host`, `request-refused`) for a tool call, a JSON-RPC error for the others.
@@ -385,7 +385,7 @@ function relayFailure(url: URL, cause: unknown): RelayFailure {
   if (cause instanceof SdkHttpError) {
     return {
       reason: "request-refused",
-      message: `opendesign at ${url.href} refused the request (HTTP ${cause.status}): ${cause.message}`,
+      message: `agentdesign at ${url.href} refused the request (HTTP ${cause.status}): ${cause.message}`,
     };
   }
   return { reason: "app-not-running", message: notRunningMessage(url, cause) };
@@ -400,8 +400,8 @@ function callFailure(url: URL, failure: RelayFailure): RelayFailure {
   return {
     reason: "outcome-unknown",
     message:
-      `opendesign at ${url.href} stopped answering while this call ran: what it asks may or may ` +
-      "not have been done. Do not make a change again before you know: once opendesign runs, open " +
+      `agentdesign at ${url.href} stopped answering while this call ran: what it asks may or may ` +
+      "not have been done. Do not make a change again before you know: once agentdesign runs, open " +
       "the file with open_file and read it.",
   };
 }
@@ -419,7 +419,7 @@ function neverSent(error: unknown): boolean {
 
 function notRunningMessage(url: URL, cause: unknown): string {
   return (
-    `opendesign is not running, or does not answer at ${url.href}: start the opendesign app, ` +
+    `agentdesign is not running, or does not answer at ${url.href}: start the agentdesign app, ` +
     `then try again. (${asError(cause).message})`
   );
 }

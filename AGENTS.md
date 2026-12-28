@@ -1,10 +1,14 @@
-# opendesign — agent guide
+# agentdesign — agent guide
 
 Agent-first interface design tool: Electron desktop app, TypeScript end to end, MCP as the main product.
 
 ## Product
-opendesign is an interface design tool, close to Paper. Its main user is an agent (Claude Code, Codex, Cursor…)
+agentdesign is an interface design tool, close to Paper. Its main user is an agent (Claude Code, Codex, Cursor…)
 working through the MCP, which is the product; the human watches, comments and adjusts on the canvas.
+
+It was named opendesign, and may be installed beside that version: nothing of the machine is shared (port, data and projects
+folders, cookie, MCP name). Kept on purpose: the `.opendesign` files with what is written beside them (its locks keep both
+apps from overwriting each other), `opendesign://` references, `@opendesign/*` packages and names no one sees.
 
 - **The document is HTML with inline styles.** What is on the canvas is exactly the exported code, rendered by
   Chrome: we write no layout, text or GPU engine. No stylesheets or classes in a design, so no `@media` and no
@@ -61,8 +65,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run parity [--only=<fixture>]`: the six rendering tools on that Chromium and on the app's render window, within
   the tolerances of `docs/server-migration.md`. A gate when either renderer changes, and CI runs it.
 - `bun run dev [-- path/to/file.opendesign]`: builds into `dist/` and launches the app. `-- --join=<address>`: on the
-  `opendesign serve` there, on this machine, or a project of one elsewhere.
-- `bun run rehearse <file>`: a copy of a design from the app's server to `opendesign serve` and back, checked at each step.
+  `agentdesign serve` there, on this machine, or a project of one elsewhere.
+- `bun run rehearse <file>`: a copy of a design from the app's server to `agentdesign serve` and back, checked at each step.
 - `bun run perf`: measures generated test files in real Electron against `scripts/perf-budgets.json`. By hand
   only, not in `check` or CI.
 - `bun run latency`: the page on a host 150 ms away, in real Electron (`docs/shared-editing.md`). By hand only.
@@ -74,7 +78,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 |---|---|---|
 | `packages/core` | nodes, CSS subset, commands, patches, undo, file format | nothing: no DOM, Node, Bun or Electron |
 | `packages/mcp` | MCP tool definitions and transports | `core`, Node |
-| `packages/server` | the documents and all that is around them: files on disk, image library, fonts, bundles, Home; the server the app starts, `opendesign serve` with captures and no Electron, the remote server and its access | `core`, `mcp`, Node, `playwright-core`, `ws` |
+| `packages/server` | the documents and all that is around them: files on disk, image library, fonts, bundles, Home; the server the app starts, `agentdesign serve` with captures and no Electron, the remote server and its access | `core`, `mcp`, Node, `playwright-core`, `ws` |
 | `packages/desktop` | Electron main process: windows, tabs, menu, dialogs, the render window; a client of the server it starts or joins | `core`, `mcp`, `server`, Node, Electron |
 | `packages/ui` | renderer: scene, HUD, panels | `core`, DOM |
 

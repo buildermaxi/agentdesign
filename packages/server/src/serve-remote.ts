@@ -59,7 +59,7 @@ export type ServeRemoteOptions = {
    * `Host` and `Origin` taken. Whatever proxy is in front must leave `Host` as it was asked.
    */
   urls: readonly string[];
-  /** `0` lets the system pick a free port. Defaults to the app's, 7421. */
+  /** `0` lets the system pick a free port. Defaults to the app's, 7431. */
   port?: number;
   /** The page people open, built (`dist/renderer`). None unless given. */
   page?: string;
@@ -82,7 +82,7 @@ export type RunningRemoteService = {
 };
 
 /** A session of a browser. `__Host-`: over TLS alone, for this very host, and no other sets it. */
-const SESSION_COOKIE = "__Host-opendesign";
+const SESSION_COOKIE = "__Host-agentdesign";
 /** The longest `POST /auth/session` body: a token, and little else. */
 const MAX_SIGN_IN_BYTES = 4096;
 /** The longest request to the MCP. */

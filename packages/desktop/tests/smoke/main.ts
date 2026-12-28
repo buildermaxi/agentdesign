@@ -3,7 +3,7 @@
 // its MCP server, and reads the renderer with `executeJavaScript` on the constant scripts of
 // `scripts.ts`. With `--port-taken=<port>`, it instead checks an app whose MCP port another process
 // (`scripts/smoke.ts`) already holds, and which says why there with `--why=<text>`; with
-// `--joins=<port> --folder=<folder>`, one that joins the `opendesign serve` it started there; with
+// `--joins=<port> --folder=<folder>`, one that joins the `agentdesign serve` it started there; with
 // `--remote=<run> --port=<port> --folder=<folder>`, one on a server of another machine. Google
 // Fonts families come from `--font-server=<origin>`, a local stand-in `scripts/smoke.ts` runs, into the cache `--fonts-dir=<folder>`; with
 // `--fonts-offline=<folder>`, it checks an app started on that cache once the stand-in is gone.
@@ -254,7 +254,7 @@ async function run(): Promise<void> {
     fontsDir,
     ...home,
     googleFonts: googleFonts(),
-    // A free port: the default one may be held by an opendesign the developer has open.
+    // A free port: the default one may be held by an agentdesign the developer has open.
     mcpPort: 0,
     largerThanScreen: true,
     // No dialog: a bundle goes next to its design, and an extracted design whose name is taken
@@ -315,7 +315,7 @@ async function run(): Promise<void> {
         getPages(doc).map((id) => ({ name: doc.pages[id]?.name, current: id === first })),
         "page list",
       );
-      assertEqual(running.window.getTitle(), "sample.opendesign — opendesign", "window title");
+      assertEqual(running.window.getTitle(), "sample.opendesign — agentdesign", "window title");
     });
 
     await check(
@@ -1071,7 +1071,7 @@ async function run(): Promise<void> {
     await group("agents", () => agentsChecks(running, folder));
     await group("files", () => fileChecks(running, folder));
 
-    await check("opendesign serve finds the app's image library (#263)", async () => {
+    await check("agentdesign serve finds the app's image library (#263)", async () => {
       const library = join(app.getPath("userData"), "assets");
       assertEqual(defaultAssetsFolder(), library, "The two libraries differ.");
     });
@@ -1178,7 +1178,7 @@ async function run(): Promise<void> {
 }
 
 /**
- * An `opendesign serve` started on `folder` by somebody listens on `port`, where agents look for the
+ * An `agentdesign serve` started on `folder` by somebody listens on `port`, where agents look for the
  * app: the person joins it.
  */
 async function runJoined(port: number, folder: string): Promise<void> {
@@ -1210,7 +1210,6 @@ async function runJoined(port: number, folder: string): Promise<void> {
 async function runRemote(which: string, port: number, folder: string): Promise<void> {
   // Synchronous until `startApp`, as in the main run.
   const own = join(folder, "own");
-  app.setPath("userData", join(folder, "app"));
   const origin = argument("origin") ?? `http://127.0.0.1:${port}`;
   const place = {
     distDir: DIST,
@@ -1228,6 +1227,7 @@ async function runRemote(which: string, port: number, folder: string): Promise<v
     join: `${origin}/projects/${project}`,
     joinHeaders: place.headers,
     vault: TEST_VAULT,
+    dataDir: join(folder, "app"),
     assetsDir: join(own, "assets"),
     pickImageFile: async () => PHOTO,
     ...withoutTrash(homeOptions(own)),

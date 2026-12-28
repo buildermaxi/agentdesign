@@ -50,7 +50,7 @@ import { connectDocument } from "./sync.ts";
  */
 export type BrowserViewOptions = {
   /**
-   * What the addresses of the server begin with: `http://127.0.0.1:7421`, or a project of one that
+   * What the addresses of the server begin with: `http://127.0.0.1:7431`, or a project of one that
    * others reach, `https://design.example.com/projects/<id>`.
    */
   base: string;
@@ -94,7 +94,7 @@ const TABS_KEY = "opendesign.tabs";
 /** How often it is asked whether the access ended, while the link is down. */
 const REFUSED_EVERY_MS = 5_000;
 
-const APP_NAME = "opendesign";
+const APP_NAME = "agentdesign";
 const EXTENSION = /\.opendesign$/;
 const nameOf = (path: string) => (path.split(/[/\\]/).at(-1) ?? path).replace(EXTENSION, "");
 const titleOf = (tab: Tab | null) => (tab === null ? APP_NAME : `${tab.name} — ${APP_NAME}`);

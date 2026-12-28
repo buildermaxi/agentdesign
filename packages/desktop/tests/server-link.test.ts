@@ -34,7 +34,7 @@ const native: NativeSide = {
 };
 
 const IDENTITY: HostIdentity = {
-  name: "opendesign",
+  name: "agentdesign",
   version: "0.1.0",
   protocols: [...SYNC_PROTOCOLS],
   schema: SCHEMA_VERSION,
@@ -197,7 +197,7 @@ describe("a server of the window's own", () => {
     const own = link();
     await own.start();
     expect(await own.reach()).toBeNull();
-    expect(own.told.failures[0]).toStartWith("opendesign could not start its server: ");
+    expect(own.told.failures[0]).toStartWith("agentdesign could not start its server: ");
     expect(running).toEqual([]);
   });
 
@@ -318,7 +318,7 @@ describe("a server that was there", () => {
     await stop(theirs.server);
     await until(() => joined.now === null);
     for (const [other, why] of [
-      [{ ...IDENTITY, kind: "app" }, "another opendesign window"],
+      [{ ...IDENTITY, kind: "app" }, "another agentdesign window"],
       [{ ...IDENTITY, folder: "/others" }, "/others"],
     ] as const) {
       // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -363,7 +363,7 @@ describe("--join", () => {
     const own = link({ join: `http://127.0.0.1:${port}` });
     await own.start();
     expect(own.now?.owned).toBe(true);
-    expect(own.told.reports[0]).toContain("another opendesign window");
+    expect(own.told.reports[0]).toContain("another agentdesign window");
   });
 
   test("joins without asking, whatever the agents' port", async () => {
@@ -390,14 +390,14 @@ describe("--join", () => {
   });
 
   test("takes an address of this machine alone", () => {
-    expect(localOrigin("http://127.0.0.1:7421/mcp")).toBe("http://127.0.0.1:7421");
+    expect(localOrigin("http://127.0.0.1:7431/mcp")).toBe("http://127.0.0.1:7431");
     expect(localOrigin("http://localhost:1")).toBe("http://localhost:1");
     for (const other of [
       "https://127.0.0.1:1",
       "http://127.0.0.1.example.com:1",
       "http://192.168.0.2:1",
       "file:///etc/passwd",
-      "7421",
+      "7431",
     ]) {
       expect(localOrigin(other)).toBeNull();
     }
@@ -405,10 +405,10 @@ describe("--join", () => {
 
   test("one that asks for a server elsewhere, however wrong, never becomes one of this machine", () => {
     for (const local of [
-      "http://127.0.0.1:7421",
+      "http://127.0.0.1:7431",
       "http://localhost:1/mcp",
       "127.0.0.1:1",
-      "7421",
+      "7431",
     ]) {
       expect(isLocalAddress(local)).toBe(true);
     }
@@ -417,12 +417,12 @@ describe("--join", () => {
       "https://design.example.com/projects/0a",
       "HTTPS://design.example.com",
       "http://design.example.com",
-      "http://192.168.0.2:7421",
+      "http://192.168.0.2:7431",
       "design.example.com",
-      "100.64.1.2:7421",
+      "100.64.1.2:7431",
       "http://design.example.com/projects/0a",
       "design.example.com/projects/0a",
-      "http://127.0.0.1:7421/projects/0a",
+      "http://127.0.0.1:7431/projects/0a",
       "https:/typo",
     ]) {
       expect(isLocalAddress(other)).toBe(false);

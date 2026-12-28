@@ -28,7 +28,7 @@ const NO_FILES =
 
 export type ImageImportOptions = {
   library: ImageLibrary;
-  /** opendesign's, told to the servers downloaded from. */
+  /** agentdesign's, told to the servers downloaded from. */
   version: string;
   /** The addresses nothing is downloaded from. Defaults to `refusedAddress`. */
   refuses?: AddressRule;
@@ -73,7 +73,7 @@ export function createImageImport(options: ImageImportOptions): AssetStore {
     maxRedirects: options.maxRedirects ?? MAX_REDIRECTS,
     lookup: checkedLookup(options.resolveHost ?? systemResolveHost, refuses),
     refuses,
-    userAgent: `opendesign/${options.version}`,
+    userAgent: `agentdesign/${options.version}`,
   };
   /** The files found whole, by hash: their size and time when they were. */
   const checked = new Map<string, string>();

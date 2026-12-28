@@ -18,7 +18,7 @@ import type { Library } from "./library.ts";
 import type { Workspace } from "./workspace.ts";
 
 /**
- * One design from one server to another (#268): the app's to `opendesign serve`, or back. At any
+ * One design from one server to another (#268): the app's to `agentdesign serve`, or back. At any
  * time one process alone writes it. The one that lets go of it (`release`) stops the writes, saves,
  * reads its file again to check that it holds the last text, and says what it shows; it does not
  * open it again before `take`. The one that takes it (`take`) opens it only when the file, the

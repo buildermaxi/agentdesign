@@ -1,7 +1,7 @@
 // `bun run smoke`: builds the app and the smoke test's entry, then runs it in real Electron seven
 // times: the main run, an app started again on the main run's font cache with the font server gone,
-// one whose MCP port this process already holds, one that finds an opendesign of another version
-// there, one that joins the `opendesign serve` it finds there, and two on a project of a server of
+// one whose MCP port this process already holds, one that finds an agentdesign of another version
+// there, one that joins the `agentdesign serve` it finds there, and two on a project of a server of
 // another machine (`--only=remote`: these alone).
 //
 // During the main run, this process stands in for Google Fonts: its CSS API answers for the
@@ -155,9 +155,9 @@ async function withPortHeldBy(server: Server, why: readonly string[]): Promise<n
 }
 const portTaken = await withPortHeldBy(createServer(), []);
 
-// An opendesign newer than this one: what it says of itself, with a protocol this one has not.
+// An agentdesign newer than this one: what it says of itself, with a protocol this one has not.
 const newer = {
-  name: "opendesign",
+  name: "agentdesign",
   version: "99.0.0",
   protocols: [99],
   schema: 99,
@@ -171,7 +171,7 @@ const newerServer = createHttpServer((_request, response) => {
 });
 const otherVersion = await withPortHeldBy(newerServer, ["--why=it is version 99.0.0"]);
 
-// `opendesign serve`, as somebody would start it before the app: it outlives the app that joins it.
+// `agentdesign serve`, as somebody would start it before the app: it outlives the app that joins it.
 const folder = await realpath(await mkdtemp(join(tmpdir(), "opendesign-smoke-served-")));
 const startServe = (port: string) =>
   Bun.spawn(
@@ -198,7 +198,7 @@ try {
     if (said.includes("\n")) break;
   }
   const port = /http:\/\/127\.0\.0\.1:(\d+)/.exec(said)?.[1];
-  if (port === undefined) throw new Error(`opendesign serve did not start: ${said}`);
+  if (port === undefined) throw new Error(`agentdesign serve did not start: ${said}`);
   // The check of a server that stops and is back asks for it by these files: it is not the app's.
   restarts = setInterval(() => {
     if (existsSync(join(folder, "stop"))) {
@@ -211,7 +211,7 @@ try {
   }, 50);
   joined = await runElectron("smoke.mjs", [`--joins=${port}`, `--folder=${folder}`]);
   if (serve.exitCode !== null) {
-    console.error("opendesign serve ended with the app that joined it.");
+    console.error("agentdesign serve ended with the app that joined it.");
     joined = 1;
   }
 } finally {

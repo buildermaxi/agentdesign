@@ -11,7 +11,7 @@ afterEach(() => void server?.close());
 
 async function serve(may: () => boolean, more: Partial<HostRoutesOptions>): Promise<string> {
   const routes = createHostRoutes({
-    identity: { name: "opendesign" } as never,
+    identity: { name: "agentdesign" } as never,
     actions: {},
     ...more,
   });

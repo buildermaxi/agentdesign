@@ -15,9 +15,9 @@ import {
   SNIPPET_FORMS,
 } from "../src/index.ts";
 
-const AT = { url: "http://127.0.0.1:50123/mcp", bridge: "/opt/opendesign/mcp.mjs" };
+const AT = { url: "http://127.0.0.1:50123/mcp", bridge: "/opt/agentdesign/mcp.mjs" };
 const ON = { state: "on", url: AT.url } as const;
-const OFF = { state: "off", reason: "port-taken", message: "Port 7421 is taken." } as const;
+const OFF = { state: "off", reason: "port-taken", message: "Port 7431 is taken." } as const;
 const CALL: AgentCall = {
   id: 1,
   tool: "get_tree",
@@ -46,24 +46,24 @@ describe("connectSnippet", () => {
     const of = (client: (typeof AGENT_CLIENTS)[number]) =>
       SNIPPET_FORMS.map((form) => connectSnippet(client, form, AT));
     expect(of("claude-code")).toEqual([
-      "claude mcp add --transport http opendesign http://127.0.0.1:50123/mcp",
-      "claude mcp add opendesign -- node /opt/opendesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
+      "claude mcp add --transport http agentdesign http://127.0.0.1:50123/mcp",
+      "claude mcp add agentdesign -- node /opt/agentdesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
     ]);
     expect(of("codex")).toEqual([
-      "codex mcp add opendesign --url http://127.0.0.1:50123/mcp",
-      "codex mcp add opendesign -- node /opt/opendesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
+      "codex mcp add agentdesign --url http://127.0.0.1:50123/mcp",
+      "codex mcp add agentdesign -- node /opt/agentdesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
     ]);
     expect(of("cursor").map((text) => JSON.parse(text))).toEqual([
-      { mcpServers: { opendesign: { url: AT.url } } },
+      { mcpServers: { agentdesign: { url: AT.url } } },
       {
         mcpServers: {
-          opendesign: { command: "node", args: [AT.bridge, "--url", AT.url] },
+          agentdesign: { command: "node", args: [AT.bridge, "--url", AT.url] },
         },
       },
     ]);
     expect(of("other")).toEqual([
       AT.url,
-      "node /opt/opendesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
+      "node /opt/agentdesign/mcp.mjs --url http://127.0.0.1:50123/mcp",
     ]);
   });
 
@@ -79,7 +79,7 @@ describe("connectSnippet", () => {
       `node ${word} --url ${AT.url}`,
     );
     const cursor = JSON.parse(connectSnippet("cursor", "stdio", { ...AT, bridge }));
-    expect(cursor.mcpServers.opendesign.args[0]).toBe(bridge);
+    expect(cursor.mcpServers.agentdesign.args[0]).toBe(bridge);
   });
 
   test("every snippet names the address given, so it follows the server", () => {
@@ -98,14 +98,14 @@ describe("connectSnippet for a server elsewhere", () => {
     expect(isRemoteServer(FAR.url)).toBe(true);
     expect(isRemoteServer(AT.url)).toBe(false);
     expect(connectSnippet("claude-code", "http", FAR)).toBe(
-      `claude mcp add --transport http opendesign ${FAR.url} --header "Authorization: Bearer AGENT_TOKEN"`,
+      `claude mcp add --transport http agentdesign ${FAR.url} --header "Authorization: Bearer AGENT_TOKEN"`,
     );
     expect(connectSnippet("codex", "http", FAR)).toBe(
-      `codex mcp add opendesign --url ${FAR.url} --bearer-token-env-var OPENDESIGN_TOKEN`,
+      `codex mcp add agentdesign --url ${FAR.url} --bearer-token-env-var AGENTDESIGN_TOKEN`,
     );
     expect(JSON.parse(connectSnippet("cursor", "http", FAR))).toEqual({
       mcpServers: {
-        opendesign: { url: FAR.url, headers: { Authorization: "Bearer AGENT_TOKEN" } },
+        agentdesign: { url: FAR.url, headers: { Authorization: "Bearer AGENT_TOKEN" } },
       },
     });
     for (const client of AGENT_CLIENTS) {

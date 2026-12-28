@@ -429,7 +429,7 @@ function launchFailure(error: unknown): CaptureFailure {
   return captureFailure(
     "render-failed",
     /executable doesn't exist/i.test(message)
-      ? `Chromium is not installed: ask the user to run \`${INSTALL_BROWSER}\` in opendesign's ` +
+      ? `Chromium is not installed: ask the user to run \`${INSTALL_BROWSER}\` in agentdesign's ` +
           "folder, then call again."
       : `Chromium did not start: ${message}`,
   );

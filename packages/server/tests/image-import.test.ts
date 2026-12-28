@@ -127,7 +127,7 @@ describe("sources from the network", () => {
       src: PNG_REF,
     });
     // The redirect too, and nothing about the user: the app's name and version only.
-    expect(agents).toEqual([`opendesign/${VERSION}`, `opendesign/${VERSION}`]);
+    expect(agents).toEqual([`agentdesign/${VERSION}`, `agentdesign/${VERSION}`]);
   });
 
   test("a redirect to a refused address is not followed", async () => {

@@ -25,7 +25,7 @@ import {
 
 /**
  * What is asked of a render page once it is loaded, through CDP: the same commands whichever
- * Chrome runs it, the app's render window or the headless browser of `opendesign serve`, so the two
+ * Chrome runs it, the app's render window or the headless browser of `agentdesign serve`, so the two
  * differ only by their engine (#264). Constant commands only: nothing of the document is in them
  * but node IDs, checked, and the names of CSS properties.
  */

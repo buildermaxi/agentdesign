@@ -1,5 +1,5 @@
 // The renderer's entry: bundled as `dist/renderer/renderer.js` and loaded by `index.html`, in the
-// app's windows and, from `opendesign serve`, in a browser.
+// app's windows and, from `agentdesign serve`, in a browser.
 
 import type { BridgeApi } from "@opendesign/core";
 import { startRenderer } from "./app.ts";
@@ -19,5 +19,5 @@ if (bridge !== undefined) {
   else startBrowserView({ ...page, base: page.origin });
 } else {
   document.body.textContent =
-    "This page runs inside the opendesign app, or from the server of `opendesign serve`.";
+    "This page runs inside the agentdesign app, or from the server of `agentdesign serve`.";
 }

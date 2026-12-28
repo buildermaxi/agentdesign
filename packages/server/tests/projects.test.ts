@@ -65,7 +65,7 @@ function design(pages = 1, artboard = true): string {
 /** A projects folder with three designs, and one known design elsewhere. */
 async function setUp(options: Partial<ProjectsOptions> = {}) {
   const root = await temporary();
-  const folder = join(root, "opendesign");
+  const folder = join(root, "agentdesign");
   const elsewhere = join(root, "elsewhere");
   await mkdir(folder);
   await mkdir(elsewhere);
@@ -152,7 +152,7 @@ describe("the projects Home lists", () => {
   });
 
   test("a projects folder that does not exist lists the known files only", async () => {
-    const s = await setUp({ defaultFolder: "/nowhere/opendesign" });
+    const s = await setUp({ defaultFolder: "/nowhere/agentdesign" });
     expect(await s.names()).toEqual(["Poster"]);
   });
 

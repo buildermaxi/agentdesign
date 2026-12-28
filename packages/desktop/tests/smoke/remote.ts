@@ -51,11 +51,11 @@ export const TEST_VAULT: NonNullable<AppOptions["vault"]> = {
   decryptString: (bytes) => [...bytes.toString()].toReversed().join(""),
 };
 
-/** `opendesign access`, in a process of its own: what it says. */
+/** `agentdesign access`, in a process of its own: what it says. */
 function access({ distDir, folder }: RemotePlace, ...args: string[]): string {
   const asked = [join(distDir, "access.mjs"), join(folder, "data"), ...args];
   const { stdout, stderr, status } = spawnSync("node", asked, { encoding: "utf8" });
-  assertEqual(status, 0, `opendesign access ${args[0]}: ${stderr}`);
+  assertEqual(status, 0, `agentdesign access ${args[0]}: ${stderr}`);
   return stdout;
 }
 /** A token of `name`, and what it is known by. */

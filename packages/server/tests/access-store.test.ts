@@ -174,7 +174,7 @@ async function run(...args: string[]) {
 
 const idIn = (text: string) => /\(([0-9a-f]{16})/.exec(text)?.[1] ?? "";
 
-describe("opendesign access", () => {
+describe("agentdesign access", () => {
   test("gives, shows and takes back an access", async () => {
     await fs.mkdir(join(base, "shop"));
     const project = idIn((await run("project", "add", "Shop", join(base, "shop"))).text);

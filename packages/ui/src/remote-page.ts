@@ -146,7 +146,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   }
 
   function askToken(message: string | null, busy = false): void {
-    dom.title = shown === null ? "Sign in — opendesign" : dom.title;
+    dom.title = shown === null ? "Sign in — agentdesign" : dom.title;
     gate.show(h(SignIn, { place, message, busy, signIn: (token) => void signIn(token) }));
   }
 
@@ -195,7 +195,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   }
 
   function list(account: Account): void {
-    dom.title = "Projects — opendesign";
+    dom.title = "Projects — agentdesign";
     gate.show(
       h(ProjectList, {
         account,

@@ -341,7 +341,7 @@ export async function openRemoteProject(
   });
   const host = createHostRoutes({
     identity: {
-      name: "opendesign",
+      name: "agentdesign",
       version: SERVER_VERSION,
       protocols: [...SYNC_PROTOCOLS],
       schema: SCHEMA_VERSION,

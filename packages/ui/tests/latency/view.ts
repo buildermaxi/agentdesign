@@ -37,7 +37,7 @@ export function createView(options: {
 }): View {
   const { container, link, timers, now, suffix } = options;
   const browser = startBrowserView({
-    base: "http://127.0.0.1:7421",
+    base: "http://127.0.0.1:7431",
     container,
     connect: (of) => createSyncClient({ ...of, transport: link.transport, timers }),
     // No font downloaded, no image missing.

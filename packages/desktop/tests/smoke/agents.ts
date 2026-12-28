@@ -105,7 +105,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
 
     await check("its snippets have the server's port, and Copy copies the one shown", async () => {
       const { port } = new URL(server.url);
-      assert(port !== "7421", "the smoke test's port is the default one");
+      assert(port !== "7431", "the smoke test's port is the default one");
       const { snippets } = await panelShows(
         running,
         "the snippets",

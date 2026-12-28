@@ -41,7 +41,7 @@ import { DEFAULT_CAPTURE_SIZE } from "./renderer.ts";
 import { TRANSACTION_IDLE_MS } from "./transactions.ts";
 
 /**
- * The guide `get_guide` returns, in topics (#176). Without one: how to work in opendesign, then
+ * The guide `get_guide` returns, in topics (#176). Without one: how to work in agentdesign, then
  * what the document accepts, and the list of the topics. Every list of the `css` topic is
  * generated from `core`, so the guide cannot drift from the validator; a test reads them back, and
  * another inserts every snippet of the guide.
@@ -438,7 +438,7 @@ const REVIEW = [
   "- Tell the user what you checked, and what you left as it is and why.",
 ];
 
-const WORKFLOW_TITLE = "# Working in opendesign";
+const WORKFLOW_TITLE = "# Working in agentdesign";
 
 const TOPIC_TEXT: Record<GuideTopic, () => string[]> = {
   workflow: () => [WORKFLOW_TITLE, "", ...WORKFLOW],

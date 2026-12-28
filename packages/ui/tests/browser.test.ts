@@ -25,7 +25,7 @@ import { THUMBNAIL_AGAIN_MS } from "../src/home.tsx";
 import { editor, manualTimers, page, settle } from "./helpers.ts";
 
 const HASH = "ab".repeat(32);
-const ORIGIN = "http://127.0.0.1:7421";
+const ORIGIN = "http://127.0.0.1:7431";
 const path = (name: string) => `/designs/${name}.opendesign`;
 
 type Host = ReturnType<typeof editor> & { board: string; text: string };
@@ -325,7 +325,7 @@ describe("the tabs of a page", () => {
     await settle();
     expect(v.links).toHaveLength(MAX_TABS);
     expect(v.window.location.hash).toBe(hash);
-    expect(v.window.document.title).toBe("card — opendesign");
+    expect(v.window.document.title).toBe("card — agentdesign");
     expect(v.tabs()).toHaveLength(MAX_TABS);
     expect(v.texts()).toEqual(["Hello"]);
     expect(v.status()).toContain("Close a tab");
@@ -348,7 +348,7 @@ describe("the tabs of a page", () => {
     await settle();
     expect(v.texts()).toEqual(["Hello"]);
     expect(v.window.location.hash).toBe(`#${encodeURIComponent(path("card"))}`);
-    expect(v.window.document.title).toBe("card — opendesign");
+    expect(v.window.document.title).toBe("card — agentdesign");
     expect(v.link("card").focused).toBe(true);
     await v.click(HOME_TAB);
     expect(v.link("card").focused).toBe(false);
@@ -365,7 +365,7 @@ describe("the tabs of a page", () => {
     v.link("other").tells({ path: path("another") });
     await settle();
     expect(v.tabs()).toEqual(["another", "ticket"]);
-    expect(v.window.document.title).toBe("ticket — opendesign");
+    expect(v.window.document.title).toBe("ticket — agentdesign");
     expect(v.window.location.hash).toBe(`#${encodeURIComponent(path("ticket"))}`);
     expect(JSON.parse(v.window.sessionStorage.getItem("opendesign.tabs") ?? "")).toEqual([
       path("another"),

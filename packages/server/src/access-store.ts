@@ -7,7 +7,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
  * Who may reach which project of a remote server (#269), in `<data folder>/access.sqlite`. The
  * designs stay the files of each project's folder: here are only the projects, a public ID for each
  * design, and the access. A rebuilt catalogue gives the IDs again and never an access, which only
- * the owner of the machine gives, with `opendesign access`.
+ * the owner of the machine gives, with `agentdesign access`.
  *
  * Every question is asked of the database, never of a copy: an access ends in a server that runs as
  * soon as another process says so.
@@ -162,7 +162,7 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     fs.closeSync(fs.openSync(file, "a", 0o600));
   } else if (!fs.existsSync(file)) {
     throw new Error(
-      `${folder} has no ${ACCESS_FILE}: add a project first (\`opendesign access\`).`,
+      `${folder} has no ${ACCESS_FILE}: add a project first (\`agentdesign access\`).`,
     );
   }
   const db = new DatabaseSync(file);
@@ -380,7 +380,7 @@ function prepareTables(db: DatabaseSync, file: string): void {
     }
   }
   if (version() !== TABLES_VERSION) {
-    throw new Error(`${file} is of another version of opendesign: update it.`);
+    throw new Error(`${file} is of another version of agentdesign: update it.`);
   }
 }
 

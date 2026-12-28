@@ -1,6 +1,6 @@
 // The six rendering tools on two engines (#264), in real Electron: `bun run parity`. One document,
 // made through the MCP, is served twice: once with the app's render window, the reference, once
-// with the headless Chromium of `opendesign serve`. Both read the same images and fonts, the second
+// with the headless Chromium of `agentdesign serve`. Both read the same images and fonts, the second
 // from the disk as the server does. Each tool is called on both, and the answers must be the same
 // within `TOLERANCES`. `bun run parity --only=<fixture>` runs one fixture.
 

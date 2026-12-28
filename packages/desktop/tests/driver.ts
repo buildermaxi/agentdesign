@@ -140,7 +140,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     ...options,
     startServer() {
       const child = utilityProcess.fork(join(options.distDir, "driven-server.mjs"), [], {
-        serviceName: "opendesign server",
+        serviceName: "agentdesign server",
         stdio: "inherit",
       });
       child.on("message", (message: InsideAnswer | { type: string }) => {

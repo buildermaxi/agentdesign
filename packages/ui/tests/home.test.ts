@@ -17,7 +17,7 @@ const NOW = Date.parse("2026-12-14T12:00:00.000Z");
 const HOUR = 3_600_000;
 
 const project = (name: string, partial: Partial<ProjectEntry> = {}): ProjectEntry => ({
-  path: `/Documents/opendesign/${name}.opendesign`,
+  path: `/Documents/agentdesign/${name}.opendesign`,
   name,
   modified: new Date(NOW - HOUR).toISOString(),
   opened: null,
@@ -30,7 +30,7 @@ const project = (name: string, partial: Partial<ProjectEntry> = {}): ProjectEntr
 
 /** Three files of the projects folder and one known elsewhere, deleted since. */
 const REPORT: ProjectsReport = {
-  folder: "/Documents/opendesign",
+  folder: "/Documents/agentdesign",
   home: "/Users/me",
   projects: [
     project("Wallet", {
@@ -130,7 +130,7 @@ describe("the Home screen", () => {
     // Four cards: the three of the folder and the known one, missing.
     expect(h.cards()).toHaveLength(4);
     expect(h.container.querySelector(".od-home-files")?.textContent).toBe("4 files");
-    expect(h.container.querySelector(".od-home-path")?.textContent).toBe("/Documents/opendesign");
+    expect(h.container.querySelector(".od-home-path")?.textContent).toBe("/Documents/agentdesign");
     const wallet = h.card("Wallet");
     expect(wallet.textContent).toContain("Edited 9 days ago · 3 pages");
     expect(wallet.querySelector("img")?.getAttribute("src")).toBe(thumbnailPath("a".repeat(64)));
@@ -191,8 +191,8 @@ describe("the Home screen", () => {
     );
     await settle();
     expect(h.sentOf("projects-open").map((message) => message.path)).toEqual([
-      "/Documents/opendesign/Change.opendesign",
-      "/Documents/opendesign/Wallet.opendesign",
+      "/Documents/agentdesign/Change.opendesign",
+      "/Documents/agentdesign/Wallet.opendesign",
     ]);
   });
 
@@ -210,7 +210,7 @@ describe("the Home screen", () => {
     field.value = "Wallet";
     await h.key(field, "Enter");
     expect(h.sentOf("projects-rename")).toEqual([
-      { type: "projects-rename", path: "/Documents/opendesign/Change.opendesign", name: "Wallet" },
+      { type: "projects-rename", path: "/Documents/agentdesign/Change.opendesign", name: "Wallet" },
     ]);
     // The main process refuses it; the message shows in the window, never in a native dialog.
     await h.report(REPORT, "Could not rename Change.opendesign: Wallet.opendesign already exists.");
@@ -226,10 +226,10 @@ describe("the Home screen", () => {
     await h.click(h.button("Duplicate")!);
     await h.click(h.button("Show in Folder")!);
     expect(h.sentOf("projects-duplicate")).toEqual([
-      { type: "projects-duplicate", path: "/Documents/opendesign/Ciel.opendesign" },
+      { type: "projects-duplicate", path: "/Documents/agentdesign/Ciel.opendesign" },
     ]);
     expect(h.sentOf("projects-reveal")).toEqual([
-      { type: "projects-reveal", path: "/Documents/opendesign/Ciel.opendesign" },
+      { type: "projects-reveal", path: "/Documents/agentdesign/Ciel.opendesign" },
     ]);
   });
 
@@ -247,7 +247,10 @@ describe("the Home screen", () => {
     expect(h.sentOf("projects-trash")).toEqual([
       {
         type: "projects-trash",
-        paths: ["/Documents/opendesign/Change.opendesign", "/Documents/opendesign/Ciel.opendesign"],
+        paths: [
+          "/Documents/agentdesign/Change.opendesign",
+          "/Documents/agentdesign/Ciel.opendesign",
+        ],
       },
     ]);
   });
@@ -303,7 +306,7 @@ describe("the Home screen", () => {
 
   test("a first run says how to start, and how to connect an agent", async () => {
     const h = home();
-    await h.report({ folder: "/Documents/opendesign", home: "/Users/me", projects: [] });
+    await h.report({ folder: "/Documents/agentdesign", home: "/Users/me", projects: [] });
     const text = h.root()?.textContent ?? "";
     expect(text).toContain("No designs yet");
     expect(text).toContain(CONNECT_AGENT);
@@ -661,7 +664,7 @@ describe("helpers", () => {
   });
 
   test.each([
-    ["/Users/me/Documents/opendesign", "/Users/me", "~/Documents/opendesign"],
+    ["/Users/me/Documents/agentdesign", "/Users/me", "~/Documents/agentdesign"],
     ["C:\\Users\\me\\Documents", "C:\\Users\\me", "~\\Documents"],
     ["/Users/me", "/Users/me", "~"],
     // Another person's folder, and a home that is the disk's root.

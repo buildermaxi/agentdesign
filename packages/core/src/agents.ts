@@ -94,12 +94,12 @@ export function isSnippetForm(value: unknown): value is SnippetForm {
 }
 
 /** The name the clients know the server by. */
-const SERVER_NAME = "opendesign";
+const SERVER_NAME = "agentdesign";
 
 /** Stands for the agent's token, which its server's owner gives: the app knows only the person's. */
 export const AGENT_TOKEN = "AGENT_TOKEN";
 /** The variable Codex reads the token from. */
-const TOKEN_VARIABLE = "OPENDESIGN_TOKEN";
+const TOKEN_VARIABLE = "AGENTDESIGN_TOKEN";
 /** Stands for the file the bridge reads the token from (`packages/mcp/src/stdio-main.ts`). */
 const HEADERS_FILE = "HEADERS_FILE";
 

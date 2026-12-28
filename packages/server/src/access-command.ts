@@ -16,9 +16,9 @@ import { errorMessage } from "./atomic-write.ts";
 import { type Copied, copyResources } from "./project-files.ts";
 import { catalogueProject, checkProjectFolder, projectData } from "./project-folder.ts";
 
-const USAGE = `Usage: opendesign access <data folder> <command>
+const USAGE = `Usage: agentdesign access <data folder> <command>
 
-Says who may reach the projects that \`opendesign serve --remote <data folder>\` serves. It takes effect
+Says who may reach the projects that \`agentdesign serve --remote <data folder>\` serves. It takes effect
 at once, in a server that runs too. <project> and <who> are an ID, or a name only one has.
 
   list                              The projects, who has an access, and their tokens' IDs.
@@ -84,7 +84,7 @@ export async function accessCommand(
     out.say(await run(store, await fs.realpath(data), command, { days, assets, fonts }));
     return 0;
   } catch (error) {
-    out.fail(`opendesign access: ${errorMessage(error)}`);
+    out.fail(`agentdesign access: ${errorMessage(error)}`);
     return error instanceof Mistake ? 2 : 1;
   } finally {
     store?.close();

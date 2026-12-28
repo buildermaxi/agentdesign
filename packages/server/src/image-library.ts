@@ -112,7 +112,7 @@ export async function openImageLibrary(
     names
       .filter((name) => TEMPORARY.test(name))
       .map(async (name) => {
-        // Another process may be adding an image now: the app and `opendesign serve` share the library.
+        // Another process may be adding an image now: the app and `agentdesign serve` share the library.
         const stats = await fs.stat(join(folder, name)).catch(() => null);
         if (stats === null || Date.now() - stats.mtimeMs < ABANDONED_MS) return;
         await fs.rm(join(folder, name), { force: true }).catch(() => undefined);
@@ -268,7 +268,7 @@ export async function openImageLibrary(
   }
 }
 
-/** What is at `path`: an index of opendesign, another program's JSON, or neither. */
+/** What is at `path`: an index of agentdesign, another program's JSON, or neither. */
 export async function indexKind(path: string): Promise<"ours" | "foreign" | "none"> {
   const text = await fs.readFile(path, "utf8").catch(() => "");
   if (!isJson(text)) return "none";

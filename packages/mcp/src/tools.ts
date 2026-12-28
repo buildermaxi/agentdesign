@@ -169,7 +169,7 @@ export const FALLBACK_AGENT_ID = "unnamed-agent";
  * a test bounds its length.
  */
 export const SERVER_INSTRUCTIONS = [
-  "opendesign edits a design document: pages hold artboards, which hold HTML-like nodes with inline styles. The user sees every change on their canvas.",
+  "agentdesign edits a design document: pages hold artboards, which hold HTML-like nodes with inline styles. The user sees every change on their canvas.",
   "Call get_guide once before your first write: how to work here, and the exact CSS subset. Its other topics: `review` (how to check a design), `lint` (what its rules check), `devices` (artboard sizes, status bar), `import` (porting HTML or JSX from another tool).",
   'Read before you write: get_tree gives pages, artboards and node IDs, find_nodes searches, get_node gives styles. When the user says "this" or "the selection", call get_selection.',
   `Write in small pieces: insert one section with insert_html, check it, then go on. Reuse what exists: <${CLONE_TAG} node="ID"></${CLONE_TAG}> in the HTML copies a subtree. Use tokens (get_tokens, set_tokens) as var(--name) for colors and sizes that repeat.`,

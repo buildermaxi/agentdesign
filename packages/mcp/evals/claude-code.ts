@@ -26,7 +26,7 @@ export class RunError extends Error {
   }
 }
 
-const SERVER_NAME = "opendesign";
+const SERVER_NAME = "agentdesign";
 const TOOL_PREFIX = `mcp__${SERVER_NAME}__`;
 const TIMEOUT_MS = 15 * 60_000;
 

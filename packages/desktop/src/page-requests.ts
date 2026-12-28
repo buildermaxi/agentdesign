@@ -68,7 +68,7 @@ export type PageRequestsOptions = {
 };
 
 /** Said until the server is back. */
-export const NO_ANSWER = "opendesign's server does not answer.";
+export const NO_ANSWER = "agentdesign's server does not answer.";
 /** `what` it is about, as in "This server does not …". */
 const absent = (what: string, remote: boolean) =>
   remote
@@ -167,7 +167,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         return sendProjects(null);
       case "projects-open":
         if (!isOpenablePath(message.path)) {
-          return sendProjects(`${basename(message.path)} is not an opendesign file or bundle.`);
+          return sendProjects(`${basename(message.path)} is not an agentdesign file or bundle.`);
         }
         // Not waited for: a bundle may ask where to extract, and the queue would wait for it.
         return options.openPath(message.path);

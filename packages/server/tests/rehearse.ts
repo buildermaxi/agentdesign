@@ -1,5 +1,5 @@
 // `bun run rehearse <design> [--assets <folder>] [--fonts <folder>]`: takes a copy of a design from the
-// app's server to `opendesign serve`, in a process of its own, and back (#268), checking at each step
+// app's server to `agentdesign serve`, in a process of its own, and back (#268), checking at each step
 // what a design could lose. The design, the app's image library and its fonts are only read.
 
 import {
@@ -81,12 +81,12 @@ export async function rehearse({ design, assets, fonts, passed }: Rehearsal): Pr
     await fs.writeFile(path, text);
     passed("changed in between, it is not taken, and both versions are there");
 
-    must(await other.client.act("take", { manifest }), "opendesign serve does not take it");
+    must(await other.client.act("take", { manifest }), "agentdesign serve does not take it");
     await works(theirs, "create_page", { name: "Rehearsal: elsewhere", file: path });
     await refused(mine, "open_file", { path });
-    passed("opendesign serve took it: an agent writes it there, and there alone");
+    passed("agentdesign serve took it: an agent writes it there, and there alone");
 
-    const back = await release(other.client, path, "opendesign serve");
+    const back = await release(other.client, path, "agentdesign serve");
     same(back.images, manifest.images, "the images");
     same(back.fonts, manifest.fonts, "the fonts");
     must(await here.act("take", { manifest: back }), "the app does not take it back");
@@ -175,7 +175,7 @@ async function refused(agent: Agent, tool: string, args: Record<string, unknown>
   if (isError !== true) throw new Error(`${tool} went through on the server that let go of it.`);
 }
 
-/** The server of `opendesign serve`, in a process of its own: this file with `--serve`. */
+/** The server of `agentdesign serve`, in a process of its own: this file with `--serve`. */
 async function startServe(folder: string, assets: string, fonts: string) {
   const args = [folder, "--serve", "--assets", assets, "--fonts", fonts];
   const child = Bun.spawn([process.execPath, import.meta.path, ...args], {
@@ -188,7 +188,7 @@ async function startServe(folder: string, assets: string, fonts: string) {
     if (said.includes("\n")) break;
   }
   const url = /(http:\S+)\n/.exec(said)?.[1];
-  if (url === undefined) throw new Error(`opendesign serve did not start: ${said}`);
+  if (url === undefined) throw new Error(`agentdesign serve did not start: ${said}`);
   return {
     client: createHostClient(new URL(url).origin),
     async stop(): Promise<void> {

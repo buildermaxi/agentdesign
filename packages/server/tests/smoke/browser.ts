@@ -241,7 +241,7 @@ test("each page has its own tabs and follows what agents change, whatever the ot
   // The agent goes on in the design it worked in, which no page of the browser shows now.
   await call("insert_html", { parent: board, html: words("Added behind") });
   await call("rename_page", { pageId, name: "Renamed" });
-  expect(await there.title()).toBe("other — opendesign");
+  expect(await there.title()).toBe("other — agentdesign");
   expect(await tab(there, "card").count()).toBe(0);
 
   await tab(here, "card").click();

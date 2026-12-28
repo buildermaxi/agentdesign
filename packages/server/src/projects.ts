@@ -67,7 +67,7 @@ export type ProjectsOutcome = { ok: boolean; message: string; path?: string };
 export type ProjectsOptions = {
   /** `projects.json`, in the app's data folder. */
   recordPath: string;
-  /** The projects folder until another is picked: `~/Documents/opendesign` in the app. */
+  /** The projects folder until another is picked: `~/Documents/agentdesign` in the app. */
   defaultFolder: string;
   /** The files the record of image use knows (#52). */
   knownFiles(): Iterable<string>;

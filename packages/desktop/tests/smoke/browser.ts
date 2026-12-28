@@ -1,4 +1,4 @@
-// The browser view's checks of the smoke test (#266): the page `opendesign serve` hands out, loaded
+// The browser view's checks of the smoke test (#266): the page `agentdesign serve` hands out, loaded
 // in Electron, beside the app's own window on the same design. Both are the same renderer, one with
 // the app's schemes and the other with the addresses of a server: they must draw the same.
 
@@ -76,7 +76,7 @@ export async function startServer(
     if (line.includes("\n")) break;
   }
   const url = /(http:\S+)\n/.exec(line)?.[1];
-  assert(url !== undefined, "opendesign serve did not start", line);
+  assert(url !== undefined, "agentdesign serve did not start", line);
   return {
     url: new URL(url),
     async stop() {
@@ -115,7 +115,7 @@ export async function browserChecks(
   photoPath: string,
 ): Promise<void> {
   await check(
-    "the page of opendesign serve draws a design as the app does, says what is missing, and follows an agent (#266)",
+    "the page of agentdesign serve draws a design as the app does, says what is missing, and follows an agent (#266)",
     async () => {
       const added = await running.inside.addImage(new Uint8Array(await readFile(photoPath)));
       assert(added.ok, "the photo was not added", added);
@@ -194,7 +194,7 @@ export async function browserChecks(
         });
       } finally {
         other.destroy();
-        assertEqual(await server.stop(), 0, "opendesign serve's exit code");
+        assertEqual(await server.stop(), 0, "agentdesign serve's exit code");
       }
     },
   );
