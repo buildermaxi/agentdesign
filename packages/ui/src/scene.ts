@@ -1,5 +1,4 @@
 import {
-  ARTBOARD_GAP_PX,
   CANVAS_ROOT_STYLE,
   canvasSlotStyle,
   childrenIndex,
@@ -30,7 +29,7 @@ import type { Rect } from "./camera.ts";
 import { CULLING_MIN_NODES, sizeBucket } from "./culling.ts";
 import { imageUrl, type ResourceUrls, SERVER_RESOURCES, stylesWithUrls } from "./resources.ts";
 
-export { ARTBOARD_GAP_PX, svgIdPrefix };
+export { svgIdPrefix };
 
 /**
  * The document as real DOM: one element per node, with the node's tag, its styles as the `style`

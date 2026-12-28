@@ -618,13 +618,3 @@ function segmentDistance(
       : Math.max(0, Math.min(1, ((point.x - from.x) * dx + (point.y - from.y) * dy) / squared));
   return Math.hypot(point.x - (from.x + t * dx), point.y - (from.y + t * dy));
 }
-
-/** The property a gap on `axis` sets: space along a row is `column-gap`, along a column `row-gap`. */
-export function gapProperty(axis: Axis): "column-gap" | "row-gap" {
-  return axis === "x" ? "column-gap" : "row-gap";
-}
-
-/** True for a context whose items keep their place in the flow: a move reorders them. */
-export function inFlow(context: LayoutContext): boolean {
-  return context.kind !== "absolute" && context.kind !== "artboard";
-}
