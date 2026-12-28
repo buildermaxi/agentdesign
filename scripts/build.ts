@@ -34,6 +34,9 @@ const SERVE: Bundle = {
 /** `agentdesign access`, which says who may reach a remote one. */
 const ACCESS: Bundle = { ...SERVE, entry: join(server, "src/access-main.ts"), name: "access.mjs" };
 
+/** `agentdesign up` and the rest of an installed server's command (`scripts/release.ts`). */
+const CLI: Bundle = { ...SERVE, entry: join(server, "src/cli-main.ts"), name: "cli.mjs" };
+
 /** `agentdesign mcp`, which an agent launches: one file that runs on Node, apart from the app. */
 const BRIDGE: Bundle = { ...SERVE, entry: join(mcp, "src/stdio-main.ts"), name: "mcp.mjs" };
 
@@ -159,16 +162,24 @@ async function copyPage(page: string): Promise<void> {
   ]);
 }
 
-/** Builds what a machine with no app needs: `serve.mjs`, its page, `access.mjs` and `mcp.mjs`. */
-export async function buildServe(): Promise<boolean> {
-  if (!(await bundleAll([SERVE, ACCESS, BRIDGE, RENDERER]))) return false;
+/**
+ * Builds what a machine with no app needs: `serve.mjs`, its page, `access.mjs`, `cli.mjs` and `mcp.mjs`.
+ * `elsewhere`: to run on another machine, with `playwright-core` in a `node_modules` beside them. A
+ * bundle that holds it looks for its files where they were on this one.
+ */
+export async function buildServe({ elsewhere = false } = {}): Promise<boolean> {
+  const external = elsewhere ? ["playwright-core"] : [];
+  if (!(await bundleAll([SERVE, ACCESS, CLI, BRIDGE, RENDERER], external))) return false;
   await copyPage("renderer");
   return true;
 }
 /** Builds `parity.mjs` alone, in the same way. */
 export const buildParity = () => bundleAll([PARITY]);
 
-async function bundleAll(bundles: readonly Bundle[]): Promise<boolean> {
+async function bundleAll(
+  bundles: readonly Bundle[],
+  external: readonly string[] = [],
+): Promise<boolean> {
   const results = await Promise.all(
     bundles.map((bundle) =>
       Bun.build({
@@ -177,7 +188,7 @@ async function bundleAll(bundles: readonly Bundle[]): Promise<boolean> {
         naming: bundle.name,
         target: bundle.target,
         format: bundle.format,
-        external: ["electron"],
+        external: ["electron", ...external],
         sourcemap: "linked",
       }),
     ),

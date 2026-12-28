@@ -18,6 +18,7 @@
     "check": "bun run fmt:check && bun run lint && bun run typecheck && bun run test",
     "build": "bun scripts/build.ts",
     "build:serve": "bun scripts/build.ts --serve",
+    "release": "bun scripts/release.ts",
     "dev": "bun scripts/dev.ts",
     "mcp": "bun packages/mcp/src/stdio-main.ts",
     "serve": "bun scripts/serve.ts serve",

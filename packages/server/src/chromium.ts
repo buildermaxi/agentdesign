@@ -26,8 +26,11 @@ import {
   RenderError,
 } from "./page.ts";
 
-/** What installs the browser: named by the failure of a capture without it. */
-export const INSTALL_BROWSER = "bun run install-browser";
+/** What installs the browser, named by the failure of a capture without it: in a clone, or installed. */
+const installAdvice = () =>
+  process.env.AGENTDESIGN_HOME === undefined
+    ? "ask the user to run `bun run install-browser` in agentdesign's folder"
+    : "ask the user to run `agentdesign setup-browser` on the server";
 
 /** The origin of the render page: a name that never resolves, answered here and nowhere else. */
 const RENDER_ORIGIN = "https://render.invalid";
@@ -72,7 +75,7 @@ export type ChromiumOptions = {
   maxBytes?: number;
   /** Ends the browser once nothing was rendered for this long. Default: it stays. */
   idleMs?: number;
-  /** Tests only: the browser's file, in place of the one `INSTALL_BROWSER` puts there. */
+  /** Tests only: the browser's file, in place of the one `install-browser` puts there. */
   executablePath?: string;
 };
 
@@ -399,6 +402,20 @@ async function servePage(
   await context.route("**/*", (route) => answer(route).catch(() => undefined));
 }
 
+/**
+ * Why the browser does not start on this machine, or `undefined` when it does: asked by who sets a
+ * server up, before an agent finds out.
+ */
+export async function checkChromium(): Promise<string | undefined> {
+  try {
+    const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+    await browser.close();
+    return undefined;
+  } catch (error) {
+    return errorMessage(error);
+  }
+}
+
 /** The process of `browser`, or `undefined` when it does not say. */
 async function browserProcess(browser: Browser): Promise<number | undefined> {
   const cdp = await browser.newBrowserCDPSession();
@@ -429,8 +446,7 @@ function launchFailure(error: unknown): CaptureFailure {
   return captureFailure(
     "render-failed",
     /executable doesn't exist/i.test(message)
-      ? `Chromium is not installed: ask the user to run \`${INSTALL_BROWSER}\` in agentdesign's ` +
-          "folder, then call again."
+      ? `Chromium is not installed: ${installAdvice()}, then call again.`
       : `Chromium did not start: ${message}`,
   );
 }

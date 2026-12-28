@@ -1,0 +1,104 @@
+#!/usr/bin/env bash
+# The installer and the `agentdesign` command as a person runs them, on a machine to throw away: it
+# installs system packages, an AppArmor profile and a systemd service. CI runs it (`install` in
+# `ci.yml`), after `bun run release 0.0.1`. As a user who has `sudo` with no password.
+#   scripts/smoke-install.sh <folder of the release>
+set -euo pipefail
+
+release="$(realpath "$1")"
+guide="$(realpath "$(dirname "$0")/../docs/remote-access.md")"
+work="$(mktemp -d)"
+step() { printf '\n== %s\n' "$1"; }
+die() { printf 'FAILED: %s\n' "$1" >&2; exit 1; }
+
+step "A mirror with three releases: 0.0.1, 0.0.2, and 0.0.3, which does not start"
+arch=x64; [ "$(uname -m)" = x86_64 ] || arch=arm64
+name="agentdesign-linux-$arch"
+archive="$name.tar.gz"
+publish() { # <version>, from $work/next
+  local to="$work/mirror/download/v$1"
+  mkdir -p "$to"
+  echo "$1" >"$work/next/$name/VERSION"
+  tar -C "$work/next" -c "$name" | gzip -1 >"$to/$archive"
+  cp "$release/install.sh" "$to/"
+  (cd "$to" && sha256sum "$archive" >SHA256SUMS)
+}
+latest() { mkdir -p "$work/mirror/latest"; ln -sfn "../download/v$1" "$work/mirror/latest/download"; }
+mkdir -p "$work/mirror/download/v0.0.1" "$work/next"
+cp "$release"/* "$work/mirror/download/v0.0.1/"
+tar -xzf "$release/$archive" -C "$work/next"
+publish 0.0.2
+echo 'throw new Error("broken on purpose")' >"$work/next/$name/serve.mjs"
+publish 0.0.3
+latest 0.0.1
+python3 -m http.server 8099 --bind 127.0.0.1 --directory "$work/mirror" >"$work/mirror.log" 2>&1 &
+mirror=$!
+trap 'kill $mirror 2>/dev/null || true; rm -rf "$work"' EXIT
+export AGENTDESIGN_RELEASES_URL=http://127.0.0.1:8099
+curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$AGENTDESIGN_RELEASES_URL/" >/dev/null
+
+step "A damaged archive is refused, and nothing is installed"
+mkdir -p "$work/mirror/download/v0.0.9"
+cp "$work/mirror/download/v0.0.1/SHA256SUMS" "$work/mirror/download/v0.0.9/"
+echo damaged >"$work/mirror/download/v0.0.9/$archive"
+if AGENTDESIGN_VERSION=0.0.9 sh "$release/install.sh"; then die "it was installed"; fi
+[ ! -e "$HOME/.agentdesign/current" ] || die "something is installed"
+[ -z "$(ls -A "$HOME/.agentdesign/versions")" ] || die "something is left"
+
+step "The commands of the guide, as they are, in a shell that never heard of agentdesign"
+url=http://127.0.0.1:7431
+awk '/^```/ { if (block ~ /install\.sh \| sh/) { printf "%s", block; exit } block = ""; next } { block = block $0 "\n" }' "$guide" |
+  sed -e "s#https://github.com/[^ ]*/releases/#$AGENTDESIGN_RELEASES_URL/#" -e '/tailscale set/d' \
+    -e "s#^agentdesign up\$#agentdesign up --url $url#" >"$work/guide"
+cat "$work/guide"
+grep -q '^agentdesign setup-browser' "$work/guide" && grep -q "^agentdesign up --url $url\$" "$work/guide" || die "the guide has other commands now"
+env PATH=/usr/local/bin:/usr/bin:/bin bash -eu "$work/guide" | tee "$work/up"
+export PATH="$HOME/.local/bin:$PATH"
+[ "$(agentdesign --version)" = 0.0.1 ] || die "not 0.0.1"
+agentdesign status
+person="$(grep -oE 'od_person_[A-Za-z0-9_-]{43}' "$work/up")"
+agentdesign status
+
+step "The person signs in, and an agent draws and looks"
+code="$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $url" --json "{\"token\":\"$person\"}" "$url/auth/session")"
+[ "$code" = 200 ] || die "signing in answered $code"
+agentdesign invite claude --agent | tee "$work/agent"
+agent="$(grep -oE 'od_agent_[A-Za-z0-9_-]{43}' "$work/agent" | head -1)"
+mcp="$(grep -oE "$url/projects/[0-9a-f]+/mcp" "$work/agent" | head -1)"
+call() {
+  curl -fsS "$mcp" -H "Authorization: Bearer $agent" -H 'Accept: application/json, text/event-stream' \
+    --json "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
+}
+call create_file '{"name":"card"}' >"$work/file"
+page="$(grep -oE 'pageId\\*": *\\*"[^"\\]+' "$work/file" | head -1 | grep -oE '[^"]+$')"
+call create_artboard "{\"pageId\":\"$page\",\"name\":\"A\",\"width\":90,\"height\":90}" >"$work/artboard"
+node="$(grep -oE 'nodeId\\*": *\\*"[^"\\]+' "$work/artboard" | head -1 | grep -oE '[^"]+$')"
+call screenshot "{\"nodeId\":\"$node\"}" >"$work/shot"
+grep -q '"type":"image"' "$work/shot" || die "no screenshot: $(head -c 600 "$work/shot")"
+[ -f "$HOME/designs/card.opendesign" ] || die "the design is not in ~/designs"
+
+step "Up again changes no access"
+agentdesign up | tee "$work/again"
+if grep -q od_person_ "$work/again"; then die "a second token was given"; fi
+
+step "Update to 0.0.2, not to 0.0.3, and back"
+latest 0.0.2
+agentdesign update
+[ "$(agentdesign --version)" = 0.0.2 ] || die "not 0.0.2"
+agentdesign status
+if agentdesign update 0.0.3; then die "a broken version was kept"; fi
+[ "$(agentdesign --version)" = 0.0.2 ] || die "it did not go back to 0.0.2"
+agentdesign status
+kill $mirror # What is on the disk needs no network.
+agentdesign update 0.0.1
+[ "$(agentdesign --version)" = 0.0.1 ] || die "not 0.0.1 again"
+call list_files '{}' | grep -q card || die "the design or the access is gone"
+
+step "Uninstall: the designs and the accesses stay"
+agentdesign uninstall
+if curl -s "$url" >/dev/null; then die "it still answers"; fi
+[ ! -L "$HOME/.local/bin/agentdesign" ] || die "the command is still there"
+[ ! -e "$HOME/.agentdesign/versions" ] || die "the versions are still there"
+[ -f "$HOME/designs/card.opendesign" ] && [ -f "$HOME/.agentdesign/data/access.sqlite" ] || die "the work is gone"
+
+printf '\nAll passed.\n'
