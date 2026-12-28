@@ -56,9 +56,13 @@ async function panelShows(
   }
 }
 
-async function panelGone(running: RunningApp): Promise<void> {
+/**
+ * Waits for the panel to go from `page`, the one in front if not given. Each page is told on its
+ * own: one that is left may hear of it after the next has the panel.
+ */
+async function panelGone(running: RunningApp, page = running.page): Promise<void> {
   await waitFor("the Agents panel to close", async () =>
-    (await readPanel(running.page)) === null ? true : undefined,
+    (await readPanel(page)) === null ? true : undefined,
   );
 }
 
@@ -213,7 +217,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
         "the panel on Home",
         (p) => p.snippets[1]?.text.startsWith("node ") === true,
       );
-      assertEqual(await readPanel(left), null, "the panel of the tab left");
+      await panelGone(running, left);
       // Closed there with the keys in it: Home has them again.
       await clickItem(running);
       await panelGone(running);
@@ -230,6 +234,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
       await panelShows(running, "the panel again");
       tabs.activate(tabs.at(first)?.id ?? null);
       await panelShows(running, "the panel on the first tab");
+      await panelGone(running, running.window.webContents);
       // Closed and opened again: it gets the keys.
       await clickItem(running);
       await panelGone(running);
@@ -242,6 +247,13 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
   } finally {
     await bridged?.close();
     await http.close();
+    // Left open by a check that failed, it would be over every page of the groups after this one.
+    if ((await readItem(running))?.open === true) {
+      await check("the Agents panel a failed check left open closes", async () => {
+        await clickItem(running);
+        await panelGone(running);
+      });
+    }
   }
 }
 
