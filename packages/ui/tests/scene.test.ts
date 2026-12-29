@@ -737,6 +737,21 @@ describe("svg", () => {
     expect(inner.every((child) => !child.hasAttribute("data-od-id"))).toBe(true);
   });
 
+  test("a text and its parts mount in order, `xml:space` in the namespace Chrome reads it in", () => {
+    const { s, icon } = withIcon(
+      `<svg><text style="white-space: pre"> a &lt;b&gt; <tspan>c</tspan> d</text></svg>`,
+    );
+    const text = element(s.container, icon).querySelector("text");
+    expect(
+      Array.from(text?.childNodes ?? [], (child) => [child.nodeName, child.textContent]),
+    ).toEqual([
+      ["#text", " a <b> "],
+      ["tspan", "c"],
+      ["#text", " d"],
+    ]);
+    expect(text?.getAttributeNS("http://www.w3.org/XML/1998/namespace", "space")).toBe("preserve");
+  });
+
   test("IDs and their references are scoped to the node: two copies of an icon never share one", () => {
     const { s, board, icon } = withIcon();
     const [copy] = s.run("insertHtml", { parent: board, html: SVG_ICONS.gradient })

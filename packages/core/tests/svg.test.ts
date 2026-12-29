@@ -9,6 +9,7 @@ import {
   openDocument,
   parseSvg,
   sanitizeSvgMarkup,
+  nodeFontFamilies,
   scopeSvgIds,
   serializeDocument,
   type SvgElement,
@@ -35,6 +36,11 @@ function iconSets(): { set: string; name: string; markup: string }[] {
     }
   }
   return icons;
+}
+
+/** The elements `element` holds, its text left out. */
+function elementsIn(element: SvgElement | undefined): SvgElement[] {
+  return (element?.children ?? []).filter((child) => typeof child !== "string");
 }
 
 /** The markup of the only node `html` imports, which must be an Svg, and the diagnostics. */
@@ -137,7 +143,7 @@ describe("sanitizer: what is never kept", () => {
       expect(importSvg(written)).toEqual({ markup: kept, diagnostics: [] });
     }
     expect(isCanonicalSvg(kept)).toBe(true);
-    expect(parseSvg(kept)?.children[0]?.children[0]?.name).toBe("feDropShadow");
+    expect(elementsIn(elementsIn(parseSvg(kept))[0])[0]?.name).toBe("feDropShadow");
   });
 
   test.each([
@@ -307,7 +313,7 @@ describe("sanitizer: what is never kept", () => {
       `<svg><symbol id="i"></symbol><filter id="f"></filter><use filter="url(#f)" href="#i"></use></svg>`,
     );
     expect(tree).toBeDefined();
-    expect(scopeSvgIds(tree!, "p-").children.map((child) => child.attributes)).toEqual([
+    expect(elementsIn(scopeSvgIds(tree!, "p-")).map((child) => child.attributes)).toEqual([
       [["id", "p-i"]],
       [["id", "p-f"]],
       [
@@ -503,19 +509,33 @@ describe("sanitizer: a `style` inside the svg", () => {
 const assertInert = (tree: SvgElement, written: string) => {
   const stack = [tree];
   for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
-    expect(["script", "style", "foreignObject", "feImage", "image", "a"], written).not.toContain(
-      element.name,
-    );
+    expect(
+      ["script", "style", "foreignObject", "feImage", "image", "a", "textPath"],
+      written,
+    ).not.toContain(element.name);
     for (const [name, value] of element.attributes) {
       expect(name, written).not.toMatch(/^on|^style$/i);
       if (name === "href") expect(value, written).toMatch(/^#/);
-      else if (name !== "id") {
+      else if (name === "xml:space") expect(value, written).toMatch(/^(?:preserve|default)$/);
+      // Names and commas: with its strings away, nothing is left that could be a function.
+      else if (name === "font-family") {
+        expect(value, written).not.toMatch(/url\(|var\(|\\|\/\*/i);
+        expect(value.replaceAll(/"[^"]*"|'[^']*'/g, ""), written).toMatch(/^[^()"'@;:]*$/);
+      } else if (name !== "id") {
         const outside = value.replaceAll(/url\(\s*(?:"#[^"]+"|'#[^']+'|#[^\s"'()]+)\s*\)/gi, "");
         expect(value, written).not.toContain("/*");
         expect(outside, written).not.toMatch(/url\(|\\|["']|var\(/i);
       }
     }
-    stack.push(...element.children);
+    for (const [i, child] of element.children.entries()) {
+      if (typeof child !== "string") {
+        stack.push(child);
+        continue;
+      }
+      expect(["title", "text", "tspan"], written).toContain(element.name);
+      expect(child, written).not.toBe("");
+      expect(typeof element.children[i + 1], written).not.toBe("string");
+    }
   }
 };
 
@@ -544,7 +564,7 @@ describe("sanitizer: canonical form", () => {
       diagnostics: [],
     });
     expect(isCanonicalSvg(markup)).toBe(true);
-    expect(parseSvg(markup)?.children.map((child) => child.text)).toEqual(["", "A\rB"]);
+    expect(elementsIn(parseSvg(markup)).map((child) => child.children)).toEqual([[], ["A\rB"]]);
   });
 
   test("the same icon written two ways serializes the same way", () => {
@@ -602,11 +622,24 @@ describe("sanitizer: canonical form", () => {
       ' style="fill: red; stroke: blue"',
       "style='opacity: .35; d: path(\"M0 0\")'",
       '<g style="fill: red; /* x */ stroke: \\75 rl(x)">',
+      '<text x="1" y="2" font-family="\'Open Sans\', serif" font-size="12">',
+      "</text>",
+      '<text xml:space="preserve" style="white-space: pre; font-family: Inter; letter-spacing: 2">',
+      "<tspan>",
+      '<tspan dx="1" xml:space="default" style="font: 12px url(x); font-weight: bold">',
+      "</tspan>",
+      '<g xml:space="preserve" font-family="url(https://x/f.woff)" text-anchor="middle">',
+      '<text font-family="url(#a), &quot;url(x)&quot;" font-size="var(--s)">',
+      '<text font-family=\'"a&quot;, src("x")\' style=\'font-family: "</text><script>"\'>',
+      '<textPath href="#a">',
+      "</textPath>",
+      ' font-family="x" ',
+      "  a\n\t b ",
     ];
     const rng = seededRandom(51);
     let checked = 0;
     for (let round = 0; round < 3000; round++) {
-      let markup = "<svg>";
+      let markup = round % 2 === 0 ? "<svg>" : "<svg><text>";
       const length = Math.floor(rng() * 24);
       for (let i = 0; i < length; i++) markup += PIECES[Math.floor(rng() * PIECES.length)];
       const first = sanitizeSvgMarkup(markup);
@@ -641,7 +674,7 @@ describe("sanitizer: canonical form", () => {
     ).toEqual([
       "`<p>` is outside the `<svg>` element",
       "The root's `style` is the node's own styles, not part of the markup",
-      "Text outside a `title` is not rendered in an svg",
+      "Text outside a `<text>` or a `title` is not rendered in an svg",
       "Only one `<svg>` element is kept",
     ]);
     const after = sanitizeSvgMarkup(`<svg></svg><div>x</div>`);
@@ -662,9 +695,241 @@ describe("sanitizer: canonical form", () => {
   );
 });
 
+/** SVGs with lettering as tools export them, and what of them is not kept. */
+const LETTERED: Record<string, { source: string; markup: string }> = {
+  Figma: {
+    source:
+      `<svg width="120" height="40" viewBox="0 0 120 40" fill="none" xmlns="http://www.w3.org/2000/svg">` +
+      `<text fill="black" xml:space="preserve" style="white-space: pre" font-family="Open Sans" font-size="16" ` +
+      `font-weight="600" letter-spacing="0em"><tspan x="0" y="15.3182">Hello &amp;  you</tspan></text></svg>`,
+    markup:
+      `<svg fill="none" height="40" viewBox="0 0 120 40" width="120">` +
+      `<text fill="black" font-family="Open Sans" font-size="16" font-weight="600" letter-spacing="0em" ` +
+      `xml:space="preserve"><tspan x="0" y="15.3182">Hello &amp;  you</tspan></text></svg>`,
+  },
+  Illustrator: {
+    source:
+      `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" ` +
+      `viewBox="0 0 90 30" xml:space="preserve">\n<text transform="matrix(1 0 0 1 5 20)">` +
+      `<tspan x="0" y="0" style="font-family:'Open Sans'; font-size:12px;">One</tspan>` +
+      `<tspan x="0" y="14" style="font-family:'Open Sans'; font-style:italic; font-size:12px;">Two</tspan></text>\n</svg>`,
+    markup:
+      `<svg viewBox="0 0 90 30"><text transform="matrix(1 0 0 1 5 20)">` +
+      `<tspan font-family="'Open Sans'" font-size="12px" x="0" y="0">One</tspan>` +
+      `<tspan font-family="'Open Sans'" font-size="12px" font-style="italic" x="0" y="14">Two</tspan></text></svg>`,
+  },
+  "a badge": {
+    source:
+      `<svg xmlns="http://www.w3.org/2000/svg" width="90" height="20">` +
+      `<g fill="#fff" text-anchor="middle" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" font-size="110">` +
+      `<text x="315" y="150" fill="#010101" fill-opacity=".3" transform="scale(.1)">build</text></g></svg>`,
+    markup:
+      `<svg height="20" width="90"><g fill="#fff" font-family="Verdana,Geneva,DejaVu Sans,sans-serif" ` +
+      `font-size="110" text-anchor="middle"><text fill="#010101" fill-opacity=".3" transform="scale(.1)" ` +
+      `x="315" y="150">build</text></g></svg>`,
+  },
+};
+
+/** The markup and the diagnostics of a text with these attributes. */
+const text = (attributes: string) => importSvg(`<svg><text ${attributes}>a</text></svg>`);
+const quoted = (value: string) => value.replaceAll('"', "&quot;");
+/** Two parts of a text, `space` before each. */
+const spaced = (space: string) =>
+  `${space}<tspan>a </tspan>${space}<tspan xml:space="preserve"> </tspan>`;
+
+describe("text", () => {
+  test.each(Object.entries(LETTERED))(
+    "the lettering of an SVG from %s is kept, with no diagnostic",
+    (_, { source, markup }) => {
+      expect(importSvg(source)).toEqual({ markup, diagnostics: [] });
+      expect(isCanonicalSvg(markup)).toBe(true);
+    },
+  );
+
+  test("text and parts of text keep their order, and the text is escaped as a title's", () => {
+    const markup = `<svg><text>a &lt;<tspan>b<tspan>&amp;</tspan></tspan>c&#13;<title>T</title> "d"</text></svg>`;
+    expect(importSvg(markup)).toEqual({ markup, diagnostics: [] });
+    expect(parseSvg(markup)?.children).toEqual([
+      {
+        name: "text",
+        attributes: [],
+        children: [
+          "a <",
+          {
+            name: "tspan",
+            attributes: [],
+            children: ["b", { name: "tspan", attributes: [], children: ["&"] }],
+          },
+          "c\r",
+          { name: "title", attributes: [], children: ["T"] },
+          ' "d"',
+        ],
+      },
+    ]);
+  });
+
+  test("white space stays as written: what Chrome makes of it depends on what is around", () => {
+    const markup = `<svg><text>\n  <tspan>a</tspan>\n\t<tspan> b  c </tspan>\n</text></svg>`;
+    expect(importSvg(markup)).toEqual({ markup, diagnostics: [] });
+  });
+
+  test("what is around something dropped is one text, as the next parse reads it", () => {
+    const { markup, diagnostics } = importSvg(
+      `<svg><text>a<!-- x --> b <a href="https://x">link</a><textPath href="#p">on a path</textPath>c</text></svg>`,
+    );
+    expect(markup).toBe("<svg><text>a b c</text></svg>");
+    expect(parseSvg(markup)?.children).toEqual([
+      { name: "text", attributes: [], children: ["a b c"] },
+    ]);
+    expect(reasons(diagnostics)).toEqual([
+      ["unsupported-element", "a"],
+      ["unsupported-element", "textPath"],
+    ]);
+  });
+
+  test("a `tspan` outside a `text`, which nothing draws, is dropped; so is text in a shape", () => {
+    const { markup, diagnostics } = importSvg(
+      `<svg><tspan>a</tspan><text>b<g>c<tspan>d</tspan></g></text></svg>`,
+    );
+    expect(markup).toBe("<svg><text>b<g></g></text></svg>");
+    expect(reasons(diagnostics)).toEqual([
+      ["unsupported-element", "tspan"],
+      ["unsupported-text", "#text"],
+      ["unsupported-element", "tspan"],
+    ]);
+    expect(diagnostics[0]?.message).toContain("only inside a `<text>`");
+  });
+
+  test("`xml:space` and the `white-space` of a style are one attribute, the style's first", () => {
+    for (const value of ["pre", "PRE", "pre-wrap", "break-spaces"]) {
+      expect(text(`style="white-space: ${value}"`)).toEqual({
+        markup: `<svg><text xml:space="preserve">a</text></svg>`,
+        diagnostics: [],
+      });
+    }
+    for (const value of ["normal", "nowrap", "pre-line"]) {
+      expect(text(`xml:space="preserve" style="white-space: ${value}"`)).toEqual({
+        markup: `<svg><text xml:space="default">a</text></svg>`,
+        diagnostics: [],
+      });
+    }
+    expect(text(`xml:space="other"`).markup).toBe(`<svg><text xml:space="default">a</text></svg>`);
+    for (const value of ["constructor", "inherit"]) {
+      const { markup, diagnostics } = text(`style="white-space: ${value}"`);
+      expect(markup).toBe("<svg><text>a</text></svg>");
+      expect(reasons(diagnostics)).toEqual([["unsupported-attribute", "text", "style"]]);
+    }
+  });
+
+  test("a text that is only white space is left out where Chrome draws none: under `pre-wrap`", () => {
+    for (const value of ["pre-wrap", "break-spaces"]) {
+      const source = `<svg><text style="white-space: ${value}">${spaced("\n ")}</text></svg>`;
+      expect(importSvg(source)).toEqual({
+        markup: `<svg><text xml:space="preserve">${spaced("")}</text></svg>`,
+        diagnostics: [],
+      });
+    }
+  });
+
+  test("`xml:space` outside a text changes nothing drawn: left out with no diagnostic", () => {
+    expect(importSvg(`<svg xml:space="preserve"><g xml:space="preserve"></g></svg>`)).toEqual({
+      markup: "<svg><g></g></svg>",
+      diagnostics: [],
+    });
+  });
+
+  test("every text property is kept, as an attribute and in a `style`", () => {
+    const values = [
+      ["dominant-baseline", "central"],
+      ["font-family", `"Open Sans", 'A, B', Arial, sans-serif`],
+      ["font-size", "12px"],
+      ["font-style", "italic"],
+      ["font-weight", "600"],
+      ["letter-spacing", "-0.01em"],
+      ["text-anchor", "middle"],
+    ] as const;
+    const attributes = values.map(([name, value]) => ` ${name}="${quoted(value)}"`).join("");
+    const markup = `<svg><text${attributes}>a</text></svg>`;
+    expect(importSvg(markup)).toEqual({ markup, diagnostics: [] });
+    const style = values.map(([name, value]) => `${name}: ${quoted(value)}`).join("; ");
+    expect(importSvg(`<svg><text style="${style}">a</text></svg>`)).toEqual({
+      markup,
+      diagnostics: [],
+    });
+  });
+
+  test("a size with no unit in a `style` is one, as Chrome reads it in an svg", () => {
+    expect(text(`style="font-size: 12; letter-spacing: -.5"`)).toEqual({
+      markup: `<svg><text font-size="12" letter-spacing="-.5">a</text></svg>`,
+      diagnostics: [],
+    });
+    expect(reasons(text(`style="font-size: -4"`).diagnostics)).toEqual([
+      ["unsupported-attribute", "text", "style"],
+    ]);
+  });
+
+  test.each([
+    ["an outside `url()`", "url(https://example.com/f.woff2)", "unsupported-reference"],
+    ["a local `url()`", "url(#a)", "unsupported-reference"],
+    ["a `url()` in a name", "'url(#a)'", "unsupported-reference"],
+    ["a `url()` after a name", "Inter, URL(x)", "unsupported-reference"],
+    ["a CSS escape", "\\75 rl(x)", "unsupported-reference"],
+    ["a CSS comment", "Inter/* x */", "unsupported-reference"],
+    ["a token", "var(--font), serif", "unsupported-token"],
+    ["a function that fetches a string", "src('https://example.com/f')", "unsupported-attribute"],
+    ["an image set", "image-set('a.png' 1x)", "unsupported-attribute"],
+    ["a name that needs quotes", "Press Start 2P", "unsupported-attribute"],
+    ["a list with a keyword in it", "Inter, inherit", "unsupported-attribute"],
+    ["nothing", "", "unsupported-attribute"],
+  ] as const)("a `font-family` with %s is dropped, with a diagnostic", (_, value, reason) => {
+    const attribute = importSvg(`<svg><text font-family="${value}">a</text></svg>`);
+    const style = importSvg(`<svg><text style="font-family: ${value}">a</text></svg>`);
+    expect(attribute.markup).toBe("<svg><text>a</text></svg>");
+    expect(style.markup).toBe("<svg><text>a</text></svg>");
+    expect(reasons(attribute.diagnostics)).toEqual([[reason, "text", "font-family"]]);
+    expect(style.diagnostics).toHaveLength(1);
+  });
+
+  test("the families of an icon are read from its attributes, not from what its text says", () => {
+    const { nodes } = importHtml(
+      `<svg font-family="Inter" style="font-family: Karla"><g font-family="inherit"></g>` +
+        `<text font-family="&quot;A &amp; B&quot;, serif">x font-family="Lora"</text>` +
+        `<title> font-family="Lora"</title><text style="font-family: 'Open Sans'">y</text>` +
+        `<text font-family="Inter">z</text></svg>`,
+      NO_TOKENS,
+    );
+    expect(nodeFontFamilies({ ...nodes[0], name: null } as unknown as SvgNode)).toEqual([
+      "Karla",
+      "Inter",
+      `"A & B", serif`,
+      "'Open Sans'",
+    ]);
+  });
+
+  test("a lettered icon is saved, reopened and exported, its IDs scoped", () => {
+    const w = workspace();
+    const icon = w.svg(w.frame(w.page()), LETTERED.Figma?.source);
+    const opened = openDocument(serializeDocument(w.doc));
+    expect(opened).toMatchObject({ ok: true, document: { nodes: w.doc.nodes } });
+    const exported = exportHtml(w.doc, icon);
+    expect(exported.ok && exported.html).toContain(`xml:space="preserve"><tspan x="0"`);
+    const tree = parseSvg(`<svg><text fill="url(#g)" id="t">a<tspan>b</tspan></text></svg>`);
+    expect(scopeSvgIds(tree as SvgElement, "p-").children).toEqual([
+      {
+        name: "text",
+        attributes: [
+          ["fill", "url(#p-g)"],
+          ["id", "p-t"],
+        ],
+        children: ["a", { name: "tspan", attributes: [], children: ["b"] }],
+      },
+    ]);
+  });
+});
+
 describe("scoped IDs", () => {
   test("`parseSvg` only reads canonical markup", () => {
-    expect(parseSvg(`<svg><path d="M0 0"></path></svg>`)?.children[0]?.name).toBe("path");
+    expect(elementsIn(parseSvg(`<svg><path d="M0 0"></path></svg>`))[0]?.name).toBe("path");
     expect(parseSvg(`<svg><path d="M0 0"/></svg>`)).toBeUndefined();
     expect(parseSvg(`<svg onload="x()"></svg>`)).toBeUndefined();
   });
@@ -678,7 +943,7 @@ describe("scoped IDs", () => {
     expect(canonical.ok).toBe(true);
     if (!canonical.ok) return;
     const scoped = scopeSvgIds(canonical.tree, "od-1-a-");
-    expect(scoped.children.map((child) => child.attributes)).toEqual([
+    expect(elementsIn(scoped).map((child) => child.attributes)).toEqual([
       [],
       [
         ["clip-path", 'url( "#od-1-a-nope" )'],
@@ -688,14 +953,14 @@ describe("scoped IDs", () => {
       [["href", "#od-1-a-g"]],
       [["href", "#od-1-a-missing"]],
     ]);
-    expect(scoped.children[0]?.children[0]?.attributes).toEqual([["id", "od-1-a-g"]]);
+    expect(elementsIn(elementsIn(scoped)[0])[0]?.attributes).toEqual([["id", "od-1-a-g"]]);
     // A prefix is taken as written, `$` included.
-    expect(scopeSvgIds(canonical.tree, "$1$&-").children[1]?.attributes[1]).toEqual([
+    expect(elementsIn(scopeSvgIds(canonical.tree, "$1$&-"))[1]?.attributes[1]).toEqual([
       "fill",
       "url(#$1$&-g)",
     ]);
     // The stored tree is left as it was.
-    expect(canonical.tree.children[0]?.children[0]?.attributes).toEqual([["id", "g"]]);
+    expect(elementsIn(elementsIn(canonical.tree)[0])[0]?.attributes).toEqual([["id", "g"]]);
   });
 });
 

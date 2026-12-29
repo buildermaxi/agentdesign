@@ -156,6 +156,17 @@ describe("what is missing", () => {
     ).toEqual([{ family: "Inter", shownAs: "Arial", failed: true }]);
   });
 
+  test("a font only an icon's markup names is missing too (#7)", () => {
+    const { doc, board, execute } = texts();
+    execute("insertHtml", {
+      parent: board,
+      html: `<svg><text font-family="Lost, Arial">a</text><text style="font-family: inherit">b</text></svg>`,
+    });
+    expect(missingFonts(doc, () => false)).toEqual([
+      { family: "Lost", shownAs: null, failed: false },
+    ]);
+  });
+
   test("a missing image is told by the layers that show it, a few at most", () => {
     const { doc, board, execute } = texts();
     expect(describeMissing(doc, [], [])).toBeNull();

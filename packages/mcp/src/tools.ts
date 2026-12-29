@@ -48,6 +48,7 @@ import {
   WORKING_MARK_TTL_MS,
   missingNodes,
   unreadNodes,
+  nodeFontFamilies,
 } from "@opendesign/core";
 import { basename } from "node:path";
 import * as z from "zod";
@@ -1310,7 +1311,8 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
   defineTool({
     name: "set_svg",
-    annotations: writes(true, true),
+    // A Google Fonts family set is downloaded.
+    annotations: writes(true, true, true),
     description:
       "Replaces the drawing of an Svg node with `markup`, sanitized as insert_html does " +
       `(${see("import")}). Its size, color and name stay: change size and color with ` +
@@ -1320,7 +1322,13 @@ export const TOOLS: readonly ToolDefinition[] = [
       nodeId: id("An Svg node."),
       markup: z.string().describe('One `<svg>` element, e.g. `<svg viewBox="0 0 24 24">…</svg>`.'),
     }),
-    run: (args, context) => runCommand(context, "setSvg", args),
+    run: (args, context) =>
+      fontChecked(
+        context,
+        mayNameFonts(args.markup),
+        (document) => runCommand(context, "setSvg", args, document),
+        () => () => [args.nodeId],
+      ),
   }),
   defineTool({
     name: "move_nodes",
@@ -3279,12 +3287,8 @@ async function fontChecked(
   for (const token of tokens) values.push({ value: `var(${token})`, token });
   for (const nodeId of nodeIds(doc)) {
     const node = doc.nodes[nodeId];
-    const value = node?.styles["font-family"];
-    if (value !== undefined) values.push({ value, nodeId });
-    // A part of a text may set its own family.
-    for (const range of node?.type === "Text" ? (node.ranges ?? []) : []) {
-      const family = range.styles["font-family"];
-      if (family !== undefined) values.push({ value: family, nodeId });
+    for (const value of node === undefined ? [] : nodeFontFamilies(node)) {
+      values.push({ value, nodeId });
     }
   }
   const missing: FontDiagnostic[] = await missingFontDiagnostics(doc, values, fonts);

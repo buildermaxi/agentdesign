@@ -42,6 +42,9 @@ function session() {
   return { doc: opened.document, run, pageId };
 }
 
+/** An icon with a text in `family`. */
+const icon = (family: string) => `<svg><text font-family="${family}">a</text></svg>`;
+
 describe("createFontRegistry", () => {
   test("registers the faces of the families the document uses, once, fallbacks included", () => {
     const s = session();
@@ -134,6 +137,21 @@ describe("createFontRegistry", () => {
     });
     fonts.changed(s.doc, styled.patches);
     expect(added).toEqual([`Lora 400 normal url("${src(3)}")`]);
+  });
+
+  test("a family in an icon's markup is registered and reported, when set and when changed (#7)", () => {
+    const s = session();
+    const [nodeId = ""] = s.run<{ nodeIds: string[] }>("insertHtml", {
+      parent: s.pageId,
+      html: icon("Inter"),
+    }).output.nodeIds;
+    const { fonts, added, used } = registry();
+    fonts.setFaces(FACES);
+    fonts.setDocument(s.doc);
+    expect(added).toHaveLength(2);
+    fonts.changed(s.doc, s.run("setSvg", { nodeId, markup: icon("Lora, serif") }).patches);
+    expect(added.slice(2)).toEqual([`Lora 400 normal url("${src(3)}")`]);
+    expect(used).toEqual([["Inter"], ["Lora"]]);
   });
 
   test("a family beside a token in a value is registered and reported, in each mode (#160)", () => {

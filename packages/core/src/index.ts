@@ -182,7 +182,10 @@ export {
   type SvgDiagnosticReason,
   type SvgElement,
   svgTitle,
+  XML_NAMESPACE,
+  XML_SPACE,
 } from "./svg.ts";
+export { nodeFontFamilies } from "./node-fonts.ts";
 export {
   applyPatches,
   type ApplyPatchesResult,

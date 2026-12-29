@@ -609,6 +609,43 @@ function doc(): { doc: Document; ids: string[] } {
   return { doc: session.document, ids };
 }
 
+/** An icon with a text of these attributes. */
+const icon = (attributes: string) => `<svg viewBox="0 0 9 9"><text ${attributes}>a</text></svg>`;
+
+describe("a family in the markup of an svg (#7)", () => {
+  test("insert_html and set_svg download it, or say it is missing; captures, get_document_info and lint read it", async () => {
+    const f = await fixture();
+    const inserted = output<Written>(
+      await f.call("insert_html", { parent: f.board, html: icon(`font-family="Lora, serif"`) }),
+    );
+    const { nodeIds } = inserted;
+    expect(inserted.diagnostics).toEqual([
+      expect.objectContaining({ reason: "font-downloading", family: "Lora", nodeIds }),
+    ]);
+    const markup = icon(`style="font-family: 'Nope'"`);
+    const [nodeId] = nodeIds;
+    expect(output<Written>(await f.call("set_svg", { nodeId, markup })).diagnostics).toEqual([
+      expect.objectContaining({ reason: "missing-font", family: "Nope", nodeIds }),
+    ]);
+    const { document: d } = f.session;
+    expect(meantFamilies(d, nodeIds)).toEqual(["Nope"]);
+    expect(fontsOf(d, d.nodes[nodeId as string] as Document["nodes"][string])).toEqual(["Nope"]);
+    const fonts = createMemoryFontService(INSTALLED, []);
+    expect([...(await missingFonts(d, nodeIds, fonts))]).toEqual(["nope"]);
+  });
+
+  test("set_svg that names no family says nothing of one", async () => {
+    const f = await fixture();
+    const { nodeIds } = output<Written>(
+      await f.call("insert_html", { parent: f.board, html: icon("") }),
+    );
+    const markup = icon(`font-weight="700"`);
+    expect(output(await f.call("set_svg", { nodeId: nodeIds[0], markup }))).toEqual({
+      diagnostics: [],
+    });
+  });
+});
+
 describe("lint's font check", () => {
   test("a family set on a part of a text is asked for too, and kept when missing", async () => {
     const session = createSession({ document: createDocument(), sessionSuffix: "f" });

@@ -4,6 +4,7 @@ import {
   fontFamilyKey,
   fontFamilyList,
   fontFamilyValues,
+  nodeFontFamilies,
   type NodeId,
   nodeNameIn,
 } from "@opendesign/core";
@@ -37,13 +38,10 @@ export function missingFonts(
   // A family with a file that failed shows in the next one, even where it is installed.
   const has = (family: string) => !failed.has(fontFamilyKey(family)) && known(family);
   const values = new Set<string>();
-  const add = (value: string | undefined) => {
-    if (value !== undefined) for (const one of fontFamilyValues(doc, value)) values.add(one);
-  };
   for (const node of Object.values(doc.nodes)) {
-    add(node.styles["font-family"]);
-    if (node.type !== "Text") continue;
-    for (const { styles } of node.ranges ?? []) add(styles["font-family"]);
+    for (const value of nodeFontFamilies(node)) {
+      for (const one of fontFamilyValues(doc, value)) values.add(one);
+    }
   }
   const missing = new Map<string, MissingFont>();
   for (const value of values) {

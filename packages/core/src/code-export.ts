@@ -15,7 +15,7 @@ import { nodeNameIn } from "./node-name.ts";
 import { unreadNodes } from "./read-tree.ts";
 import { svgIdPrefix } from "./render-page.ts";
 import { textSegments } from "./rich-text.ts";
-import { parseSvg, scopeSvgIds, type SvgElement, svgIds } from "./svg.ts";
+import { parseSvg, scopeSvgIds, type SvgContent, type SvgElement, svgIds } from "./svg.ts";
 import { type PreflightPlace, preflightStyles, TAG_STYLES, tailwindClasses } from "./tailwind.ts";
 import { firstMode, renameTokenReferences, tokenReferences } from "./tokens.ts";
 import { childrenIndex } from "./tree.ts";
@@ -562,9 +562,9 @@ function writeSvg(
   from: number,
   push: (depth: number, line: string) => void,
 ): void {
-  const root = tree ?? { name: "svg", attributes: [], children: [], text: "" };
+  const root: SvgElement = tree ?? { name: "svg", attributes: [], children: [] };
   // Iterative, as every reader of a stored markup.
-  const stack: ({ of: SvgElement; depth: number } | { close: string; depth: number })[] = [
+  const stack: ({ of: SvgContent; depth: number } | { close: string; depth: number })[] = [
     { of: root, depth: from },
   ];
   for (let entry = stack.pop(); entry !== undefined; entry = stack.pop()) {
@@ -573,19 +573,25 @@ function writeSvg(
       continue;
     }
     const { of, depth } = entry;
+    if (typeof of === "string") {
+      // On a line of its own: JSX drops the line breaks around it, and `jsxText` keeps its spaces.
+      push(depth, jsxText(of));
+      continue;
+    }
     let attributes = "";
     for (const [name, value] of of.attributes) {
       attributes += ` ${camelCase(name)}=${attributeValue(value)}`;
     }
     if (of === root) attributes += styles;
-    if (of.children.length === 0) {
-      push(depth, element(of.name, attributes, of.text === "" ? "" : jsxText(of.text)));
+    const [only = ""] = of.children;
+    if (of.children.length <= 1 && typeof only === "string") {
+      push(depth, element(of.name, attributes, only === "" ? "" : jsxText(only)));
       continue;
     }
     push(depth, `<${of.name}${attributes}>`);
     stack.push({ close: `</${of.name}>`, depth });
     for (let i = of.children.length - 1; i >= 0; i--) {
-      stack.push({ of: of.children[i] as SvgElement, depth: depth + 1 });
+      stack.push({ of: of.children[i] as SvgContent, depth: depth + 1 });
     }
   }
 }
@@ -643,9 +649,9 @@ function styleAttribute(styles: Styles): string {
   return ` style={{ ${pairs.join(", ")} }}`;
 }
 
-/** `font-size` as `fontSize`, `-webkit-line-clamp` as `WebkitLineClamp`: React's names. */
+/** `font-size` as `fontSize`, `-webkit-line-clamp` as `WebkitLineClamp`, `xml:space` as `xmlSpace`: React's names. */
 function camelCase(name: string): string {
-  return name.replaceAll(/-([a-z])/g, (_, letter: string) => letter.toUpperCase());
+  return name.replaceAll(/[-:]([a-z])/g, (_, letter: string) => letter.toUpperCase());
 }
 
 /** A node's name as a component's: `Été / Card 2` gives `EteCard2`. */

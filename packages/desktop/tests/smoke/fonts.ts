@@ -15,6 +15,7 @@ import {
   actualSize,
   assert,
   assertEqual,
+  assertSceneMatches,
   check,
   execute,
   live,
@@ -22,6 +23,7 @@ import {
   newFile,
   openedDocument,
   openFile,
+  snapshot,
   waitFor,
   writeDocument,
 } from "./harness.ts";
@@ -30,7 +32,7 @@ import { FONT_FACES, LOCAL_FONTS, NODE_RECTS } from "./scripts.ts";
 
 /** The family the stand-in serves: in the catalog the app ships, one regular face. */
 export const FAMILY = "Redacted";
-/** A family of the catalog only an opened file uses: the stand-in serves it too. */
+/** A family of the catalog only an opened file uses, in an icon: the stand-in serves it too. */
 const OPENED = "Nunito";
 /** A family of the catalog picked in the properties panel (`properties.ts`): served too. */
 export const PICKED = "Karla";
@@ -55,6 +57,21 @@ function textIn(family: string, name: string): string {
     `serif; font-size: 40px; margin: 0">${TEXT}</p></div>`
   );
 }
+
+/**
+ * An icon with the same text in `family`, as a design tool exports one.
+ */
+function iconIn(family: string, name: string): string {
+  return (
+    `<svg data-od-name="${name}" width="600" height="50" viewBox="0 0 600 50" fill="none">` +
+    `<text fill="black" xml:space="preserve" style="white-space: pre" font-family="${family}, serif" ` +
+    `font-size="40"><tspan x="0" y="40">${TEXT}</tspan></text></svg>`
+  );
+}
+
+/** The width of the text of icon `id` on the canvas, at 100%. */
+const iconTextWidth = (id: string) =>
+  `document.querySelector('[data-od-id="${id}"] text').getComputedTextLength()`;
 
 /** The node named `name` in the open document. */
 async function nodeNamed(running: RunningApp, name: string): Promise<string> {
@@ -330,6 +347,48 @@ export async function fontChecks(
     },
   );
 
+  await check("the text of an icon is drawn with the family it names (#7)", async () => {
+    const { server } = running;
+    assert(server.running, "the MCP server is off");
+    const agent = await connect(server.url, "svg-font-agent");
+    try {
+      const inserted = output<Written>(
+        await agent.call("insert_html", {
+          parent: await nodeNamed(running, "Board"),
+          html: iconIn(FAMILY, "Icon in font") + iconIn(`'${MISSING}'`, "Icon in fallback"),
+        }),
+      );
+      assertEqual(
+        inserted.diagnostics.map(({ reason, family }) => ({ reason, family })),
+        [{ reason: "missing-font", family: MISSING }],
+        "the diagnostics of the icons",
+      );
+      const [font = "", fallback = ""] = inserted.nodeIds;
+      const doc = await openedDocument(running);
+      assertSceneMatches(doc, await snapshot(running), getPages(doc)[0] as string);
+      const texts = [await nodeNamed(running, "In font"), await nodeNamed(running, "In fallback")];
+      const expected = await canvasWidths(running, texts);
+      const widths = (await contents.executeJavaScript(
+        `[${iconTextWidth(font)}, ${iconTextWidth(fallback)}]`,
+      )) as number[];
+      assert(
+        widths.every((width, i) => Math.abs(width - (expected[i] as number)) <= SAME_PX),
+        "an icon's text is not as wide as a paragraph's in the same font",
+        { widths, expected },
+      );
+      // In the render window too: the icon in the font is not the picture of the one without it.
+      const pictures = await Promise.all(
+        [font, fallback].map(async (nodeId) => {
+          const shot = await agent.call("screenshot", { nodeId, scale: 1 });
+          return JSON.stringify(shot.content);
+        }),
+      );
+      assert(pictures[0] !== pictures[1], "a screenshot shows the icon in the fallback font");
+    } finally {
+      await agent.close();
+    }
+  });
+
   await check("opening a file downloads the Google families it uses", async () => {
     const path = join(folder, "opened-fonts.opendesign");
     await writeDocument(path, (exec) => {
@@ -340,7 +399,7 @@ export async function fontChecks(
         width: 800,
         height: 400,
       });
-      exec("insertHtml", { parent: board, html: textIn(OPENED, "In opened") });
+      exec("insertHtml", { parent: board, html: iconIn(OPENED, "In opened") });
     });
     assert((await running.inside.font(OPENED)) === null, "the family was cached already");
     assert(await openFile(running, path), "open failed");

@@ -2527,6 +2527,7 @@ describe("annotations", () => {
       "insert_html",
       "open_file",
       "set_styles",
+      "set_svg",
       "set_text",
       "set_text_styles",
       "set_token",

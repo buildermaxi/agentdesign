@@ -42,7 +42,8 @@ export type Migrations = Readonly<Record<number, Migration>>;
  * schema 9 took it as the whole value only: 9 → 10 changes nothing. Schema 11 is the third wave of
  * the CSS subset (#126), which only widens what a style or a token may hold: 10 → 11 changes nothing.
  * Schema 12 stores a node's name only when one was given (#170): 11 → 12 drops those an import gave
- * (`dropDefaultNames`).
+ * (`dropDefaultNames`). Schema 13 keeps `text` and `tspan` in an Svg's markup (#7), with the
+ * attributes that style them: 12 → 13 changes nothing, as 8 → 9.
  */
 export const MIGRATIONS: Migrations = {
   1: (file) => file,
@@ -56,6 +57,7 @@ export const MIGRATIONS: Migrations = {
   9: (file) => file,
   10: (file) => file,
   11: dropDefaultNames,
+  12: (file) => file,
 };
 
 /** The start of a `var()`, CSS being case-insensitive. */

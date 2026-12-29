@@ -114,7 +114,8 @@ const svgIds = (doc: Document) => idsOfType(doc, "Svg");
  * Inline SVG as an agent would write it: icons drawn with `currentColor`, a gradient, a clip, a
  * `title`, a dangling reference, two icons that define the same ID with different content, and
  * one square each painted through a `<use>` of a `<symbol>` (red), a pattern (blue), a filter
- * (green) and a `style` attribute (magenta), and an `feDropShadow` that paints its center yellow.
+ * (green) and a `style` attribute (magenta), an `feDropShadow` that paints its center yellow, and a
+ * text whose parts each keep their white space or not.
  */
 export const SVG_ICONS = {
   stroke:
@@ -152,6 +153,10 @@ export const SVG_ICONS = {
     '<svg viewBox="0 0 16 16"><defs><filter id="d" filterUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">' +
     '<feDropShadow dx="6" dy="0" stdDeviation="0" flood-color="#ffff00" flood-opacity="1"/></filter></defs>' +
     '<rect width="4" height="16" fill="#000000" filter="url(#d)"/></svg>',
+  text:
+    '<svg width="160" height="40" viewBox="0 0 160 40"><text x="80" y="20" text-anchor="middle" font-size="16" ' +
+    'style="font-family: \'DejaVu Sans\', sans-serif; white-space: pre">  Pay <tspan font-weight="700" fill="#ff0000">' +
+    'now </tspan>\n<tspan x="80" dy="1em" xml:space="default" letter-spacing="1"> or  later </tspan></text></svg>',
 } as const;
 
 /** Inline SVG with something the sanitizer drops, each with a diagnostic; the rest is kept. */
@@ -162,6 +167,8 @@ export const HOSTILE_SVGS = [
   '<svg viewBox="0 0 8 8"><style>path{fill:red}</style><path style="fill: red" fill="url(https://example.com/p.svg#a)" d="M2 2"/>' +
     '<use href="https://example.com/s.svg#a"/><use xlink:href="javascript:alert(1)"/><rect fill="u\\72l(x)" width="1"/></svg>',
   "<svg>text<g>more</g><title>T<b>bold</b></title></svg>",
+  '<svg><text font-family="url(https://example.com/f.woff2)" style="font-family: src(\'https://example.com/f\')">a ' +
+    '<tspan onclick="x()">b</tspan><textPath href="#p">c</textPath><script>x()</script></text><tspan>d</tspan></svg>',
 ] as const;
 
 /** Markup `setSvg` refuses: there is no `<svg>` element in it. */
