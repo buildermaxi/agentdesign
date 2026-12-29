@@ -201,6 +201,8 @@ export async function startAppHost(
   });
   const { service, transactions } = workspace;
   let shown: string | null = null;
+  /** Home was listed while a document was shown: its thumbnails were not asked for. */
+  let listedUnseen = false;
 
   const activity = createAgentActivity({
     documentOf(on) {
@@ -413,7 +415,9 @@ export async function startAppHost(
     lists: {
       async files() {
         // Thumbnails render for a Home in sight only: a document hides it.
-        const listed = await projects.list({ thumbnails: shown === null });
+        const inSight = shown === null;
+        if (!inSight) listedUnseen = true;
+        const listed = await projects.list({ thumbnails: inSight });
         return { folder: projects.folder(), home: homedir(), projects: listed };
       },
       thumbnail: (hash) => thumbnails.read(hash),
@@ -449,7 +453,11 @@ export async function startAppHost(
     shown(document) {
       shown = document;
       // Those of Home not rendered yet wait for it to show again.
-      if (document !== null) thumbnails.want([]);
+      if (document !== null) return thumbnails.want([]);
+      // The window says what it shows by its process and asks for lists over HTTP: a list may come
+      // first. It is made again, for the thumbnails.
+      if (listedUnseen) routes.changed("files");
+      listedUnseen = false;
     },
     installedFonts: installed.set,
     async quit(discard) {
