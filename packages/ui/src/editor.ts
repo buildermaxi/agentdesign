@@ -1,5 +1,7 @@
 import {
   ARTBOARD_GAP_PX,
+  artboardPlacer,
+  ArtboardWidths,
   checkNesting,
   childrenIndex,
   clampSize,
@@ -34,6 +36,7 @@ import {
   type Tag as TextTag,
   type TagTree,
   type Timers,
+  widthNeedsRender,
 } from "@opendesign/core";
 import { type ArrangeActionId, arrangeDeltas, leastBoxes } from "./arrange.ts";
 import { shownAlong } from "./axes.ts";
@@ -212,6 +215,8 @@ export type Editor = {
   insertImages(place: InsertPlace, images: readonly InsertedImage[]): CommandRun;
   /** Imports HTML or SVG at `place` (`insertHtml`), as `insertImages`. */
   insertMarkup(place: InsertPlace, markup: InsertedMarkup): InsertedMarkupRun;
+  /** Runs `moveNodes` for a panel, as one history entry: what becomes an artboard overlaps none. */
+  moveNodes(input: { nodeIds: readonly NodeId[]; parent: ParentId; index: number }): CommandRun;
   /** Asks again for the images that did not load. */
   reloadImages(): void;
   /**
@@ -539,7 +544,7 @@ const READING_ACTIONS: ReadonlySet<CanvasActionId> = new Set<CanvasActionId>([
   "hand-tool",
 ]);
 
-/** Moves shorter than this, in pixels, are the rounding of a box already in its place. */
+/** Shorter than this, in pixels, a move or a part of a size is the rounding of a measured box. */
 const ARRANGE_EPSILON_PX = 0.05;
 
 /** The place of a new node under the pointer: see `placeAt`. */
@@ -2534,9 +2539,81 @@ export function createEditor(
         nodeIds.push(id);
         x += size.width + ARTBOARD_GAP_PX;
       }
+      if (at === undefined) spaceArtboards(nodeIds);
       return { ok: true, nodeIds };
     });
     return inserted.ok ? { ok: true, output: { nodeIds: inserted.nodeIds } } : inserted;
+  }
+
+  /** True for a node whose width only its box tells (`widthNeedsRender`). */
+  function widthUntold(id: NodeId): boolean {
+    return widthNeedsRender(doc.nodes[id]?.styles ?? {}, doc.tokens);
+  }
+
+  /**
+   * Of `ids`, which a command just placed, puts the artboards of the shown page where they go once
+   * their widths and those of the page's others are measured (#8): the command counted
+   * `ARTBOARD_FALLBACK_WIDTH_PX` for each one whose styles do not tell. In the gesture of the
+   * command, as a change of its own: the host that runs it again measures nothing.
+   */
+  function spaceArtboards(ids: readonly NodeId[]): void {
+    const artboards = scene.artboards();
+    const placed = ids.filter((id) => doc.relations[id]?.parent === page);
+    const untold = artboards.filter(widthUntold);
+    if (page === null || placed.length === 0 || untold.length === 0) return;
+    // A culled one never measured, or changed since: mounted for its box, then culled again.
+    boxes.get();
+    const unknown = untold.filter((id) => !boxes.known(id) && !scene.isMounted(id));
+    if (unknown.length > 0) {
+      for (const id of unknown) scene.mount(id);
+      boxes.mounted(unknown);
+      paint = null;
+      hoverStale = true;
+      requestFrame();
+    }
+    const measured = boxes.get();
+    // No box, or an empty one: hidden, or nothing in it yet.
+    const widthOf = (id: NodeId) =>
+      Math.max(0, Math.ceil((measured.get(id)?.width ?? 0) - ARRANGE_EPSILON_PX)) || null;
+    const nodes = new Map(untold.map((id) => [id, widthOf(id)]));
+    const widths = new ArtboardWidths(doc.tokens, { nodes, added: new Map() });
+    const placer = artboardPlacer(doc, page, widths, new Set(placed));
+    const positions: { nodeId: NodeId; x: number; y: number }[] = [];
+    for (const id of placed) {
+      const to = placer.next(doc.nodes[id]?.styles ?? {}, id);
+      // Past the canvas's limit: they stay where the command put them.
+      if (to === null) return;
+      const at = doc.relations[id]?.position;
+      if (at?.x !== to.x || at.y !== to.y) positions.push({ nodeId: id, ...to });
+    }
+    if (positions.length > 0) gesture.run("setArtboardPositions", { positions });
+  }
+
+  /** Runs a command that places artboards, then spaces those of `placed`: one history entry. */
+  function runSpaced(
+    name: "duplicateNodes" | "moveNodes",
+    input: unknown,
+    placed: (output: unknown) => readonly NodeId[],
+  ): CommandRun {
+    if (gesture.active()) gesture.end(keepsGesture());
+    gesture.begin();
+    const result = gesture.run(name, input);
+    if (result.ok) spaceArtboards(placed(result.output));
+    gesture.end(result.ok);
+    return result;
+  }
+
+  function moveNodes(input: {
+    nodeIds: readonly NodeId[];
+    parent: ParentId;
+    index: number;
+  }): CommandRun {
+    const arriving = input.nodeIds.filter((id) => doc.relations[id]?.parent !== input.parent);
+    const untold = [...scene.artboards(), ...arriving].some(widthUntold);
+    if (input.parent !== page || arriving.length === 0 || !untold) {
+      return options.runCommand("moveNodes", input);
+    }
+    return runSpaced("moveNodes", input, () => arriving);
   }
 
   /** The width inside the artboard that holds node `id`: an image in it is no wider. */
@@ -2558,6 +2635,7 @@ export function createEditor(
       });
       if (!result.ok) return result;
       const { nodeIds, diagnostics } = result.output as InsertHtmlOutput;
+      spaceArtboards(nodeIds);
       return { ok: true, nodeIds, diagnostics };
     });
     if (!inserted.ok) return inserted;
@@ -2958,8 +3036,13 @@ export function createEditor(
 
   function duplicateSelection(): void {
     if (selection.length === 0) return;
-    const result = options.runCommand("duplicateNodes", { nodeIds: selection });
-    if (result.ok) setSelection([...(result.output as { nodeIds: NodeId[] }).nodeIds]);
+    const input = { nodeIds: selection };
+    const onPage = selection.some((id) => doc.relations[id]?.parent === page);
+    const result =
+      onPage && scene.artboards().some(widthUntold)
+        ? runSpaced("duplicateNodes", input, copiesOf)
+        : options.runCommand("duplicateNodes", input);
+    if (result.ok) setSelection([...copiesOf(result.output)]);
   }
 
   function center(): Point {
@@ -3169,6 +3252,7 @@ export function createEditor(
     insertPlace,
     insertImages,
     insertMarkup,
+    moveNodes,
     interrupt() {
       dropGestureDrag();
       nudging.clear();
@@ -3312,6 +3396,9 @@ function drawnFrame(origin: Point, to: Point): Rect {
   const box = roundBox(rectBetween(origin, to));
   return { ...box, width: Math.max(1, box.width), height: Math.max(1, box.height) };
 }
+
+/** The copies `duplicateNodes` says it made. */
+const copiesOf = (output: unknown) => (output as { nodeIds: NodeId[] }).nodeIds;
 
 /** `shift`, or none for one so short that the box is in its place already. */
 function settled(shift: number): number {

@@ -13,6 +13,7 @@ import {
   describeNodes,
   type Document,
   isEmptySummary,
+  type MeasuredWidths,
   type NodeDetails,
   type NodeId,
   type Patch,
@@ -126,6 +127,8 @@ export type HostExecuteOptions = {
   document?: string;
   /** For a write, the comment it is made for (#206): its history entry is tagged with it. */
   forComment?: CommentId;
+  /** The rendered widths measured for a write that places artboards (`CommandContext.widths`). */
+  widths?: MeasuredWidths;
 };
 
 /**
@@ -327,7 +330,8 @@ export function createSessionHost(
   return {
     async execute(name, input, author, options) {
       const forComment = options?.forComment;
-      const result = session.execute(name, input, { author, time: clock(), forComment });
+      const { widths } = options ?? {};
+      const result = session.execute(name, input, { author, time: clock(), forComment, widths });
       if (!result.ok) return result;
       changed(author, result.patches);
       return { ok: true, output: result.output };

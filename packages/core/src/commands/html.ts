@@ -1,4 +1,4 @@
-import { artboardPlacer, noRoomForArtboards } from "../artboards.ts";
+import { artboardPlacer, ArtboardWidths, noRoomForArtboards } from "../artboards.ts";
 import type { Document, NodeId, ParentId, Position, Relation } from "../document.ts";
 import {
   type ImportDiagnostic,
@@ -103,7 +103,7 @@ export const insertHtml: Command<InsertHtmlInput, InsertHtmlOutput> = {
       value: { parent, index: index.value, replace: undefined, html, notAdded: notAdded.value },
     };
   },
-  compute(doc, input, { ids }) {
+  compute(doc, input, { ids, widths: measured }) {
     const { replace } = input;
     const missing = missingNodes(doc, [
       replace === undefined ? { id: input.parent, orPage: true } : { id: replace },
@@ -170,18 +170,21 @@ export const insertHtml: Command<InsertHtmlInput, InsertHtmlOutput> = {
     const replacedPosition =
       input.replace === undefined ? undefined : (doc.relations[input.replace] as Relation).position;
     const positions: (Position | undefined)[] = [];
+    const widths = new ArtboardWidths(doc.tokens, measured);
     if (replacedPosition !== undefined && input.replace !== undefined) {
-      const placer = artboardPlacer(doc, parent, new Set([input.replace]));
+      const placer = artboardPlacer(doc, parent, widths, new Set([input.replace]));
       for (const [i, node] of nodes.entries()) {
         if (i === 0) {
-          placer.occupy(replacedPosition, node.styles);
+          placer.occupy(replacedPosition, node.styles, i);
           positions.push(replacedPosition);
           continue;
         }
-        const position = placer.next(node.styles);
-        if (position === null) return invalid(noRoomForArtboards(parent));
+        const position = placer.next(node.styles, i);
+        if (position === null) return widths.refusal() ?? invalid(noRoomForArtboards(parent));
         positions.push(position);
       }
+      const unmeasured = widths.refusal();
+      if (unmeasured !== undefined) return unmeasured;
     }
     const placements: Placement[] = nodes.map((node, i) => {
       const position = positions[i];
@@ -191,13 +194,13 @@ export const insertHtml: Command<InsertHtmlInput, InsertHtmlOutput> = {
     });
     // In document order, as the HTML names them: `addSubtrees` adds in that order too.
     const namedIds: NamedNode[] = [];
-    const added = addSubtrees(doc, placements, ids, (node, id) => {
+    const added = addSubtrees(doc, placements, ids, widths, (node, id) => {
       if (node.name !== undefined && namedNodes.has(node) && count.take()) {
         namedIds.push({ id, name: node.name });
       }
       copies.added(node, id);
     });
-    if (!added.ok) return invalid(added.message);
+    if (!added.ok) return added;
     // One by one: spreading a huge list of patches overflows the call stack.
     for (const patch of added.patches) patches.push(patch);
     const output: InsertHtmlOutput = {

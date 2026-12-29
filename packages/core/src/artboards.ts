@@ -15,7 +15,8 @@ export const ARTBOARD_GAP_PX = 80;
 
 /**
  * The width a placement counts for an artboard whose width is not a length it can read without
- * laying it out (`auto`, a percentage, a `calc()`…). Placement cannot measure: `core` has no DOM.
+ * laying it out (`auto`, a percentage, a `calc()`…), when nobody measured it (`MeasuredWidths`):
+ * `core` has no DOM.
  */
 export const ARTBOARD_FALLBACK_WIDTH_PX = 400;
 
@@ -56,6 +57,75 @@ export function placementHeight(
 ): number | null {
   const extents = placementExtents(styles, tokens, "height");
   return extents.includes(null) ? null : Math.max(...(extents as number[]));
+}
+
+/** True when only a render tells how wide an artboard with these styles is, in some token mode. */
+export function widthNeedsRender(
+  styles: Readonly<Record<string, string>>,
+  tokens: Tokens,
+): boolean {
+  return placementExtents(styles, tokens, "width").includes(null);
+}
+
+/**
+ * Rendered widths, in px, for the artboards whose styles do not tell theirs: given by who runs a
+ * command that places artboards and can render (`CommandContext.widths`). `null`: it could not be
+ * measured, so `ARTBOARD_FALLBACK_WIDTH_PX` counts. One that placement needs and does not find
+ * refuses the command (`Unmeasured`) instead of guessing.
+ */
+export type MeasuredWidths = {
+  /** By ID, of the document's nodes: as artboards, for one the command moves onto a page. */
+  nodes: ReadonlyMap<NodeId, number | null>;
+  /** Of the nodes the command puts on a page, by their place among those it adds there. */
+  added: ReadonlyMap<number, number | null>;
+};
+
+/** What a refused command needs measured, named as in `MeasuredWidths`. */
+export type Unmeasured = { nodes: NodeId[]; added: number[] };
+
+/** The refusal of a command that needs widths nobody gave. */
+export type UnmeasuredFailure = { ok: false; message: string; unmeasured: Unmeasured };
+
+/** A node of the document, or the place of one among those a command adds. */
+type WidthKey = NodeId | number;
+
+/**
+ * The widths one command counts: what styles tell, else what was measured, else the fallback. With
+ * no `measured`, nobody can measure: the fallback counts, and nothing is ever missing.
+ */
+export class ArtboardWidths {
+  private readonly missing: Unmeasured = { nodes: [], added: [] };
+
+  constructor(
+    private readonly tokens: Tokens,
+    private readonly measured: MeasuredWidths | undefined,
+  ) {}
+
+  of(styles: Readonly<Record<string, string>>, key: WidthKey): number {
+    if (this.measured === undefined || !widthNeedsRender(styles, this.tokens)) {
+      return placementWidth(styles, this.tokens);
+    }
+    const width =
+      typeof key === "number" ? this.measured.added.get(key) : this.measured.nodes.get(key);
+    if (width === undefined) {
+      if (typeof key === "number") this.missing.added.push(key);
+      else this.missing.nodes.push(key);
+    }
+    if (width === undefined || width === null) return placementWidth(styles, this.tokens);
+    const told = placementExtents(styles, this.tokens, "width").filter((each) => each !== null);
+    return Math.max(width, ...told);
+  }
+
+  /** The refusal, when a width asked for was not given: what was placed with it counts for nothing. */
+  refusal(): UnmeasuredFailure | undefined {
+    const { nodes, added } = this.missing;
+    if (nodes.length === 0 && added.length === 0) return undefined;
+    return {
+      ok: false,
+      message: "The width of some artboards is only known once rendered, and was not given.",
+      unmeasured: { nodes: [...new Set(nodes)], added: [...new Set(added)] },
+    };
+  }
 }
 
 /** The longhands that add to a content-box size, per axis. */
@@ -129,51 +199,59 @@ function lengthPx(
 /** Places artboards one after the other, to the right of a page's artboards. */
 export type ArtboardPlacer = {
   /**
-   * The position of the next artboard placed, whose styles are `styles`; `null` when it would pass
-   * `MAX_COORDINATE` (nothing is placed then): the command refuses with `noRoomForArtboards`.
+   * The position of the next artboard placed, whose styles are `styles` and whose width is looked
+   * for under `key`; `null` when it would pass `MAX_COORDINATE` (nothing is placed then): the
+   * command refuses with `noRoomForArtboards`.
    */
-  next(styles: Readonly<Record<string, string>>): Position | null;
+  next(styles: Readonly<Record<string, string>>, key: WidthKey): Position | null;
   /** An artboard with these styles was placed at `position` by other means: the next go after it. */
-  occupy(position: Position, styles: Readonly<Record<string, string>>): void;
+  occupy(position: Position, styles: Readonly<Record<string, string>>, key: WidthKey): void;
 };
 
 /**
  * A placer for page `pageId` of `doc`: the first artboard goes `ARTBOARD_GAP_PX` right of the
- * rightmost edge of the page's artboards (the widest they can be, by `placementWidth`), at the top
+ * rightmost edge of the page's artboards (the widest they can be, by `widths`), at the top
  * of the last one in page order; each next one right of the previous. On an empty page, the first
  * goes at the origin. `except` are nodes left out of the page's artboards (moved away by the same
  * command). Past `MAX_COORDINATE` there is no slot: clamping would pile every next artboard on the
- * same spot (#117).
+ * same spot (#117). A width is asked of `widths` only once an artboard goes after it: that of the
+ * last one placed is never needed.
  */
 export function artboardPlacer(
   doc: Document,
   pageId: PageId,
+  widths: ArtboardWidths,
   except: ReadonlySet<NodeId> = new Set(),
 ): ArtboardPlacer {
-  let right: number | null = null;
   let top = 0;
   let lastKey: string | null = null;
+  /** The artboards whose right edge does not count in `right` yet. */
+  let ahead: { x: number; styles: Readonly<Record<string, string>>; key: WidthKey }[] = [];
+  let right: number | null = null;
   for (const [id, relation] of Object.entries(doc.relations)) {
     if (relation.parent !== pageId || except.has(id) || relation.position === undefined) continue;
     const node = doc.nodes[id];
     if (node === undefined) continue;
-    const edge = relation.position.x + placementWidth(node.styles, doc.tokens);
-    right = right === null ? edge : Math.max(right, edge);
+    ahead.push({ x: relation.position.x, styles: node.styles, key: id });
     if (lastKey === null || relation.sortKey > lastKey) {
       lastKey = relation.sortKey;
       top = relation.position.y;
     }
   }
   return {
-    next(styles) {
+    next(styles, key) {
+      for (const each of ahead) {
+        const edge = each.x + widths.of(each.styles, each.key);
+        right = right === null ? edge : Math.max(right, edge);
+      }
+      ahead = [];
       const x = right === null ? 0 : right + ARTBOARD_GAP_PX;
       if (!isCoordinate(x)) return null;
-      right = x + placementWidth(styles, doc.tokens);
+      ahead.push({ x, styles, key });
       return { x, y: top };
     },
-    occupy(position, styles) {
-      const edge = position.x + placementWidth(styles, doc.tokens);
-      right = right === null ? edge : Math.max(right, edge);
+    occupy(position, styles, key) {
+      ahead.push({ x: position.x, styles, key });
       top = position.y;
     },
   };
@@ -183,15 +261,20 @@ export function artboardPlacer(
  * Where `count` copies of artboard `id` go (`createVariants`): side by side on its row, at its
  * top, each as wide as it and `ARTBOARD_GAP_PX` apart, in the first free space to its right. The
  * row is free where no other artboard of the page comes within `ARTBOARD_GAP_PX` of it, on either
- * axis, counted with `placementWidth` and `placementHeight` (an artboard of unknown height reaches
+ * axis, counted with `widths` and `placementHeight` (an artboard of unknown height reaches
  * down without end, and so does the row when the original's height is unknown). `null` when the
  * row would pass `MAX_COORDINATE`. `id` must be an artboard.
  */
-export function placeBeside(doc: Document, id: NodeId, count: number): Position[] | null {
+export function placeBeside(
+  doc: Document,
+  id: NodeId,
+  count: number,
+  widths: ArtboardWidths,
+): Position[] | null {
   const relation = doc.relations[id] as Relation;
   const origin = relation.position as Position;
   const { styles } = doc.nodes[id] as Node;
-  const width = placementWidth(styles, doc.tokens);
+  const width = widths.of(styles, id);
   const top = origin.y;
   const bottom = bottomOf(top, placementHeight(styles, doc.tokens));
   const rowWidth = count * width + (count - 1) * ARTBOARD_GAP_PX;
@@ -204,7 +287,7 @@ export function placeBeside(doc: Document, id: NodeId, count: number): Position[
     const otherTop = each.position.y;
     const otherBottom = bottomOf(otherTop, placementHeight(node.styles, doc.tokens));
     if (otherTop >= bottom + ARTBOARD_GAP_PX || top >= otherBottom + ARTBOARD_GAP_PX) continue;
-    obstacles.push([each.position.x, each.position.x + placementWidth(node.styles, doc.tokens)]);
+    obstacles.push([each.position.x, each.position.x + widths.of(node.styles, other)]);
   }
   obstacles.sort((a, b) => a[0] - b[0]);
   let x = origin.x + width + ARTBOARD_GAP_PX;

@@ -165,9 +165,40 @@ export function exportRenderPage(
     if (shown === undefined) return unknownMode(doc, options.mode);
     doc = shown;
   }
-  const resolve = options.tokens === "resolved";
   const artboardId = artboardOf(doc, nodeId);
-  const artboard = writeSubtree(doc, artboardId, {
+  const html = renderPage(doc, [artboardId], options.tokens === "resolved");
+  return { ok: true, html, artboardId, assets: artboardAssets(doc, artboardId) };
+}
+
+/**
+ * The page of `exportRenderPage` with several artboards, in a row, each in its own slot: they lay
+ * out as each would alone, so one render measures them all. `ids` must be artboards of `doc`.
+ */
+export function exportArtboardsPage(
+  doc: Document,
+  ids: readonly NodeId[],
+): { html: string; assets: string[] } {
+  const assets = new Set(ids.flatMap((id) => artboardAssets(doc, id)));
+  return { html: renderPage(doc, ids, false), assets: [...assets].toSorted() };
+}
+
+function renderPage(doc: Document, artboardIds: readonly NodeId[], resolve: boolean): string {
+  const slots = artboardIds.map(
+    (id) => `<div style="${ARTBOARD_SLOT_STYLE}">${renderArtboard(doc, id, resolve)}</div>`,
+  );
+  let rootStyle = SCENE_ROOT_STYLE;
+  if (!resolve) {
+    for (const [name, value] of tokenDeclarations(doc)) rootStyle += `; ${name}: ${value}`;
+  }
+  return (
+    `<!doctype html><html><head><meta charset="utf-8">` +
+    `<link rel="stylesheet" href="${FONT_STYLESHEET_PATH}"></head><body style="margin: 0">` +
+    `<div style="${escapeAttribute(rootStyle)}">${slots.join("")}</div></body></html>`
+  );
+}
+
+function renderArtboard(doc: Document, artboardId: NodeId, resolve: boolean): string {
+  return writeSubtree(doc, artboardId, {
     openTag: (id, node, markupAttributes) => renderTag(doc, id, node, resolve, markupAttributes),
     rangeStyles: (styles) => (resolve ? resolveStyles(doc, styles) : styles),
     svg: (id, node) => {
@@ -178,16 +209,6 @@ export function exportRenderPage(
       return splitSvg(serializeSvg(scopeSvgIds(tree, svgIdPrefix(id))));
     },
   });
-  let rootStyle = SCENE_ROOT_STYLE;
-  if (!resolve) {
-    for (const [name, value] of tokenDeclarations(doc)) rootStyle += `; ${name}: ${value}`;
-  }
-  const html =
-    `<!doctype html><html><head><meta charset="utf-8">` +
-    `<link rel="stylesheet" href="${FONT_STYLESHEET_PATH}"></head><body style="margin: 0">` +
-    `<div style="${escapeAttribute(rootStyle)}"><div style="${ARTBOARD_SLOT_STYLE}">` +
-    `${artboard}</div></div></body></html>`;
-  return { ok: true, html, artboardId, assets: artboardAssets(doc, artboardId) };
 }
 
 /** The hashes of the images of the library that artboard `id` and what it holds show. */

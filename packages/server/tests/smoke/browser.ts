@@ -576,6 +576,103 @@ test("what a person does shows with no word from the server, and is one step for
   expect(said).toEqual([]);
 }, 60_000);
 
+/** An artboard with no width of its own, `width` px wide once laid out. */
+const wide = (text: string, width: number) =>
+  `<div><p style="margin: 0; width: ${width}px; height: 60px">${text}</p></div>`;
+
+test("artboards a person adds do not overlap when only the canvas tells their width", async () => {
+  const { pageId = "" } = await call("create_file", { path: file("card") });
+  await call("insert_html", { parent: pageId, html: wide("First", 800) });
+  await call("insert_html", {
+    parent: pageId,
+    html: `<div data-od-name="Holder" style="width: 300px">${wide("Inner one", 700)}${wide("Inner two", 650)}</div>`,
+  });
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "First").last().waitFor();
+
+  type Placed = { relations: Record<string, { position?: { x: number } }> };
+  /** The space between each artboard and the next, as the file places them and the page draws them. */
+  const gaps = async () => {
+    const { relations } = JSON.parse(await saved()) as Placed;
+    const widths = await page
+      .locator(".od-canvas [data-od-id]")
+      .evaluateAll((all) =>
+        all.map((each) => [
+          each.getAttribute("data-od-id") ?? "",
+          (each as unknown as { offsetWidth: number }).offsetWidth,
+        ]),
+      );
+    const width = new Map(widths as [string, number][]);
+    const boxes = Object.entries(relations)
+      .flatMap(([id, { position }]) => (position === undefined ? [] : [{ id, x: position.x }]))
+      .toSorted((a, b) => a.x - b.x);
+    return boxes
+      .slice(1)
+      .map(({ x }, i) => x - (boxes[i]?.x ?? 0) - (width.get(boxes[i]?.id ?? "") ?? 0));
+  };
+  /** Until the page draws the artboards of the file, which is then as `there` says. */
+  const settled = (there: (text: string) => boolean) =>
+    until(async () => {
+      const text = await saved();
+      const placed = Object.values((JSON.parse(text) as Placed).relations).filter(
+        ({ position }) => position !== undefined,
+      );
+      return there(text) && (await drawn(page)).length === placed.length;
+    });
+  /** Does `act`, one step for Undo, which adds `count` artboards. */
+  const step = async (count: number, act: () => Promise<unknown>) => {
+    const before = await saved();
+    const spaces = (await gaps()).length + count;
+    await act();
+    await settled((text) => text !== before);
+    expect(await gaps()).toEqual(Array.from({ length: spaces }, () => 80));
+    const after = await saved();
+    await page.keyboard.press("Control+z");
+    await settled((text) => text === before);
+    // Asked again until the page is told that there is something to redo: it comes after the undo.
+    await until(async () => {
+      await page.keyboard.press("Control+y");
+      return (await saved()) === after;
+    });
+    await settled((text) => text === after);
+  };
+
+  await page.keyboard.press("Escape");
+  await step(2, () =>
+    page.evaluate(
+      `((html) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/html", html);
+        const init = { clipboardData, bubbles: true, cancelable: true };
+        document.body.dispatchEvent(new ClipboardEvent("paste", init));
+      })(${JSON.stringify(wide("Pasted one", 900) + wide("Pasted two", 500))})`,
+    ),
+  );
+  const rows = page.locator('.od-layers-tree [role="treeitem"]');
+  await step(1, async () => {
+    await rows.last().click();
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("Duplicate");
+    await page.keyboard.press("Enter");
+  });
+  // Out of their frame, onto the page, dragged in the layers.
+  await step(2, async () => {
+    const holder = rows.filter({ hasText: "Holder" });
+    await holder.click();
+    await page.keyboard.press("ArrowRight");
+    const inner = page.locator('.od-layers-tree [role="treeitem"][aria-level="2"]');
+    await inner.first().click();
+    await inner.last().click({ modifiers: ["Shift"] });
+    const from = (await inner.first().boundingBox())!;
+    const to = (await holder.boundingBox())!;
+    await page.mouse.move(from.x + 60, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 60, to.y + 1, { steps: 6 });
+    await page.mouse.up();
+  });
+  expect(said).toEqual([]);
+}, 60_000);
+
 test("during a gesture an agent reads what was there, and its write waits; Escape leaves nothing", async () => {
   const { board } = await design("card", words("Hello") + PLACED);
   await farAway();

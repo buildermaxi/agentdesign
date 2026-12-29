@@ -283,6 +283,51 @@ test("the six tools that render, with the images and the downloaded fonts", asyn
   expect(await server.stop()).toBe(0);
 });
 
+test("artboards whose width only a render tells do not overlap, however they come", async () => {
+  const server = await start();
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+  const { pageId } = await call("create_file", { name: "widths" });
+  const insert = async (html: string, parent = pageId) =>
+    (await call("insert_html", { parent, html })) as { nodeIds: string[]; diagnostics: unknown[] };
+  const wide = `<div><div style="width: 800px; height: 100px; background-color: red"></div></div>`;
+  const [original = ""] = (await insert(wide)).nodeIds;
+  await call("create_variants", { artboardId: original, count: 2 });
+  const line = `<p style="margin: 0; font: 20px monospace">${"One long line of text. ".repeat(40)}</p>`;
+  const several = await insert(
+    `${line}<div style="width: fit-content">${line}</div>` +
+      `<div style="width: 100%; padding: 0 30px">${line}</div>`,
+  );
+  expect(several.diagnostics).toEqual([]);
+  await call("duplicate_nodes", { nodeIds: several.nodeIds });
+  const [frame = ""] = (await insert(`<div style="width: 300px">${wide}${wide}</div>`)).nodeIds;
+  const { nodes } = (await call("get_node", { nodeIds: [frame] })) as {
+    nodes: { children: string[] }[];
+  };
+  await call("move_nodes", { nodeIds: nodes[0]?.children, parent: pageId });
+  // At once, as an agent sends them.
+  await Promise.all([1, 2, 3].map(() => insert(wide)));
+
+  const saved = JSON.parse(await fs.readFile(join(folder, "widths.opendesign"), "utf8")) as {
+    relations: Record<string, { position?: { x: number; y: number } }>;
+  };
+  const placed = Object.entries(saved.relations).flatMap(([id, { position }]) =>
+    position === undefined ? [] : [{ id, ...position }],
+  );
+  const measured = (await call("get_computed_styles", {
+    nodeIds: placed.map(({ id }) => id),
+    properties: ["width"],
+  })) as { nodes: { box: { width: number } }[] };
+  const boxes = placed
+    .map(({ x }, i) => ({ x, right: x + (measured.nodes[i]?.box.width ?? Number.NaN) }))
+    .toSorted((a, b) => a.x - b.x);
+  expect(boxes).toHaveLength(15);
+  const gaps = boxes.slice(1).map(({ x }, i) => x - (boxes[i]?.right ?? Number.NaN));
+  // The gap of 80 px, and less than one more for a width that is no whole number.
+  expect(gaps.filter((gap) => !(gap >= 80 && gap < 81))).toEqual([]);
+  expect(await server.stop()).toBe(0);
+});
+
 test("an image the library does not hold is missing, and lint says so", async () => {
   const server = await start();
   const call = async (tool: string, args?: Record<string, unknown>) =>

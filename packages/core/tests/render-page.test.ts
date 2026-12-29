@@ -5,6 +5,7 @@ import {
   artboardOf,
   createDocument,
   exportHtml,
+  exportArtboardsPage,
   exportRenderPage,
   FONT_STYLESHEET_PATH,
   SCENE_ROOT_STYLE,
@@ -68,6 +69,24 @@ function render(f: ReturnType<typeof fixture>, nodeId: string, tokens?: "var" | 
   if (!result.ok) throw new Error(result.message);
   return result;
 }
+
+/** The slots of a render page. */
+const slot = (page = "") => /<div style="flex: none[^]*(?=<\/div><\/body>)/.exec(page)?.[0] ?? "";
+
+test("exportArtboardsPage: the page of one artboard is its render page; several are in one, each in its slot", () => {
+  const w = workspace();
+  const pageId = w.page();
+  const [first, second] = [w.frame(pageId), w.frame(pageId)];
+  const alone = [first, second].map((id) => {
+    const page = exportRenderPage(w.doc, id);
+    if (!page.ok) throw new Error(page.message);
+    expect(exportArtboardsPage(w.doc, [id])).toEqual({ html: page.html, assets: page.assets });
+    return page.html;
+  });
+  const { html } = exportArtboardsPage(w.doc, [first, second]);
+  expect(slot(alone[0])).not.toBe("");
+  expect(slot(html)).toBe(slot(alone[0]) + slot(alone[1]));
+});
 
 describe("exportRenderPage", () => {
   test("a complete document: the scene's root and slot around the artboard, no script, the font stylesheet only", () => {
