@@ -17,6 +17,7 @@ const ENTRIES = [
   "packages/server/tests/smoke/sync.ts",
   "packages/server/tests/smoke/browser.ts",
   "packages/server/tests/smoke/remote.ts",
+  "packages/server/tests/smoke/code.ts",
   "packages/mcp/evals/smoke.ts",
 ];
 

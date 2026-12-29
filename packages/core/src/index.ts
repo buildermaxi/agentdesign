@@ -210,6 +210,13 @@ export {
 } from "./validate-document.ts";
 export { canonicalJson } from "./canonical-json.ts";
 export {
+  type CodeAsset,
+  type ExportCodeResult,
+  exportJsx,
+  exportTailwind,
+  type UnsupportedStyle,
+} from "./code-export.ts";
+export {
   documentInMode,
   exportHtml,
   type ExportHtmlOptions,

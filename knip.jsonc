@@ -18,7 +18,7 @@
     },
     "packages/core": {
       "entry": ["tests/*.test.ts"],
-      "project": ["{src,tests}/**/*.ts"],
+      "project": ["{src,tests}/**/*.{ts,css}"],
     },
     "packages/mcp": {
       "entry": ["tests/*.test.ts", "evals/{run,smoke}.ts"],

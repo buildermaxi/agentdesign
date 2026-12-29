@@ -29,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `smoke` in two (`scripts/smoke-plan.ts`): whole, it was the last to end, by 35 s of 200 (#21).
+        # `smoke` in two (`scripts/smoke-plan.ts`): whole, it ended last, 39 s after the others (#21).
         run: ["smoke --shard=editing", "smoke --shard=rest", "smoke:serve", parity]
     steps:
       - uses: actions/checkout@v7
