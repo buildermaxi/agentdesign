@@ -16,7 +16,7 @@ import type { OutstandingRequest } from "./reached.ts";
  * One design session, given to every host that serves the MCP: agents over HTTP, the human, and
  * another program writing on the disk. What it records is what a host must keep when the ownership
  * of the documents moves: replies, refusals, authors, undo steps and canonical JSON.
- * `docs/server-migration.md` says how a new host joins.
+ * `docs/server.md` says how a new host joins.
  */
 
 /** What a bundle holds. */

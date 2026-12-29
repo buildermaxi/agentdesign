@@ -3,7 +3,7 @@
 The same designs from a browser, from the app and by agents, on a machine that is always on. The server is
 `agentdesign serve --remote`: no display, no Electron. It listens on 127.0.0.1 only; Tailscale Serve or Cloudflare
 Tunnel, on the same machine, gives it an address with TLS. Who may reach what is in
-[server-migration.md](server-migration.md#the-remote-server).
+[server.md](server.md#the-remote-server).
 
 **[remote-access.md](remote-access.md) does this with one command**, and is where to start. This guide is the same by hand: from a
 clone, as a service of the system with a user of its own. Its parts on Cloudflare, on connecting, and on moving a project

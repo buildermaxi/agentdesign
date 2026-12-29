@@ -1,0 +1,153 @@
+# The server: who owns what, and the rules
+
+How the documents are served today. For what each function does, read the comment on it: this page has only what
+spans several files. Elsewhere: gestures, conflicts and drafts of a view in [shared-editing.md](shared-editing.md);
+installing and running a server in [remote-access.md](remote-access.md) and [self-hosting.md](self-hosting.md).
+
+## Who owns what
+Every document lives in a server, on one path: the document service. Windows, browser pages and agents are its clients.
+
+| Host | Serves | To | Starts from |
+|---|---|---|---|
+| the app's server, a process the window starts (`dist/app-server.mjs`) | the whole disk | its window; agents on 127.0.0.1 | `app-host.ts` |
+| `agentdesign serve <folder>` | one folder | the programs of this machine, browsers and the app included | `serve.ts` |
+| `agentdesign serve --remote <data>` | projects, each a folder | agents and people of other machines, who authenticate | `serve-remote.ts`, `remote-project.ts` |
+
+Files named with no folder, here and below, are in `packages/server/src`.
+
+- **The document service** (`document-service.ts`, `document.ts`) knows no disk, network or window: its host gives it
+  what it read and how to save. A document has one session and one queue: agents' calls, a person's edits and saves run
+  one at a time, in the order asked. A call for one document never waits for another.
+- **A document is named** by its ID, which survives a rename and lasts as long as the service, and by its generation,
+  which rises each time its file is read again. A new generation is a new session: the history, the transactions and the
+  waits of the former one end. Never read a file again over changes that are not on disk.
+- **A view closed closes no document**, the last one included. Closing the document does, for everyone.
+- **One server writes a design at a time.** `release` then `take` (`handover.ts`) moves one between the app's server and
+  `serve`, and in between neither touches it. `bun run rehearse` checks the whole of it.
+
+## What a save guarantees
+All hosts save through `save-design.ts`. The `.opendesign` file is the only copy that counts.
+
+- **The file is always complete**, the former version or the new one, whenever the process dies.
+- **Nobody's version is written over.** Processes of agentdesign take turns with a lock beside the design. A file
+  another program changed is a conflict: it stays theirs, and ours stays too, in the window (the app) or as a draft in
+  `.opendesign-recovery` (`serve`, remote).
+- **`serve` and remote save before they answer** (`savesFirst`): a write that fails is taken back. `save-failed`: the
+  file does not have it. `save-unknown`: it may; read the file before doing it again. A draft that cannot be written
+  either stays in memory until it can: a crash before that loses it.
+- **The app answers first**, saves right after, and `lastSave` tells how it went. A crash of its server loses what was
+  not on disk yet. Its window does not close over a change that cannot be saved, unless the person discards it.
+- **A restart ends** the history, the checkpoints and the open transactions, and replies must not pretend otherwise.
+
+**Not guaranteed**, as Node has no operation that gives it. These are known, not bugs to find again:
+
+- What another program writes, or a link it swaps in, between the last look at the file and the rename is lost.
+- So is what another agentdesign saved, if ours was suspended for over 4 s at that very instant, then resumed.
+- After a power loss the former version may be back: a failed flush of the folder is not reported.
+- With no hard links (exFAT, some network folders), a crash can leave a **new** file short, never one that existed.
+- The lock follows the real path: two hard links, or two spellings where case is ignored, have one each. It also needs
+  exclusive creation and one clock, which a synchronized folder may lack. The look before the rename is then all there is.
+- `serve` records the images of a transaction at its commit: a cleanup in the app before that can delete one. The commit
+  is saved, and `lastSave` has a `warning`.
+
+## The sync protocol
+Messages and validators: `packages/core/src/sync-protocol.ts`. Client: `sync-client.ts` beside it, the same in the app, in
+a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both sides rely on this:
+
+- **One socket is one view of one document.** The text comes over HTTP, the changes over the socket, numbered with none
+  left out. The host follows the document before it says `welcome`, so a text read after it misses nothing.
+- **Every message about the document names its generation.** One of a former generation is ignored, or refused when it
+  is a write.
+- **An operation is made once.** It keeps its number and its `base` each time it is sent. The host looks for the answer it
+  gave to that number **before** it looks for conflicts, and refuses another operation under the same number.
+- **What cannot be known is said.** If the host forgot the view or restarted, what had been sent ends as `uncertain` and
+  is never sent again by itself. So does a `save-unknown`.
+- **The view's ID is a secret**: what the view reads is asked with it. Other views know the view by a number, and the ID
+  must never reach a document or an export: only the elements the scene draws have it, in the addresses of their images.
+- **A field either side does not know is refused.** What is new is a feature asked for in `hello`, or a new version in
+  `SYNC_PROTOCOLS`: an app and a server of two builds do meet.
+- **The host asks `SyncCaller.may` again** before each message, each way. It is always yes on this machine alone.
+
+## The app and its server
+- **The window joins or starts.** It asks before it joins an `agentdesign serve` found on the MCP's port. Otherwise it starts
+  its own server, which agents cannot reach when the port is taken. It never joins another window's, which ends with it.
+- **A window on a project elsewhere** (`--join`, `remote-link.ts`) has that one or none: nothing meant for it may go to a
+  server of this machine, and no path of this machine is sent to it.
+- **A server the window started ends with it**, its last writes done. One it joined is only left.
+- **The app's server cannot draw or reach the desktop**: it asks the window's process over a private channel
+  (`app-channel.ts`) for captures, thumbnails, the Trash, a tab to show. A joined server asks nothing of the window.
+- **The app's pages have the preload, so they are only ever the app's own files.** A server's answers reach them as JSON,
+  pictures and fonts, any other type refused (`renderer-protocol.ts`), and its sockets over the IPC. Never load a page
+  from a server, nor let the CSP reach one. A page asks for its own document alone, but nothing enforces that: the CSP
+  and the sanitizing keep a design from running code, and tabs are no boundary between two designs.
+- **Actions on files** (`host-protocol.ts`: rename, move, export…) are for programs, never for a browser's page. A server
+  offers those it has: a remote project has only `open` and `new`.
+- In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
+  the rest is tested without it.
+
+## On this machine alone
+- **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
+  machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told
+  apart: never put one in front.
+- **`serve` reads and writes nothing outside its folder**, links followed: each path is looked at again before each use
+  (`folder.ts`).
+
+## The remote server
+The order of the checks is on `serveRemote`; `remote.test.ts` has what each must refuse, and a new route or tool adds
+its own there.
+
+- **Only a credential gives a right.** No address, forwarded header, identity header or client's name does. `Host` and
+  `Origin` must be those of `--url`. It listens on 127.0.0.1, and the proxy has the TLS.
+- **An agent calls the MCP, a person everything else**; both may send images. An identity is the credential's: two agents
+  of one name have their own claims, checkpoints, undo and transactions. Only a token's hash is kept, and every token ends.
+- **Access is asked of the database each time, never remembered**: at the request, when a queued write's turn comes
+  (`DocumentHost.during`), just before a file or an image is kept, and before the answer. What is open ends within about
+  a second of a revocation. Only a write already begun goes on to its end.
+- **Projects share nothing**: documents, transactions, images, fonts, renders and browser are each project's. What a
+  caller names is looked for in the project of the URL alone, and one they may not reach answers as one that does
+  not exist. No project's folder holds another's, or the server's data.
+- **No path goes in or out.** A design is `opendesign://<project>/<document>`. Any other name gets one same refusal,
+  whether something is there or not. What a message leaves out goes to the log.
+- **Images are downloaded from public addresses alone**, checked on what the name resolves to and at each redirect; the
+  connection goes to the address checked (`address-rule.ts`).
+- **The files say what the designs are, `access.sqlite` who may reach them.** `access rebuild` finds the designs again and
+  never gives an access.
+- Known limits: a project has 50 designs open at most, and one an agent opened stays open until the server restarts.
+  The history says "human" for every person.
+
+## Rendering
+The six tools that render run on Playwright's Chromium in `serve` and remote (`chromium.ts`), on the hidden render window in
+the app (`render-window.ts`). What is asked of the page is shared (`page.ts`), so only the engine differs.
+
+- **A design is untrusted content.** Its page has no script and no network, and Chromium's sandbox stays on. It gets itself,
+  the cached fonts and the images its artboard names, under one CSP (`capture.ts`); any other request is refused.
+- **A render holds no write back**: it is of the revision read when the tool was called, staged changes included. Its wait,
+  time and bytes are bounded (`chromium.ts`), and a crash or a timeout fails that call alone.
+- **`bun run parity`** compares the two engines. All they may differ by is in
+  `packages/desktop/tests/parity/compare.ts`, with why; everything else must be the same.
+
+## Adding a tool
+1. `packages/mcp/tests/fixtures/tool-inventory.json` lists each tool with the services it needs, its routing and its
+   transaction mode: `check` fails until the new one is in it (command below).
+2. Have the shared trace call it (`packages/mcp/src/testing/host-trace.ts`), or say in `NOT_TRACED` (`host-trace.test.ts`)
+   where its host is tested.
+3. Add its refusals to `packages/server/tests/remote.test.ts`.
+
+```sh
+UPDATE_HOST_TRACE=1 bun test packages/mcp/tests/host-trace.test.ts && bun run fmt
+```
+
+It writes both fixtures again. Each line of their diff is a behavior that changed: the owner decides it, and the PR says it.
+
+## Adding a host
+`runHostTrace` plays one session of agents, a person and another program. The memory host, the document service and the
+app all give the same `host-trace.json`, and a new host must too.
+
+1. Implement `TraceHost` (`@opendesign/mcp/testing`) on the real host, never a stand-in, started as on a first launch.
+2. Test that `traceDifferences` with the fixture is empty, as `packages/server/tests/host-trace.test.ts` does, or
+   `packages/desktop/tests/smoke/host-trace.ts` for one that needs Electron. Put it in `check` if it needs no browser.
+3. A difference is a bug of the new host, not a reason to change the fixture.
+
+## Reading `bun run perf`
+Compare runs of one machine, never two at once. `open.paintedMs` of the 1k files is over its budget already (#9), and
+`drag` moves one artboard 40 times: it says nothing of long or multiple drags.

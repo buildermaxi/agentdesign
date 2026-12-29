@@ -4,8 +4,7 @@ import { decodePng } from "@opendesign/mcp";
 
 /**
  * What the headless Chromium may differ from the app by. Anything not named here must be the same:
- * boxes, computed styles, roles, names, lint findings, the size of an image. Kept in
- * `docs/server-migration.md` too.
+ * boxes, computed styles, roles, names, lint findings, the size of an image.
  */
 export const TOLERANCES = {
   /** Of a number, alone or in a computed style: the tools round to two decimals, CSS pixels mostly. */

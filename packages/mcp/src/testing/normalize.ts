@@ -3,8 +3,8 @@ import { createHash } from "node:crypto";
 
 /**
  * Takes out of what a host answers the values that differ from one run to the next by design, and
- * nothing else: two hosts that behave the same then give the same record. `docs/server-migration.md`
- * lists them.
+ * nothing else: two hosts that behave the same then give the same record. The host's clock, version
+ * and own words are taken out in `host-trace.ts`.
  */
 export type Normalizer = {
   /** Learns the IDs, the transaction and the feed of a reply, before anything of it is recorded. */

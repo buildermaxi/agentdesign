@@ -56,7 +56,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   and the editor for a browser at its address.
   `bun run install-browser`, once per machine, downloads the headless Chromium of its screenshots.
 - `bun run serve --remote <data folder> --url <https URL>`: the same for agents and people of other machines, who
-  authenticate; `bun run access <data folder> …` says who they are. The rules: `docs/server-migration.md`. On a server of
+  authenticate; `bun run access <data folder> …` says who they are. The rules: `docs/server.md`. On a server of
   one's own: `docs/self-hosting.md`, and `bun run build:serve`, which builds that alone.
 - `bun run release <version> [--arch=x64]`: what `scripts/install.sh` installs on a server, into `out/release`; a tag `v<version>`
   publishes it (`release.yml`). `docs/remote-access.md` is its guide, `packages/server/src/installed-command.ts` its `agentdesign`
@@ -66,7 +66,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a
   change to a tool's description, the instructions or the guide: it calls a model and costs. `packages/mcp/evals/README.md`.
 - `bun run parity [--only=<fixture>]`: the six rendering tools on that Chromium and on the app's render window, within
-  the tolerances of `docs/server-migration.md`. A gate when either renderer changes, and CI runs it.
+  the tolerances of `packages/desktop/tests/parity/compare.ts`. A gate when either renderer changes, and CI runs it.
 - `bun run dev [-- path/to/file.opendesign]`: builds into `dist/` and launches the app. `-- --join=<address>`: on the
   `agentdesign serve` there, on this machine, or a project of one elsewhere.
 - `bun run rehearse <file>`: a copy of a design from the app's server to `agentdesign serve` and back, checked at each step.
@@ -88,13 +88,14 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 Each package has `src/` (entry `src/index.ts`), `tests/` (`*.test.ts`, Bun APIs allowed there) and its own `tsconfig.json`.
 `desktop` and `server` never import `ui`: the build bundles the renderer once, and both load it as files. It has one entry:
 what a browser lacks is a capability given to it (`packages/ui/src/capabilities.ts`), never a test of where it runs.
-No document lives in the window or its main process: `docs/server-migration.md`, "The app and its server".
+No document lives in the window or its main process: `docs/server.md`, "The app and its server".
 The IPC contract (message types and validators) lives in `core` (`bridge.ts`); channel names and anything that
 touches Electron stay in `desktop`. The network contract of a view and its client live there too (`sync-protocol.ts`,
-`sync-client.ts`), the network itself given by who runs the client: `docs/server-migration.md` has its rules. `@opendesign/server`'s entry never loads `playwright-core`: it would end up in
+`sync-client.ts`), the network itself given by who runs the client: `docs/server.md` has its rules. `@opendesign/server`'s entry never loads `playwright-core`: it would end up in
 the app's bundle. `@opendesign/core/testing` holds the generators of the property tests.
-`@opendesign/mcp/testing` holds the trace every MCP host must pass and the tool inventory: `docs/server-migration.md`
-says how to add a tool or a host, and which package changes of the server migration need approval.
+`@opendesign/mcp/testing` holds the trace every MCP host must pass and the tool inventory: `docs/server.md`
+says how to add a tool or a host. A change to the table above, to `lib` or `types` in a `tsconfig.json`, to the
+dependencies of a package or to the lint needs the owner's approval before it is written.
 
 ## Hard invariants
 - The table above is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
