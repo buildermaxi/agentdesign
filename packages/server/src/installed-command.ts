@@ -420,6 +420,16 @@ async function lingers({
   return said === undefined ? undefined : said === "yes";
 }
 
+/** What systemd says of the service: whether it `is-active` or `is-enabled`; `undefined` when nothing. */
+async function serviceIs(
+  { run }: InstalledSystem,
+  asked: "is-active" | "is-enabled",
+): Promise<boolean | undefined> {
+  const { code, out } = await run("systemctl", ["--user", asked, UNIT]);
+  if (code === 0) return true;
+  return out.trim() === "" ? undefined : false;
+}
+
 /**
  * What a look at one thing found. `failed`: it was seen not to work. `unknown`: it was looked at, and
  * what is there cannot be seen from here. `skipped`: what it needs failed, so nothing is said of it.
@@ -435,7 +445,7 @@ const MARKS: Readonly<Record<Result, string>> = {
 
 type Check = {
   /** Its name in `--json`: programs may rely on it. */
-  check: "server" | "address" | "starts-with-machine" | "saves" | "visual-checks";
+  check: "service" | "server" | "address" | "starts-with-machine" | "saves" | "visual-checks";
   /** For the person at the machine alone: it may hold an address or a folder. */
   label: string;
   detail?: string;
@@ -453,7 +463,8 @@ async function status(
   { json = false }: { json?: boolean },
 ): Promise<number> {
   const { say } = system;
-  const version = await versionOf(system);
+  // A version that lost its number is one to look at all the same.
+  const version = await versionOf(system).catch(() => null);
   const setup = await readSetup(system);
   const checks = setup === undefined ? NOT_SET_UP : await lookAtAll(system, setup);
   const has = (result: Result) => checks.some((each) => each.result === result);
@@ -468,7 +479,7 @@ async function status(
     }));
     say(JSON.stringify({ version, at, result, checks: shared }, null, 2));
   } else {
-    say(`agentdesign ${version}`);
+    say(`agentdesign${version === null ? ", of a version that is not known" : ` ${version}`}`);
     if (setup === undefined) say("Not set up yet: `agentdesign up`.");
     else {
       for (const { label, detail, result: found, reason, repair } of checks) {
@@ -482,13 +493,13 @@ async function status(
 
 const NOT_SET_UP: readonly Check[] = [
   {
-    check: "server",
-    label: "Server",
+    check: "service",
+    label: "Service",
     result: "failed",
     reason: "It is not set up yet.",
     repair: "`agentdesign up`",
   },
-  ...(["address", "starts-with-machine", "saves", "visual-checks"] as const).map(
+  ...(["server", "address", "starts-with-machine", "saves", "visual-checks"] as const).map(
     (check): Check => ({
       check,
       label: check,
@@ -506,13 +517,23 @@ async function lookAtAll(system: InstalledSystem, setup: Setup): Promise<Check[]
   const served = serves
     ? ({ result: "ok" } as const)
     : ({ result: "skipped", reason: NEEDS_SERVER } as const);
-  const [address, starts, unsaved, blind] = await Promise.all([
+  const [active, address, starts, unsaved, blind] = await Promise.all([
+    serviceIs(system, "is-active"),
     serves ? lookAtAddress(system, setup) : served,
-    lingers(system),
+    lookAtStart(system),
     whyUnsaved(system),
     system.checkBrowser(),
   ]);
   return [
+    {
+      check: "service",
+      label: `Service ${UNIT}`,
+      ...(active === true
+        ? { result: "ok" }
+        : active === undefined
+          ? { result: "unknown", reason: NO_SYSTEMD }
+          : { result: "failed", reason: "It does not run.", repair: "`agentdesign up`" }),
+    },
     {
       check: "server",
       label: `Server on 127.0.0.1:${port}`,
@@ -533,16 +554,7 @@ async function lookAtAll(system: InstalledSystem, setup: Setup): Promise<Check[]
     {
       check: "starts-with-machine",
       label: "Starts with the machine",
-      ...(starts === true
-        ? { result: "ok" }
-        : starts === false
-          ? {
-              result: "failed",
-              reason: "It stops when its user signs out.",
-              repair: "`sudo loginctl enable-linger $USER`",
-              detail: `\`sudo loginctl enable-linger ${system.user.name}\`.`,
-            }
-          : { result: "unknown", reason: "`loginctl` does not say." }),
+      ...starts,
     },
     {
       check: "saves",
@@ -571,10 +583,35 @@ async function lookAtAll(system: InstalledSystem, setup: Setup): Promise<Check[]
   ];
 }
 
-async function lookAtAddress(
-  system: InstalledSystem,
-  setup: Setup,
-): Promise<Omit<Check, "check" | "label">> {
+type Found = Omit<Check, "check" | "label">;
+
+const NO_SYSTEMD = "`systemctl --user` does not say.";
+
+/** Started with the machine, and kept once its user signs out: it takes both. */
+async function lookAtStart(system: InstalledSystem): Promise<Found> {
+  const [enabled, kept] = await Promise.all([serviceIs(system, "is-enabled"), lingers(system)]);
+  if (enabled === false) {
+    return {
+      result: "failed",
+      reason: "The service is not to start with the machine.",
+      repair: "`agentdesign up`",
+    };
+  }
+  if (kept === false) {
+    return {
+      result: "failed",
+      reason: "It stops when its user signs out.",
+      repair: "`sudo loginctl enable-linger $USER`",
+      detail: `\`sudo loginctl enable-linger ${system.user.name}\`.`,
+    };
+  }
+  if (enabled === undefined) return { result: "unknown", reason: NO_SYSTEMD };
+  return kept === undefined
+    ? { result: "unknown", reason: "`loginctl` does not say." }
+    : { result: "ok" };
+}
+
+async function lookAtAddress(system: InstalledSystem, setup: Setup): Promise<Found> {
   const reached = await system.reaches(setup.url, 5000);
   if (reached === "yes") return { result: "ok" };
   if (reached === "guarded") {
@@ -590,14 +627,13 @@ async function lookAtAddress(
   if (setup.httpsPort === null) {
     return { ...failed, repair: "Lead it to the server in your proxy, with its `Host`.", detail };
   }
-  if ((await system.run("tailscale", ["status"])).code !== 0) {
-    const repair = "`sudo tailscale up`";
-    return {
-      ...failed,
-      reason: "Tailscale is not connected.",
-      repair,
-      detail: `Tailscale is not connected: ${repair}.`,
-    };
+  const { code } = await system.run("tailscale", ["status"]);
+  if (code !== 0) {
+    const [reason, repair] =
+      code === 127
+        ? ["Tailscale is not installed.", "Install Tailscale, then `agentdesign up`."]
+        : ["Tailscale is not connected.", "`sudo tailscale up`"];
+    return { ...failed, reason, repair };
   }
   return { ...failed, repair: "Wait a minute for its certificate, then `agentdesign up`.", detail };
 }

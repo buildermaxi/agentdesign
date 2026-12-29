@@ -70,9 +70,11 @@ takes it back afterwards. The first lets your user change all of Tailscale on th
   `missing-font`: nothing is known of those.
 
 Each is `ok`, `NO` when it failed, `??` when it was looked at and cannot be seen from there (a sign-in in front of the address), or
-`--` when nothing can be said until the server answers. `agentdesign status --json` gives the same to a program, as `ok`, `failed`,
-`unknown` and `skipped`, with the time, a reason and one repair for each. It has no address, folder, name or token in it: you can
-share it. Both exit with 1 when something failed, and only then.
+`--` when nothing can be said until the server answers.
+
+`agentdesign status --json` gives the same to a program: `ok`, `failed`, `unknown` or `skipped` for the service, what answers on the
+machine, its address, its start with the machine, saving and the visual checks, with the time, a reason and one repair for each. It
+has no address, folder, name or token in it: you can share it. Both exit with 1 when something failed, and only then.
 
 ## Add people and agents
 
