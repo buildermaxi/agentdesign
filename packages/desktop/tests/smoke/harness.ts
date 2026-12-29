@@ -12,11 +12,13 @@ import {
   serializeInlineStyle,
   SVG_NAMESPACE,
 } from "@opendesign/core";
+import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { ipcMain, Menu, type WebContents } from "electron";
 import { TO_MAIN } from "../../src/channels.ts";
+import type { RunReport } from "../../../../scripts/smoke-report.ts";
 import type { RunningApp } from "../driver.ts";
-import { broughtToFront, watchFront } from "./front.ts";
+import { broughtToFront, frontState, watchFront } from "./front.ts";
 import { CAMERA_STATE, FOCUSED_VALUE, HOME_SHOWN, NEXT_FRAMES, SNAPSHOT } from "./scripts.ts";
 
 export const AGENT: Author = { kind: "agent", id: "smoke" };
@@ -42,7 +44,49 @@ export type Snapshot = {
 };
 export type Box = [number, number, number, number];
 
-export const results: { name: string; error?: string }[] = [];
+/** What `scripts/smoke.ts` reads of this run, written again at each step (`--report=<file>`). */
+const report: RunReport = {
+  phase: "starting",
+  groups: [],
+  current: null,
+  checks: [],
+  versions: { electron: process.versions.electron ?? "", chromium: process.versions.chrome ?? "" },
+};
+let reportFile: string | undefined;
+
+/** From now on, the report is written to `path`. */
+export function reportTo(path: string | undefined): void {
+  reportFile = path;
+  saveReport();
+}
+
+function saveReport(): void {
+  // At once: a crash leaves what was written last.
+  if (reportFile !== undefined) writeFileSync(reportFile, JSON.stringify(report));
+}
+
+/** The checks from here on are of the group `name`, which runs if `wanted`. */
+export function startGroup(name: string, wanted = true): void {
+  report.groups.push({ name, wanted });
+  saveReport();
+}
+
+/** Ends the report, `thrown` being what no check caught. Whether every check passed, and one ran. */
+export function endReport(thrown?: unknown): boolean {
+  const { checks } = report;
+  const failed = checks.filter(({ error }) => error !== undefined).length;
+  if (thrown === undefined) {
+    report.phase = "ended";
+    console.log(`\n${checks.length - failed} passed, ${failed} failed`);
+  } else {
+    report.thrown = messageOf(thrown);
+  }
+  saveReport();
+  return thrown === undefined && failed === 0 && checks.length > 0;
+}
+
+const messageOf = (thrown: unknown) =>
+  thrown instanceof Error ? (thrown.stack ?? thrown.message) : String(thrown);
 
 /**
  * The longest a check may run: the whole main run takes about a minute. A check stuck past it
@@ -58,13 +102,23 @@ export function skipChecks(skip: boolean): void {
 
 export async function check(name: string, body: () => Promise<void>): Promise<void> {
   if (skipping) return;
+  const group = report.groups.at(-1)?.name;
+  if (group === undefined) throw new Error(`"${name}" is in no group of checks.`);
+  report.phase = "checks";
+  report.current = { group, check: name };
+  saveReport();
   await broughtToFront();
   const error = await failureOf(body);
+  report.current = null;
+  report.checks.push({
+    group,
+    check: name,
+    ...(error === undefined ? {} : { error, front: frontState() }),
+  });
+  saveReport();
   if (error === undefined) {
-    results.push({ name });
     console.log(`  ✓ ${name}`);
   } else {
-    results.push({ name, error });
     console.log(`  ✗ ${name}\n${error.replaceAll(/^/gm, "      ")}`);
   }
 }
@@ -88,7 +142,7 @@ export async function failureOf(body: () => Promise<void>): Promise<string | und
       }),
     ]);
   } catch (thrown) {
-    error = thrown instanceof Error ? (thrown.stack ?? thrown.message) : String(thrown);
+    error = messageOf(thrown);
   } finally {
     clearTimeout(timer);
   }

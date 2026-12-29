@@ -29,7 +29,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        run: [smoke, "smoke:serve", parity]
+        # `smoke` in two (`scripts/smoke-plan.ts`): whole, it was the last to end, by 35 s of 200 (#21).
+        run: ["smoke --shard=editing", "smoke --shard=rest", "smoke:serve", parity]
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -39,6 +40,13 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun run install-browser
       - run: bun run ${{ matrix.run }}
+      # What a failed smoke test says of its first failure, with no path or secret (`scripts/smoke-report.ts`).
+      - if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: failure-linux-${{ strategy.job-index }}
+          path: out/smoke
+          if-no-files-found: ignore
 
   # What `scripts/install.sh` installs, on an Ubuntu as it comes: a real systemd, and the restriction
   # on user namespaces left on, which `agentdesign setup-browser` must deal with.
@@ -72,6 +80,12 @@ jobs:
       - if: matrix.run == 'smoke'
         run: bun run install-browser
       - run: bun run ${{ matrix.run }}
+      - if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: failure-macos-${{ strategy.job-index }}
+          path: out/smoke
+          if-no-files-found: ignore
 
   # The one job `main` requires, by this name: it passes when every job it needs passed, so splitting
   # the others changes no setting. A new job goes in `needs` (`scripts/ci.test.ts` checks it).
