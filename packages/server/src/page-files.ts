@@ -80,20 +80,22 @@ export async function withBrotli(files: PageFiles): Promise<PageFiles> {
 }
 
 /**
- * Whether a request with this `Accept-Encoding` is answered in Brotli: when it names it, or `*`, and does
- * not prefer the bytes as they are. No header, or one that cannot be read, gets them as they are.
+ * The form of a file in both that a request with this `Accept-Encoding` gets: Brotli when it names it, or
+ * `*`, and does not prefer the bytes as they are; `null` when it refuses both. With no header, or a weight
+ * that is none, as they are.
  */
-export function takesBrotli(accepted: string | undefined): boolean {
+export function encodingFor(accepted: string | undefined): "br" | "identity" | null {
   const weights = new Map<string, number>();
   for (const part of (accepted ?? "").toLowerCase().split(",")) {
     const [coding = "", ...params] = part.split(";").map((text) => text.trim());
-    const [weight, ...more] = params;
-    const given =
-      weight === undefined ? "1" : /^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(weight)?.[1];
-    weights.set(coding, given === undefined || more.length > 0 ? 0 : Number(given));
+    const given = /^(?:q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?))?$/.exec(params.join(";"));
+    weights.set(coding, given === null ? NaN : Number(given[1] ?? 1));
   }
-  const brotli = weights.get("br") ?? weights.get("*") ?? 0;
-  return brotli > 0 && brotli >= (weights.get("identity") ?? 0);
+  const others = weights.get("*");
+  const brotli = weights.get("br") ?? others ?? 0;
+  const identity = weights.get("identity");
+  if (brotli > 0 && brotli >= (identity ?? 0)) return "br";
+  return (identity ?? others) === 0 ? null : "identity";
 }
 
 /** The headers of the page and of each of its files, beside its type. `policy`: what it may load. */

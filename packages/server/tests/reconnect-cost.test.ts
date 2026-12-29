@@ -168,10 +168,14 @@ async function costs(nodes: number) {
 }
 
 test("only what changed travels to a view that comes back, however large the design is", async () => {
-  const small = await costs(1_000);
-  const large = await costs(20_000);
-  expect(large.size).toBeGreaterThan(15 * small.size);
-  for (const { size, opened, restarted } of [small, large]) {
+  const all: Awaited<ReturnType<typeof costs>>[] = [];
+  for (const nodes of [1_000, 5_000, 20_000]) {
+    // oxlint-disable-next-line no-await-in-loop -- each has a server of its own
+    all.push(await costs(nodes));
+  }
+  const [small, , large] = all;
+  expect(large!.size).toBeGreaterThan(15 * small!.size);
+  for (const { size, opened, restarted } of all) {
     // The text, once: at its opening, and for another run of the server.
     for (const { reads } of [opened, restarted]) {
       expect(reads).toBeGreaterThan(size);
@@ -179,10 +183,10 @@ test("only what changed travels to a view that comes back, however large the des
     }
   }
   for (const step of ["change", "resumed", "sent"] as const) {
-    const [one, other] = [small[step], large[step]];
-    expect([step, other.reads]).toEqual([step, 0]);
-    expect(other.up + other.down).toBeLessThan(4_096);
+    expect([step, all.map((each) => each[step].reads)]).toEqual([step, [0, 0, 0]]);
+    const told = all.map((each) => each[step].up + each[step].down);
+    expect(Math.max(...told)).toBeLessThan(4_096);
     // A few digits more in the numbers, and no more.
-    expect(Math.abs(other.up + other.down - one.up - one.down)).toBeLessThan(512);
+    expect(Math.max(...told) - Math.min(...told)).toBeLessThan(512);
   }
 }, 60_000);

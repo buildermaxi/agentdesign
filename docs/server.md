@@ -221,5 +221,6 @@ On a large design most of the rest is its text, which stays as it is.
 
 A view that comes back does not pay for it again. In characters of messages, the same for 1,000, 5,000 and 20,000 nodes:
 562 for a rename made elsewhere, 1,478 for one missed while the link was cut, 1,684 for one of its own sent as it comes
-back, and no read of the text. Only another run of the server gives the text again, to who may have it.
+back, and no read of the text. It is given again, to who may have it, when the server is another run, or when more
+changes were missed than it keeps (`MAX_KEPT_CHANGES`).
 `reconnect-cost.test.ts` holds this in `check`.

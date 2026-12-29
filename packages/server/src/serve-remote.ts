@@ -45,10 +45,10 @@ import {
 } from "./limits.ts";
 import {
   pageHeaders,
+  encodingFor,
   type PageFiles,
   pageSecurityPolicy,
   readPageFiles,
-  takesBrotli,
   withBrotli,
   withSignIn,
 } from "./page-files.ts";
@@ -495,13 +495,20 @@ export async function serveRemote(
     const about = PAGE_ROUTE.exec(path);
     const file = page.get(about === null ? path : "/");
     if (file === undefined) return false;
-    const brotli = takesBrotli(req.headers["accept-encoding"]) ? file.brotli : undefined;
+    const vary: Record<string, string> =
+      file.brotli === undefined ? {} : { vary: "Accept-Encoding" };
+    const encoding =
+      file.brotli === undefined ? "identity" : encodingFor(req.headers["accept-encoding"]);
+    if (encoding === null) {
+      throw new Refusal(406, "The page is given in Brotli, or as it is: accept one of them.", vary);
+    }
+    const brotli = encoding === "br" ? file.brotli : undefined;
     const bytes = brotli ?? file.bytes;
     res.writeHead(200, {
       ...pageHeaders(pageSecurityPolicy(address, { project: about?.[1] ?? null })),
       "content-type": file.type,
       "content-length": bytes.byteLength,
-      ...(file.brotli === undefined ? {} : { vary: "Accept-Encoding" }),
+      ...vary,
       ...(brotli === undefined ? {} : { "content-encoding": "br" }),
       // Another version of the server gives another page. No proxy may change it.
       "cache-control": "no-store, no-transform",

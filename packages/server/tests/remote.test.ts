@@ -34,7 +34,7 @@ import { refusedRemoteAddress } from "../src/address-rule.ts";
 import { withDesignLock } from "../src/file-lock.ts";
 import { IMAGE_BYTES_ACTION } from "../src/host-protocol.ts";
 import { newDocument } from "../src/new-document.ts";
-import { takesBrotli } from "../src/page-files.ts";
+import { encodingFor } from "../src/page-files.ts";
 import { catalogueProject } from "../src/project-folder.ts";
 import { createRemoteClient, readRemoteAddress } from "../src/remote-client.ts";
 import { serveRemote } from "../src/serve-remote.ts";
@@ -1520,22 +1520,28 @@ describe("the browser and the proxy", () => {
       const { shop } = remote.projects;
       /** As it comes, which \`fetch\` would decode. */
       const ask = (path: string, accept?: string, method = "GET", headers = {}) =>
-        new Promise<{ headers: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
-          const encoding = accept === undefined ? {} : { "accept-encoding": accept };
-          const asked = request(
-            remote.url + path,
-            { method, headers: { ...headers, ...encoding } },
-            (answer) => {
-              const parts: Buffer[] = [];
-              answer.on("data", (part: Buffer) => parts.push(part));
-              answer.on("end", () =>
-                resolve({ headers: answer.headers, body: Buffer.concat(parts) }),
-              );
-            },
-          );
-          asked.on("error", reject);
-          asked.end();
-        });
+        new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>(
+          (resolve, reject) => {
+            const encoding = accept === undefined ? {} : { "accept-encoding": accept };
+            const asked = request(
+              remote.url + path,
+              { method, headers: { ...headers, ...encoding } },
+              (answer) => {
+                const parts: Buffer[] = [];
+                answer.on("data", (part: Buffer) => parts.push(part));
+                answer.on("end", () =>
+                  resolve({
+                    status: answer.statusCode ?? 0,
+                    headers: answer.headers,
+                    body: Buffer.concat(parts),
+                  }),
+                );
+              },
+            );
+            asked.on("error", reject);
+            asked.end();
+          },
+        );
 
       for (const path of ["/", `/projects/${shop}`, "/renderer.js", "/renderer.css"]) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -1560,6 +1566,18 @@ describe("the browser and the proxy", () => {
         expect([head.body.byteLength, plainHead.body.byteLength]).toEqual([0, 0]);
         expect(dated(head.headers)).toEqual(dated(packed.headers));
         expect(dated(plainHead.headers)).toEqual(dated(plain.headers));
+
+        // Who takes neither form gets neither, and is told so.
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const [none, noneHead] = await Promise.all(
+          ["GET", "HEAD"].map((method) => ask(path, "gzip, identity;q=0", method)),
+        );
+        expect([none?.status, noneHead?.status]).toEqual([406, 406]);
+        expect(none?.headers["vary"]).toBe("Accept-Encoding");
+        expect(none?.headers["content-encoding"]).toBeUndefined();
+        expect(none?.body.byteLength).toBeLessThan(1_000);
+        expect(noneHead?.body.byteLength).toBe(0);
+        expect(dated(noneHead!.headers)).toEqual(dated(none!.headers));
       }
 
       // What is compressed already, what is about a design, and who someone is.
@@ -1596,29 +1614,37 @@ describe("the browser and the proxy", () => {
   });
 
   test.each([
-    [undefined, false],
-    ["", false],
-    ["gzip, deflate", false],
-    ["identity", false],
-    ["br", true],
-    ["BR", true],
-    ["gzip, deflate, br, zstd", true],
-    ["gzip;q=1.0, br;q=0.5", true],
-    ["br;q=0", false],
-    ["br;q=0.000, *", false],
-    ["br ; q=0.001", true],
-    ["*", true],
-    ["*;q=0", false],
-    ["gzip, *;q=0", false],
-    ["identity;q=1, br;q=0.5", false],
-    ["identity;q=0.5, br", true],
-    ["br;q=2", false],
-    ["br;q=", false],
-    ["br;level=4", false],
-    ["brotli", false],
-    [",,;", false],
-  ])("Accept-Encoding: %p takes Brotli: %p", (accepted, takes) => {
-    expect(takesBrotli(accepted)).toBe(takes);
+    [undefined, "identity"],
+    ["", "identity"],
+    ["gzip, deflate", "identity"],
+    ["identity", "identity"],
+    ["br", "br"],
+    ["BR", "br"],
+    ["gzip, deflate, br, zstd", "br"],
+    ["gzip;q=1.0, br;q=0.5", "br"],
+    ["br;q=0", "identity"],
+    ["br;q=0.000, *", "identity"],
+    ["br ; q=0.001", "br"],
+    ["*", "br"],
+    ["identity;q=1, br;q=0.5", "identity"],
+    ["identity;q=0.5, br", "br"],
+    ["identity;q=0, br;q=0.1", "br"],
+    ["*;q=0, br", "br"],
+    ["*;q=0, identity;q=0.1", "identity"],
+    // Neither form is taken.
+    ["br;q=0, identity;q=0", null],
+    ["gzip, identity;q=0", null],
+    ["*;q=0", null],
+    ["gzip, *;q=0", null],
+    // Not a weight: nothing is excluded by it, nor chosen.
+    ["br;q=2", "identity"],
+    ["br;q=", "identity"],
+    ["br;level=4", "identity"],
+    ["identity;q=none", "identity"],
+    ["brotli", "identity"],
+    [",,;", "identity"],
+  ] as const)("Accept-Encoding: %p gets %p", (accepted, encoding) => {
+    expect(encodingFor(accepted)).toBe(encoding);
   });
 
   test("an address with no TLS, or with a path, is not one to serve", async () => {

@@ -137,32 +137,41 @@ async function access(data: string, ...args: string[]): Promise<string> {
 }
 
 if (!(await buildServe())) process.exit(1);
-const base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-cold-")));
-const [data, folder] = [join(base, "data"), join(base, "designs")];
-await fs.mkdir(folder);
-const texts = new Map(
-  SIZES.map((nodes) => [
-    nodes,
-    serializeDocument(perfDocument({ nodes, artboards: nodes / 50, shape: "mixed", seed: 1 })),
-  ]),
-);
-for (const [nodes, text] of texts) {
-  // oxlint-disable-next-line no-await-in-loop -- three files
-  await fs.writeFile(join(folder, `n${nodes}.opendesign`), text);
-}
-const project =
-  /\(([0-9a-f]{16})\)/.exec(await access(data, "project", "add", "Shop", folder))?.[1] ?? "";
-await access(data, "person", "add", "Ann");
-await access(data, "grant", "Ann", "Shop", "write");
-const token = (await access(data, "token", "Ann")).split("\n")[0] ?? "";
-const proxy = await startProxy();
-const args = ["--remote", data, "--url", proxy.url, "--port", "0"];
-const server = Bun.spawn(["node", join(DIST, "serve.mjs"), ...args], {
-  stdout: "pipe",
-  stderr: "inherit",
-});
-const browser = await chromium.launch({ chromiumSandbox: true });
+/** What ends each thing that was started, the last first: whatever fails, nothing is left. */
+const ends: (() => Promise<unknown>)[] = [];
 try {
+  const browser = await chromium.launch({ chromiumSandbox: true });
+  ends.push(() => browser.close());
+  const base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-cold-")));
+  ends.push(() => fs.rm(base, { recursive: true, force: true }));
+  const [data, folder] = [join(base, "data"), join(base, "designs")];
+  await fs.mkdir(folder);
+  const texts = new Map(
+    SIZES.map((nodes) => [
+      nodes,
+      serializeDocument(perfDocument({ nodes, artboards: nodes / 50, shape: "mixed", seed: 1 })),
+    ]),
+  );
+  for (const [nodes, text] of texts) {
+    // oxlint-disable-next-line no-await-in-loop -- three files
+    await fs.writeFile(join(folder, `n${nodes}.opendesign`), text);
+  }
+  const project =
+    /\(([0-9a-f]{16})\)/.exec(await access(data, "project", "add", "Shop", folder))?.[1] ?? "";
+  await access(data, "person", "add", "Ann");
+  await access(data, "grant", "Ann", "Shop", "write");
+  const token = (await access(data, "token", "Ann")).split("\n")[0] ?? "";
+  const proxy = await startProxy();
+  ends.push(() => proxy.close());
+  const args = ["--remote", data, "--url", proxy.url, "--port", "0"];
+  const server = Bun.spawn(["node", join(DIST, "serve.mjs"), ...args], {
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  ends.push(() => {
+    server.kill("SIGTERM");
+    return server.exited;
+  });
   let line = "";
   for await (const chunk of server.stdout) {
     line += new TextDecoder().decode(chunk);
@@ -215,9 +224,6 @@ try {
   const report = { cpu: cpus()[0]?.model, network: NETWORK, runs: RUNS, decodeMs, rows };
   await fs.writeFile(REPORT, `${JSON.stringify(report, null, 2)}\n`);
 } finally {
-  await browser.close();
-  server.kill("SIGTERM");
-  await server.exited;
-  await proxy.close();
-  await fs.rm(base, { recursive: true, force: true });
+  // oxlint-disable-next-line no-await-in-loop -- one may need the next
+  for (const end of ends.toReversed()) await end();
 }
