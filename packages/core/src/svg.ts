@@ -449,7 +449,8 @@ export function splitSvg(markup: string): { attributes: string; content: string 
 export function svgTitle(markup: string): string | undefined {
   if (!markup.includes("<title")) return undefined;
   let depth = 0;
-  for (const tag of markup.matchAll(/<(\/?)([^\s>]+)[^>]*>/g)) {
+  // A name ends at a space or at the tag's end, so no text is read twice, closed or not.
+  for (const tag of markup.matchAll(/<(\/?)([^\s<>]+)(?:\s[^<>]*)?>/g)) {
     if (tag[1] === "/") {
       depth--;
       continue;
