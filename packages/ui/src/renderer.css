@@ -4792,6 +4792,8 @@ body::before {
 
 /* What agents changed in the design shown, by board, for the person to review. */
 .od-review {
+  /* What it says aloud alone is placed in it, so that it scrolls with the panel, not the page. */
+  position: relative;
   padding: 18px 16px 8px;
   border-top: 1px solid var(--od-ui-border-soft);
 }

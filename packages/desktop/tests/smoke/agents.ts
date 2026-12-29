@@ -279,6 +279,9 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
           "its check",
           reviewed(({ checks }) => checks === 1),
         );
+        // What is said aloud alone is in the panel's own scroll: outside, the page would scroll.
+        const scrolls = `document.documentElement.scrollHeight > innerHeight`;
+        assertEqual(await page.executeJavaScript(scrolls), false, "the page scrolls");
         /** The page shown, and the button's words once it has the keys. */
         const view = async () =>
           (await page.executeJavaScript(`(() => {
