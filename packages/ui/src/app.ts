@@ -21,10 +21,12 @@ import {
   MAX_LIBRARY_PATH_LENGTH,
   type NodeId,
   type PageId,
+  type PlacesReport,
   type ProjectsReport,
   parseMainMessage,
   type Patch,
   readMainAction,
+  type RemotePlace,
   type ResolvedImage,
   type RunnableActionId,
   type Session,
@@ -72,8 +74,17 @@ import {
   focusAgents,
 } from "./agents-panel.tsx";
 import { createDialogs } from "./dialog.tsx";
+import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
-import { SettingsItem, SettingsView } from "./settings.tsx";
+import {
+  AccessDialog,
+  type AccessTried,
+  type CopiedPlace,
+  isOnThisMachine,
+  OpenPlaceDialog,
+  RemoveServerDialog,
+} from "./servers.tsx";
+import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
 import { PaletteItem, TabBar } from "./tabs.tsx";
 import {
@@ -430,6 +441,11 @@ export function startRenderer(options: RendererOptions): Renderer {
   /** What the Settings screen shows, while it does. */
   const settings = signal<AppSettings | null>(null);
   const settingsShown = computed(() => settings.value !== null);
+  const settingsSection = signal<SettingsSectionId>("general");
+  /** Where the window is, in the app, and the servers it may go to. */
+  const placesReport = signal<PlacesReport | null>(null);
+  const copiedPlace = signal<CopiedPlace | null>(null);
+  let copiedPlaceTimer: unknown = null;
   const agentsStatus = signal<AgentsStatus | null>(null);
   const agentsReport = signal<AgentsReport | null>(null);
   const copiedSnippet = signal<CopiedSnippet | null>(null);
@@ -532,9 +548,14 @@ export function startRenderer(options: RendererOptions): Renderer {
   /** Who signed in, to a server elsewhere: the page's, or the window's once its main process says. */
   const account = signal<PageAccount | null>(options.account ?? null);
   const gate = createGate(container);
-  function drawHome(elsewhere: boolean): void {
+  const isElsewhere = () =>
+    !isOnThisMachine(placesReport.peek()) || (native && account.peek() !== null);
+  /** Another at each place: what was typed and selected in Home was about the files of the former. */
+  let homeKey = "";
+  function drawHome(): void {
     render(
       h(HomeView, {
+        key: homeKey,
         report: projectsReport,
         message: projectsMessage,
         pending: projectsPending,
@@ -545,14 +566,23 @@ export function startRenderer(options: RendererOptions): Renderer {
         thumbnailUrl: (hash) => resources.thumbnail(hash),
         copyMcpUrl: () => actions.run("copy-mcp-url"),
         // Those of a server elsewhere are not files of this machine.
-        files: native && !elsewhere ? homeFiles : null,
+        files: native && !isElsewhere() ? homeFiles : null,
         account,
+        ...(native
+          ? {
+              places: {
+                report: placesReport,
+                go: { open: goTo, settings: showServers },
+                hasOpen: () => (tabsReport.peek()?.tabs.length ?? 0) > 0,
+              },
+            }
+          : {}),
       }),
       empty,
     );
   }
   if (inWindow) {
-    drawHome(false);
+    drawHome();
     // Back to the window: files may have changed on disk meanwhile.
     view?.addEventListener("focus", () => {
       if (!empty.hidden) readProjects();
@@ -570,6 +600,114 @@ export function startRenderer(options: RendererOptions): Renderer {
     // Shown again, it starts without the message of its last action.
     if (shown && empty.hidden) projectsMessage.value = null;
     empty.hidden = !shown;
+  }
+
+  // --- The place the window is in -----------------------------------------------------------------
+
+  /** This machine's own folder, kept while the window is elsewhere. */
+  const localFolder = signal<{ label: string; path: string } | null>(null);
+  const platform = isMac ? "mac" : "other";
+
+  function showPlaces(report: PlacesReport): void {
+    const before = placesReport.peek();
+    placesReport.value = report;
+    const { here } = report;
+    const key = here === null ? "" : `${here.origin} ${here.project}`;
+    const moved = key !== homeKey || isOnThisMachine(before) !== isOnThisMachine(report);
+    if (!moved) return;
+    homeKey = key;
+    projectsReport.value = null;
+    projectsMessage.value = null;
+    projectsPending.value = false;
+    drawHome();
+    drawTabBar(!isElsewhere() || account.peek()?.newFile !== undefined);
+  }
+
+  function goTo(place: RemotePlace | null): void {
+    const report = placesReport.peek();
+    if (report === null || report.leaving) return;
+    const go = () => {
+      dialogs.hide();
+      bridge.send({ type: "place-open", place });
+    };
+    const tabs = tabsReport.peek()?.tabs ?? [];
+    // Leaving a server ends nothing there: only this machine's own is asked about.
+    if (place === null || !isOnThisMachine(report) || (tabs.length === 0 && !report.ends)) {
+      return go();
+    }
+    const project = report.servers
+      .find(({ origin }) => origin === place.origin)
+      ?.projects.find(({ id }) => id === place.project);
+    dialogs.show(
+      h(OpenPlaceDialog, {
+        project: project?.name ?? hostOf(place.origin),
+        open: tabs.map(({ name }) => name),
+        ends: report.ends,
+        platform,
+        confirm: go,
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+    );
+  }
+
+  function showServers(): void {
+    settingsSection.value = "servers";
+    if (!settingsShown.peek()) bridge.send({ type: "run-action", action: "settings" });
+  }
+
+  function askRemove(origin: string): void {
+    dialogs.show(
+      h(RemoveServerDialog, {
+        origin,
+        here: placesReport.peek()?.here?.origin === origin,
+        platform,
+        confirm() {
+          dialogs.hide();
+          bridge.send({ type: "server-remove", origin });
+        },
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+    );
+  }
+
+  /** The server whose access is asked for in the dialog shown. */
+  let accessOf: string | null = null;
+  const accessTried = signal<AccessTried>({ busy: false, refused: null });
+  function askAccess(origin: string): void {
+    const report = placesReport.peek();
+    const server = report?.servers.find((one) => one.origin === origin);
+    if (report === null || server === undefined) return;
+    accessOf = origin;
+    accessTried.value = { busy: false, refused: null };
+    const close = () => {
+      accessOf = null;
+      dialogs.hide();
+    };
+    dialogs.show(
+      h(AccessDialog, {
+        server,
+        tried: accessTried,
+        keeps: report.keeps,
+        platform,
+        save(clientId, clientSecret) {
+          accessTried.value = { busy: true, refused: null };
+          bridge.send({ type: "server-access", origin, clientId, clientSecret });
+        },
+        close,
+      }),
+      close,
+    );
+  }
+
+  function showCopiedPlace(copied: CopiedPlace): void {
+    if (copiedPlaceTimer !== null) timers.clearTimeout(copiedPlaceTimer);
+    copiedPlace.value = copied;
+    copiedPlaceTimer = timers.setTimeout(() => {
+      copiedPlaceTimer = null;
+      copiedPlace.value = null;
+    }, COPIED_MS);
   }
 
   /** Escape leaves Settings, wherever the focus is: what is over them takes its own first. */
@@ -591,6 +729,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       const focused = settingsArea.contains(dom.activeElement) || dom.activeElement === dom.body;
       view?.removeEventListener("keydown", settingsKeys);
       render(null, settingsArea);
+      settingsSection.value = "general";
       showHome();
       if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
     } else {
@@ -602,13 +741,25 @@ export function startRenderer(options: RendererOptions): Renderer {
       showHome();
       render(
         h(SettingsView, {
+          section: settingsSection,
           settings,
           report: projectsReport,
           message: projectsMessage,
-          platform: isMac ? "mac" : "other",
+          platform,
           setAppearance: (appearance) => bridge.send({ type: "appearance", appearance }),
-          chooseFolder: account.peek() === null ? homeFiles.chooseFolder : null,
+          chooseFolder: homeFiles.chooseFolder,
           showShortcuts: () => actions.run("keyboard-shortcuts"),
+          servers: {
+            places: placesReport,
+            folder: localFolder,
+            copied: copiedPlace,
+            open: goTo,
+            copy: (what) => bridge.send({ type: "place-copy", what }),
+            look: (origin) => bridge.send({ type: "server-look", origin }),
+            askAccess,
+            askRemove,
+            readGuide: () => bridge.send({ type: "server-guide" }),
+          },
         }),
         settingsArea,
       );
@@ -1331,20 +1482,35 @@ export function startRenderer(options: RendererOptions): Renderer {
         const { ask } = message;
         if (ask === null) return gate.hide();
         const signIn = (token: string) => bridge.send({ type: "sign-in", token });
-        return gate.show(h(SignIn, { ...ask, signIn }));
+        const leave = { label: `Work on ${thisMachine(platform)}`, run: () => goTo(null) };
+        return gate.show(h(SignIn, { ...ask, signIn, leave }));
       }
       case "settings":
         showSettings(message.settings);
         return;
       case "account":
-        account.value = {
-          name: message.name,
-          project: message.project,
-          ...(message.writes ? { newFile: homeFiles.newFile } : {}),
+        account.value = message.account && {
+          name: message.account.name,
+          project: message.account.project,
+          ...(message.account.writes ? { newFile: homeFiles.newFile } : {}),
           signOut: () => bridge.send({ type: "sign-out" }),
         };
-        drawHome(true);
-        drawTabBar(message.writes);
+        drawHome();
+        drawTabBar(message.account?.writes ?? !isElsewhere());
+        return;
+      case "places":
+        showPlaces(message.report);
+        return;
+      case "server-access":
+        if (message.origin !== accessOf || !accessTried.peek().busy) return;
+        accessTried.value = { busy: false, refused: message.refused };
+        if (message.refused === null) {
+          accessOf = null;
+          dialogs.hide();
+        }
+        return;
+      case "place-copied":
+        showCopiedPlace({ what: message.what, ok: message.ok });
         return;
       case "agents":
         showAgents(message.report, message.focus);
@@ -1386,6 +1552,10 @@ export function startRenderer(options: RendererOptions): Renderer {
       }
       case "projects":
         projectsReport.value = message.report;
+        if (native && !isElsewhere()) {
+          const { folder: path, home } = message.report;
+          localFolder.value = { path, label: folderLabel(path, home) };
+        }
         // A list that answers no action (a thumbnail rendered) keeps the message, and the action
         // sent still waits for its answer.
         if (message.message !== null) {

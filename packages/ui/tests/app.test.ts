@@ -197,7 +197,7 @@ describe("renderer", () => {
     await settle();
     expect(gate()?.textContent).toContain("It is not one.");
     r.deliver({ type: "sign-in", ask: null });
-    r.deliver({ type: "account", name: "Ann", project: "Shop", writes: true });
+    r.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: true } });
     r.deliver({
       type: "projects",
       report: { folder: "Shop", home: "/", projects: [] },
@@ -213,7 +213,7 @@ describe("renderer", () => {
       ).length;
     expect(makes()).toBeGreaterThan(0);
     // Who may only read is offered nothing the server would refuse.
-    r.deliver({ type: "account", name: "Ann", project: "Shop", writes: false });
+    r.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: false } });
     await settle();
     expect(makes()).toBe(0);
     const out = [...home.querySelectorAll("button")].find((one) => one.textContent === "Sign out");

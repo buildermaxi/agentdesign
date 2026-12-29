@@ -72,6 +72,16 @@ export function Dialog(props: {
   );
 }
 
+/** A field of a dialog, under its name. */
+export function DialogField(props: { label: string; children: ComponentChildren }) {
+  return (
+    <label class="od-dialog-field">
+      <span>{props.label}</span>
+      {props.children}
+    </label>
+  );
+}
+
 export type Dialogs = {
   readonly shown: boolean;
   /** Shows `content`, a `Dialog`, in place of the one shown. `close` runs on Escape or a press beside it. */

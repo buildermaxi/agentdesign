@@ -48,11 +48,14 @@ export type PageRequests = {
   receive(message: RendererMessage, answer: Answer): boolean;
   /** Sends Home its list, after what it asked before. */
   listHome(): void;
+  /** The window goes to another server: nothing of the former one reaches Home any more. */
+  forget(): void;
 };
 type Answer = (message: MainMessage) => void;
 
 export type PageRequestsOptions = {
-  link: Pick<ServerLink, "reach" | "now" | "joined" | "remote">;
+  /** That of the place the window is in. */
+  link(): Pick<ServerLink, "reach" | "now" | "joined" | "remote">;
   /** Picks an image file. `null`: nothing was picked. */
   pickImageFile(): Promise<string | null>;
   /** Picks another folder for new files. `null`: none. */
@@ -103,16 +106,20 @@ const chosen = (added: HostImage | ActionFailure): ChosenImage =>
     : { ok: false, reason: "failed", message: added.message };
 
 export function createPageRequests(options: PageRequestsOptions): PageRequests {
-  const { link, home, report } = options;
+  const { home, report } = options;
   let homeQueue: Promise<unknown> = Promise.resolve();
   let libraryQueue: Promise<unknown> = Promise.resolve();
   /** The last list Home was given: only its files are shown in the file manager. */
   let listed: ProjectsReport | null = null;
+  /** Counts the servers left. */
+  let serversLeft = 0;
 
   async function act<A extends HostAction>(
     action: A,
     input: ActionInput<A>,
   ): Promise<ActionOutput<A> | ActionFailure> {
+    // The one it is asked of, wherever the window goes meanwhile.
+    const link = options.link();
     const reached = await link.reach();
     if (reached === null) return failure(NO_ANSWER);
     if (link.remote) {
@@ -135,7 +142,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   }
 
   async function leave(document: string, discard: number | null): Promise<Left> {
-    if (link.joined) return { ok: true };
+    if (options.link().joined) return { ok: true };
     const left = await act("leave", { document, discard });
     if (left.ok) return left;
     const change = "change" in left && left.change !== undefined ? left.change : null;
@@ -143,7 +150,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   }
 
   async function list<T>(name: HostList, read: (value: unknown) => T | undefined) {
-    const reached = await link.reach();
+    const reached = await options.link().reach();
     const value = await reached?.client.list(name).catch(() => null);
     return read(value) ?? null;
   }
@@ -154,7 +161,9 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   // --- Home ---------------------------------------------------------------------------------------
 
   async function sendProjects(message: string | null): Promise<void> {
+    const server = serversLeft;
     const projects = await list("files", readProjectsReport);
+    if (server !== serversLeft) return;
     if (projects !== null) listed = projects;
     if (listed === null) return report(NO_ANSWER);
     home({ type: "projects", report: listed, message });
@@ -229,7 +238,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
       return { ok: false, reason: "failed", message: `The file dialog failed: ${detail(error)}` };
     }
     if (path === null) return { ok: false, reason: "canceled", message: "No image was picked." };
-    if (link.remote) {
+    if (options.link().remote) {
       const { size } = await fs.stat(path);
       if (size > MAX_IMAGE_BYTES) return chosen(failure("The image is too large."));
       return addImage(new Uint8Array(await fs.readFile(path)));
@@ -238,7 +247,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   }
 
   async function addImage(bytes: Uint8Array): Promise<ChosenImage> {
-    const reached = await link.reach();
+    const reached = await options.link().reach();
     const added = await reached?.client.addImage(bytes).catch(() => null);
     return chosen(added ?? { ok: false, message: NO_ANSWER });
   }
@@ -257,7 +266,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   }
 
   async function resolveImages(sources: string[]): Promise<ResolvedImage[]> {
-    if (link.remote) {
+    if (options.link().remote) {
       const added: ResolvedImage[] = [];
       // The server takes few at a time.
       // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -283,6 +292,10 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),
     listHome() {
       homeQueue = homeQueue.then(() => sendProjects(null)).catch(failed);
+    },
+    forget() {
+      serversLeft++;
+      listed = null;
     },
     receive(message, answer) {
       switch (message.type) {

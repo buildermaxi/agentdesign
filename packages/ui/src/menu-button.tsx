@@ -18,6 +18,8 @@ export function MenuButton(props: {
   icon?: LucideIcon;
   class?: string;
   children?: ComponentChildren;
+  /** Of the list that opens. */
+  menu?: string;
   options: readonly Option[];
   selected?: string | null;
   panel?: boolean;
@@ -51,7 +53,7 @@ export function MenuButton(props: {
         <Button {...own} quiet {...(props.icon === undefined ? {} : { icon: props.icon })} />
       )}
       {open ? (
-        <Popup anchor={button} class="od-menu" onClose={close}>
+        <Popup anchor={button} class={`od-menu ${props.menu ?? ""}`} onClose={close}>
           <OptionList
             label={label}
             options={props.options}

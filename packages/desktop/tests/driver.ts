@@ -151,6 +151,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if ("error" in given) asker?.reject(new Error(given.error));
         else asker?.resolve(given.value);
       });
+      // The window went to a server elsewhere, or starts another: nothing is asked of one that ended.
+      child.once("exit", () => {
+        if (server === child) server = null;
+      });
       server = child;
       return child;
     },
@@ -256,7 +260,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   return {
     window: running.window,
-    link: running.link,
+    get link() {
+      return running.link;
+    },
     renderer: running.renderer,
     exportBundle: running.exportBundle,
     async openPath(path) {
@@ -282,6 +288,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       step: tabs.step,
       move: tabs.move,
       prepareToQuit: tabs.prepareToQuit,
+      leaveAll: tabs.leaveAll,
       settled: tabs.settled,
       settle: tabs.settle,
       resume: tabs.resume,

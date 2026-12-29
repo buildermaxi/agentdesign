@@ -116,6 +116,11 @@ export type Tabs<P = unknown> = {
    */
   prepareToQuit(): Promise<boolean>;
   /**
+   * The same for a window that stays, and goes to another server: once true, every tab is closed.
+   * Nothing opens meanwhile.
+   */
+  leaveAll(): Promise<boolean>;
+  /**
    * Does what the person is doing in the tab's page first (a text being typed), for an action on its
    * file. Gives why something of it is not in the document.
    */
@@ -149,7 +154,10 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
   let active: Entry | null = null;
   let lastId = 0;
   let quitting: Promise<boolean> | null = null;
+  let leaving: Promise<boolean> | null = null;
   let gone = false;
+  /** Counts the servers left: what one was asked to open is nothing to the next. */
+  let serversLeft = 0;
   /** What the server could not save when the app was asked to quit. */
   let unsaved: { discard: readonly Discarded[]; message: string | null } | null = null;
 
@@ -240,7 +248,7 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
   }
 
   async function opened(ask: TabsDeps<P>["create"], path?: string): Promise<boolean> {
-    if (gone) return false;
+    if (gone || leaving !== null) return false;
     // It has a page, or can have none.
     if (entries.length >= MAX_TABS || entries.some((entry) => entry.path === path)) {
       return askedFor(ask);
@@ -254,8 +262,11 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
   }
 
   async function askedFor(ask: TabsDeps<P>["create"]): Promise<boolean> {
+    const server = serversLeft;
     const found = await ask();
-    if (gone) return false;
+    // It has its tab if the window stays.
+    await leaving;
+    if (gone || server !== serversLeft) return false;
     if (!found.ok) {
       deps.report(found.message);
       return false;
@@ -365,7 +376,7 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       files,
       failure === null
         ? lossWarning(outcome.unsaved)
-        : `agentdesign's server did not end well: ${failure}\nRepeat the action to quit all the same.`,
+        : `agentdesign's server did not end well: ${failure}\nRepeat the action to go on all the same.`,
     );
     return false;
   }
@@ -380,7 +391,9 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     async show(document) {
       const closed = tabOf(document)?.closing ?? null;
       if (closed !== null && (await closed)) return;
-      if (!gone && !showDocument(document)) {
+      const server = serversLeft;
+      await leaving;
+      if (!gone && server === serversLeft && !showDocument(document)) {
         deps.report(
           `An agent opened ${basename(document.path)}, which has no tab: ${MAX_TABS} are open.`,
         );
@@ -437,12 +450,31 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       deps.onChange();
     },
     prepareToQuit() {
-      if (gone) return Promise.resolve(true);
-      quitting ??= closesDone()
+      if (gone && leaving === null) return Promise.resolve(true);
+      // One that leaves a server ends first: the next one is ended in its turn.
+      quitting ??= Promise.resolve(leaving)
+        .then(closesDone)
         .then(preparing)
         .then((ready) => (gone = ready))
         .finally(() => (quitting = null));
       return quitting;
+    },
+    leaveAll() {
+      if (gone || quitting !== null) return Promise.resolve(false);
+      leaving ??= closesDone()
+        .then(preparing)
+        .then((ready) => {
+          if (!ready) return false;
+          gone = true;
+          show(null);
+          for (const entry of entries) remove(entry);
+          unsaved = null;
+          serversLeft++;
+          gone = false;
+          return true;
+        })
+        .finally(() => (leaving = null));
+      return leaving;
     },
     async settled(id) {
       const entry = entryOf(id);

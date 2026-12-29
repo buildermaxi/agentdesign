@@ -53,12 +53,12 @@ function harness(
   const reached = reaches ? ({ client, owned: !joined } as Reached) : null;
   const requests = createPageRequests({
     // One that was joined is waited for once it went.
-    link: {
+    link: () => ({
       reach: async () => (reaches || !joined ? reached : new Promise(() => undefined)),
       now: reached,
       joined,
       remote,
-    },
+    }),
     pickImageFile: async () => server.picked,
     chooseFolder: async () => server.picked,
     reveal: (path) => void revealed.push(path),

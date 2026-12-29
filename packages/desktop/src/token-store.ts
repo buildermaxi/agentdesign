@@ -2,6 +2,9 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { TokenStore } from "./remote-link.ts";
 
+/** A `TokenStore` that also tells whether something is kept, without asking the system to read it. */
+export type SecretStore = TokenStore & { has(): boolean };
+
 /** The system's own keeper of secrets: Electron's `safeStorage`. */
 export type Vault = {
   /** Whether what it encrypts can be read by this user alone. */
@@ -11,11 +14,11 @@ export type Vault = {
 };
 
 /**
- * The tokens of the servers elsewhere (#270), each under its address in the file at `path`,
- * encrypted by the system. Where the system has no keeper of secrets, none is written: it is typed
+ * The secrets of the servers elsewhere, one for each under its address in the file at `path`,
+ * encrypted by the system. Where the system has no keeper of secrets, none is written: it is given
  * again at each start.
  */
-export function createTokenStore(path: string, origin: string, vault: Vault): TokenStore {
+export function createSecretStore(path: string, origin: string, vault: Vault): SecretStore {
   const read = (): Record<string, string> => {
     try {
       const kept: unknown = JSON.parse(readFileSync(path, "utf8"));
@@ -34,10 +37,11 @@ export function createTokenStore(path: string, origin: string, vault: Vault): To
       writeFileSync(path, JSON.stringify(kept), { mode: 0o600 });
     } catch (error) {
       // The window goes on with the token it has.
-      console.error("The token could not be kept:", error);
+      console.error("A secret of a server could not be kept:", error);
     }
   }
   return {
+    has: () => vault.safe && read()[origin] !== undefined,
     read() {
       const kept = read()[origin];
       if (kept === undefined || !vault.safe) return null;
@@ -53,7 +57,7 @@ export function createTokenStore(path: string, origin: string, vault: Vault): To
       try {
         write({ ...read(), [origin]: vault.encryptString(token).toString("base64") });
       } catch (error) {
-        console.error("The token could not be kept:", error);
+        console.error("A secret of a server could not be kept:", error);
       }
     },
     forget() {

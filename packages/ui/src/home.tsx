@@ -2,6 +2,7 @@
 import {
   actionById,
   checkProjectName,
+  type PlacesReport,
   type Platform,
   type ProjectEntry,
   type ProjectsReport,
@@ -12,7 +13,6 @@ import {
 import type { ReadonlySignal } from "@preact/signals";
 import {
   ArrowDownWideNarrow,
-  ChevronDown,
   Copy,
   Ellipsis,
   ExternalLink,
@@ -29,8 +29,10 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { AgentMark } from "./agent-mark.tsx";
 import { Button, Select, TextInput } from "./controls.tsx";
 import { FloatingBarLine } from "./floating-bar.tsx";
+import { type HomePlaces, PlaceMenu, ServerAway } from "./home-place.tsx";
 import { Icon } from "./icon.tsx";
 import { MenuButton } from "./menu-button.tsx";
+import { folderLabel } from "./place-names.ts";
 import type { Option } from "./popup.tsx";
 import { type ClickPlace, SelectionBar } from "./selection-bar.tsx";
 import { timeAgo } from "./time-ago.ts";
@@ -64,6 +66,8 @@ export type HomeViewProps = {
   open(path: string): void;
   /** Who signed in, and to which project; `null` where nobody does. */
   account: ReadonlySignal<PageAccount | null>;
+  /** Where the window is, in the app, and where it may go. */
+  places?: { report: ReadonlySignal<PlacesReport | null>; go: HomePlaces; hasOpen(): boolean };
   /** What acts on the files; `null` where the page only shows them (a browser, #266). */
   files: HomeFiles | null;
   /** The address of a thumbnail, by its hash. */
@@ -136,13 +140,6 @@ const SEARCH_SHORTCUT: Readonly<Record<Platform, { label: string; keys: string }
   other: searchShortcut("other"),
 };
 
-/** `path` as the folders to go through from the folder `home` when it is in it, else as it is. */
-export function folderLabel(path: string, home: string): string {
-  if (path === home) return "~";
-  const rest = path.startsWith(home) ? path.slice(home.length) : "";
-  return /^[/\\]/.test(rest) ? rest.slice(1).split(/[/\\]/).join(" / ") : path;
-}
-
 /** What the "…" of a card does: what the selection bar does to that file alone. */
 type CardAction = "open" | "rename" | "duplicate" | "reveal" | "trash" | "forget";
 type CardOption = Option & { value: CardAction };
@@ -214,6 +211,8 @@ export function HomeView(props: HomeViewProps) {
   const single = chosenEntries.length === 1 ? chosenEntries[0] : undefined;
   const singlePresent = single !== undefined && !single.missing ? single : undefined;
   const platform = props.isMac ? "mac" : "other";
+  const places = props.places?.report.value ?? null;
+  const away = (places?.away ?? null) !== null;
   const reveal = props.isMac ? "Reveal in Finder" : "Show in Folder";
 
   // The bar or the confirmation left with the button that had the keys: they are Home's again.
@@ -339,17 +338,26 @@ export function HomeView(props: HomeViewProps) {
           <AgentMark size={32} />
         </span>
         <div class="od-home-heading">
-          <h1 class="od-home-title">{account?.project ?? "Projects"}</h1>
-          {account !== null ? (
+          <h1 class="od-home-title">{account?.project ?? places?.here?.name ?? "Projects"}</h1>
+          {places !== null && props.places !== undefined ? (
+            <div class="od-home-where">
+              <PlaceMenu
+                places={places}
+                report={report}
+                platform={platform}
+                go={props.places.go}
+                chooseFolder={() => files?.chooseFolder()}
+              />
+              {account === null ? null : (
+                <span class="od-home-account">Signed in as {account.name}</span>
+              )}
+            </div>
+          ) : account !== null ? (
             <p class="od-home-place">
               <span class="od-home-account">Signed in as {account.name}</span>
             </p>
           ) : report === null ? null : (
-            <FolderPlace
-              folder={report.folder}
-              home={report.home}
-              change={files === null ? undefined : files.chooseFolder}
-            />
+            <FolderPlace folder={report.folder} home={report.home} />
           )}
         </div>
         {account === null ? null : (
@@ -358,7 +366,7 @@ export function HomeView(props: HomeViewProps) {
               <Button onClick={account.showProjects}>All projects</Button>
             )}
             <Button onClick={account.signOut}>Sign out</Button>
-            {account.newFile === undefined ? null : (
+            {account.newFile === undefined || away ? null : (
               <Button variant="primary" icon={Plus} onClick={account.newFile}>
                 New file
               </Button>
@@ -376,7 +384,7 @@ export function HomeView(props: HomeViewProps) {
           </div>
         )}
       </header>
-      {projects.length === 0 ? null : (
+      {projects.length === 0 || away ? null : (
         <div class="od-home-tools">
           <TextInput
             type="search"
@@ -412,7 +420,14 @@ export function HomeView(props: HomeViewProps) {
           {message}
         </p>
       )}
-      {report === null ? (
+      {away && places !== null && props.places !== undefined ? (
+        <ServerAway
+          places={places}
+          open={props.places.hasOpen()}
+          platform={platform}
+          go={props.places.go}
+        />
+      ) : report === null ? (
         <p class="od-home-note">Reading your projects…</p>
       ) : projects.length === 0 && files === null ? (
         <section class="od-home-first" aria-label="No designs yet">
@@ -565,32 +580,13 @@ export function HomeView(props: HomeViewProps) {
   );
 }
 
-/** The projects folder, under Home's title: it opens the menu to change it, where there is one. */
-function FolderPlace(props: { folder: string; home: string; change: (() => void) | undefined }) {
-  const { folder, change } = props;
-  const text = (
-    <>
-      <Icon of={Folder} size={16} />
-      <span class="od-home-path">{folderLabel(folder, props.home)}</span>
-    </>
-  );
-  if (change === undefined)
-    return (
-      <p class="od-home-place" title={folder}>
-        {text}
-      </p>
-    );
+/** The folder of the designs, under Home's title: a server's, in a browser. */
+function FolderPlace({ folder, home }: { folder: string; home: string }) {
   return (
-    <MenuButton
-      label="Projects folder"
-      title={folder}
-      class="od-home-place"
-      options={[{ value: "change", label: "Change the projects folder…", icon: FolderOpen }]}
-      onPick={change}
-    >
-      {text}
-      <Icon of={ChevronDown} size={14} />
-    </MenuButton>
+    <p class="od-home-place" title={folder}>
+      <Icon of={Folder} size={16} />
+      <span class="od-home-path">{folderLabel(folder, home)}</span>
+    </p>
   );
 }
 

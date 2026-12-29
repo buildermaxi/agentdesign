@@ -7,20 +7,23 @@ import {
   type ProjectsReport,
   shortcutLabel,
 } from "@opendesign/core";
-import type { ReadonlySignal } from "@preact/signals";
-import { Settings, SlidersHorizontal } from "lucide-preact";
+import type { ReadonlySignal, Signal } from "@preact/signals";
+import { type LucideIcon, Server, Settings, SlidersHorizontal } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./controls.tsx";
-import { folderLabel } from "./home.tsx";
 import { Icon } from "./icon.tsx";
+import { folderLabel, thisMachine } from "./place-names.ts";
 import { Segmented } from "./segmented.tsx";
+import { isOnThisMachine, Servers, type ServersProps } from "./servers.tsx";
 
 /**
  * The Settings screen, in the place of Home or of the document shown: what the person sets for the
  * app on their machine. The main process keeps it, and takes the window back to what it showed.
  */
 export type SettingsViewProps = {
+  /** The one shown. */
+  section: Signal<SettingsSectionId>;
   settings: ReadonlySignal<AppSettings | null>;
   /** Home's last report: the projects folder. */
   report: ReadonlySignal<ProjectsReport | null>;
@@ -28,10 +31,17 @@ export type SettingsViewProps = {
   message: ReadonlySignal<string | null>;
   platform: Platform;
   setAppearance(appearance: Appearance): void;
-  /** `null` where the designs are not in a folder of this machine. */
-  chooseFolder: (() => void) | null;
+  /** For the designs of this machine, while the window is on it. */
+  chooseFolder(): void;
   showShortcuts(): void;
+  servers: Omit<ServersProps, "platform">;
 };
+
+export type SettingsSectionId = "general" | "servers";
+const SECTIONS: readonly { id: SettingsSectionId; label: string; icon: LucideIcon }[] = [
+  { id: "general", label: "General", icon: SlidersHorizontal },
+  { id: "servers", label: "Servers", icon: Server },
+];
 
 const LOOKS: readonly { value: Appearance; label: string }[] = [
   { value: "system", label: "System" },
@@ -39,31 +49,45 @@ const LOOKS: readonly { value: Appearance; label: string }[] = [
   { value: "dark", label: "Dark" },
 ];
 
-/** What the app calls the machine it is on. */
-export const thisMachine = (platform: Platform) =>
-  platform === "mac" ? "this Mac" : "this computer";
-
 export function SettingsView(props: SettingsViewProps) {
   const root = useRef<HTMLDivElement>(null);
   useEffect(() => root.current?.focus(), []);
+  const section = props.section.value;
   return (
     <div class="od-settings" ref={root} tabIndex={-1} aria-label="Settings">
       <nav class="od-settings-nav" aria-label="Settings">
         <h1 class="od-settings-title">Settings</h1>
-        <button type="button" class="od-settings-tab" aria-current="page">
-          <Icon of={SlidersHorizontal} />
-          General
-        </button>
+        {SECTIONS.map(({ id, label, icon }) => (
+          <button
+            key={id}
+            type="button"
+            class="od-settings-tab"
+            aria-current={section === id ? "page" : undefined}
+            onClick={() => (props.section.value = id)}
+          >
+            <Icon of={icon} />
+            {label}
+          </button>
+        ))}
       </nav>
       <main class="od-settings-content">
-        <General {...props} />
+        {section === "general" ? (
+          <General {...props} />
+        ) : (
+          <SettingsSection
+            title="Servers"
+            about="Open designs kept on another machine. A window works in one place at a time."
+          >
+            <Servers {...props.servers} platform={props.platform} />
+          </SettingsSection>
+        )}
       </main>
     </div>
   );
 }
 
 function General(props: SettingsViewProps) {
-  const { platform, chooseFolder } = props;
+  const { platform } = props;
   const report = props.report.value;
   const message = props.message.value;
   const [keys] = actionById("keyboard-shortcuts").shortcuts[platform];
@@ -81,13 +105,13 @@ function General(props: SettingsViewProps) {
             onPick={(value) => props.setAppearance(value as Appearance)}
           />
         </SettingsRow>
-        {chooseFolder === null ? null : (
+        {!isOnThisMachine(props.servers.places.value) ? null : (
           <SettingsRow
             title="Projects folder"
             about={report === null ? "" : folderLabel(report.folder, report.home)}
             hint={report?.folder}
           >
-            <Button onClick={chooseFolder}>Change…</Button>
+            <Button onClick={props.chooseFolder}>Change…</Button>
           </SettingsRow>
         )}
         <SettingsRow

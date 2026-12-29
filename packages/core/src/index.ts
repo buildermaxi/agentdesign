@@ -46,6 +46,19 @@ export {
   validateStyle,
 } from "./css-styles.ts";
 export { compactStyles } from "./css-compact.ts";
+export {
+  isServerOrigin,
+  MAX_SERVERS,
+  type PlacesReport,
+  type PlaceText,
+  readRemotePlace,
+  readServerProjects,
+  type RemotePlace,
+  SERVER_COMMANDS,
+  type ServerEntry,
+  type ServerProject,
+  type ServerState,
+} from "./places.ts";
 export { formatHex, NAMED_COLORS, parseColor, type Rgba, rgbToHsl } from "./color.ts";
 export { colorKey, colorsIn, type HeldColor, holdsColors } from "./color-search.ts";
 export {

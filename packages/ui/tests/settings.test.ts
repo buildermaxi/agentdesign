@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import type { AppSettings, BridgeApi, MainMessage, RendererMessage } from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
 import { page, settle } from "./helpers.ts";
+import { placesOf, SHOP } from "./places.ts";
 
 const FILES = {
   type: "projects",
@@ -11,6 +12,22 @@ const FILES = {
     projects: [],
   },
   message: null,
+} as const satisfies MainMessage;
+
+const SERVER = SHOP.origin;
+const TABS = {
+  type: "tabs",
+  report: {
+    tabs: ["Traverse", "Forma Studio"].map((name, index) => ({
+      id: index + 1,
+      name,
+      path: `/${name}.opendesign`,
+      unsaved: false,
+      agents: [],
+    })),
+    active: null,
+    windowButtons: false,
+  },
 } as const satisfies MainMessage;
 
 async function open(settings: AppSettings = { appearance: "system" }) {
@@ -124,7 +141,157 @@ test("the projects folder is Home's, changed the same way, and says what came of
 test("on a server elsewhere, no folder of this machine is changed", async () => {
   const s = await open();
   await s.deliver({ type: "settings", settings: null });
-  await s.deliver({ type: "account", name: "Ann", project: "Shop", writes: true });
+  await s.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
   await s.deliver({ type: "settings", settings: { appearance: "system" } });
   expect(s.q(".od-settings")?.textContent).not.toContain("Projects folder");
+});
+
+/** The Servers of the Settings, with `report`. */
+async function servers(report: Parameters<typeof placesOf>[0]) {
+  const s = await open();
+  await s.deliver({ type: "places", report: placesOf(report) });
+  s.button("Servers").click();
+  await settle();
+  const text = () => s.q(".od-settings-content")?.textContent ?? "";
+  const type = async (name: string, value: string) => {
+    const label = [...s.container.querySelectorAll("label")].find((each) =>
+      each.textContent?.startsWith(name),
+    )!;
+    const field = label.querySelector("input")!;
+    field.value = value;
+    field.dispatchEvent(new s.window.Event("input", { bubbles: true }) as unknown as Event);
+    await settle();
+  };
+  const dialog = () => s.q('[role="dialog"]');
+  const inDialog = (label: string) =>
+    [...(dialog()?.querySelectorAll("button") ?? [])].find((each) => each.textContent === label)!;
+  /** What the page asked of the main process, but for the actions it may run. */
+  const asked = () => s.sent.filter((message) => message.type !== "availability");
+  return { ...s, text, type, dialog, inDialog, asked };
+}
+
+test("with no server, the section says how to have one, and copies the commands", async () => {
+  const s = await servers({});
+  expect(s.text()).toContain("This computer");
+  expect(s.text()).toContain("Documents / agentdesign");
+  expect(s.text()).toContain("In this window");
+  expect(s.text()).toContain("agentdesign up");
+  s.button("Copy the command that starts it").click();
+  expect(s.asked()).toEqual([{ type: "place-copy", what: "up" }]);
+  await s.deliver({ type: "place-copied", what: "up", ok: true });
+  expect(s.q('.od-settings-content [role="status"]')?.textContent).toBe("Copied");
+  s.button("Read the guide").click();
+  expect(s.asked().at(-1)).toEqual({ type: "server-guide" });
+});
+
+test("a server shows who the person is there, and its projects", async () => {
+  const s = await servers({ servers: [SHOP] });
+  expect(s.text()).toContain("Connected · Signed in as Ann · Access until 28 Mar 2027");
+  expect(
+    [...s.container.querySelectorAll(".od-place-project")].map((one) => one.textContent),
+  ).toEqual(["ShopCan editOpen", "BankView onlyOpen"]);
+  await s.deliver({ type: "places", report: placesOf({ here: "7c1d", servers: [SHOP] }) });
+  expect(s.q(".od-place-project:last-child")?.textContent).toBe("BankView onlyIn this window");
+  s.button("Open this computer").click();
+  expect(s.asked()).toEqual([{ type: "place-open", place: null }]);
+});
+
+test("each problem of a server says what to do about it", async () => {
+  const s = await servers({});
+  const show = (state: (typeof SHOP)["state"], more: object = {}) =>
+    s.deliver({
+      type: "places",
+      report: placesOf({ servers: [{ ...SHOP, state, ...more }] }),
+    });
+  await show({ is: "away" });
+  expect(s.text()).toContain("Does not answer. It is tried again automatically.");
+  expect(s.q(".od-place-project")).toBeNull();
+  s.button("Try design.example.com now").click();
+  expect(s.asked()).toEqual([{ type: "server-look", origin: SERVER }]);
+  await show({ is: "away" }, { busy: true });
+  expect(s.button("Try design.example.com now").textContent).toBe("Trying…");
+  await show({ is: "stopped" });
+  expect(s.text()).toContain("Cloudflare Access did not let this app in.");
+  expect(s.button("Edit the access to design.example.com")).toBeDefined();
+  await show({ is: "signed-out" });
+  expect(s.text()).toContain("Your access ended.");
+  await show({ is: "refused", message: "The server cannot be used: update it." });
+  expect(s.text()).toContain("The server cannot be used: update it.");
+  await show({ is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" }, { projects: [] });
+  expect(s.text()).toContain("No project yet: the owner of the server gives the access");
+});
+
+test("opening a project says first what ends on this machine", async () => {
+  const s = await servers({ servers: [SHOP], ends: true });
+  await s.deliver(TABS);
+  s.sent.length = 0;
+  s.button("Open Shop, on design.example.com").click();
+  await settle();
+  const said = s.dialog()?.textContent;
+  expect(said).toContain("Open Shop here?");
+  expect(said).toContain("Traverse and Forma Studio close in this window. They are saved on");
+  expect(said).toContain("Agents connected to this computer stop until you open it again.");
+  expect(s.asked()).toEqual([]);
+  await s.escape(s.dialog()!);
+  expect([s.dialog(), s.asked()]).toEqual([null, []]);
+  s.button("Open Shop, on design.example.com").click();
+  await settle();
+  s.inDialog("Open Shop").click();
+  expect(s.asked()).toEqual([{ type: "place-open", place: { origin: SERVER, project: "5a0b" } }]);
+  expect(s.dialog()).toBeNull();
+});
+
+test("removing a server is asked first", async () => {
+  const s = await servers({ servers: [SHOP], here: "5a0b" });
+  s.button("Actions on design.example.com").click();
+  await settle();
+  s.q('.od-option[data-value="remove"]')!.click();
+  await settle();
+  expect(s.dialog()?.textContent).toContain("Remove design.example.com?");
+  expect(s.dialog()?.textContent).toContain(
+    "This window goes back to the designs of this computer.",
+  );
+  expect(s.asked()).toEqual([]);
+  s.inDialog("Remove server").click();
+  expect(s.asked()).toEqual([{ type: "server-remove", origin: SERVER }]);
+});
+
+test("the service token is only sent: refused, it says why, and once taken it is gone", async () => {
+  const s = await servers({ servers: [{ ...SHOP, state: { is: "stopped" }, access: true }] });
+  s.button("Edit the access to design.example.com").click();
+  await settle();
+  expect(s.dialog()?.textContent).toContain("One is given already");
+  const save = () => s.inDialog("Save") ?? s.inDialog("Trying…");
+  expect((save() as HTMLButtonElement).disabled).toBe(true);
+  await s.type("Client ID", " id ");
+  await s.type("Client secret", "s3cret");
+  save().click();
+  await settle();
+  expect(s.asked()).toEqual([
+    { type: "server-access", origin: SERVER, clientId: "id", clientSecret: "s3cret" },
+  ]);
+  expect(save().textContent).toBe("Trying…");
+  await s.deliver({ type: "server-access", origin: SERVER, refused: "It did not pass." });
+  expect(s.dialog()?.querySelector('[role="alert"]')?.textContent).toBe("It did not pass.");
+  save().click();
+  await settle();
+  // The answer about another server is not this one's.
+  await s.deliver({ type: "server-access", origin: "https://b.example.com", refused: null });
+  expect(s.dialog()).not.toBeNull();
+  await s.deliver({ type: "server-access", origin: SERVER, refused: null });
+  expect(s.dialog()).toBeNull();
+  s.button("Edit the access to design.example.com").click();
+  await settle();
+  expect([...s.dialog()!.querySelectorAll("input")].map(({ value }) => value)).toEqual(["", ""]);
+});
+
+test("with no safe place for secrets, the dialog says they last until the app ends", async () => {
+  const s = await servers({
+    servers: [{ ...SHOP, state: { is: "stopped" } }],
+    keeps: false,
+  });
+  s.button("Edit the access to design.example.com").click();
+  await settle();
+  expect(s.dialog()?.textContent).toContain("asked again at the next start");
+  expect(s.dialog()?.textContent).not.toContain("kept encrypted");
 });
