@@ -1,0 +1,17 @@
+# Downloads Electron ahead of what runs it, so that a download GitHub does not serve fails here, under
+# this name, and not in the middle of a smoke test (#66). `bun install` comes before.
+name: Download Electron
+description: Electron's binary, from the CI cache or from GitHub.
+runs:
+  using: composite
+  steps:
+    - id: electron
+      shell: bash
+      run: echo "version=$(jq -er .devDependencies.electron packages/desktop/package.json)" >> "$GITHUB_OUTPUT"
+    # Its archive, whose checksum the `electron` package compares with its own each time.
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.os == 'macOS' && '~/Library/Caches/electron' || '~/.cache/electron' }}
+        key: electron-${{ steps.electron.outputs.version }}-${{ runner.os }}-${{ runner.arch }}
+    - shell: bash
+      run: bun run install-electron
