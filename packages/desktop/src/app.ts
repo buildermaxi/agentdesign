@@ -4,15 +4,18 @@ import {
   type AgentServerStatus,
   type CachedFontFace,
   connectSnippet,
+  type InstalledFonts,
   type HostList,
   MAIN_ACTIONS,
   type MainActionId,
   parseRendererMessage,
+  type PlaceText,
   type Platform,
   projectName,
   type RendererActionId,
   type RendererMessage,
   type RunnableActionId,
+  SERVER_COMMANDS,
   type SnippetForm,
   TAB_BAR_HEIGHT,
   type TabsReport,
@@ -24,8 +27,11 @@ import {
   type HostIdentity,
   isBundlePath,
   libraryFiles,
+  lookAtServer,
   readHeaders,
   readRemoteAddress,
+  type RemoteAddress,
+  remoteAddress,
   renderResources,
   THUMBNAIL_MAX_RATIO,
   THUMBNAIL_SIDE,
@@ -52,11 +58,14 @@ import { readFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
+import { createCredentials } from "./credentials.ts";
 import { createFileActions, type FileActions } from "./file-actions.ts";
 import { menuActions, menuTemplate } from "./menu.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
 import { createPageRequests, NO_ANSWER, type PageRequests } from "./page-requests.ts";
+import { createPlacesStore } from "./places-store.ts";
+import { createPlaces, type LinkEvents } from "./places.ts";
 import {
   createRenderWindow,
   RENDER_PARTITION,
@@ -70,10 +79,11 @@ import {
   rendererHandler,
   SCHEME,
 } from "./renderer-protocol.ts";
-import { createRemoteLink, type RemoteLink } from "./remote-link.ts";
+import { createRemoteLink } from "./remote-link.ts";
 import { createServerLink, isLocalAddress, type Reached, type ServerLink } from "./server-link.ts";
 import { createTabs, type Tab, type TabPage, type Tabs, type TabState } from "./tabs.ts";
-import { createTokenStore, type Vault } from "./token-store.ts";
+import { createSettingsStore } from "./settings-store.ts";
+import type { Vault } from "./token-store.ts";
 import { APP_VERSION } from "./version.ts";
 
 /** The one permission granted, to the renderer's page alone: listing the installed fonts. */
@@ -101,7 +111,7 @@ export type AppOptions = {
   file: string | null;
   /**
    * The address of a server to join instead of starting one: `--join`. One of this machine, or a
-   * project of one elsewhere (#270), then the only one this window ever uses.
+   * project of one elsewhere. It is where the window starts, whatever it was on last.
    */
   join?: string | null;
   /** The file of the headers what is in front of that server wants: `--join-headers`. */
@@ -209,8 +219,8 @@ export type RunningApp = {
   tabs: Tabs<DocumentPage>;
   /** The page the window shows: the active tab's, or the window's own on Home. */
   readonly page: WebContents;
-  /** The server its documents are on. */
-  link: ServerLink;
+  /** The server its documents are on: another once the window goes to another place. */
+  readonly link: ServerLink;
   /** The hidden render window that `screenshot` captures in. */
   renderer: RenderWindow;
   /** Opens a design, or a bundle (extracted next to it first), as File › Open does. */
@@ -255,6 +265,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   ]);
   app.enableSandbox();
   await app.whenReady();
+  const settings = createSettingsStore(data("settings.json"));
+  // The window's pages and its own color follow it, as they follow the system.
+  nativeTheme.themeSource = settings.now.appearance;
   // The Dock's on a Mac, the window's elsewhere.
   const icon = join(options.distDir, "icon.png");
   app.dock?.setIcon(icon);
@@ -269,7 +282,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   protocol.handle(
     SCHEME,
-    rendererHandler(join(options.distDir, "renderer"), () => link.now?.client ?? null),
+    rendererHandler(join(options.distDir, "renderer"), () => places.link.now?.client ?? null),
   );
   const defaultSession = session.defaultSession;
   // Every permission is refused but one: the window's own page may list the installed fonts.
@@ -311,7 +324,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     // The tab bar is the title bar on a Mac, beside the window's buttons. Elsewhere, the system's
     // title bar stays, the tab bar below it.
     ...(platform === "mac"
-      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 13 } }
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 18, y: 19 } }
       : {}),
     webPreferences,
   });
@@ -344,7 +357,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       options.settleTimeoutMs === undefined ? {} : { timeoutMs: options.settleTimeoutMs },
     );
     const links = createPageLinks({
-      open: (events) => link.now?.client.open(events) ?? null,
+      open: (events) => places.link.now?.client.open(events) ?? null,
       send: channel.send,
     });
     const page: Page = { contents, channel, links, available: new Set() };
@@ -517,13 +530,37 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         sendAgentsStatus();
         return sendAgents(windowPage);
       case "installed-fonts":
-        return link.installedFonts(message.result);
+        installed = message.result;
+        return places.link.installedFonts(message.result);
       case "sign-in":
-        return void remoteLink?.signIn(message.token);
+        return places.signIn(message.token);
       case "sign-out":
-        remoteLink?.forget();
-        return window.close();
+        return void places.signOut();
+      case "place-open":
+        return void places.goTo(message.place).then((there) => {
+          if (there) leaveSettings();
+        });
+      case "place-copy":
+        return void copyPlace(message.what);
+      case "server-guide":
+        return void shell.openExternal(SERVER_GUIDE).catch(() => status(NO_BROWSER));
+      case "server-look":
+        return void places.tryNow(message.origin);
+      case "server-remove":
+        return void places.remove(message.origin);
+      case "server-access":
+        return void setAccess(message.origin, message.clientId, message.clientSecret);
+      case "open-palette":
+        toRenderer("command-palette");
+        return focusShown();
+      case "settings-close":
+        return closeSettings();
+      case "appearance":
+        settings.change({ appearance: message.appearance });
+        nativeTheme.themeSource = message.appearance;
+        return tellSettings();
       case "tab-activate":
+        leaveSettings();
         tabs.activate(message.id);
         // The click gave the focus to the tab bar's page.
         return focusShown();
@@ -549,6 +586,45 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const keysPage = (): Page => (editedTab === null ? shownPage() : windowPage);
   const status = (message: string) => shownPage().channel.report(message);
 
+  // --- Settings -----------------------------------------------------------------------------------
+
+  /** The Settings screen, while it shows: the window's own page has it, over the tab to go back to. */
+  let settingsOver: { tab: number | null } | null = null;
+  function tellSettings(): void {
+    windowPage.channel.tell({
+      type: "settings",
+      settings: settingsOver === null ? null : settings.now,
+    });
+  }
+
+  /** Shows the Settings screen, or leaves it. */
+  function toggleSettings(): void {
+    if (settingsOver !== null) return closeSettings();
+    if (editedTab !== null) endTabEdit();
+    const tab = tabs.active?.id ?? null;
+    // A document's page would hide it.
+    tabs.activate(null);
+    settingsOver = { tab };
+    tellSettings();
+    places.servers.watch(true);
+    focusShown();
+  }
+
+  /** Takes the Settings screen away, for the tab that shows next. */
+  function leaveSettings(): void {
+    if (settingsOver === null) return;
+    settingsOver = null;
+    tellSettings();
+    places.servers.watch(false);
+  }
+
+  /** The same, back to what the window showed. */
+  function closeSettings(): void {
+    const back = settingsOver?.tab ?? null;
+    leaveSettings();
+    if (back !== null) tabs.activate(back);
+  }
+
   // --- The server ---------------------------------------------------------------------------------
 
   const pageAt = (path: string) => tabs.list().find((tab) => tab.path === path)?.page;
@@ -572,33 +648,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (beforeSignIn !== null) tabs.activate(beforeSignIn);
   }
 
-  const elsewhere = typeof options.join === "string" && !isLocalAddress(options.join);
-  const remoteLink = elsewhere ? joinRemote(options.join ?? "", options.joinHeaders ?? null) : null;
-  function joinRemote(asked: string, headersFile: string | null): RemoteLink {
-    const at = readRemoteAddress(asked);
-    const given =
-      headersFile === null ? { ok: true as const, headers: {} } : headersOf(headersFile);
-    const address = typeof at === "string" || given.ok ? at : given.message;
-    const { origin, place } =
-      typeof address === "string" ? { origin: asked, place: asked } : address;
-    return createRemoteLink({
-      address,
-      headers: given.ok ? given.headers : {},
-      tokens: createTokenStore(data("servers.json"), origin, options.vault ?? systemVault()),
-      ask: (question) => askSignIn(place, question),
-      onAccount: (account) => windowPage.channel.tell({ type: "account", ...account }),
-      onReached,
-      report: status,
-      withdraw: takeAway,
-      onFailed,
-      onChanged,
-    });
-  }
-
   // Whichever page it was shown on: another may be in front since.
   function takeAway(message: string): void {
     for (const { page } of openPages.values()) page.channel.withdraw(message);
   }
+  /** The installed fonts, for the server of each place in turn. */
+  let installed: InstalledFonts | null = null;
   function onFailed(message: string): void {
     told.notice = message;
     tellEveryPage({ type: "notice", message });
@@ -606,8 +661,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     sendUnavailable();
   }
 
-  const startLink = (): ServerLink =>
-    createServerLink({
+  const startLink = (events: LinkEvents, first: boolean): ServerLink => {
+    const link = createServerLink({
       settings: {
         version: APP_VERSION,
         port: options.mcpPort ?? DEFAULT_PORT,
@@ -646,23 +701,117 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
           kill: () => void child.kill(),
         };
       },
-      join: options.join ?? null,
+      join: first ? localJoin : null,
       askToJoin: options.askToJoin ?? ((identity, origin) => askToJoin(window, identity, origin)),
-      onReached,
-      report: status,
-      withdraw: takeAway,
-      onFailed,
-      onChanged,
+      ...events,
     });
-  const link: ServerLink = remoteLink ?? startLink();
+    if (installed !== null) link.installedFonts(installed);
+    return link;
+  };
+
+  // --- The place the window is in -----------------------------------------------------------------
+
+  const credentials = createCredentials({
+    tokens: data("servers.json"),
+    headers: data("server-headers.json"),
+    vault: options.vault ?? systemVault(),
+  });
+  const placesStore = createPlacesStore(data("places.json"));
+  const asked = options.join ?? null;
+  const localJoin = asked !== null && isLocalAddress(asked) ? asked : null;
+
+  /** The project the window starts on, or why it is none; `null`: this machine. */
+  function firstPlace(): RemoteAddress | string | null {
+    if (localJoin !== null) return null;
+    if (asked !== null) return joined(asked);
+    // The file asked for is on this machine.
+    const { last } = placesStore;
+    return options.file !== null || last === null ? null : remoteAddress(last.origin, last.project);
+  }
+  function joined(address: string): RemoteAddress | string {
+    const at = readRemoteAddress(address);
+    const file = options.joinHeaders ?? null;
+    if (typeof at === "string" || file === null) return at;
+    const given = headersOf(file);
+    if (!given.ok) return given.message;
+    credentials.of(at.origin).lendHeaders(given.headers);
+    return at;
+  }
+
+  const places = createPlaces({
+    store: placesStore,
+    credentials,
+    look: lookAtServer,
+    first: firstPlace(),
+    local: startLink,
+    remote: createRemoteLink,
+    events: {
+      onReached,
+      onChanged,
+      onFailed,
+      report(message) {
+        // Home says it itself, with what to do about it.
+        if (places.away === null || tabs.active !== null) status(message);
+      },
+      withdraw: takeAway,
+    },
+    ask: askSignIn,
+    onAccount: (account) => windowPage.channel.tell({ type: "account", account }),
+    leave: () => tabs.leaveAll(),
+    onArrived,
+    onChange: placesChanged,
+  });
+
+  function placesChanged(): void {
+    if (window.isDestroyed()) return;
+    windowPage.channel.tell({ type: "places", report: places.report() });
+    sendUnavailable();
+    sendAgentsStatus();
+  }
+
+  function onArrived(): void {
+    if (window.isDestroyed()) return;
+    told.notice = null;
+    told.fonts = [];
+    activity = { agents: [], calls: [] };
+    tellEveryPage({ type: "notice", message: null });
+    tellEveryPage({ type: "fonts", faces: [] });
+    signingIn = false;
+    beforeSignIn = null;
+    windowPage.channel.tell({ type: "sign-in", ask: null });
+    windowPage.channel.tell({ type: "account", account: null });
+    requests.forget();
+    buildMenu();
+    placesChanged();
+    requests.listHome();
+    sendAgents(shownPage());
+  }
+
+  async function setAccess(origin: string, id: string, secret: string): Promise<void> {
+    const refused = await places.servers.setAccess(origin, id, secret);
+    if (refused === undefined || window.isDestroyed()) return;
+    windowPage.channel.send({ type: "server-access", origin, refused });
+  }
+
+  async function copyPlace(what: PlaceText): Promise<void> {
+    const text = typeof what === "string" ? SERVER_COMMANDS[what] : what.origin;
+    const ok = await clipboard.writeText(text).then(
+      () => true,
+      (error: unknown) => {
+        console.error("Could not copy the text:", error);
+        return false;
+      },
+    );
+    windowPage.channel.send({ type: "place-copied", what, ok });
+  }
 
   /** The files the window opened are opened again on a server that is another one. */
   async function openAgain(): Promise<void> {
     await tabs.reopen();
     // A page the server let go of, its person signed out, goes on.
-    if (link.remote)
+    if (places.link.remote)
       for (const { path, page } of tabs.list()) page.channel.tell({ type: "document", path });
-    link.shown(tabs.active?.document ?? null);
+    places.link.shown(tabs.active?.document ?? null);
   }
 
   function onReached({ owned, agents, client }: Reached, again: boolean): void {
@@ -674,7 +823,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         `This window is on the agentdesign server at ${client.address}, which goes on once the ` +
         "window closes.";
       // Home says whose project it is.
-      if (link.remote) told.notice = null;
+      if (places.link.remote) told.notice = null;
     }
     tellEveryPage({ type: "notice", message: told.notice });
     if (again) {
@@ -683,8 +832,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       if (tabs.active === null) requests.listHome();
     }
     buildMenu();
-    sendUnavailable();
-    sendAgentsStatus();
+    placesChanged();
     onChanged("fonts");
     onChanged("agents");
   }
@@ -728,7 +876,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
     });
   const requests: PageRequests = createPageRequests({
-    link,
+    link: () => places.link,
     pickImageFile,
     chooseFolder: chooseProjectsFolder,
     reveal: (path) => shell.showItemInFolder(path),
@@ -747,7 +895,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     open: (path) => requests.act("open", { path }),
     create: () => requests.act("new", {}),
     leave: requests.leave,
-    quit: link.quit,
+    quit: (discard) => places.link.quit(discard),
     onShow: showTab,
     onChange: tabsChanged,
     report: status,
@@ -755,7 +903,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   function showTab(shown: Tab<DocumentPage> | null, left: Tab<DocumentPage> | null): void {
     if (window.isDestroyed()) return;
-    link.shown(shown?.document ?? null);
+    places.link.shown(shown?.document ?? null);
+    if (shown !== null) leaveSettings();
     shown?.page.view.setVisible(true);
     if (left !== null) {
       left.page.view.setVisible(false);
@@ -768,8 +917,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       sendAgents(shownPage());
     }
     focusShown();
-    // Home shows, listed afresh.
-    if (shown === null) requests.listHome();
+    // Home shows, listed afresh. The window that leaves its server asks it for nothing more.
+    if (shown === null && !places.leaving) requests.listHome();
     menu?.setAvailable(keysPage().available);
   }
 
@@ -859,11 +1008,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function sendUnavailable(): void {
     const count = tabs.list().length;
     const unavailable: MainActionId[] =
-      link.now === null || link.now.agents.on ? [] : ["copy-mcp-url"];
+      places.link.now === null || places.link.now.agents.on ? [] : ["copy-mcp-url"];
     if (count === 0) unavailable.push("next-tab", "previous-tab");
     // Home is the first.
     unavailable.push(...TAB_ACTIONS.slice(count + 1));
-    if (link.remote) unavailable.push(...FILE_ACTIONS);
+    if (places.link.remote) unavailable.push(...FILE_ACTIONS);
     if (signingIn) unavailable.splice(0, Infinity, ...MAIN_ACTIONS.filter((id) => !EDIT.has(id)));
     if (unavailable.join() === told.unavailable.join()) return;
     told.unavailable = unavailable;
@@ -882,11 +1031,14 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const bridge = resolve(options.distDir, "mcp.mjs");
 
   function serverStatus(): AgentServerStatus {
-    const agents = link.now?.agents;
+    const agents = places.link.now?.agents;
     if (agents === undefined) {
       const message =
         told.notice ??
-        (link.remote ? "The server does not answer now." : "agentdesign's server is starting.");
+        places.away?.message ??
+        (places.link.remote
+          ? "The server does not answer now."
+          : "agentdesign's server is starting.");
       return { state: "off", reason: "failed", message };
     }
     return agents.on
@@ -897,7 +1049,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Sends the top bar what its Agents item shows. */
   function sendAgentsStatus(): void {
     // At its start, it says nothing until there is something to say.
-    if (link.now === null && told.notice === null) return;
+    const silent = told.notice === null && places.away === null && !places.link.remote;
+    if (places.link.now === null && silent) return;
     windowPage.channel.send({
       type: "agents-status",
       status: { server: serverStatus(), open: agentsOpen },
@@ -944,7 +1097,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   ): Promise<void> {
     let ok = false;
     try {
-      const agents = link.now?.agents;
+      const agents = places.link.now?.agents;
       if (agents?.on === true) {
         await clipboard.writeText(connectSnippet(client, form, { url: agents.url, bridge }));
         ok = true;
@@ -1000,14 +1153,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   });
   const openPath = (path: string) => fileActions.open(path);
 
+  /** Runs an action of the page that has the keys. */
+  function toRenderer(action: RendererActionId): void {
+    // In the field over a tab's name, Select All is the field's. Any other action is for what the
+    // window shows, never for Home hidden behind a document: it leaves the field, which renames.
+    if (editedTab !== null && action !== "select-all") endTabEdit();
+    keysPage().channel.send({ type: "menu", action });
+  }
+
   function buildMenu(): void {
-    menu = setUpMenu(platform, window, tabs, link, {
-      toRenderer(action) {
-        // In the field over a tab's name, Select All is the field's. Any other action is for what the
-        // window shows, never for Home hidden behind a document: it leaves the field, which renames.
-        if (editedTab !== null && action !== "select-all") endTabEdit();
-        keysPage().channel.send({ type: "menu", action });
-      },
+    menu = setUpMenu(platform, window, tabs, () => places.link, {
+      toRenderer,
       unavailable: () => told.unavailable,
       openPath,
       exportBundle: () => fileActions.exportBundle(),
@@ -1016,6 +1172,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if (tabs.active !== null) editTabName(tabs.active.id);
       },
       agents: toggleAgents,
+      settings: toggleSettings,
+      leaveSettings,
       moveTo: () => void fileActions.moveTo(),
       saveCopy: () => void fileActions.saveCopy(),
       // On Home, only a text field can undo (the palette's), as the field over a tab's name: the
@@ -1025,18 +1183,20 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     menu.setAvailable(keysPage().available);
   }
   buildMenu();
-  sendUnavailable();
+  placesChanged();
   closeWhenSaved(window, tabs, renderer);
 
   if (options.file !== null) void openPath(options.file);
-  await Promise.all([link.start(), window.loadURL(RENDERER_URL)]);
+  await Promise.all([places.start(), window.loadURL(RENDERER_URL)]);
   return {
     window,
     tabs,
     get page() {
       return shownPage().contents;
     },
-    link,
+    get link() {
+      return places.link;
+    },
     renderer,
     openPath,
     exportBundle: () => fileActions.exportBundle(),
@@ -1054,12 +1214,19 @@ function headersOf(path: string): ReturnType<typeof readHeaders> {
   }
 }
 
+const SERVER_GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/self-hosting.md";
+const NO_BROWSER = `The guide could not be opened: it is at ${SERVER_GUIDE}`;
+
 /** The system's keeper of secrets, where it has one. */
 const systemVault = (): Vault => ({
   // Without one, Electron on Linux only hides what it is given behind a key anybody knows.
-  safe:
-    safeStorage.isEncryptionAvailable() &&
-    (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
+  // Asked once needed: the system may ask the person.
+  get safe() {
+    return (
+      safeStorage.isEncryptionAvailable() &&
+      (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
+    );
+  },
   encryptString: (text) => safeStorage.encryptString(text),
   decryptString: (bytes) => safeStorage.decryptString(bytes),
 });
@@ -1157,7 +1324,7 @@ function setUpMenu(
   platform: Platform,
   window: BrowserWindow,
   tabs: Tabs<DocumentPage>,
-  link: ServerLink,
+  link: () => ServerLink,
   files: {
     toRenderer(action: RendererActionId): void;
     /** The main process actions that cannot run now. */
@@ -1168,6 +1335,10 @@ function setUpMenu(
     rename(): void;
     /** Opens the Agents panel, or closes it. */
     agents(): void;
+    /** Shows Settings, or leaves it. */
+    settings(): void;
+    /** Takes Settings away, for a tab. */
+    leaveSettings(): void;
     moveTo(): void;
     saveCopy(): void;
     /** The document Undo and Redo are for, or `null` for a field of the window's own page. */
@@ -1185,13 +1356,18 @@ function setUpMenu(
     const [path] = chosen.filePaths;
     if (!chosen.canceled && path !== undefined) await files.openPath(path);
   };
+  /** Home shows behind Settings already: showing it is leaving them. */
+  const showTab = (show: () => void) => {
+    files.leaveSettings();
+    show();
+  };
   const main: Record<MainActionId, () => void> = {
     new: () => files.newFile(),
     open: () => void openFile(),
     close() {
       if (tabs.active !== null) void tabs.close(tabs.active.id);
     },
-    home: () => void tabs.activate(null),
+    home: () => showTab(() => void tabs.activate(null)),
     rename: () => files.rename(),
     "move-to": () => files.moveTo(),
     "save-copy": () => files.saveCopy(),
@@ -1206,27 +1382,28 @@ function setUpMenu(
       if (page === null) window.webContents.redo();
       else page.channel.send({ type: "history", kind: "redo" });
     },
-    "next-tab": () => tabs.step(1),
-    "previous-tab": () => tabs.step(-1),
-    "tab-1": () => void tabs.activateAt(1),
-    "tab-2": () => void tabs.activateAt(2),
-    "tab-3": () => void tabs.activateAt(3),
-    "tab-4": () => void tabs.activateAt(4),
-    "tab-5": () => void tabs.activateAt(5),
-    "tab-6": () => void tabs.activateAt(6),
-    "tab-7": () => void tabs.activateAt(7),
-    "tab-8": () => void tabs.activateAt(8),
-    "tab-9": () => void tabs.activateAt(9),
+    "next-tab": () => showTab(() => tabs.step(1)),
+    "previous-tab": () => showTab(() => tabs.step(-1)),
+    "tab-1": () => showTab(() => void tabs.activateAt(1)),
+    "tab-2": () => showTab(() => void tabs.activateAt(2)),
+    "tab-3": () => showTab(() => void tabs.activateAt(3)),
+    "tab-4": () => showTab(() => void tabs.activateAt(4)),
+    "tab-5": () => showTab(() => void tabs.activateAt(5)),
+    "tab-6": () => showTab(() => void tabs.activateAt(6)),
+    "tab-7": () => showTab(() => void tabs.activateAt(7)),
+    "tab-8": () => showTab(() => void tabs.activateAt(8)),
+    "tab-9": () => showTab(() => void tabs.activateAt(9)),
     agents: () => files.agents(),
+    settings: () => files.settings(),
     "copy-mcp-url": () => {
-      const agents = link.now?.agents;
+      const agents = link().now?.agents;
       if (agents?.on !== true) return;
       clipboard.writeText(agents.url).catch((error: unknown) => {
         console.error("Could not copy the MCP URL:", error);
       });
     },
   };
-  const agents = link.now?.agents;
+  const agents = link().now?.agents;
   Menu.setApplicationMenu(
     Menu.buildFromTemplate(
       menuTemplate(platform, {

@@ -108,6 +108,9 @@ const MESSAGE_IN_HOME = `(() => {
   return { top: box.top - home.top, height: box.height, home: home.height, scrolled: root.scrollTop };
 })()`;
 
+/** What Home's floating bar and the canvas's have in common. */
+const look = ({ bar }: FloatingBar) => [bar.backgroundColor, bar.boxShadow, bar.color];
+
 /** Whether the element that takes the pointer at a point is in the floating bar. */
 const BAR_AT = ([x, y]: [number, number]) =>
   `document.elementFromPoint(${x}, ${y})?.closest(".od-selection-bar") != null`;
@@ -381,34 +384,43 @@ export async function homeChecks(
     });
   });
 
-  await check("Home's bar and the canvas's have one place, size, spacing and look", async () => {
-    await nothingSelected();
-    assertEqual(
-      await contents.executeJavaScript(FLOATING_BAR(".od-selection-bar")),
-      null,
-      "the bar with nothing selected",
-    );
-    const file = await present();
-    assert(file !== undefined, "no card");
-    await clickCard(file.path);
-    const home = (await contents.executeJavaScript(
-      FLOATING_BAR(".od-selection-bar"),
-    )) as FloatingBar;
-    assertEqual([home.height, home.bottom, home.offCenter], [40, 16, 0], "height, bottom, center");
-    assertEqual([home.bar.padding, home.bar.borderRadius], ["4px", "12px"], "the bar's box");
-    assertEqual([home.button.width, home.button.height], ["32px", "32px"], "an icon's button");
+  await check(
+    "Home's bar and the canvas's float at the bottom center, one look for both",
+    async () => {
+      await nothingSelected();
+      assertEqual(
+        await contents.executeJavaScript(FLOATING_BAR(".od-selection-bar")),
+        null,
+        "the bar with nothing selected",
+      );
+      const file = await present();
+      assert(file !== undefined, "no card");
+      await clickCard(file.path);
+      const home = (await contents.executeJavaScript(
+        FLOATING_BAR(".od-selection-bar"),
+      )) as FloatingBar;
+      assertEqual(
+        [home.height, home.bottom, home.offCenter],
+        [46, 16, 0],
+        "height, bottom, center",
+      );
+      assertEqual([home.bar.padding, home.bar.borderRadius], ["6px", "14px"], "the bar's box");
+      assertEqual([home.button.width, home.button.height], ["32px", "32px"], "an icon's button");
 
-    assert(await running.openPath(file.path), "open was refused");
-    await openedDocument(running);
-    const canvas = await waitFor(
-      "the canvas's bar",
-      async () =>
-        ((await contents.executeJavaScript(FLOATING_BAR(".od-toolbar"))) as FloatingBar | null) ??
-        undefined,
-    );
-    assertEqual(canvas, home, "the canvas's bar, next to Home's");
-    assert(await closeAll(running), "close was refused");
-  });
+      assert(await running.openPath(file.path), "open was refused");
+      await openedDocument(running);
+      const canvas = await waitFor(
+        "the canvas's bar",
+        async () =>
+          ((await contents.executeJavaScript(FLOATING_BAR(".od-toolbar"))) as FloatingBar | null) ??
+          undefined,
+      );
+      // The tools are in a larger bar, whose place the checks of the tools read.
+      assertEqual(canvas.height, 56, "the height of the canvas's bar");
+      assertEqual(look(canvas), look(home), "the canvas's bar, next to Home's");
+      assert(await closeAll(running), "close was refused");
+    },
+  );
 
   await check("a press on the selection bar right after it shows is the bar's", async () => {
     await nothingSelected();

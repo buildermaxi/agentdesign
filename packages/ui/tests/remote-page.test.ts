@@ -160,7 +160,7 @@ test("who opens a project signs in, then has its designs at its own addresses", 
   await v.signIn(` ${TOKEN}\n`);
   expect(v.gate()).toBeNull();
   expect(v.container.querySelector(".od-home-title")?.textContent).toBe("Shop");
-  expect(v.container.querySelector(".od-home-account")?.textContent).toBe("Ann");
+  expect(v.container.querySelector(".od-home-account")?.textContent).toBe("Signed in as Ann");
   expect(v.reads.length).toBeGreaterThan(0);
   await v.press("All projects");
   expect(v.went).toEqual(["/"]);

@@ -25,6 +25,7 @@ import {
 } from "./harness.ts";
 import { click, key, sendEvents } from "./input.ts";
 import { output } from "./mcp.ts";
+import { type Shop, startOnLast, switchPlaces } from "./places.ts";
 import { NEXT_FRAMES, NODE_RECTS, SCENE_IMAGES, SNAPSHOT, STATUS } from "./scripts.ts";
 
 /** What the first run leaves for the second. */
@@ -66,7 +67,7 @@ function tokenOf(place: RemotePlace, name: string): { token: string; id: string 
   return { token, id };
 }
 
-async function startRemote({ distDir, folder, port, origin }: RemotePlace) {
+export async function startRemote({ distDir, folder, port, origin }: RemotePlace) {
   const asked = ["--remote", join(folder, "data"), "--url", origin];
   const child = spawn("node", [join(distDir, "serve.mjs"), ...asked, "--port", String(port)], {
     stdio: ["ignore", "pipe", "inherit"],
@@ -388,8 +389,9 @@ export async function returnToRemote(
   let server: Awaited<ReturnType<typeof startRemote>> | undefined;
   const away = () =>
     waitFor("that the server does not answer, in the window", async () => {
+      // On the design in front, or in the place of Home's cards.
       const text = (await running.page.executeJavaScript(
-        `document.querySelector(".od-status")?.textContent ?? ""`,
+        `[...document.querySelectorAll(".od-home-away, .od-status")].map((one) => one.textContent).join()`,
       )) as string;
       return text.includes(hostOf(place)) ? text : undefined;
     });
@@ -484,5 +486,31 @@ export async function returnToRemote(
     await nothingHere(running, own);
   });
 
+  await switchPlaces(running, shopFor(place, { project, path }), own);
   assertEqual(await server?.stop(), 0, "how the server ended");
+}
+
+function shopFor(place: RemotePlace, { project, path }: Pick<Left, "project" | "path">): Shop {
+  const headers = headersOf(place);
+  const [id, secret] = [headers["cf-access-client-id"], headers["cf-access-client-secret"]];
+  return {
+    origin: place.origin,
+    project,
+    path,
+    rename: renamePage,
+    saved: (name) => savedPage(place.folder, name),
+    pass: id === undefined || secret === undefined ? null : { id, secret },
+  };
+}
+
+/** The third run, given no address: the server is there first. */
+export async function startAgain(
+  running: RunningApp,
+  server: Awaited<ReturnType<typeof startRemote>>,
+  place: RemotePlace,
+  left: Left,
+  own: string,
+): Promise<void> {
+  await startOnLast(running, shopFor(place, left), own);
+  assertEqual(await server.stop(), 0, "how the server ended");
 }

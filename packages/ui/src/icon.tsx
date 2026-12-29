@@ -5,9 +5,9 @@ import type { LucideIcon } from "lucide-preact";
 const ICON_PX = 16;
 /**
  * The weight of its lines, in CSS pixels whatever its size. Lucide's own (2 on a 24 px grid) is
- * 1.33 px at 16 px, heavier than the 11 to 13 px text the icons sit next to.
+ * 1.33 px at 16 px, and more in a larger icon: heavier than the 12 and 13 px text beside them.
  */
-const ICON_STROKE_PX = 1.2;
+export const ICON_STROKE_PX = 1.4;
 
 /**
  * An icon of the editor's interface, the only way to show one: `of` is a Lucide icon imported by

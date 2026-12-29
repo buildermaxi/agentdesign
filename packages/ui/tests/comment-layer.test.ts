@@ -26,8 +26,8 @@ function layerOn() {
     runCommand: () => ({ ok: false, reason: "test", message: "No writes here." }),
   });
   const pinOf = (id: string) => container.querySelector<HTMLElement>(`[data-od-comment="${id}"]`)!;
-  const popover = container.querySelector<HTMLElement>(".od-comment-popover")!;
-  return { container, layer, pageId, a, h, c, comment, boxes, pinOf, at, popover };
+  const panel = container.querySelector<HTMLElement>(".od-comment-panel")!;
+  return { container, execute, layer, pageId, a, h, c, comment, boxes, pinOf, at, panel };
 }
 
 /** Where an element was put, in CSS pixels of the viewport. */
@@ -51,35 +51,28 @@ describe("comment pins", () => {
     expect(xs[2]! - xs[1]!).toBeGreaterThanOrEqual(PIN_PX);
   });
 
-  test("a thread opens next to its own pin at once, not where the last one was", () => {
+  test("a thread stays open when its node no longer shows: its pin alone goes", () => {
     const l = layerOn();
-    const onA = l.comment(l.a);
     const onC = l.comment(l.c);
     l.layer.refresh(l.pageId);
     l.layer.place(IDENTITY, l.boxes);
-    l.layer.open(onA);
-    expect(Number.parseFloat(l.popover.style.top)).toBe(l.at(l.pinOf(onA))[1]!);
-    l.layer.close();
     l.layer.open(onC);
-    expect(Number.parseFloat(l.popover.style.top)).toBe(l.at(l.pinOf(onC))[1]!);
-  });
-
-  test("a popover whose node no longer shows (hidden, say) closes instead of floating", () => {
-    const l = layerOn();
-    const onC = l.comment(l.c);
-    l.layer.refresh(l.pageId);
-    l.layer.place(IDENTITY, l.boxes);
     const withoutC = new Map(l.boxes);
     withoutC.delete(l.c);
-    l.layer.open(onC);
-    expect(l.popover.hidden).toBe(false);
     l.layer.place(IDENTITY, withoutC);
-    expect(l.popover.hidden).toBe(true);
+    expect([l.pinOf(onC).hidden, l.panel.hidden]).toEqual([true, false]);
+  });
+
+  test("the detached ones stand beside the panel over the canvas, which may change", () => {
+    const l = layerOn();
+    const gone = l.comment(l.c);
+    const second = l.comment(l.c);
+    l.execute("deleteNodes", { nodeIds: [l.c] });
+    l.layer.refresh(l.pageId);
     l.layer.place(IDENTITY, l.boxes);
-    l.layer.compose(l.c);
-    expect(l.popover.hidden).toBe(false);
-    l.layer.place(IDENTITY, withoutC);
-    expect(l.popover.hidden).toBe(true);
+    const lefts = [gone, second].map((id) => l.pinOf(id).style.left);
+    expect(new Set(lefts).size).toBe(2);
+    for (const left of lefts) expect(left).toContain("var(--od-canvas-left");
   });
 
   test("writing a new comment leaves no pin marked as open", () => {

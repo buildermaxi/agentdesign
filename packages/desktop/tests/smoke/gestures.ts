@@ -52,7 +52,8 @@ const FIXTURE_HTML =
   `<div data-od-name="Row" style="display: flex; column-gap: 10px; padding: 10px; width: 400px; background-color: #eeeeee">` +
   `${box("R1", 60, 40, 1)}${box("R2", 60, 40, 2)}${box("R3", 60, 40, 3)}</div>` +
   `<div data-od-name="Col" style="display: flex; flex-direction: column; row-gap: 8px; padding: 10px; width: 200px; background-color: #dddddd">` +
-  `${box("C1", 80, 30, 4)}${box("C2", 80, 30, 5)}${box("C3", 80, 30, 6)}</div>` +
+  // Wide enough for the label of a gap to leave their edge clear.
+  `${box("C1", 120, 30, 4)}${box("C2", 120, 30, 5)}${box("C3", 120, 30, 6)}</div>` +
   `<div data-od-name="Wrap" style="display: flex; flex-wrap: wrap; gap: 6px; padding: 10px; width: 200px; background-color: #cccccc">` +
   `${[1, 2, 3, 4, 5].map((i) => box(`W${i}`, 50, 30, 6 + i)).join("")}</div>` +
   `<div data-od-name="Outer" style="display: flex; padding: 10px; background-color: #bbbbbb">` +

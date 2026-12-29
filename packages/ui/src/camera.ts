@@ -13,12 +13,30 @@ export type Camera = { x: number; y: number; zoom: number };
 export const MIN_ZOOM = 0.02;
 export const MAX_ZOOM = 64;
 
+/** Margins left around what a fit shows, in screen pixels: `x` at each side, `y` above and below. */
+export const FIT_PADDING_PX = { x: 50, y: 10 } as const;
+
+/** What floats over each edge of the viewport, in screen pixels. */
+export type Insets = { left: number; right: number; top: number; bottom: number };
+
+/** The least that floating panels must leave for a view to be made in what they leave. */
+const MIN_FREE_PX = 160;
+
+/** What `before` and `after` leave of `length`, and where it starts. */
+function freeAlong(length: number, before: number, after: number): { at: number; length: number } {
+  const left = length - before - after;
+  return left < MIN_FREE_PX ? { at: 0, length } : { at: before, length: left };
+}
+
 /**
- * Margins left around what a fit shows, in screen pixels: `x` at each side, `y` above and below.
- * `y` is the 56 that the canvas's toolbar takes at the bottom (`.od-floating-bar` in
- * `renderer.css`), and 8 clear of it.
+ * The part of a viewport of `size` that nothing floats over: what a view is made in. In a window so
+ * small that nearly nothing is left on an axis, all of that axis: panels then cover some of it.
  */
-export const FIT_PADDING_PX = { x: 48, y: 64 } as const;
+export function freeRect(size: Size, insets: Insets): Rect {
+  const across = freeAlong(size.width, insets.left, insets.right);
+  const down = freeAlong(size.height, insets.top, insets.bottom);
+  return { x: across.at, y: down.at, width: across.length, height: down.length };
+}
 
 export const IDENTITY: Camera = { x: 0, y: 0, zoom: 1 };
 
@@ -70,24 +88,24 @@ export function panBy(camera: Camera, dx: number, dy: number): Camera {
 const room = (length: number, margin: number) => Math.max(length - 2 * margin, 1);
 
 /**
- * The camera that shows `rect` (scene) whole and centered in a viewport of `size`, with at
- * least `padding` screen pixels around it, zoomed at most to `maxZoom`.
+ * The camera that shows `rect` (scene) whole and centered in `area` of the viewport, with at least
+ * `padding` screen pixels around it, zoomed at most to `maxZoom`.
  */
 export function fitRect(
   rect: Rect,
-  size: Size,
+  area: Rect,
   { padding = FIT_PADDING_PX, maxZoom = MAX_ZOOM }: { padding?: Point; maxZoom?: number } = {},
 ): Camera {
   const zoom = clampZoom(
     Math.min(
-      room(size.width, padding.x) / Math.max(rect.width, 1),
-      room(size.height, padding.y) / Math.max(rect.height, 1),
+      room(area.width, padding.x) / Math.max(rect.width, 1),
+      room(area.height, padding.y) / Math.max(rect.height, 1),
       maxZoom,
     ),
   );
   return {
-    x: size.width / 2 - (rect.x + rect.width / 2) * zoom,
-    y: size.height / 2 - (rect.y + rect.height / 2) * zoom,
+    x: area.x + area.width / 2 - (rect.x + rect.width / 2) * zoom,
+    y: area.y + area.height / 2 - (rect.y + rect.height / 2) * zoom,
     zoom,
   };
 }

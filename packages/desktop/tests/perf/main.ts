@@ -119,11 +119,18 @@ const PAINTED = `(async () => {
 /**
  * Records each frame's time until `FRAMES_TAKE`, and how many artboards in the window it showed
  * unmounted (a placeholder or an empty slot: culling has not caught up), so `FRAMES_TAKE` returns
- * `{ times, blank }`.
+ * `{ times, blank }`. `WHEELED` is how far the wheel events received since then went.
  */
 const FRAMES_START = `(() => {
   const frames = { times: [], blank: [] };
   window.__odPerfFrames = frames;
+  const wheeled = window.__odPerfWheeled = [0, 0];
+  const onWheel = (event) => {
+    if (window.__odPerfWheeled !== wheeled) return removeEventListener("wheel", onWheel, true);
+    wheeled[0] += event.deltaX;
+    wheeled[1] += event.deltaY;
+  };
+  addEventListener("wheel", onWheel, { capture: true, passive: true });
   const root = document.querySelector(".od-camera > div");
   const view = document.querySelector(".od-viewport").getBoundingClientRect();
   const blank = () => {
@@ -152,6 +159,8 @@ const FRAMES_TAKE = `(() => {
   window.__odPerfFrames = null;
   return frames;
 })()`;
+
+const WHEELED = `window.__odPerfWheeled`;
 
 const CAMERA_MATRIX = `getComputedStyle(document.querySelector(".od-camera")).transform`;
 const CAMERA_SETTLED = `(() => {
@@ -190,21 +199,24 @@ const VISIBLE_NODE = `(() => {
 })()`;
 
 /**
- * The texts of the scene from the nearest to the center of the canvas, each with the point to press
- * on it. `shown`: well inside the canvas, out of the way of what floats over it, with room for a
- * drag to the right. `away`: from the center to the nearest one or, while no artboard is close enough
+ * The texts of the scene from the nearest to the center of what the panels leave of the canvas, each
+ * with three points to press on it: another node may lie over one. `shown`: well inside of it, out of the way of the bars, with room
+ * for a drag to the right. `away`: from the center to the nearest one or, while no artboard is close enough
  * to be mounted, to the nearest artboard.
  */
 const TEXTS = `(() => {
-  const view = document.querySelector(".od-viewport").getBoundingClientRect();
+  const view = document.querySelector(".od-canvas-free").getBoundingClientRect();
   const center = [view.left + view.width / 2, view.top + view.height / 2];
   const texts = [];
   for (const element of document.querySelectorAll("[data-od-id]")) {
     if (element.children.length > 0 || element.textContent.trim() === "") continue;
     const box = element.getBoundingClientRect();
     if (box.width < 20 || box.height < 8) continue;
-    const at = [box.left + Math.min(box.width / 2, 12), box.top + box.height / 2];
-    texts.push({ at, away: at.map((value, axis) => value - center[axis]) });
+    const inset = Math.min(box.width / 2, 12);
+    for (const x of new Set([box.left + inset, box.left + box.width / 2, box.right - inset])) {
+      const at = [x, box.top + box.height / 2];
+      texts.push({ at, away: at.map((value, axis) => value - center[axis]) });
+    }
   }
   texts.sort((a, b) => Math.hypot(...a.away) - Math.hypot(...b.away));
   const shown = texts.filter(({ at: [x, y] }) => x > view.left + 20 && y > view.top + 80 &&
@@ -286,6 +298,7 @@ async function scripted(
   const [width, height] = running.window.getContentSize() as [number, number];
   await contents.executeJavaScript(FRAMES_START);
   const before = (await contents.executeJavaScript(CAMERA_MATRIX)) as string;
+  const sent: Point = [0, 0];
   for (let i = 0; i < events; i++) {
     // Halfway, the camera must have moved: else the events measured nothing.
     if (
@@ -295,16 +308,26 @@ async function scripted(
     ) {
       throw new Error("The wheel events did not move the camera.");
     }
+    const { deltaX, deltaY } = delta(i);
+    sent[0] += deltaX;
+    sent[1] += deltaY;
     contents.sendInputEvent({
       type: "mouseWheel",
       x: Math.round(width / 2),
       y: Math.round(height / 2),
-      ...delta(i),
+      deltaX,
+      deltaY,
       modifiers,
     });
     // oxlint-disable-next-line no-await-in-loop -- events are spaced in time, as a wheel sends them
     await new Promise((resolve) => setTimeout(resolve, WHEEL_INTERVAL_MS));
   }
+  // A busy page gets the last ones late, several as one: they would move the view after what comes
+  // next. The DOM's deltas are the opposite of an input event's.
+  await poll("the wheel events", async () => {
+    const wheeled = (await contents.executeJavaScript(WHEELED)) as Point;
+    return wheeled.every((length, axis) => Math.abs(length + sent[axis]!) < 1);
+  });
   await poll("the camera to settle", () => contents.executeJavaScript(CAMERA_SETTLED));
   return (await contents.executeJavaScript(FRAMES_TAKE)) as Frames;
 }

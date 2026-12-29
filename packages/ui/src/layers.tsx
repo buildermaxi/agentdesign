@@ -15,6 +15,7 @@ import {
   Columns3,
   Eye,
   EyeOff,
+  Frame,
   Grid2x2,
   Image,
   Lock,
@@ -23,7 +24,6 @@ import {
   RectangleEllipsis,
   Rows3,
   Spline,
-  Square,
   SquareDashed,
   Type,
 } from "lucide-preact";
@@ -48,13 +48,13 @@ import type { NodeFields, PanelStore } from "./panel-store.ts";
 import { RenameField } from "./rename-field.tsx";
 
 /** The height of a row, in CSS pixels: every row has it, which is what lets the tree virtualize. */
-export const LAYER_ROW_HEIGHT = 28;
+export const LAYER_ROW_HEIGHT = 33;
 /** How far each level is indented, in CSS pixels. */
-export const LAYER_INDENT_PX = 14;
+export const LAYER_INDENT_PX = 16;
 /** Rows drawn above and below the visible ones, so a scroll shows no gap before the next render. */
 export const LAYER_OVERSCAN = 8;
 /** The side of the icons in the pages' and layers' rows and headings, in CSS pixels. */
-export const ROW_ICON_PX = 14;
+export const ROW_ICON_PX = 16;
 /** Pointer travel, in CSS pixels, below which a press on a row is a click rather than a drag. */
 const DRAG_TOLERANCE_PX = 3;
 /** How close to the tree's top or bottom edge a drag scrolls it, in CSS pixels. */
@@ -621,6 +621,7 @@ function Row(props: RowProps) {
       data-drop-into={props.dropInto ? "" : undefined}
       data-hidden={fields.hidden ? "" : undefined}
       data-locked={fields.locked ? "" : undefined}
+      data-artboard={row.depth === 0 ? "" : undefined}
       style={{ top: `${props.index * LAYER_ROW_HEIGHT}px`, paddingLeft: `${indent(row.depth)}px` }}
     >
       <button
@@ -632,7 +633,7 @@ function Row(props: RowProps) {
         hidden={!row.hasChildren}
         onClick={props.onToggle}
       >
-        <Icon of={row.expanded ? ChevronDown : ChevronRight} size={12} />
+        <Icon of={row.expanded ? ChevronDown : ChevronRight} size={13} />
       </button>
       {fields.type !== "Frame" ? (
         <TypeIcon type={fields.type} />
@@ -710,7 +711,7 @@ function RowState({ icon, label }: { icon: LucideIcon; label: string }) {
 
 /** The icon of each type of row; a frame in an artboard, not a button, shows its layout instead. */
 const ICONS: Record<Exclude<NodeFields["type"], "Frame"> | "Artboard" | "Button", LucideIcon> = {
-  Artboard: Square,
+  Artboard: Frame,
   Button: RectangleEllipsis,
   Text: Type,
   Image,
@@ -769,7 +770,7 @@ function expandedOf(host: PanelHost): Signal<ReadonlySet<NodeId>> {
 
 /** Where a row's chevron starts, from the row's left edge: under the headings and page names. */
 function indent(depth: number): number {
-  return 6 + depth * LAYER_INDENT_PX;
+  return 5 + depth * LAYER_INDENT_PX;
 }
 
 function rowElementId(id: NodeId): string {

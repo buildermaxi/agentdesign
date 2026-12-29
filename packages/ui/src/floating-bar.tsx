@@ -2,10 +2,10 @@
 import type { ComponentChildren, ComponentProps } from "preact";
 
 /**
- * A bar of quiet controls that floats at the bottom center of the closest positioned element around
- * it, over what is there: the canvas's toolbar, the selection's bar in Home. Its place, its size and
- * its look are the same on every screen (`.od-floating-bar` in `renderer.css`): `class` is for what
- * only one bar has (a pressed tool, a count), never for those.
+ * A bar of quiet controls that floats over what is there: at the bottom center of the closest
+ * positioned element around it (the selection's bar in Home), or among the canvas's bars
+ * (`CanvasBars`), which place it. Its look is the same on every screen (`.od-floating-bar` in
+ * `renderer.css`): `class` is for what only one bar has (a pressed tool, a count), never for that.
  */
 export function FloatingBar(
   props: Omit<ComponentProps<"div">, "class" | "className" | "role"> & {

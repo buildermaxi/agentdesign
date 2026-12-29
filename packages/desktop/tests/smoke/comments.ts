@@ -139,7 +139,7 @@ export async function commentChecks(running: RunningApp, folder: string): Promis
           return state?.shown === true && !state.resolved ? true : undefined;
         });
 
-        // Claimed (#202): the pin and its thread name the agent, in the working marks' color, until
+        // Claimed (#202): the pin and its thread name the agent, in the agents' color, until
         // the claim expires. Its two minutes last 1.5 s here.
         await running.inside.shortenMarks(1500);
         const claimState = async () =>
@@ -147,15 +147,15 @@ export async function commentChecks(running: RunningApp, folder: string): Promis
             const pin = document.querySelector('[data-od-comment="${commentId}"]');
             const note = document.querySelector(".od-comment-claim");
             return {
-              color: getComputedStyle(pin).backgroundColor,
+              color: getComputedStyle(pin).color,
               note: note.checkVisibility() ? note.textContent : null,
             };
           })()`)) as { color: string; note: string | null };
-        // Sent from the popover, the comment's thread is open.
+        // Sent from the panel, the comment's thread is open.
         const free = await claimState();
         assertEqual(free.note, null, "the thread before the claim");
         output(await agent.call("claim_comment", { commentId }));
-        const claimed = { color: "rgb(139, 92, 246)", note: "comment-agent is working on it" };
+        const claimed = { color: "rgb(7, 85, 182)", note: "comment-agent is working on it" };
         // Told to the page beside the answer the agent gets, not before it.
         await waitFor("the claim to show", async () => (await claimState()).note ?? undefined);
         assertEqual(await claimState(), claimed, "the claimed pin and its thread");

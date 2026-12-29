@@ -64,7 +64,7 @@ agentdesign access revoke <token ID>   # one token
 agentdesign access remove Ann          # everything they have
 ```
 
-The app joins a project by its link too: [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
+The app joins a project by its link too, then lists the server in Settings, Servers: [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
 
 ## Cloudflare Tunnel, or your own proxy
 

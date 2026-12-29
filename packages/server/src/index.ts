@@ -72,8 +72,11 @@ export { createFontService, createInstalledFonts } from "./fonts.ts";
 export { createHostClient, type HostClient, type NotThere } from "./host-client.ts";
 export {
   createRemoteClient,
+  lookAtServer,
   readHeaders,
   readRemoteAddress,
+  type RemoteAccess,
+  remoteAddress,
   type RemoteAddress,
   type RemoteClient,
 } from "./remote-client.ts";

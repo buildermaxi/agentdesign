@@ -23,6 +23,10 @@ export type ActionHost = {
    * open): a document open, a selection, no text edited for a canvas action.
    */
   available(id: RunnableActionId, focus: Element | null): boolean;
+  /** A dialog is over what the page shows: neither the palette nor the shortcut list opens. */
+  covered?(): boolean;
+  /** What stays clear and in use above the overlay (the tab bar): its height in pixels. */
+  clear?: number;
   /** Runs `id`, which may run: the main process's through the bridge, the renderer's here. */
   run(id: RunnableActionId): void;
   /** Tells the main process which actions may run now, when that changes. */
@@ -36,6 +40,8 @@ export type Actions = {
   available(id: RunnableActionId): boolean;
   /** What the overlay shows, or `null` while it is closed. */
   mode(): PaletteMode | null;
+  /** Closes the overlay, if it is open. */
+  close(): void;
   /** Something that decides what may run changed: the availability is sent again if it did. */
   changed(): void;
   /** Changes when what may run might have: what shows actions is drawn again. */
@@ -81,7 +87,7 @@ export function createActions(container: HTMLElement, host: ActionHost): Actions
 
   function available(id: RunnableActionId): boolean {
     if (!there.has(id)) return false;
-    if (OVERLAY.has(id)) return true;
+    if (OVERLAY.has(id)) return host.covered?.() !== true;
     if (mode.peek() === null) return host.available(id, dom.activeElement);
     // Only in the overlay's field: never on what is behind it.
     const input = field();
@@ -173,6 +179,7 @@ export function createActions(container: HTMLElement, host: ActionHost): Actions
   }
 
   root.className = "od-palette-root";
+  root.style.setProperty("--od-clear", `${host.clear ?? 0}px`);
   root.setAttribute(OVERLAY_ATTRIBUTE, "");
   container.append(root);
   const draw = () => {
@@ -202,5 +209,5 @@ export function createActions(container: HTMLElement, host: ActionHost): Actions
   mode.subscribe(draw);
   changed();
 
-  return { run, available, mode: () => mode.peek(), changed, version };
+  return { run, available, mode: () => mode.peek(), close, changed, version };
 }

@@ -181,8 +181,10 @@ export function editorOn(
     run,
     sent,
     pointer,
-    /** Shows token mode `mode` on the canvas, from the panel's buttons. */
+    /** Shows token mode `mode` on the canvas, from the buttons of the Tokens tab. */
     async showMode(mode: string) {
+      await settle();
+      container.querySelector<HTMLElement>('.od-panel-tab[data-panel-tab="tokens"]')!.click();
       await settle();
       container
         .querySelector<HTMLElement>(`[aria-label="Mode shown on the canvas: ${mode}"]`)!
