@@ -11,7 +11,7 @@ import { createAgentActivity } from "../src/agent-activity.ts";
 
 const BEGAN = Date.parse("2026-12-15T10:00:00.000Z");
 /** A call that named nothing, and checked nothing. */
-const NOTHING = { commentId: null, transactionId: null, ids: [], check: null };
+const NOTHING = { commentId: null, transactionId: null, ids: [], check: null, reads: false };
 const at = (ms: number) => new Date(BEGAN + ms).toISOString();
 
 function activity() {
@@ -140,6 +140,7 @@ test("it stays small, whatever clients send, and what it gives is always a valid
     agents,
     calls,
     work: a.log.work([]),
+    setup: null,
   };
   expect(readAgentsReport(structuredClone(report))).toEqual(report);
 });

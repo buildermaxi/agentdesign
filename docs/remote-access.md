@@ -6,6 +6,7 @@ same addresses: [self-hosting.md](self-hosting.md).
 
 - [Set it up](#set-it-up)
 - [Add people and agents](#add-people-and-agents)
+- [An agent's first read](#an-agents-first-read)
 - [Cloudflare Tunnel, or your own proxy](#cloudflare-tunnel-or-your-own-proxy)
 - [More projects](#more-projects)
 - [Update, and go back](#update-and-go-back)
@@ -75,18 +76,15 @@ takes it back afterwards. The first lets your user change all of Tailscale on th
 agentdesign invite Ann                 # a person: a link with a code, for one device
 agentdesign invite Ann --read          # who may only look
 agentdesign invite Ann --expires 24h   # for who will not open it now: 7d at most
-agentdesign invite claude --agent      # an agent: the command to paste where it runs
+agentdesign invite claude --agent      # an agent: how to connect it, and its token
 ```
 
 A person's code signs in one device, once, within 5 minutes unless `--expires` says otherwise. Whoever has it first is that
 person: send it as you would a password. The device then stays signed in for 90 days (`--days`). The same command signs in
 another, or the same one again, with the same rights: yours too, since `up` gives a code the first time alone.
 
-An agent's token is shown once and lasts 90 days (`--days`). Give each agent its own name: that is what the history shows.
-
-A name is one identity: every token of `claude`, or device of Ann, reaches all the projects that name was invited to. For an agent that
-must see one
-project alone, use another name.
+A name is one identity: every token of `claude`, or device of Ann, reaches all the projects that name was invited to. `invite` says which
+these are.
 
 Being in your tailnet gives no right: everyone signs in. To see and take back what you gave:
 
@@ -98,6 +96,25 @@ agentdesign access remove Ann          # everything they have
 
 **The app** takes the same link in Settings, Servers, "Add server", or the address and the code. It says who the code is for before it
 uses it. A code signs in one device: for a browser and the app, invite twice. [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
+
+### An agent's first read
+
+`agentdesign invite claude --agent` prints the commands for Claude Code and Codex, which have no secret, then the token, once. It lasts 90 days
+(`--days`), and is given apart, as a password. Where the agent runs:
+
+```sh
+read -rs AGENTDESIGN_TOKEN && export AGENTDESIGN_TOKEN      # paste the token, then Enter: nothing shows
+```
+
+Paste the command there, start a **new session** of the agent from that terminal, and ask it:
+
+> With the agentdesign MCP server, list the designs. Open Checkout and name its boards. Change nothing.
+
+If they are the right ones, a change that comes back: *"Rename the first board to Test, then undo your change."* One invited with `--read` is
+refused that, as it should be.
+
+[connect-an-agent.md](connect-an-agent.md) has the rest: other clients and T3 Code, when to give another name or another token,
+how to replace one, and what to do when it reads nothing.
 
 ### When a code does not work
 
@@ -244,7 +261,8 @@ checks run, and gives the command that repairs each. The log is `journalctl --us
 | Another program uses the port 7431 | The agentdesign app, perhaps: close it, or `agentdesign up --port 7500` |
 | `systemctl --user` does not answer | Sign in as that user itself, over SSH: not with `sudo` |
 | It stops when you sign out | `sudo loginctl enable-linger $USER` |
-| The page or an agent is refused | [self-hosting.md](self-hosting.md#when-something-is-wrong) has each message |
+| The page is refused | [self-hosting.md](self-hosting.md#when-something-is-wrong) has each message |
+| An agent is refused, or reads the wrong design | [connect-an-agent.md](connect-an-agent.md#when-it-reads-nothing-or-the-wrong-design) |
 
 ## Other machines
 

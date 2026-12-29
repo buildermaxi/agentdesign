@@ -233,11 +233,14 @@ starts a server of its own meanwhile, and nothing is written on this machine. On
 
 ```sh
 claude mcp add --transport http agentdesign https://design.example.com/projects/<project ID>/mcp \
-  --header "Authorization: Bearer <agent's token>"
+  --header 'Authorization: Bearer ${AGENTDESIGN_TOKEN}'
 ```
 
-Behind Cloudflare Access, add the two headers above, each with its `--header`. A client that only speaks stdio, or whose
-configuration should hold no secret, runs the bridge with a file of headers:
+The client reads the token from that variable as it starts, so its configuration has no secret: how to set it, the other clients, the first
+read to ask for and how to replace a token are in [connect-an-agent.md](connect-an-agent.md#a-project-on-a-server).
+
+Behind Cloudflare Access, add the two headers above, each with its `--header`. A client that only speaks stdio, or
+that reads no variable, runs the bridge with a file of headers:
 
 ```sh
 claude mcp add agentdesign -- node <clone>/dist/mcp.mjs \

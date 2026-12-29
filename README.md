@@ -57,11 +57,18 @@ updates, backups. To run it from a clone instead: [docs/self-hosting.md](docs/se
 
 ## Connect an agent
 
-**Agents**, at the end of the tab bar, shows whether the MCP server runs, gives the exact command or configuration
-to copy for Claude Code, Codex, Cursor or any MCP client, and lists the agents that called it with their last calls.
+1. Open a design, select a board, then open **Agents**, at the end of the tab bar, and "Connect an agent": it has the exact command
+   or configuration for Claude Code, Codex, Cursor or any MCP client, with the port of this app.
+2. Start a **new session** of the agent, and ask it to read, which changes nothing: *"With the agentdesign MCP server, which board is
+   selected in Checkout, and what size is it?"* Agents gives this request with the path of your design, and says when it was read:
+   by which agent, in which project and file, and when.
+3. Then a change that comes back: *"Rename that board to Checkout (test), then undo your change."*
+
+A server that is listed proves nothing: that read does. **[docs/connect-an-agent.md](docs/connect-an-agent.md)** has each step, agents of
+other machines and their tokens, T3 Code, what is saved and when, and what to do when it reads nothing or the wrong design.
 
 While the app runs, it serves its MCP over HTTP at `http://127.0.0.1:7431/mcp` (menu **MCP → Copy MCP
-URL**). Tools write to the files open in the window, one per tab: open or create a file first (from
+URL**), and no more once its window closes. Tools write to the files open in the window, one per tab: open or create a file first (from
 the menu, or with `open_file` and `create_file`). Every change shows on the canvas, is saved, and can be undone with Edit → Undo.
 Images an agent places (a URL, a `data:` URL, or a local file through `add_image`) are copied into a
 local library, `assets/` in the app's data folder, so a design never depends on the internet.
@@ -80,11 +87,12 @@ Other MCP clients that take a JSON configuration:
 
 If port 7431 is taken (by another agentdesign window, say), the window says so and agents cannot reach it: close the
 program using the port, then restart agentdesign. If it is an `agentdesign serve` (below), the app asks whether to join it:
-the window then shows that server's designs, and the server and its agents go on once the window closes.
+the window then shows that server's designs, and the server and its agents go on once the window closes. The app answers an agent
+first and saves right after: `lastSave`, in `get_document_info`, says how that went.
 
 ### Agents that only speak stdio
 
-`bun run mcp` serves MCP over stdio and relays it to the app that is open (the app must run, as for
+`bun run mcp` serves MCP over stdio and relays it to the app that is open, or to an `agentdesign serve` (one of them must run, as for
 HTTP). From a clone, after `bun install`, the agent launches it with the clone's path:
 
 ```bash
@@ -99,16 +107,16 @@ claude mcp add agentdesign -- bun run --cwd /path/to/agentdesign mcp
 }
 ```
 
-Add `--url http://127.0.0.1:<port>/mcp` after `mcp` for an app on another port. The bridge can start
-before the app: until the app is open, it lists no tools and every call answers that agentdesign is
+Add `--url http://127.0.0.1:<port>/mcp` after `mcp` for another port. The bridge can start
+before the app, and never starts it: until the app is open, it lists no tools and every call answers that agentdesign is
 not running. Once it is, the agent is told that the tools changed, and reads how to work with `get_guide`. If its list stays empty,
 restart its session. For a server elsewhere, `--headers <file>` gives the agent's token.
 `bun run build` also bundles it into `dist/mcp.mjs`, which runs on Node (`node dist/mcp.mjs`).
 
 ### Without the app
 
-An early version of the server that needs no window and no Electron. It serves the designs of one folder, over HTTP
-on this machine only:
+The same server with no window and no Electron. It serves the designs of one folder, over HTTP on this machine only, to agents and
+to a browser, where they can be edited too:
 
 ```bash
 bun run install-browser                      # once: the headless Chromium of the visual checks
@@ -145,7 +153,8 @@ bun run serve --remote ~/agentdesign-data --url https://design.example.com
 ```
 
 The agent connects to `https://design.example.com/projects/<project ID>/mcp` with the header
-`Authorization: Bearer <token>`. A person (`person add`) gets a link with a code that works once
+`Authorization: Bearer <token>`, which its client reads from a variable:
+[the token of a remote project](docs/connect-an-agent.md#the-token-of-a-remote-project). A person (`person add`) gets a link with a code that works once
 (`invite <person> Shop --url https://design.example.com`): they open it in a browser, or give it to the app in Settings, Servers,
 "Add server".
 `bun run access ~/agentdesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.

@@ -1,5 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type AgentSetup,
+  firstRequest,
+  isNameOf,
+  MAX_SETUP_CANDIDATES,
   AGENT_CLIENTS,
   type AgentCall,
   type AgentsReport,
@@ -40,7 +44,50 @@ const REPORT: AgentsReport = {
   agents: [AGENT],
   calls: [CALL],
   work: null,
+  setup: null,
 };
+
+const READ = { call: 3, agent: "codex", tool: "get_tree", time: CALL.time };
+const SETUP: AgentSetup = {
+  client: "codex",
+  project: "This computer",
+  design: { name: "Card", path: "/d/Card.opendesign" },
+  tells: true,
+  read: null,
+  candidates: [],
+  missed: { kind: "elsewhere", agent: "codex", name: null },
+};
+
+describe("a client being connected", () => {
+  test("its first request names the design, and asks to change nothing", () => {
+    const text = firstRequest(SETUP.design!);
+    expect(text).toContain('"Card"');
+    expect(text).toContain("/d/Card.opendesign");
+    expect(text).toContain("Change nothing");
+  });
+
+  test("a client is known by how it names itself, and `other` by nothing", () => {
+    expect(isNameOf("claude-code", "claude-code")).toBe(true);
+    expect(isNameOf("codex", "codex-mcp-client")).toBe(true);
+    expect(isNameOf("codex", "claude-code")).toBe(false);
+    expect(isNameOf("claude-code", "claude-codex")).toBe(false);
+    expect(isNameOf("other", "claude-code")).toBe(false);
+  });
+
+  test.each([
+    { client: "emacs" },
+    { project: 1 },
+    { design: { name: "Card" } },
+    { read: { ...READ, call: -1 } },
+    { candidates: Array.from({ length: MAX_SETUP_CANDIDATES + 1 }, () => READ) },
+    { missed: { kind: "called", agent: "a", name: "b" } },
+    { missed: { kind: "failed", agent: "a" } },
+    { more: true },
+  ])("a report with a setup of %j is refused", (partial) => {
+    expect(readAgentsReport({ ...REPORT, setup: SETUP })).toEqual({ ...REPORT, setup: SETUP });
+    expect(readAgentsReport({ ...REPORT, setup: { ...SETUP, ...partial } })).toBeUndefined();
+  });
+});
 
 describe("connectSnippet", () => {
   test("Claude Code and Codex get a command, Cursor its configuration, any other the bare form", () => {
@@ -99,14 +146,17 @@ describe("connectSnippet for a server elsewhere", () => {
     expect(isRemoteServer(FAR.url)).toBe(true);
     expect(isRemoteServer(AT.url)).toBe(false);
     expect(connectSnippet("claude-code", "http", FAR)).toBe(
-      `claude mcp add --transport http agentdesign ${FAR.url} --header "Authorization: Bearer AGENT_TOKEN"`,
+      `claude mcp add --transport http agentdesign ${FAR.url} --header 'Authorization: Bearer \${AGENTDESIGN_TOKEN}'`,
     );
     expect(connectSnippet("codex", "http", FAR)).toBe(
       `codex mcp add agentdesign --url ${FAR.url} --bearer-token-env-var AGENTDESIGN_TOKEN`,
     );
     expect(JSON.parse(connectSnippet("cursor", "http", FAR))).toEqual({
       mcpServers: {
-        agentdesign: { url: FAR.url, headers: { Authorization: "Bearer AGENT_TOKEN" } },
+        agentdesign: {
+          url: FAR.url,
+          headers: { Authorization: "Bearer ${env:AGENTDESIGN_TOKEN}" },
+        },
       },
     });
     for (const client of AGENT_CLIENTS) {
@@ -134,6 +184,16 @@ describe("the agents messages", () => {
           { ...CALL, failure: { reason: "file-required", message: "Which file?" } },
         ],
         work: [],
+        setup: SETUP,
+      },
+      focus: false,
+    },
+    { type: "agents", report: { ...REPORT, setup: { ...SETUP, design: null } }, focus: false },
+    {
+      type: "agents",
+      report: {
+        ...REPORT,
+        setup: { ...SETUP, read: READ, candidates: [READ], missed: { kind: "called", agent: "a" } },
       },
       focus: false,
     },

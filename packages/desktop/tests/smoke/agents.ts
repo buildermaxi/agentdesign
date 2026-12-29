@@ -28,6 +28,7 @@ type Panel = {
   connect: Point | null;
   agents: string[];
   calls: { state: string; text: string }[];
+  setup: { state: string; text: string } | null;
   review: { label: string; text: string; checks: number }[];
 };
 
@@ -226,6 +227,47 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
         assert(newest?.text.includes("get_tree") === true, "not the last call first", panel.calls);
         assertEqual([newest.state, failed?.state, done?.state], ["ok", "failed", "ok"], "states");
         assert(failed?.text.includes("unknown-node") === true, "no reason", panel.calls);
+      },
+    );
+
+    await check(
+      "the connection of the client whose snippet was copied ends at its first read of that design alone",
+      async () => {
+        // Copied above with `second` in front, and read since by the bridge: another agent's.
+        await panelShows(
+          running,
+          "whose read it is, asked",
+          ({ setup }) => setup?.state === "waiting" && setup.text.includes("smoke-bridge"),
+        );
+        const camera = `((camera) => [camera.width, camera.x, camera.y].join())(
+          document.querySelector(".od-camera").getBoundingClientRect())`;
+        const before = await running.page.executeJavaScript(camera);
+        assertEqual(tabs.active?.path, second, "the design shown");
+        const claude = await connect(server.url, "claude-code");
+        try {
+          output(await claude.call("list_files"));
+          failure(await claude.call("get_tree", { file: join(inside, "none.opendesign") }));
+          output(await claude.call("get_tree", { file: first }));
+          await panelShows(
+            running,
+            "a read of the other design, and no end",
+            ({ calls }) => calls[0]?.text.includes("get_tree") === true && calls[0].state === "ok",
+          );
+          assertEqual((await readPanel(running.page))?.setup?.state, "waiting", "the connection");
+          output(await claude.call("get_document_info", { file: second }));
+          const { setup } = await panelShows(
+            running,
+            "its first read of the design",
+            (panel) => panel.setup?.state === "done",
+          );
+          for (const word of ["claude-code", "This computer", "second"]) {
+            assert(setup?.text.includes(word) === true, `the end does not say ${word}`, setup);
+          }
+          const after = await running.page.executeJavaScript(camera);
+          assertEqual(after, before, "what the canvas shows");
+        } finally {
+          await claude.close();
+        }
       },
     );
 

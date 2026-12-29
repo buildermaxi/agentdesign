@@ -30,7 +30,7 @@ apps from overwriting each other), `opendesign://` references, `@opendesign/*` p
 
 **Out of scope**, the owner's decision to change: mobile app; multiplayer and cloud sync; Figma-style components,
 prototyping, vector networks; hover and focus states; AI image generation; several windows or split view. Later:
-shaders and video export, an advanced pen tool, Figma import, headless mode.
+shaders and video export, an advanced pen tool, Figma import.
 
 Decisions about a feature live in its issue and in the code's comments, not in this file.
 
@@ -124,6 +124,7 @@ for what is new, then run the gates of "Commands". `dev:fixture` shows the chang
 | a text agents read | `packages/mcp/evals/README.md` | `packages/mcp/tests/descriptions.test.ts`, `packages/mcp/tests/guide.test.ts`; evals by hand: they cost |
 | a save, a conflict, a restart | `docs/server.md`, "What a save guarantees" | `packages/server/tests/save-design.test.ts`, `packages/server/tests/request-replay.test.ts` |
 | the editor: a control, a gesture | `docs/shared-editing.md` | its file in `packages/ui/tests`, on the shipped component, as `packages/ui/tests/quad-control.test.ts`; its group of `smoke` |
+| connecting an agent, its first read | `docs/server.md`, "Reviewing what agents did" | `packages/desktop/tests/agent-setup.test.ts`, `packages/server/tests/document-work.test.ts`; `packages/server/tests/help.test.ts` for each `--help`; `smoke -- --only=agents` |
 | joining, signing in, access | `docs/server.md`, "The app and its server", "Signing in a device" | `packages/server/tests/invitation.test.ts`, `packages/server/tests/access-store.test.ts`, `packages/desktop/tests/places.test.ts`; `smoke -- --only=joined,remote` |
 | rendering | `docs/server.md`, "Rendering" | `packages/server/tests/capture.test.ts`; `parity` |
 | a release, the installed command | `docs/remote-access.md` | `packages/server/tests/installed-command.test.ts`; `scripts/smoke-install.sh`, which CI runs |

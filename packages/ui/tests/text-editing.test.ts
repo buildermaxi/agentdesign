@@ -1111,7 +1111,8 @@ describe("typing and the other writers", () => {
         client: "codex",
         agents: [],
         calls: [],
-        work: [{ ...work, checks: [], failures: [] }],
+        work: [{ ...work, checks: [], failures: [], reads: [] }],
+        setup: null,
       };
       t.deliver({ type: "agents", report, focus: false });
       await settle();

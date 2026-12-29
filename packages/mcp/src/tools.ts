@@ -2847,6 +2847,12 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
 ];
 
+/** Whether `tool` only reads designs, for whoever may read them. */
+export const isReadTool = (tool: unknown): boolean =>
+  TOOLS.some(
+    ({ name, annotations, forReaders }) => name === tool && annotations.readOnlyHint && forReaders,
+  );
+
 /**
  * The tools that look at a design as Chrome draws it: with no browser they fail. Not `export_file`, which
  * fails with them and says why itself: it checks nothing, and agents elsewhere are not served it.

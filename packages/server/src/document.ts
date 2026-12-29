@@ -794,8 +794,16 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
           witness?.read({ revision });
           return inner.read();
         }),
-      tree: (nodeId, depth) => read(undefined, () => inner.tree(nodeId, depth)),
-      describe: (ids, compact) => read(undefined, () => inner.describe(ids, compact)),
+      tree: (nodeId, depth) =>
+        read(undefined, () => {
+          witness?.read({ revision });
+          return inner.tree(nodeId, depth);
+        }),
+      describe: (ids, compact) =>
+        read(undefined, () => {
+          witness?.read({ revision });
+          return inner.describe(ids, compact);
+        }),
       // Asked of every document, to find the one a call is for: a slow save of one would hold the
       // calls for the others, in turn. An ID the write running removed counts too: it may be taken
       // back.

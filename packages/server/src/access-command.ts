@@ -220,10 +220,12 @@ async function run(
     case "token": {
       const principal = principalOf(store, take(rest, 1)[0]);
       const { id, token, expiresAt } = store.issue(principal.id, known(readDays(days)));
-      return (
-        `${token}\n` +
-        `The token ${id} of ${labelOf(principal)}, until ${dateOf(expiresAt)}. It is not shown again.`
-      );
+      return [
+        token,
+        `The token ${id} of ${labelOf(principal)}, until ${dateOf(expiresAt)}. It is not shown again.`,
+        rightsOf(store, principal),
+        ...otherTokens(store, principal, id, "revoke"),
+      ].join("\n");
     }
     case "revoke": {
       const [id] = take(rest, 1);
@@ -323,6 +325,47 @@ export function invite(
     `The device then stays signed in for ${counted(lasts.days, "day")}. The code is not shown again: for ` +
       `another device, or once it ended, make another. To take it back, revoke the invitation ${id}.`,
   ].join("\n");
+}
+
+/** What `principal` may do in each project: an identity is one, whatever it signs in with. */
+export function rightsOf(store: AccessStore, principal: Principal): string {
+  const names = new Map(store.projects().map(({ id, name }) => [id, name]));
+  const grants = store.grants().filter(({ principalId }) => principalId === principal.id);
+  if (grants.length === 0) {
+    return `${principal.name} has no access to any project yet: \`grant ${principal.id} <project> read\`, or \`write\`.`;
+  }
+  const rights = grants.map(
+    ({ role, projectId }) => `${role} ${names.get(projectId) ?? projectId}`,
+  );
+  return (
+    `${principal.name} may now: ${rights.join(", ")}. So may every ` +
+    `${principal.kind === "agent" ? "token" : "device and token"} of that name: for one that must reach ` +
+    "less, or whose changes are to be told apart, add another name."
+  );
+}
+
+/** The tokens of `principal` that work beside the new one, `id`, and how to end each. */
+export function otherTokens(
+  store: AccessStore,
+  { id: owner }: Principal,
+  id: string,
+  revoke: string,
+): string[] {
+  return store
+    .credentials()
+    .filter(
+      (one) =>
+        one.principalId === owner &&
+        one.id !== id &&
+        one.device === null &&
+        one.revokedAt === null &&
+        one.expiresAt > Date.now(),
+    )
+    .map(
+      (one) =>
+        `The ${namedAs(one)}, works too, until ${dateOf(one.expiresAt)}. If the new one takes its place: ` +
+        `\`${revoke} ${one.id}\`, once the new one works.`,
+    );
 }
 
 /** Exactly `count` arguments. */

@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import {
   AGENT_CLIENTS,
   type AgentCall,
+  type AgentRead,
+  type AgentSetup,
   type AgentsReport,
   connectSnippet,
+  firstRequest,
   type RendererMessage,
 } from "@opendesign/core";
 import { formatDuration } from "../src/agents-panel.tsx";
@@ -34,6 +37,7 @@ const REPORT: AgentsReport = {
   agents: [],
   calls: [],
   work: null,
+  setup: null,
 };
 
 async function click(element: HTMLElement | null | undefined): Promise<void> {
@@ -296,6 +300,133 @@ describe("the Agents panel", () => {
     a.press(a.container.querySelector(".od-library")!, "Escape");
     await settle();
     expect(a.container.querySelector(".od-library")).toBeNull();
+  });
+});
+
+const read = (partial: Partial<AgentRead> = {}): AgentRead => ({
+  call: 7,
+  agent: "claude-code",
+  tool: "get_tree",
+  time: new Date(0).toISOString(),
+  ...partial,
+});
+const cardIn = (area: Element | null) => area?.querySelector<HTMLElement>(".od-setup") ?? null;
+const buttonIn = (area: Element | null, text: string) =>
+  [...(area?.querySelectorAll("button") ?? [])].find((one) => one.textContent === text);
+
+describe("an agent being connected (#32)", () => {
+  const CARD = { name: "Card", path: "/d/Card.opendesign" };
+  const SETUP: AgentSetup = {
+    client: "claude-code",
+    project: "This computer",
+    design: CARD,
+    tells: true,
+    read: null,
+    candidates: [],
+    missed: null,
+  };
+  test("the dialog says what to ask it once a snippet is copied, and copies that", async () => {
+    const a = agents();
+    await a.show({});
+    await a.connect();
+    expect(cardIn(a.dialog())).toBeNull();
+    await a.show({ setup: SETUP });
+    const card = cardIn(a.dialog());
+    expect(card?.querySelector("pre")?.textContent).toBe(firstRequest(CARD));
+    expect(card?.textContent).toContain("Start a new session of Claude Code");
+    expect(card?.textContent).toContain("Waiting for its first read of Card.");
+    await click(card?.querySelector(".od-connect-snippet button"));
+    expect(a.sentOf("copy-snippet")).toEqual([
+      { type: "copy-snippet", client: "claude-code", form: "request" },
+    ]);
+    a.deliver({ type: "snippet-copied", client: "claude-code", form: "request", ok: true });
+    await settle();
+    expect(card?.querySelector(".od-connect-snippet button")?.textContent).toBe("Copied");
+    // The snippet itself was not copied now.
+    expect(a.copyButton()?.textContent).toBe("Copy");
+    // Another client is another connection.
+    await a.show({ setup: SETUP, client: "codex" });
+    expect(cardIn(a.dialog())).toBeNull();
+  });
+
+  test("the panel follows it with the dialog closed, and Skip ends that, the keys kept", async () => {
+    const a = agents();
+    await a.show({ setup: SETUP });
+    expect(cardIn(a.root())?.dataset.state).toBe("waiting");
+    const skip = buttonIn(cardIn(a.root()), "Skip");
+    skip!.focus();
+    await click(skip);
+    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", read: null }]);
+    await a.show({});
+    expect(cardIn(a.root())).toBeNull();
+    expect(a.container.ownerDocument.activeElement).toBe(a.root());
+  });
+
+  test("what is no read of the design is said, never as its end", async () => {
+    const a = agents();
+    const said = async (setup: Partial<AgentSetup>) => {
+      await a.show({ setup: { ...SETUP, ...setup } });
+      expect(cardIn(a.root())?.dataset.state).toBe("waiting");
+      return cardIn(a.root())?.textContent;
+    };
+    const agent = "claude-code";
+    expect(await said({ missed: { kind: "called", agent } })).toContain(
+      "claude-code is connected, and has read nothing of Card yet.",
+    );
+    expect(await said({ missed: { kind: "elsewhere", agent, name: "Home" } })).toContain(
+      "claude-code read Home, not Card",
+    );
+    expect(await said({ missed: { kind: "failed", agent, message: "Which file?" } })).toContain(
+      "A call of claude-code failed: Which file?",
+    );
+    expect(await said({ design: null })).toContain("Open the design it should read first");
+    expect(await said({ tells: false })).toContain("does not say what agents read");
+  });
+
+  test("a read by one that may be another is for the person to say", async () => {
+    const a = agents();
+    const candidates = [read(), read({ call: 5, agent: "codex-mcp-client" })];
+    await a.show({ setup: { ...SETUP, candidates } });
+    const rows = [...(a.root()?.querySelectorAll(".od-setup-reads li") ?? [])];
+    expect(rows.map((row) => row.querySelector(".od-agents-name")?.textContent)).toEqual([
+      "claude-code",
+      "codex-mcp-client",
+    ]);
+    await click(rows[1]?.querySelector("button"));
+    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", read: 5 }]);
+  });
+
+  test("its first read shows the agent, the project, the file and the time, and moves nothing", async () => {
+    const a = agents();
+    await a.show({ setup: SETUP });
+    const before = a.container.querySelector(".od-document")?.outerHTML;
+    const sent = a.sent.length;
+    const project = "Shop, on design.example.com";
+    await a.show({ setup: { ...SETUP, project, read: read() } });
+    const card = cardIn(a.root());
+    expect(card?.dataset.state).toBe("done");
+    const facts = [...card!.querySelectorAll("dd")].map((each) => each.textContent);
+    expect(facts.slice(0, 3)).toEqual(["claude-code", project, "Card"]);
+    expect(card?.querySelector("time")?.dateTime).toBe(new Date(0).toISOString());
+    expect(card?.querySelectorAll("dd")[2]?.title).toBe(CARD.path);
+    expect(a.container.querySelector(".od-document")?.outerHTML).toBe(before!);
+    expect(a.sent).toHaveLength(sent);
+    await click(buttonIn(card, "Dismiss"));
+    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", read: null }]);
+  });
+
+  test("for a server elsewhere, the dialog says where the token comes from, and has none", async () => {
+    const a = agents();
+    const url = "https://design.example.com/projects/5a0b/mcp";
+    await a.show({ server: { state: "on", url } });
+    await a.connect();
+    expect(a.dialog()?.textContent).toContain("agentdesign invite <name> --agent");
+    expect(a.dialog()?.textContent).toContain("A person's link or code is not for an agent.");
+    expect(a.snippet()).toContain("${AGENTDESIGN_TOKEN}");
+    await a.pickForm("stdio");
+    expect(a.dialog()?.textContent).toContain("a file only you can read");
+    await a.show({});
+    expect(a.dialog()?.textContent).not.toContain("agentdesign invite");
   });
 });
 

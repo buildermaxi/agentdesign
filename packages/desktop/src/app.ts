@@ -9,6 +9,7 @@ import {
   EXPORT_EXTENSIONS,
   type ExportFormat,
   type ExportOutcome,
+  firstRequest,
   type ExportRequest,
   type InstalledFonts,
   type HostList,
@@ -23,7 +24,7 @@ import {
   type RendererMessage,
   type RunnableActionId,
   SERVER_COMMANDS,
-  type SnippetForm,
+  type SetupText,
   TAB_BAR_HEIGHT,
   type TabsReport,
   WINDOW_COLORS,
@@ -68,6 +69,7 @@ import { lstat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
+import { createAgentSetups } from "./agent-setup.ts";
 import { createCredentials } from "./credentials.ts";
 import { createFileActions, type FileActions } from "./file-actions.ts";
 import { createLatestReport } from "./latest-report.ts";
@@ -427,6 +429,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return;
       case "copy-snippet":
         return void copySnippet(message.client, message.form, page.channel);
+      case "agent-setup":
+        setups.end(message.read);
+        return sendAgents(shownPage());
       case "agents-client":
         agentsClient = message.client;
         return sendAgents(shownPage());
@@ -822,6 +827,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     told.fonts = [];
     activity = { agents: [], calls: [] };
     work = null;
+    // It was for the server of the place before.
+    setups.end(null);
     agentsReports.forget();
     tellEveryPage({ type: "notice", message: null });
     tellEveryPage({ type: "fonts", faces: [] });
@@ -1091,6 +1098,19 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const agentsReports = createLatestReport();
   /** The client the panel's snippets are for. */
   let agentsClient: AgentClient = "claude-code";
+  /** The client being connected, whatever shows (#32). */
+  const setups = createAgentSetups({
+    tabs: () => tabs.list(),
+    front: () => tabs.active?.id ?? null,
+    environment: () => places.link.now?.environment ?? null,
+    place() {
+      const { now, remote } = places.link;
+      const serves = now?.serves ?? null;
+      if (serves === null) return { project: "This computer", remote };
+      const project = remote ? `${serves}, on ${new URL(now!.client.address).host}` : serves;
+      return { project, remote };
+    },
+  });
   let agentsTimer: ReturnType<typeof setTimeout> | undefined;
   /** The absolute path of the stdio bridge (`scripts/build.ts`). */
   const bridge = resolve(options.distDir, "mcp.mjs");
@@ -1125,7 +1145,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Sends `page` the panel's content, if it is open and `page` is the one in front. */
   function sendAgents(page: Page, focus = false): void {
     if (!agentsOpen || page !== shownPage()) return;
-    const report = { server: serverStatus(), bridge, client: agentsClient, ...activity, work };
+    const setup = setups.report();
+    const about = { server: serverStatus(), bridge, client: agentsClient, setup };
+    const report = { ...about, ...activity, work };
     page.channel.send({ type: "agents", report, focus });
   }
 
@@ -1151,37 +1173,54 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   }
 
   function reportAgentsSoon(): void {
-    if (!agentsOpen) return;
+    if (!agentsOpen && !setups.active) return;
     agentsTimer ??= setTimeout(async () => {
       agentsTimer = undefined;
       const isLatest = agentsReports.ask();
+      const tellSetup = setups.ask();
       // The calls first: the work names none the list lacks, unless it was made since.
       const calls = await requests.agents();
       const latest = await requests.work();
-      if (!agentsOpen || !isLatest()) return;
+      if (!isLatest()) return;
+      tellSetup(calls, latest);
+      if (!agentsOpen) return;
       activity = calls ?? activity;
       work = latest;
       if (!window.isDestroyed()) sendAgents(shownPage());
     }, AGENTS_REPORT_MS);
   }
 
-  /** Copies the snippet that connects `client`, as the panel shows it, and answers its page. */
+  /**
+   * Copies the snippet that connects `client`, as the panel shows it, or what to ask it first, and
+   * answers its page. With the snippet, its connection is followed.
+   */
   async function copySnippet(
     client: AgentClient,
-    form: SnippetForm,
+    form: SetupText,
     channel: PageChannel,
   ): Promise<void> {
     let ok = false;
     try {
       const agents = places.link.now?.agents;
-      if (agents?.on === true) {
-        await clipboard.writeText(connectSnippet(client, form, { url: agents.url, bridge }));
+      const design = setups.report()?.design ?? null;
+      const text =
+        form === "request"
+          ? design && firstRequest(design)
+          : agents?.on === true
+            ? connectSnippet(client, form, { url: agents.url, bridge })
+            : null;
+      if (text !== null) {
+        await clipboard.writeText(text);
         ok = true;
       }
     } catch (error) {
       console.error("Could not copy the snippet:", error);
     }
     channel.send({ type: "snippet-copied", client, form, ok });
+    if (!ok || form === "request") return;
+    setups.begin(client);
+    sendAgents(shownPage());
+    reportAgentsSoon();
   }
 
   // --- Files --------------------------------------------------------------------------------------

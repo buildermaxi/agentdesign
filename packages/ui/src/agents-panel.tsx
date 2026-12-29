@@ -8,14 +8,17 @@ import {
   type AgentsReport,
   type AgentsStatus,
   connectSnippet,
+  isRemoteServer,
   SNIPPET_FORMS,
   type SnippetForm,
+  TOKEN_VARIABLE,
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
 import { Check, ChevronDown, CircleCheck, CircleX, Copy, Plus, X } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 import { AgentAvatar, AgentMark } from "./agent-mark.tsx";
 import { AgentReview, type ReviewedDesign } from "./agent-review.tsx";
+import { CLIENTS, type CopiedText, SetupCard, type SetupActions } from "./agent-setup.tsx";
 import { toolWords } from "./agent-words.ts";
 import { Button } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
@@ -37,30 +40,24 @@ export type AgentsPanelProps = {
   now(): number;
   /** Opens the dialog that connects one more. */
   connect(): void;
+  copied: ReadonlySignal<CopiedText | null>;
+  setup: SetupActions;
   close(): void;
 };
 
 export type ConnectDialogProps = {
   report: ReadonlySignal<AgentsReport | null>;
   /** The last snippet copied, or that could not be; `null` a moment after. */
-  copied: ReadonlySignal<CopiedSnippet | null>;
+  copied: ReadonlySignal<CopiedText | null>;
+  setup: SetupActions;
   /** Picks the client whose snippets show: the next report has it. */
   pick(client: AgentClient): void;
   copy(client: AgentClient, form: SnippetForm): void;
   close(): void;
 };
 
-export type CopiedSnippet = { client: AgentClient; form: SnippetForm; ok: boolean };
-
 /** How often the times since the last calls are read again, in milliseconds. */
 const TIMES_MS = 30_000;
-
-const CLIENTS: Readonly<Record<AgentClient, string>> = {
-  "claude-code": "Claude Code",
-  codex: "Codex",
-  cursor: "Cursor",
-  other: "Other",
-};
 
 const FORMS: Readonly<Record<SnippetForm, string>> = { http: "HTTP", stdio: "stdio bridge" };
 
@@ -109,7 +106,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
     return () => clearInterval(timer);
   }, []);
   if (report === null) return null;
-  const { server, agents, calls, work } = report;
+  const { server, agents, calls, work, setup } = report;
   const design = props.design.value;
   const several = new Set(calls.map(({ agent }) => agent)).size > 1;
   return (
@@ -132,6 +129,9 @@ export function AgentsPanel(props: AgentsPanelProps) {
         <Button quiet icon={X} aria-label="Close Agents" title="Close" onClick={props.close} />
       </div>
       <div class="od-agents-content">
+        {setup === null ? null : (
+          <SetupCard setup={setup} copied={props.copied.value} actions={props.setup} />
+        )}
         {agents.length === 0 ? (
           <p class="od-agents-note">
             {server.state === "on"
@@ -207,7 +207,8 @@ export function ConnectDialog(props: ConnectDialogProps) {
   const report = props.report.value;
   const [form, setForm] = useState<SnippetForm>("http");
   if (report === null) return null;
-  const { server, client, bridge } = report;
+  const { server, client, bridge, setup } = report;
+  const remote = server.state === "on" && isRemoteServer(server.url);
   const copied = props.copied.value;
   const done = copied?.client === client && copied.form === form ? copied : null;
   return (
@@ -266,9 +267,17 @@ export function ConnectDialog(props: ConnectDialogProps) {
               {done === null ? "Copy" : done.ok ? "Copied" : "Not copied"}
             </Button>
           </div>
-          <p class="od-agents-note">
-            {`Keep agentdesign open. ${client === "other" ? "The agent" : CLIENTS[client]} will appear in Agents after its first tool call.`}
-          </p>
+          {remote ? <TokenNote form={form} /> : null}
+          {setup?.client === client ? (
+            <SetupCard setup={setup} copied={copied} actions={props.setup} />
+          ) : (
+            <p class="od-agents-note">
+              {remote
+                ? "Once it is copied, this follows the agent until it has read your design."
+                : "Keep agentdesign open: the address is of this computer, for the agents that run on it. " +
+                  "Once it is copied, this follows the agent until it has read your design."}
+            </p>
+          )}
           {/* Said aloud too: the button keeps its own name. */}
           <span class="od-icon-word" role="status">
             {copied === null ? "" : copied.ok ? "Copied" : "Could not copy"}
@@ -276,6 +285,27 @@ export function ConnectDialog(props: ConnectDialogProps) {
         </div>
       )}
     </Dialog>
+  );
+}
+
+/** Where the token of a server elsewhere comes from, and where it goes: never in what is copied. */
+function TokenNote({ form }: { form: SnippetForm }) {
+  return (
+    <p class="od-agents-note">
+      The agent has a token of its own, which the server's owner gives once, with{" "}
+      <code>agentdesign invite &lt;name&gt; --agent</code>. Where the agent runs, put it in{" "}
+      {form === "http" ? (
+        <>
+          the variable <code>{TOKEN_VARIABLE}</code>
+        </>
+      ) : (
+        <>
+          a file only you can read, as <code>Authorization: Bearer &lt;token&gt;</code>, and give
+          that file for <code>HEADERS_FILE</code>
+        </>
+      )}
+      . A person's link or code is not for an agent.
+    </p>
   );
 }
 

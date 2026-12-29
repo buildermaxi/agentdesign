@@ -177,7 +177,7 @@ function work(): DocumentWork {
   expect(all.length).toBeLessThan(2);
   return all[0] ?? { ...NOTHING, document: "", generation: 0, revision: 0 };
 }
-const NOTHING = { requests: [], checks: [], failures: [] };
+const NOTHING = { requests: [], checks: [], failures: [], reads: [] };
 /** Each request in short: whose, where, for what, and how many changes stand. */
 const brief = (requests: readonly AgentRequest[] = work().requests) =>
   requests.map(({ agent: by, board, key, changes, undone }) => {
@@ -578,6 +578,62 @@ describe("undoing one request", () => {
     const refused = await claude("undo_comment_changes", { commentId: bigger });
     expect(refused).toMatchObject({ error: { kind: "undo", reason: "conflict" } });
     expect(brief()).toEqual(["claude first comment 1/1"]);
+  });
+});
+
+const read = () => work().reads.map(({ agent: by, tool }) => `${by} ${tool}`);
+
+describe("what an agent read (#32)", () => {
+  test("is each agent's last read that succeeded, the newest first", async () => {
+    await opened();
+    const [claude, codex] = [await agent("claude"), await agent("codex")];
+    await claude("get_tree");
+    await claude("get_node", { nodeIds: [title] });
+    await codex("get_tokens");
+    expect(read()).toEqual(["codex get_tokens", "claude get_node"]);
+    const [last, before] = work().reads;
+    expect(last!.call).toBeGreaterThan(before!.call);
+    expect(activity.calls().find(({ id }) => id === last!.call)?.tool).toBe("get_tokens");
+  });
+
+  test("is no discovery, no refused call, no write, no wait and no selection of nothing", async () => {
+    await opened();
+    const claude = await agent("claude");
+    await claude("get_guide");
+    await claude("get_tree", { nodeId: "gone" });
+    await claude("get_tree", { file: "/nowhere" });
+    await expect(claude("draw_a_horse")).rejects.toThrow("not found");
+    await claude("set_text", { nodeId: title, text: "Mine" });
+    await claude("list_checkpoints");
+    await claude("wait_for_changes", { timeoutMs: 1 });
+    // Nobody views it: there is no selection to read.
+    expect(await claude("get_selection", { file: "/a" })).toMatchObject({
+      nodes: [],
+      viewed: false,
+    });
+    expect(read()).toEqual([]);
+  });
+
+  test("is none of what only its transaction has", async () => {
+    await opened();
+    const claude = await agent("claude");
+    const { transactionId } = await claude("begin_transaction");
+    await claude("export_html", { nodeId: first, transactionId });
+    await claude("get_transaction_diff", { transactionId });
+    expect(read()).toEqual([]);
+    await claude("export_html", { nodeId: first });
+    expect(read()).toEqual(["claude export_html"]);
+  });
+
+  test("is of the design read alone, with two open, and none of a call that names neither", async () => {
+    const [one, two] = [await opened("/one"), await opened("/two")];
+    const claude = await agent("claude");
+    expect(await claude("get_tokens")).toMatchObject({ error: { reason: "file-required" } });
+    expect(activity.work([one, two]).flatMap(({ reads }) => reads)).toEqual([]);
+    await claude("get_tokens", { file: "/two" });
+    expect(activity.work([one, two])).toMatchObject([
+      { document: two.documentId, reads: [{ agent: "claude" }] },
+    ]);
   });
 });
 

@@ -1,13 +1,21 @@
-import { AGENT_TOKEN, connectSnippet, withoutCodes } from "@opendesign/core";
+import { connectSnippet, TOKEN_VARIABLE, withoutCodes } from "@opendesign/core";
 import { DEFAULT_PORT, VISUAL_CHECKS } from "@opendesign/mcp";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { accessCommand, invite as inviteDevice, readDays, readLife } from "./access-command.ts";
+import {
+  accessCommand,
+  invite as inviteDevice,
+  otherTokens,
+  readDays,
+  readLife,
+  rightsOf,
+} from "./access-command.ts";
 import {
   ACCESS_FILE,
   type AccessStore,
+  authorOf,
   checkPrincipalName,
   DEFAULT_CREDENTIAL_DAYS,
   INVITATION_MS,
@@ -35,6 +43,8 @@ import { closeRoutes, findRoute, openRoute } from "./tailscale.ts";
 
 const RELEASES = "https://github.com/buildermaxi/agentdesign/releases";
 const GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/remote-access.md";
+const AGENT_GUIDE =
+  "https://github.com/buildermaxi/agentdesign/blob/main/docs/connect-an-agent.md#the-token-of-a-remote-project";
 
 const USAGE = `Usage: agentdesign <command>
 
@@ -51,7 +61,7 @@ const USAGE = `Usage: agentdesign <command>
                     --expires. The device stays signed in for --days (default ${DEFAULT_CREDENTIAL_DAYS}). Again for
                     another device.
   invite <name> --agent [--read] [--project <project>] [--days <days>]
-                    A token for an agent, and how to use it. Again, a new token.
+                    How to connect an agent, and its token, shown once. Again, one more token.
   access <command>  Projects, people, agents, devices and tokens, one by one (\`agentdesign access --help\`).
   setup-browser     Installs what the visual checks need: ${VISUAL_CHECKS.slice(0, 3).join(", ")},
                     ${VISUAL_CHECKS.slice(3).join(", ")}. Asks for your password.
@@ -504,28 +514,38 @@ async function invite(system: InstalledSystem, args: readonly string[]): Promise
     const kind = values.agent === true ? "agent" : "person";
     const who = principal(store, kind, name);
     const role = giveRole(store, who, project, values.read === true ? "read" : undefined);
-    // An identity is one, whatever it signs in with: what it has elsewhere goes with this too.
-    const all = store.grants().filter(({ principalId }) => principalId === who.id);
-    const names = new Map(store.projects().map((each) => [each.id, each.name]));
-    const rights = all.map((each) => `${each.role} ${names.get(each.projectId)}`).join(", ");
-    const reach = (what: string) =>
-      all.length < 2
-        ? ""
-        : ` ${what} of ${name} may now: ${rights}. For one that reaches ${project.name} alone, invite ` +
-          "another name.";
     if (kind === "person") {
       const text = inviteDevice(store, who, project, setup.url, { lifeMs, days });
-      return system.say(text + reach("Every device"));
+      return system.say(`${text}\n${rightsOf(store, who)}`);
     }
-    const { token, expiresAt } = store.issue(who.id, days);
+    const { id, token, expiresAt } = store.issue(who.id, days);
     const until = new Date(expiresAt).toISOString().slice(0, 10);
-    const may = `${name} may ${role} the project ${project.name}, until ${until}.`;
     const at = { url: `${setup.url}/projects/${project.id}/mcp`, bridge: "" };
-    const claude = connectSnippet("claude-code", "http", at).replace(AGENT_TOKEN, token);
     system.say(
-      `${may} On the machine of the agent, for Claude Code:\n\n  ${claude}\n\n` +
-        `For any other: the MCP server ${at.url}, with the header\n\n` +
-        `  Authorization: Bearer ${token}\n\nIt is not shown again.${reach("Every token")}`,
+      [
+        `The agent ${name} may ${role} the project ${project.name}, until ${until}. Its changes are signed ` +
+          `\`${authorOf(who)}\`.`,
+        rightsOf(store, who),
+        "",
+        "Where the agent runs, for Claude Code:",
+        "",
+        `  ${connectSnippet("claude-code", "http", at)}`,
+        "",
+        "For Codex:",
+        "",
+        `  ${connectSnippet("codex", "http", at)}`,
+        "",
+        `For any other: the MCP server ${at.url}, with the header \`Authorization: Bearer <token>\`.`,
+        `These have no secret. The token is read from the variable ${TOKEN_VARIABLE}, there: ${AGENT_GUIDE}`,
+        "",
+        `The token ${id}, to give apart from the rest, as a password. It is not shown again:`,
+        "",
+        `  ${token}`,
+        "",
+        ...otherTokens(store, who, id, "agentdesign access revoke"),
+      ]
+        .join("\n")
+        .trimEnd(),
     );
   });
 }

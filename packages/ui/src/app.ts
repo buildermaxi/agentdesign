@@ -35,6 +35,7 @@ import {
   type ResolvedImage,
   type RunnableActionId,
   type Session,
+  type SetupText,
   type SignInAsked,
   TAB_BAR_HEIGHT,
   type TabsReport,
@@ -76,13 +77,8 @@ import {
 import { createPanelStore, type PanelStore } from "./panel-store.ts";
 import { Shell } from "./panels.tsx";
 import type { ToolbarHost } from "./toolbar.tsx";
-import {
-  AgentsItem,
-  AgentsPanel,
-  ConnectDialog,
-  type CopiedSnippet,
-  focusAgents,
-} from "./agents-panel.tsx";
+import { AgentsItem, AgentsPanel, ConnectDialog, focusAgents } from "./agents-panel.tsx";
+import type { CopiedText, SetupActions } from "./agent-setup.tsx";
 import type { ReviewedDesign } from "./agent-review.tsx";
 import { createDialogs } from "./dialog.tsx";
 import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
@@ -495,7 +491,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   let copiedPlaceTimer: unknown = null;
   const agentsStatus = signal<AgentsStatus | null>(null);
   const agentsReport = signal<AgentsReport | null>(null);
-  const copiedSnippet = signal<CopiedSnippet | null>(null);
+  const copiedSnippet = signal<CopiedText | null>(null);
   let copiedTimer: unknown = null;
   /** Opens the Agents panel, or closes it: the main process has it, for every page. */
   const toggleAgents = () => bridge.send({ type: "run-action", action: "agents" });
@@ -920,6 +916,13 @@ export function startRenderer(options: RendererOptions): Renderer {
   let connecting = false;
   const pickClient = (client: AgentClient) => bridge.send({ type: "agents-client", client });
 
+  const copyText = (client: AgentClient, form: SetupText) =>
+    bridge.send({ type: "copy-snippet", client, form });
+  const setupActions: SetupActions = {
+    copy: (client) => copyText(client, "request"),
+    end: (read) => bridge.send({ type: "agent-setup", read }),
+  };
+
   function showConnect(): void {
     connecting = false;
     dialogs.show(
@@ -927,7 +930,8 @@ export function startRenderer(options: RendererOptions): Renderer {
         report: agentsReport,
         copied: copiedSnippet,
         pick: pickClient,
-        copy: (client, form) => bridge.send({ type: "copy-snippet", client, form }),
+        copy: copyText,
+        setup: setupActions,
         close: dialogs.hide,
       }),
       dialogs.hide,
@@ -995,6 +999,8 @@ export function startRenderer(options: RendererOptions): Renderer {
           design: reviewed,
           now,
           connect: showConnect,
+          copied: copiedSnippet,
+          setup: setupActions,
           close: toggleAgents,
         }),
         agentsArea,
@@ -1009,7 +1015,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   }
 
   /** Says for a moment that a snippet was copied, or could not be. */
-  function showCopied(snippet: CopiedSnippet): void {
+  function showCopied(snippet: CopiedText): void {
     if (copiedTimer !== null) timers.clearTimeout(copiedTimer);
     copiedSnippet.value = snippet;
     copiedTimer = timers.setTimeout(() => {

@@ -825,6 +825,10 @@ export const AGENTS_PANEL = `(() => {
       panel.querySelectorAll('[aria-label="Tool calls, the newest first"] > li'),
       (row) => ({ state: row.dataset.state, text: row.textContent }),
     ),
+    // The client being connected, from the copy of its snippet.
+    setup: ((card) => card && { state: card.dataset.state, text: card.textContent })(
+      panel.querySelector(".od-setup"),
+    ),
     // What agents changed in the design shown, by agent and board.
     review: Array.from(panel.querySelectorAll(".od-review-group"), (group) => ({
       label: group.getAttribute("aria-label"),

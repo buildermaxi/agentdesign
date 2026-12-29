@@ -1,0 +1,169 @@
+import {
+  type AgentClient,
+  type AgentRead,
+  type AgentsActivity,
+  type AgentSetup,
+  type AgentWork,
+  isNameOf,
+  MAX_SETUP_CANDIDATES,
+  projectName,
+  type SetupMiss,
+} from "@opendesign/core";
+import type { Tab } from "./tabs.ts";
+
+/**
+ * The client the person connects (#32), one at a time: from the copy of its snippet to the first read
+ * of the design they had in front of them, told from the server's own lists (`AgentRead`). In memory
+ * alone, and of one server's place.
+ *
+ * On this machine a client only says its name, and on a server elsewhere its name is that of its access,
+ * which the app does not know. So a read ends it by itself only when the name is the client's and had
+ * called nothing before the copy. For any other, the person says whether it is the one.
+ */
+export type AgentSetups = {
+  /** One is followed, and not at its end: the server's lists are of use, whatever shows. */
+  readonly active: boolean;
+  begin(client: AgentClient): void;
+  /** The lists are asked now. What it gives takes the answer; `null`: there is none. */
+  ask(): (activity: AgentsActivity | null, work: AgentWork | null) => void;
+  /** The read of call `read` is the one, or with `null`, nothing is followed any more. */
+  end(read: number | null): void;
+  /** What to show. */
+  report(): AgentSetup | null;
+};
+
+export type AgentSetupDeps = {
+  tabs(): readonly Pick<Tab, "id" | "document" | "path">[];
+  /** The tab the window shows; `null`: Home. */
+  front(): number | null;
+  /** Another at each start of the server; `null` while there is none. */
+  environment(): string | null;
+  /** Where the server is, in words, and whether its agents' names are verified. */
+  place(): { project: string; remote: boolean };
+};
+
+type Setup = {
+  client: AgentClient;
+  place: ReturnType<AgentSetupDeps["place"]>;
+  /** The tab of the design; `null` until one shows. */
+  tab: number | null;
+  /** What was called before the copy, as the first answer after it says. `null`: not known yet. */
+  before: { call: number; agents: ReadonlySet<string> } | null;
+  /** The server `before` is of: a new one counts its calls from 1. */
+  environment: string | null;
+  tells: boolean;
+  reads: AgentRead[];
+  missed: SetupMiss | null;
+  /** Its end, as it was then. */
+  done: Pick<AgentSetup, "read" | "design"> | null;
+};
+
+export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
+  let setup: Setup | null = null;
+
+  /** The tab of the design to read: that of the copy, else the first one shown since. */
+  function target(of: Setup) {
+    const tabs = deps.tabs();
+    const known = tabs.find(({ id }) => id === of.tab);
+    if (known !== undefined) return known;
+    of.tab = deps.front();
+    return tabs.find(({ id }) => id === of.tab);
+  }
+
+  const designOf = (of: Setup) => {
+    const tab = target(of);
+    return tab === undefined ? null : { name: projectName(tab.path), path: tab.path };
+  };
+
+  function hear(of: Setup, { agents, calls }: AgentsActivity, work: AgentWork | null): void {
+    of.tells = work !== null;
+    if (of.before === null) {
+      const call = Math.max(0, ...calls.map(({ id }) => id));
+      of.before = { call, agents: new Set(agents.map(({ name }) => name)) };
+    }
+    const { before, client } = of;
+    const design = target(of);
+    const since = <T extends { call: number }>(all: readonly T[]) =>
+      all.filter(({ call }) => call > before.call);
+    const reads = (work ?? []).map((each) => ({ of: each.document, reads: since(each.reads) }));
+    of.reads = reads
+      .flatMap((each) => (each.of === design?.document ? each.reads : []))
+      .toSorted((a, b) => b.call - a.call);
+
+    const isNew = (agent: string) => !before.agents.has(agent);
+    const own = of.place.remote
+      ? undefined
+      : of.reads.find(({ agent }) => isNameOf(client, agent) && isNew(agent));
+    if (own !== undefined) return finish(of, own);
+
+    // What others do meanwhile is theirs: only one that may be the new agent is told of.
+    const isIt = (agent: string) => isNew(agent) || isNameOf(client, agent);
+    const made = calls.filter((each) => each.id > before.call && isIt(each.agent));
+    const failed = made.find(({ failure }) => failure !== null);
+    const [elsewhere] = reads
+      .filter((each) => each.of !== design?.document)
+      .flatMap((each) => each.reads.map((read) => ({ of: each.of, read })))
+      .filter(({ read }) => isIt(read.agent))
+      .toSorted((a, b) => b.read.call - a.read.call);
+    const [called] = made;
+    if (failed?.failure && failed.id > (elsewhere?.read.call ?? 0)) {
+      of.missed = { kind: "failed", agent: failed.agent, message: failed.failure.message };
+    } else if (elsewhere !== undefined) {
+      const tab = deps.tabs().find(({ document }) => document === elsewhere.of);
+      const name = tab === undefined ? null : projectName(tab.path);
+      of.missed = { kind: "elsewhere", agent: elsewhere.read.agent, name };
+    } else of.missed = called === undefined ? null : { kind: "called", agent: called.agent };
+  }
+
+  function finish(of: Setup, read: AgentRead): void {
+    of.done = { read, design: designOf(of) };
+  }
+
+  return {
+    get active() {
+      return setup !== null && setup.done === null;
+    },
+    begin(client) {
+      setup = {
+        client,
+        place: deps.place(),
+        tab: deps.front(),
+        before: null,
+        environment: deps.environment(),
+        tells: true,
+        reads: [],
+        missed: null,
+        done: null,
+      };
+    },
+    ask() {
+      const asked = setup;
+      const environment = deps.environment();
+      return (activity, work) => {
+        // The answer to what was asked before the copy, or of a server that is no more.
+        if (asked === null || asked !== setup || asked.done !== null) return;
+        if (activity === null || environment !== deps.environment()) return;
+        if (asked.environment !== environment) {
+          asked.environment = environment;
+          // It started since the copy: all it was called for came after.
+          if (asked.before !== null) asked.before = { ...asked.before, call: 0 };
+        }
+        hear(asked, activity, work);
+      };
+    },
+    end(read) {
+      if (read === null) setup = null;
+      if (setup === null || setup.done !== null) return;
+      const found = setup.reads.find(({ call }) => call === read);
+      if (found !== undefined) finish(setup, found);
+    },
+    report() {
+      if (setup === null) return null;
+      const { client, tells, reads, missed, done } = setup;
+      const { project } = setup.place;
+      if (done !== null) return { client, project, tells, candidates: [], missed: null, ...done };
+      const candidates = reads.slice(0, MAX_SETUP_CANDIDATES);
+      return { client, project, design: designOf(setup), tells, read: null, candidates, missed };
+    },
+  };
+}

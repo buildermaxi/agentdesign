@@ -2,7 +2,7 @@
 
 What an agent is served depends on where it is connected and on what it may do there. This page has each tool, each topic of
 the guide and each prompt, for the four kinds of connection. The agent needs none of it: it is told how to work when it
-connects, and `get_guide` has the rest. To connect one, see [README.md](../README.md#connect-an-agent).
+connects, and `get_guide` has the rest. To connect one, up to its first read: [connect-an-agent.md](connect-an-agent.md).
 
 The tables are generated from the code. After a change to a tool, a topic or a prompt:
 
