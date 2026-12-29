@@ -150,6 +150,10 @@ describe("what the notes cannot hold", () => {
     expect(s.notes()).toBe("Calm.\nNo red.");
     expect(s.field().value).toBe("Calm.\nNo red.");
     expect(s.said()).toContain("taken out");
+    // It is about those notes, and no others.
+    s.agent("Loud.");
+    await settle();
+    expect(s.said()).not.toContain("taken out");
   });
 });
 

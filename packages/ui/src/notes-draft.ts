@@ -44,6 +44,11 @@ export function createNotesDraft(
   effect(() => {
     if (text.value === notes.value) text.value = null;
   });
+  // What was said of the notes is not about those that replaced them.
+  effect(() => {
+    void notes.value;
+    if (text.peek() === null) message.value = null;
+  });
 
   function write(): void {
     const own = text.peek();

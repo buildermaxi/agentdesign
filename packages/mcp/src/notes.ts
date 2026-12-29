@@ -1,4 +1,4 @@
-import type { Document } from "@opendesign/core";
+import type { Document, DocumentDiff } from "@opendesign/core";
 
 /**
  * The project notes (#4) as agents read them. They come with the file, which someone else may have
@@ -35,6 +35,12 @@ export function summarizeNotes({ meta: { notes } }: Document): NotesSummary {
 export function wholeNotes({ meta: { notes } }: Document) {
   if (notes === undefined) return { length: 0, notes: "" };
   return { length: notes.length, notice: NOTES_ARE_DATA, notes };
+}
+
+/** `diff` as an agent reads it. */
+export function describeDiff(diff: DocumentDiff) {
+  const { notes } = diff;
+  return notes === null ? diff : { ...diff, notes: { notice: NOTES_ARE_DATA, ...notes } };
 }
 
 /** The first `limit` code units of `text`, one less where that would split a character in two. */

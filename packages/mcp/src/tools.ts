@@ -13,7 +13,6 @@ import {
   CLONE_TEXT_TAG,
   type CommandName,
   type Document,
-  type DocumentDiff,
   documentInMode,
   MAX_CHECKPOINT_NAME_LENGTH,
   exportHtml,
@@ -72,7 +71,7 @@ import {
   type FileResult,
 } from "./app.ts";
 import { type DocumentSummary, summarizeDocument } from "./document-info.ts";
-import { summarizeNotes, wholeNotes } from "./notes.ts";
+import { describeDiff, summarizeNotes, wholeNotes } from "./notes.ts";
 import {
   type AssetStore,
   type ImageFailure,
@@ -218,7 +217,7 @@ export type ToolError = {
   /** `transaction`, reason `transaction-ended`: how it ended. */
   ended?: TransactionEnding;
   /** `transaction`, reason `changed-since-begin`: what changed in the document since `begin`. */
-  changes?: DocumentDiff;
+  changes?: ReturnType<typeof describeDiff>;
   /** `claim`, reason `already-claimed`: the agent that has the comment. */
   claimedBy?: string;
 };
@@ -822,7 +821,7 @@ function transactionOutcome(
       reason,
       message,
       ...(ended === undefined ? {} : { ended }),
-      ...(changes === undefined ? {} : { changes }),
+      ...(changes === undefined ? {} : { changes: describeDiff(changes) }),
       ...(files === undefined ? {} : { files }),
     },
   };
@@ -2686,7 +2685,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       reached(transactions.begunOn(transactionId, author));
       const found = await transactions.diff(transactionId, author);
       if (!found.ok) return transactionOutcome(found);
-      return { ok: true, output: { diff: found.diff } };
+      return { ok: true, output: { diff: describeDiff(found.diff) } };
     },
   }),
   defineTool({
@@ -2718,7 +2717,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       );
       if (!committed.ok) return transactionOutcome(committed);
       const { alreadyCommitted, diff, path } = committed;
-      const output = { alreadyCommitted, diff };
+      const output = { alreadyCommitted, diff: describeDiff(diff) };
       return { ok: true, output: path === null ? output : { ...output, file: path } };
     },
   }),
