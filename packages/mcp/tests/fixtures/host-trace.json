@@ -82,9 +82,13 @@
               "name": "trace-wallet.opendesign",
               "path": "/work/trace-wallet.opendesign",
               "schema": 12,
-              "pages": [{ "id": "1-s1", "name": "Page 1", "artboards": 0 }],
-              "nodeCount": 0,
+              "pageCount": 1,
+              "pages": [{ "id": "1-s1", "name": "Page 1", "artboardCount": 0, "artboards": [] }],
+              "fontCount": 0,
+              "fonts": [],
               "tokenCount": 0,
+              "tokens": { "types": {}, "modeCount": 1, "modes": ["default"] },
+              "nodeCount": 0,
               "lastSave": null
             }
           }
@@ -927,7 +931,11 @@
                     "name": "Send · mobile",
                     "type": "Frame",
                     "tag": "div",
-                    "childCount": 3
+                    "childCount": 3,
+                    "x": 0,
+                    "y": 0,
+                    "width": 390,
+                    "height": 844
                   }
                 ]
               },
@@ -943,7 +951,11 @@
                     "name": "Send · mobile",
                     "type": "Frame",
                     "tag": "div",
-                    "childCount": 3
+                    "childCount": 3,
+                    "x": 0,
+                    "y": 0,
+                    "width": 390,
+                    "height": 844
                   }
                 ]
               }
@@ -2153,15 +2165,33 @@
               "name": "trace-copy.opendesign",
               "path": "/work/trace-copy.opendesign",
               "schema": 12,
+              "pageCount": 5,
               "pages": [
-                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
-                { "id": "1-s2", "name": "Wallet", "artboards": 1 },
-                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
-                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
-                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 }
+                { "id": "1-s1", "name": "Page 1", "artboardCount": 0, "artboards": [] },
+                {
+                  "id": "1-s2",
+                  "name": "Wallet",
+                  "artboardCount": 1,
+                  "artboards": [
+                    {
+                      "id": "2-s2",
+                      "name": "Send · mobile",
+                      "x": 0,
+                      "y": 0,
+                      "width": 390,
+                      "height": 844
+                    }
+                  ]
+                },
+                { "id": "3f-s2", "name": "Burst 1", "artboardCount": 0, "artboards": [] },
+                { "id": "3g-s2", "name": "Burst 2", "artboardCount": 0, "artboards": [] },
+                { "id": "3h-s2", "name": "Burst 3", "artboardCount": 0, "artboards": [] }
               ],
-              "nodeCount": 28,
+              "fontCount": 0,
+              "fonts": [],
               "tokenCount": 2,
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
+              "nodeCount": 28,
               "lastSave": null
             }
           }
@@ -2431,15 +2461,41 @@
               "name": "trace-renamed.opendesign",
               "path": "/work/trace-renamed.opendesign",
               "schema": 12,
+              "pageCount": 5,
               "pages": [
-                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
-                { "id": "1-s2", "name": "Wallet", "artboards": 2 },
-                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
-                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
-                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 }
+                { "id": "1-s1", "name": "Page 1", "artboardCount": 0, "artboards": [] },
+                {
+                  "id": "1-s2",
+                  "name": "Wallet",
+                  "artboardCount": 2,
+                  "artboards": [
+                    {
+                      "id": "2-s2",
+                      "name": "Send · mobile",
+                      "x": 0,
+                      "y": 0,
+                      "width": 390,
+                      "height": 844
+                    },
+                    {
+                      "id": "1-s3",
+                      "name": "Poster",
+                      "x": 470,
+                      "y": 0,
+                      "width": 100,
+                      "height": 100
+                    }
+                  ]
+                },
+                { "id": "3f-s2", "name": "Burst 1", "artboardCount": 0, "artboards": [] },
+                { "id": "3g-s2", "name": "Burst 2", "artboardCount": 0, "artboards": [] },
+                { "id": "3h-s2", "name": "Burst 3", "artboardCount": 0, "artboards": [] }
               ],
-              "nodeCount": 29,
+              "fontCount": 0,
+              "fonts": [],
               "tokenCount": 2,
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
+              "nodeCount": 29,
               "lastSave": { "ok": true }
             }
           }
@@ -3487,16 +3543,34 @@
               "name": "trace-wallet.opendesign",
               "path": "/work/trace-wallet.opendesign",
               "schema": 12,
+              "pageCount": 6,
               "pages": [
-                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
-                { "id": "1-s2", "name": "Changed meanwhile", "artboards": 1 },
-                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
-                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
-                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 },
-                { "id": "3i-s2", "name": "Aside", "artboards": 0 }
+                { "id": "1-s1", "name": "Page 1", "artboardCount": 0, "artboards": [] },
+                {
+                  "id": "1-s2",
+                  "name": "Changed meanwhile",
+                  "artboardCount": 1,
+                  "artboards": [
+                    {
+                      "id": "2-s2",
+                      "name": "Send · mobile",
+                      "x": 0,
+                      "y": 0,
+                      "width": 390,
+                      "height": 844
+                    }
+                  ]
+                },
+                { "id": "3f-s2", "name": "Burst 1", "artboardCount": 0, "artboards": [] },
+                { "id": "3g-s2", "name": "Burst 2", "artboardCount": 0, "artboards": [] },
+                { "id": "3h-s2", "name": "Burst 3", "artboardCount": 0, "artboards": [] },
+                { "id": "3i-s2", "name": "Aside", "artboardCount": 0, "artboards": [] }
               ],
-              "nodeCount": 28,
+              "fontCount": 0,
+              "fonts": [],
               "tokenCount": 2,
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
+              "nodeCount": 28,
               "lastSave": { "ok": false }
             }
           }
@@ -3662,16 +3736,34 @@
               "name": "trace-wallet.opendesign",
               "path": "/work/received/trace-wallet.opendesign",
               "schema": 12,
+              "pageCount": 6,
               "pages": [
-                { "id": "1-s1", "name": "Page 1", "artboards": 0 },
-                { "id": "1-s2", "name": "Edited outside", "artboards": 1 },
-                { "id": "3f-s2", "name": "Burst 1", "artboards": 0 },
-                { "id": "3g-s2", "name": "Burst 2", "artboards": 0 },
-                { "id": "3h-s2", "name": "Burst 3", "artboards": 0 },
-                { "id": "3i-s2", "name": "Aside", "artboards": 0 }
+                { "id": "1-s1", "name": "Page 1", "artboardCount": 0, "artboards": [] },
+                {
+                  "id": "1-s2",
+                  "name": "Edited outside",
+                  "artboardCount": 1,
+                  "artboards": [
+                    {
+                      "id": "2-s2",
+                      "name": "Send · mobile",
+                      "x": 0,
+                      "y": 0,
+                      "width": 390,
+                      "height": 844
+                    }
+                  ]
+                },
+                { "id": "3f-s2", "name": "Burst 1", "artboardCount": 0, "artboards": [] },
+                { "id": "3g-s2", "name": "Burst 2", "artboardCount": 0, "artboards": [] },
+                { "id": "3h-s2", "name": "Burst 3", "artboardCount": 0, "artboards": [] },
+                { "id": "3i-s2", "name": "Aside", "artboardCount": 0, "artboards": [] }
               ],
-              "nodeCount": 31,
+              "fontCount": 0,
+              "fonts": [],
               "tokenCount": 2,
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
+              "nodeCount": 31,
               "lastSave": null
             }
           }
@@ -4192,9 +4284,13 @@
               "name": "Trace, by name.opendesign",
               "path": "/projects/Trace, by name.opendesign",
               "schema": 12,
-              "pages": [{ "id": "1-s6", "name": "Page 1", "artboards": 0 }],
-              "nodeCount": 0,
+              "pageCount": 1,
+              "pages": [{ "id": "1-s6", "name": "Page 1", "artboardCount": 0, "artboards": [] }],
+              "fontCount": 0,
+              "fonts": [],
               "tokenCount": 0,
+              "tokens": { "types": {}, "modeCount": 1, "modes": ["default"] },
+              "nodeCount": 0,
               "lastSave": null
             }
           }

@@ -276,6 +276,8 @@ export {
   type ArtboardPlacer,
   artboardPlacer,
   artboardPosition,
+  type ArtboardSize,
+  artboardSize,
   ArtboardWidths,
   isArtboard,
   layoutModes,

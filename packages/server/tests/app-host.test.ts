@@ -414,6 +414,46 @@ describe("what an agent does", () => {
     expect(given).toMatchObject({ status: 200, type: "image/png" });
     expect(decodePng(given.bytes)).toBeDefined();
   });
+
+  test("a Home listed before the server knows it is in sight is listed again for its thumbnails", async () => {
+    const { hash } = await image("image.png");
+    await put("a", designWith([hash]));
+    const { id } = await open(await put("b"));
+    host.shown(id);
+    const changed: HostList[] = [];
+    const lists: Promise<unknown>[] = [];
+    const stop = client.listen(
+      (list) => {
+        changed.push(list);
+        // As the window does while Home is in front.
+        if (list === "files") lists.push(client.list("files"));
+      },
+      () => undefined,
+    );
+    const bot = await agent();
+    /** Resolves once a new change is told, with those before it: at first, once the stream is open. */
+    const told = async () => {
+      changed.length = 0;
+      await until(async () => {
+        await call(bot, "get_document_info");
+        return changed.includes("agents");
+      });
+    };
+    await told();
+    // The window asks over HTTP and says what it shows by its process: either may come first.
+    await client.list("files");
+    host.shown(null);
+    // Once for the list that asked for none, once for the thumbnail rendered.
+    await until(() => lists.length === 2);
+    await Promise.all(lists);
+    expect(host.thumbnails.renders).toBe(1);
+    // With no list missed meanwhile, Home is listed by the window alone.
+    host.shown(id);
+    host.shown(null);
+    await told();
+    expect(changed).not.toContain("files");
+    stop();
+  });
 });
 
 describe("a disk that refuses", () => {
