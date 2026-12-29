@@ -482,6 +482,12 @@ async function playSession(
   await trace.call(builder, "get_jsx", { nodeId: card });
   await trace.call(builder, "get_tailwind", { nodeId: title, mode: "dark" });
 
+  await trace.call(builder, "get_notes");
+  await trace.call(builder, "set_notes", { text: "For people new to crypto.\nCalm, no red." });
+  await trace.call(second, "get_notes");
+  await trace.refuse(builder, "set_notes", { text: "\u0000" }, "invalid-input");
+  await trace.call(observer, "get_document_info");
+
   await trace.call(builder, "start_working_on_nodes", { nodeIds: [card] });
   await trace.call(builder, "finish_working_on_nodes");
   await trace.call(observer, "get_selection");
@@ -542,6 +548,9 @@ async function playSession(
   await trace.call(second, "set_text", { nodeId: title, text: "Second's title" });
   await trace.call(builder, "set_text", { nodeId: value, text: "1 BTC" });
   await trace.call(second, "undo_my_changes");
+  await trace.call(second, "set_notes", { text: "Second's notes" });
+  await trace.call(second, "undo_my_changes");
+  await trace.call(second, "get_notes");
   // The human wrote over the agent's work: nothing is undone.
   await trace.call(second, "set_text", { nodeId: title, text: "Second's again" });
   await trace.human(wallet, "setText", { nodeId: title, text: "The human's title" });

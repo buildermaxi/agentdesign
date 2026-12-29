@@ -375,6 +375,11 @@ const workflow = (connection: Connection) => [
     "set of writes, start_working_on_nodes shows them which artboards you work on, until " +
     "finish_working_on_nodes. They ask for changes with comments pinned to nodes: see " +
     `"${GUIDE_SECTIONS.requests.slice(3)}" below.`,
+  "14. **Keep the notes true**: when the user settles a decision that later work must follow (a " +
+    "typeface, a tone, a thing they refused), write it with set_notes, in a line or two, and say so. " +
+    "It replaces all the notes, and the user may have edited them since you read them: call " +
+    "get_notes just before, and keep every line that still holds. Write what was decided, not a " +
+    "log of your work.",
   "",
   GUIDE_SECTIONS.requests,
   "A comment is a request, and its pin shows who works on it. To serve them, loop:",
