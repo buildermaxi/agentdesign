@@ -21,13 +21,13 @@
       "project": ["{src,tests}/**/*.{ts,css}"],
     },
     "packages/mcp": {
-      "entry": ["tests/*.test.ts", "evals/run.ts"],
+      "entry": ["tests/*.test.ts", "evals/{run,smoke}.ts"],
       "project": ["{src,tests,evals}/**/*.ts"],
     },
     "packages/server": {
       "entry": [
         "src/{main,app-main,access-main,cli-main}.ts",
-        "tests/{*.test,fixtures/{crashing-server,write-loop}}.ts",
+        "tests/{*.test,smoke/*,fixtures/{crashing-server,write-loop}}.ts",
       ],
       "project": ["{src,tests}/**/*.ts"],
     },
