@@ -9,6 +9,7 @@ import {
   openDocument,
   SCHEMA_VERSION,
   serializeDocument,
+  SYNC_PROTOCOLS,
   type SyncClient,
   type SyncClientOptions,
   type SyncOutcome,
@@ -163,6 +164,15 @@ const answers = async (...sent: unknown[]) => {
   raw.closed();
   return answer;
 };
+/** What a view that says `hello` is told as it is refused. */
+async function why(hello: object): Promise<unknown> {
+  const got: Record<string, unknown>[] = [];
+  const raw = hub.connect({ send: (message) => got.push({ ...message }), close() {} });
+  raw.receive(JSON.stringify(hello));
+  await settled();
+  raw.closed();
+  return got.at(-1)?.message;
+}
 const refused = (reason: string) => ({ last: reason, ended: true });
 
 /** A view of its own, past the client, that sends what it is given. */
@@ -288,6 +298,13 @@ describe("joining", () => {
       refused("unsupported-protocol"),
     );
     expect(await answers({ ...hello, schema: 999 })).toEqual(refused("unsupported-schema"));
+    const newer = { protocols: [...SYNC_PROTOCOLS, 99] };
+    expect((await answers({ ...hello, ...newer })).ended).toBe(false);
+    expect(await answers({ ...hello, ...newer, schema: 1 })).toEqual(refused("unsupported-schema"));
+    expect(await why({ ...hello, protocols: [99] })).toContain("the server is the older");
+    expect(await why({ ...hello, protocols: [1] })).toContain("the view is the older");
+    expect(await why({ ...hello, schema: 999 })).toContain("the server is the older");
+    expect(await why({ ...hello, schema: 1 })).toContain("the view is the older");
     const bad = refused("invalid-message");
     expect(await answers("{")).toEqual(bad);
     expect(await answers({ ...hello, extra: 1 })).toEqual(bad);

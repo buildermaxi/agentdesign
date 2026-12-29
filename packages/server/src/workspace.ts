@@ -583,16 +583,22 @@ export function createWorkspace(folder: ServedFolder, options: WorkspaceOptions)
 /**
  * The design files in the folder at `path` and those under it. No link is followed, to a file or to
  * a folder: what it leads to is listed where it is, when that is in the folder served. (`readdir`'s
- * own `recursive` follows them on some runtimes.) A folder that cannot be read has none. The drafts
- * of a design are not listed: `get_document_info` gives them with it.
+ * own `recursive` follows them on some runtimes.) A folder that cannot be read has none, and is told to
+ * `failed`. The drafts of a design are not listed: `get_document_info` gives them with it.
  */
-export async function designsIn(path: string): Promise<string[]> {
-  const entries = await fs.readdir(path, { withFileTypes: true }).catch(() => []);
+export async function designsIn(
+  path: string,
+  failed?: (folder: string, error: unknown) => void,
+): Promise<string[]> {
+  const entries = await fs.readdir(path, { withFileTypes: true }).catch((error: unknown) => {
+    failed?.(path, error);
+    return [];
+  });
   const found = await Promise.all(
     entries.map(async (entry) => {
       const { name } = entry;
       if (name === RECOVERY_FOLDER) return [];
-      if (entry.isDirectory()) return designsIn(join(path, name));
+      if (entry.isDirectory()) return designsIn(join(path, name), failed);
       const design = entry.isFile() && name.endsWith(FILE_EXTENSION) && name !== FILE_EXTENSION;
       return design ? [join(path, name)] : [];
     }),
