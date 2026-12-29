@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { artboardSize, type Document, type NodeTag } from "../src/index.ts";
+import { growthRatio } from "./helpers.ts";
 
 const tokens: Document["tokens"] = {
   modes: ["light", "compact"],
@@ -17,6 +18,9 @@ function sizeOf(css: string, tag: NodeTag = "div", mode = "light") {
   const { width, height } = artboardSize({ tag, styles }, tokens, mode);
   return [width, height];
 }
+
+/** Reads a `width` that is a number of `digits` digits, in a unit it cannot read. */
+const longNumber = (digits: number) => sizeOf(`width: ${"9".repeat(digits)}%; height: 1px`);
 
 describe("the size of an artboard, as its styles tell it", () => {
   test.each([
@@ -53,6 +57,7 @@ describe("the size of an artboard, as its styles tell it", () => {
     ["width: 390px; height: 10px; display: none", [null, null]],
     ["width: 390px; height: 10px; scale: 2", [null, null]],
     ["width: 390px; height: 10px; transform: rotate(4deg)", [null, null]],
+    ["width: 390px; height: 10px; position: absolute; aspect-ratio: 1", [null, null]],
     ["width: 39em; height: 10px; font-size: larger", [null, null]],
   ])("only a render tells what is null: %s", (css, size) => {
     expect(sizeOf(css)).toEqual(size);
@@ -63,4 +68,8 @@ describe("the size of an artboard, as its styles tell it", () => {
       expect(sizeOf("width: 390px; height: 10px", tag)).toEqual([null, null]);
     }
   });
+
+  test("a number of many digits is read in a time that grows with its length alone", () => {
+    expect(growthRatio(longNumber, 2_000, 16_000)).toBeLessThan(24);
+  }, 60_000);
 });

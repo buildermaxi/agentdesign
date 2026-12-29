@@ -31,7 +31,7 @@ export function isCoordinate(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value) && Math.abs(value) <= MAX_COORDINATE;
 }
 
-const LENGTH = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(px|rem|em)$/i;
+const LENGTH = /^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(px|rem|em)$/i;
 
 /**
  * The width placement counts for an artboard with these styles: its border box as far as styles
@@ -243,6 +243,8 @@ export function artboardSize(
     PLAIN_TAGS.has(tag) &&
     SIZED_DISPLAYS.has(styles.display ?? "block") &&
     TRANSFORMS.every((property) => (styles[property] ?? "none") === "none") &&
+    // Placed so, a box with a ratio grows with its content, past its `width`.
+    (styles.position !== "absolute" || (styles["aspect-ratio"] ?? "auto") === "auto") &&
     // An `em` counts in it.
     (fontSize === undefined || lengthPx(fontSize, null, tokens, mode) !== null);
   if (!told) return { width: null, height: null };

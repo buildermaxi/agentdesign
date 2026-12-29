@@ -371,6 +371,25 @@ test("the size styles tell of an artboard is the one Chrome gives it, and the re
   expect(read.filter(({ width, height }) => width === null || height === null)).toEqual([]);
   expect(read).toEqual(await boardsOf({ nodeId: pageId, measure: true }));
 
+  // A ratio lets the content widen one placed absolutely, whatever its `width`: only a render tells.
+  const ratio = (await call("create_page", { name: "Ratio" }))["pageId"];
+  await call("insert_html", {
+    parent: ratio,
+    html: ["absolute", "relative"]
+      .map(
+        (position) =>
+          `<div style="position: ${position}; aspect-ratio: 1; width: 90px; height: 90px">` +
+          `<div style="width: 200px; height: 9px"></div></div>`,
+      )
+      .join(""),
+  });
+  const shown = await boardsOf({ nodeId: ratio, measure: true });
+  expect(shown.map(({ width }) => width)).toEqual([200, 90]);
+  for (const [i, { width, height }] of (await boardsOf({ nodeId: ratio })).entries()) {
+    expect([shown[i]?.width, null]).toContain(width);
+    expect([shown[i]?.height, null]).toContain(height);
+  }
+
   // Left to its content: get_document_info renders it, as get_tree does when asked.
   const other = (await call("create_page", { name: "Content" }))["pageId"];
   await call("insert_html", {
@@ -380,7 +399,7 @@ test("the size styles tell of an artboard is the one Chrome gives it, and the re
   const { document } = (await call("get_document_info")) as {
     document: { pages: { artboards: Board[] }[] };
   };
-  expect(document.pages[1]?.artboards).toMatchObject([
+  expect(document.pages.at(-1)?.artboards).toMatchObject([
     // The margins of the child are its artboard's: none adds to its height.
     { width: 200, height: 62, measured: ["height"] },
   ]);
