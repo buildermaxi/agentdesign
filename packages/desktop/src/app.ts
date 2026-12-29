@@ -49,6 +49,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   protocol,
   safeStorage,
   session,
@@ -797,6 +798,14 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     requests.listHome();
     sendAgents(shownPage());
   }
+
+  const onWake = () => {
+    if (!places.link.remote) return;
+    for (const { page } of openPages.values()) page.links.cut();
+    places.wake();
+  };
+  powerMonitor.on("resume", onWake);
+  window.once("closed", () => powerMonitor.off("resume", onWake));
 
   async function setAccess(origin: string, id: string, secret: string): Promise<void> {
     const refused = await places.servers.setAccess(origin, id, secret);

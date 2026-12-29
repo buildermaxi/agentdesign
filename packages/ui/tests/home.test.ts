@@ -11,7 +11,7 @@ import {
 import { startRenderer } from "../src/app.ts";
 import { CONNECT_AGENT, shownProjects } from "../src/home.tsx";
 import { folderLabel } from "../src/place-names.ts";
-import { timeAgo } from "../src/time-ago.ts";
+import { timeAgo, timeAt } from "../src/time-ago.ts";
 import { placesOf, SHOP } from "./places.ts";
 import { page, settle } from "./helpers.ts";
 import { localHost } from "./local-host.ts";
@@ -817,13 +817,23 @@ describe("the place of the window", () => {
 
   test("a server that is away is said in place of the cards, with this machine to work on", async () => {
     const h = home();
-    const away = { answers: false, message: "It does not answer. It is asked again." };
+    const since = "2026-12-29T14:32:00.000Z";
+    const away = {
+      step: "network",
+      since,
+      message: "It does not answer. It is asked again.",
+    } as const;
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP], away }) });
     await settle();
     const text = () => h.root()?.textContent ?? "";
     expect(text()).toContain("The server does not answer");
     expect(text()).toContain("design.example.com is tried again automatically.");
+    expect(text()).toContain(`Since ${timeAt(Date.parse(since))}`);
     expect(text()).not.toContain("Reading your projects…");
+    await h.click(h.button("Try now")!);
+    expect(h.sentOf("server-look")).toEqual([
+      { type: "server-look", origin: "https://design.example.com" },
+    ]);
     await h.click(h.button("Work on this computer")!);
     expect(h.sentOf("place-open")).toEqual([{ type: "place-open", place: null }]);
     h.deliver({
@@ -831,11 +841,25 @@ describe("the place of the window", () => {
       report: placesOf({
         here: "5a0b",
         servers: [SHOP],
-        away: { answers: true, message: "The server cannot be used: update it." },
+        away: { step: "server", since, message: "The server cannot be used: update it." },
       }),
     });
     await settle();
     expect(text()).toContain("The server cannot be used: update it.");
+    h.deliver({
+      type: "places",
+      report: placesOf({
+        here: "5a0b",
+        servers: [SHOP],
+        away: { step: "edge", since, message: "What protects it did not let this app in." },
+      }),
+    });
+    await settle();
+    expect(text()).toContain("did not let this app in");
+    expect(h.button("Try now")).toBeUndefined();
+    const settings = h.sent.length;
+    await h.click(h.button("Give it a service token")!);
+    expect(h.sent.length).toBeGreaterThan(settings);
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await h.report();
     expect(h.cards()).toHaveLength(4);

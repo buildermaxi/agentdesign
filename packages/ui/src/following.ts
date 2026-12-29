@@ -11,6 +11,7 @@ import type { HumanSession, Renderer } from "./app.ts";
 import type { CommentWork } from "./comments.ts";
 import type { ViewState } from "./editor.ts";
 import type { FieldDraft, Sharing, SharingActions } from "./sharing.tsx";
+import { timeAt } from "./time-ago.ts";
 
 /**
  * A document of a server as a page has it (#267, #268), in the app and in a browser alike: followed
@@ -21,6 +22,8 @@ export type Following = {
   readonly shared: SharedDocument;
   /** The link has been down for longer than `QUIET_LINK_MS`. */
   readonly late: boolean;
+  /** When the link went, or was first asked for: what shows is of then. `null` while it is there. */
+  readonly downSince: number | null;
   /** It is no longer followed: it was closed on the server, or refused. */
   readonly over: boolean;
   /** Leaving the page now may lose something: only the server's answer says that it has it. */
@@ -80,9 +83,11 @@ export function followDocument(options: FollowingOptions): Following {
   let lastField = 0;
   let late = false;
   let lateTimer: unknown = null;
+  let downSince: number | null = null;
 
   /** Says that the link is down, unless it is back at once. */
   function waitForLink(): void {
+    downSince ??= now();
     if (lateTimer !== null || late) return;
     lateTimer = timers.setTimeout(() => {
       lateTimer = null;
@@ -95,6 +100,7 @@ export function followDocument(options: FollowingOptions): Following {
     if (lateTimer !== null) timers.clearTimeout(lateTimer);
     lateTimer = null;
     late = false;
+    downSince = null;
   }
 
   function follow(): SharedDocument {
@@ -171,6 +177,9 @@ export function followDocument(options: FollowingOptions): Following {
     },
     get late() {
       return late;
+    },
+    get downSince() {
+      return downSince;
     },
     get over() {
       return isOver();
@@ -323,12 +332,24 @@ export const NOT_SHARED: Sharing = {
 };
 
 /** What a page says of document `name` while its link is down for long, `null` while it is not. */
-export function lateness({ late, shared }: Following, name: string): string | null {
+export function lateness({ late, downSince, shared }: Following, name: string): string | null {
   if (!late) return null;
-  if (shared.document === null) return `Opening ${name}…`;
+  const { status } = shared.client;
+  const stuck = status.state === "connecting" ? status.stuck : undefined;
+  if (shared.document === null) {
+    if (stuck === undefined) return `Opening ${name}…`;
+    return stuck === "text"
+      ? `The server answers, but does not give ${name}: trying again.`
+      : `Could not reach the server to open ${name}: trying again.`;
+  }
+  const since = downSince === null ? "" : ` since ${timeAt(downSince)}`;
+  const what =
+    stuck === "text"
+      ? `The server answers, but has not given ${name} as it is now${since}: trying again.`
+      : `The link to the server is down${since}: trying again.`;
   return shared.editable
-    ? `The link to the server is down: trying again. What you change in ${name} is sent once it is back.`
-    : `The link to the server is down: trying again. ${name} shows as it was last known.`;
+    ? `${what} What you change in ${name} is sent once it is back.`
+    : `${what} ${name} shows as it was then.`;
 }
 
 /** What a page says of document `name` that no longer follows the server's, or that is not saved. */

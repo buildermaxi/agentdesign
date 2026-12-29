@@ -43,7 +43,10 @@ export type PageRequests = {
    * waited for as long as it takes: given up, it could still close the document under its tab.
    */
   leave(document: string, discard: number | null): Promise<Left>;
-  /** One of the server's lists, or `null` when it has none, or none that makes sense. */
+  /**
+   * One of the server's lists, or `null` when it has none, or none that makes sense, or once the
+   * window left it: an answer that comes late is not about the next server.
+   */
   agents(): Promise<AgentsActivity | null>;
   work(): Promise<AgentWork | null>;
   fonts(): Promise<CachedFontFace[] | null>;
@@ -162,7 +165,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   ) {
     const reached = await link.reach();
     const value = await reached?.client.list(name).catch(() => null);
-    return read(value) ?? null;
+    return isLeft(link) ? null : (read(value) ?? null);
   }
 
   /**
