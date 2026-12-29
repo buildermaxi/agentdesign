@@ -19,11 +19,13 @@ import { type Agent, connectAgent, encodePng, type ToolResult } from "@opendesig
 import {
   FONT_INDEX_FILE,
   FONT_INDEX_VERSION,
+  createExportFiles,
   createFontService,
   createInstalledFonts,
   openFontLibrary,
   openImageLibrary,
   renderResources,
+  serveFolder,
 } from "@opendesign/server";
 import { createChromiumRenderer } from "@opendesign/server/chromium";
 import { app, protocol, session } from "electron";
@@ -47,6 +49,8 @@ const DIST = dirname(fileURLToPath(import.meta.url));
 const CORE_FIXTURES = join(DIST, "../packages/core/tests/fixtures");
 /** Where the two images of a capture that differs are written, to be looked at. */
 const IMAGES = join(DIST, "parity");
+/** And the PDFs of both: nothing here reads what a page draws. */
+const PDFS = join(DIST, "parity-pdf");
 const FONT = join(DIST, "../packages/server/tests/fixtures/fonts/Redacted-Regular.ttf");
 
 /** The app's data folder of the run: the images and the font the fixtures use. */
@@ -86,6 +90,8 @@ async function writeLibrary(folder: string): Promise<Record<string, string>> {
 
 /** The most nodes one `get_computed_styles` reads. */
 const MAX_NODES = 200;
+
+type ExportedPages = { pages: { width: number; height: number }[]; diagnostics: unknown[] };
 
 type Agents = { electron: Agent; headless: Agent };
 
@@ -135,6 +141,7 @@ async function main(): Promise<boolean> {
   app.enableSandbox();
   await app.whenReady();
   await rm(IMAGES, { recursive: true, force: true });
+  await rm(PDFS, { recursive: true, force: true });
   const folder = await realpath(await mkdtemp(join(tmpdir(), "opendesign-parity-")));
   try {
     return await run(folder);
@@ -162,6 +169,11 @@ async function run(folder: string): Promise<boolean> {
     ),
   });
 
+  await mkdir(PDFS, { recursive: true });
+  const pdfs = await serveFolder(PDFS);
+  if (!pdfs.ok) throw new Error(pdfs.message);
+  const exporting = createExportFiles(pdfs.folder);
+
   const design = createSession({ document: createDocument(), sessionSuffix: "parity" });
   let time = 0;
   const host = createMemoryHost(design, () => ++time, createMemoryCanvas());
@@ -172,6 +184,7 @@ async function run(folder: string): Promise<boolean> {
         renderer,
         images: { has: async (hash) => library.get(hash) !== undefined },
         fonts: createFontService(fontLibrary, installed),
+        files: exporting,
       },
       port: 0,
     });
@@ -180,6 +193,21 @@ async function run(folder: string): Promise<boolean> {
   };
   const [electron, headless] = await Promise.all([serveWith(renderWindow), serveWith(chromium)]);
   const agents = { electron, headless };
+  /** Exports the nodes as one PDF from both, kept to be looked at, and gives where they differ. */
+  const comparePdf = async (what: string, nodeIds: string[], mode?: string): Promise<string[]> => {
+    const exported = async (agent: Agent, engine: string) => {
+      const path = join(PDFS, `${what.replaceAll(" ", "-")}-${engine}.pdf`);
+      const args = { nodeIds, path, format: "pdf", overwrite: true, ...(mode && { mode }) };
+      const { pages, diagnostics } = output<ExportedPages>(await agent.call("export_file", args));
+      return { pages, diagnostics };
+    };
+    const expected = await exported(electron, "electron");
+    const actual = await exported(headless, "headless");
+    const differs = differences(expected, actual);
+    if (expected.pages.length !== nodeIds.length) differs.push(`${expected.pages.length} pages`);
+    return differs.map((line) => `${what}, export_file: ${line}`);
+  };
+  const boards: string[] = [];
   const write = async <T>(tool: string, args: Record<string, unknown>) =>
     output<T>(await electron.call(tool, args));
 
@@ -227,6 +255,8 @@ async function run(folder: string): Promise<boolean> {
     }
     await both("render_breakpoints", { artboardId: board });
     await both("render_modes", { artboardId: board });
+    boards.push(board);
+    differs.push(...(await comparePdf(name, [board])));
     // What the fixture is there to show is in it: two empty answers are the same too.
     const expect = (what: string, expected: readonly string[], found: readonly string[]) => {
       const same =
@@ -258,6 +288,9 @@ async function run(folder: string): Promise<boolean> {
       console.log(`${differs.length === 0 ? "same  " : "DIFFER"} ${fixture.name}`);
       for (const line of differs) console.log(`  ${line}`);
     }
+    const together = await comparePdf("every fixture", boards, PARITY_MODES[1]);
+    for (const line of together) console.log(`DIFFER ${line}`);
+    if (together.length > 0) same = 0;
   } finally {
     await Promise.all([electron.close(), headless.close(), chromium.close()]);
     renderWindow.close();

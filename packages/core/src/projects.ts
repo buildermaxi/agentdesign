@@ -43,10 +43,10 @@ export const MAX_PROJECT_NAME_LENGTH = 200;
 export const DESIGN_EXTENSION = ".opendesign";
 
 /** Characters no file name may hold on one of the platforms the app runs on, but control ones. */
-const FORBIDDEN_NAME = /[/\\:*?"<>|]/;
+export const FORBIDDEN_NAME = /[/\\:*?"<>|]/;
 
 /** Whether `name` holds a control character (U+0000 to U+001F, U+007F). */
-function hasControl(name: string): boolean {
+export function hasControl(name: string): boolean {
   for (let index = 0; index < name.length; index++) {
     const code = name.charCodeAt(index);
     if (code < 0x20 || code === 0x7f) return true;

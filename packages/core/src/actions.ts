@@ -180,6 +180,14 @@ export const ACTIONS = [
     menu: { menu: "File", group: 2 },
   },
   {
+    id: "export",
+    title: "Export…",
+    kind: "main",
+    scope: "global",
+    shortcuts: all(modShift("E")),
+    menu: { menu: "File", group: 2 },
+  },
+  {
     id: "export-bundle",
     title: "Export Bundle…",
     kind: "main",

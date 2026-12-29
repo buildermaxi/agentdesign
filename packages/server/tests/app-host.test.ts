@@ -43,6 +43,7 @@ const renderer: Renderer = {
   capture: async () => ({ ok: true, bytes: await png(), width: 1, height: 1, scale: 1 }) as never,
   measure: async () => ({ ok: true, elements: [] }),
   accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
+  print: async () => ({ ok: true, bytes: new Uint8Array(), pages: [] }),
 };
 const native: NativeSide = {
   renderer,
@@ -337,6 +338,41 @@ describe("what a person does to files", () => {
       // oxlint-disable-next-line no-await-in-loop -- one server after the other
       expect((await fs.readFile(archive)).subarray(0, 2).toString()).toBe("PK");
     }
+  });
+
+  test("nodes are exported where the person says, over what they agreed to replace alone", async () => {
+    const bot = await agent();
+    const { path } = await call(bot, "create_file", { path: file("a") });
+    const { pageId } = await call(bot, "create_page", { name: "P", file: path });
+    const size = { width: 90, height: 90 };
+    const board = async (name: string) =>
+      (await call(bot, "create_artboard", { pageId, name, ...size, file: path })).nodeId as string;
+    const nodes = [await board("A"), await board("B")];
+    const { id } = shown[0] as HostDocument;
+    const asked = { document: id, scale: 1, mode: "default", replace: false };
+    const to = join(base, "out", "a.pdf");
+    const pdf = { ...asked, nodes, to, format: "pdf" };
+    expect(await client.act("export-nodes", pdf)).toEqual({ ok: true });
+    expect(await fs.readdir(join(base, "out"))).toEqual(["a.pdf"]);
+    await fs.writeFile(to, "theirs");
+    expect(await client.act("export-nodes", pdf)).toMatchObject({ reason: "already-exists" });
+    expect(await read(to)).toBe("theirs");
+    expect(await client.act("export-nodes", { ...pdf, replace: true })).toEqual({ ok: true });
+    expect(await read(to)).not.toBe("theirs");
+    for (const wrong of [
+      { format: "svg" },
+      { scale: 100 },
+      { mode: "nope" },
+      { nodes: ["nope"] },
+      { document: "nope" },
+      { to: join(base, "out", "a.png") },
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      expect(await client.act("export-nodes", { ...pdf, replace: true, ...wrong })).toMatchObject({
+        ok: false,
+      });
+    }
+    expect(await fs.readdir(join(base, "out"))).toEqual(["a.pdf"]);
   });
 
   test("Home's actions leave an open design alone", async () => {

@@ -17,9 +17,9 @@ Without it, `bun run check` fails.
 <!-- generated: connections -->
 | Connection | Given by | Tools | Without | A design is named by |
 | --- | --- | --- | --- | --- |
-| App | the desktop app, on its own machine | 60 | nothing | its absolute path |
-| Folder | `agentdesign serve <folder>`, on its own machine | 57 | `add_image`, `list_fonts`, `add_google_font` | its absolute path |
-| Remote, write | `agentdesign serve --remote`, with the `write` role in the project | 58 | `list_fonts`, `add_google_font` | `opendesign://…`, never a path |
+| App | the desktop app, on its own machine | 61 | nothing | its absolute path |
+| Folder | `agentdesign serve <folder>`, on its own machine | 58 | `add_image`, `list_fonts`, `add_google_font` | its absolute path |
+| Remote, write | `agentdesign serve --remote`, with the `write` role in the project | 58 | `list_fonts`, `add_google_font`, `export_file` | `opendesign://…`, never a path |
 | Remote, read | `agentdesign serve --remote`, with the `read` role in the project | 20 | every tool that writes, or reads what only a writer makes | `opendesign://…`, never a path |
 <!-- end: connections -->
 
@@ -70,6 +70,7 @@ The first sentence of each tool's description, and that of the connections told 
 | Tool | Does | App | Folder | Remote, write | Remote, read |
 | --- | --- | --- | --- | --- | --- |
 | `screenshot` | Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel): look at it after each set of writes.<br>**Remote, read:** Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel). | yes | yes | yes | yes |
+| `export_file` | Writes a node, without what is behind it, to a file on the user's disk: an image, transparent but for `jpeg`, or a `pdf` with a page per node. | yes | yes | – | – |
 | `get_computed_styles` | Measures nodes as Chrome lays them out. | yes | yes | yes | yes |
 | `lint` | Checks a node and everything inside it as Chrome renders it. | yes | yes | yes | yes |
 | `render_breakpoints` | Renders an artboard at several widths, without changing it. | yes | yes | yes | yes |

@@ -32,6 +32,7 @@ const native: NativeSide = {
     capture: async () => ({ ok: false, reason: "render-failed", message: "No window here." }),
     measure: async () => ({ ok: true, elements: [] }),
     accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
+    print: async () => ({ ok: true, bytes: new Uint8Array(), pages: [] }),
   },
   shrink: async (png) => png,
   async trash(path) {

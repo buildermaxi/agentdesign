@@ -31,11 +31,15 @@ import {
   isRejection,
   fontFamilyKey,
   isAssetReference,
+  EXPORT_FORMATS,
   HISTORY_LIMIT,
   MAX_BATCH_ENTRIES,
   MAX_COMMENT_LENGTH,
+  MAX_EXPORT_NODES,
+  MAX_EXPORT_SCALE,
   MAX_TABS,
   MAX_VARIANTS,
+  MIN_EXPORT_SCALE,
   NODE_TYPES,
   parseDeclarationList,
   replaceDeclarationImages,
@@ -116,7 +120,9 @@ import {
 import type { CallSubject, DocumentReached } from "./calls.ts";
 import { type ChangeEntry, DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./changes.ts";
 import { cutAccessibilityTree } from "./accessibility.ts";
+import { type ExportFiles, exportToFile } from "./export-file.ts";
 import {
+  artboardNodes,
   type ContrastPaint,
   DEFAULT_BREAKPOINTS,
   heldAssets,
@@ -226,7 +232,7 @@ export type ToolServices = {
    */
   images?: Pick<AssetStore, "has">;
   /**
-   * The hidden render window. Without it, `screenshot`, `get_computed_styles`, `lint`,
+   * The hidden render window. Without it, `screenshot`, `export_file`, `get_computed_styles`, `lint`,
    * `render_breakpoints` and `get_accessibility_tree` are absent.
    */
   renderer?: Renderer;
@@ -242,6 +248,8 @@ export type ToolServices = {
    * and no tool takes a `transactionId`.
    */
   transactions?: Transactions;
+  /** The disk its clients share with it. Without it, `export_file` is absent. */
+  files?: ExportFiles;
   /**
    * For a host whose clients share no disk with it: designs are named by reference, never by path,
    * and a tool that takes a file of the client's machine takes none (`ToolForm`).
@@ -273,7 +281,8 @@ export type ToolNeed =
   | "renderer"
   | "app"
   | "fonts"
-  | "transactions";
+  | "transactions"
+  | "files";
 
 /**
  * What a tool does in a transaction (#73). `staged`: it takes an optional `transactionId`, and
@@ -316,6 +325,7 @@ type ToolContext = {
   app: AppService | undefined;
   fonts: FontService | undefined;
   transactions: Transactions | undefined;
+  files: ExportFiles | undefined;
   references: FileReferences | undefined;
   connection: Connection;
   author: Author;
@@ -446,7 +456,7 @@ function defineTool<S extends z.ZodObject>(definition: {
     servedTo,
     register(server, services, connection, { reached, caller } = {}) {
       if (!servedTo(connection)) return;
-      const { documents, assets, renderer, app, fonts, transactions, references } = services;
+      const { documents, assets, renderer, app, fonts, transactions, files, references } = services;
       const form: ToolForm =
         (references === undefined ? undefined : definition.byReference) ?? definition;
       const images = assets ?? services.images;
@@ -543,6 +553,7 @@ function defineTool<S extends z.ZodObject>(definition: {
             app,
             fonts,
             transactions,
+            files,
             references,
             connection,
             author,
@@ -727,7 +738,7 @@ const REFERENCE_ARG = z
 const TRANSACTION_ID_ARG = z
   .string()
   .optional()
-  .describe(`Transaction ID (${see("workflow")}).`);
+  .describe(`See ${see("workflow")}.`);
 
 /**
  * On every write that does work: its rule is where get_comments and undo_comment_changes send, in
@@ -1560,6 +1571,53 @@ export const TOOLS: readonly ToolDefinition[] = [
       });
       if (!exported.ok) return readError(exported);
       return { ok: true, output: { html: exported.html } };
+    },
+  }),
+  defineTool({
+    name: "export_file",
+    needs: ["document", "renderer", "files"],
+    // It writes a file of the user's, never the design.
+    annotations: writes(true, true),
+    work: false,
+    forReaders: true,
+    // What is staged is no work to deliver yet, and the document as it is would not have it.
+    transaction: "refused",
+    description:
+      "Writes a node, without what is behind it, to a file on the user's disk: an image, transparent but for `jpeg`, or a " +
+      "`pdf` with a page per node. Keeps a file that is there (`already-exists`), unless `overwrite`. " +
+      "Returns `path`, and `width` and `height` in pixels, or `pages`.",
+    inputSchema: z.strictObject({
+      nodeIds: z.array(z.string()).min(1).max(MAX_EXPORT_NODES).describe("One for an image."),
+      path: z.string().describe("Absolute, with the extension of `format`."),
+      format: z.enum(EXPORT_FORMATS),
+      scale: z
+        .number()
+        .min(MIN_EXPORT_SCALE)
+        .max(MAX_EXPORT_SCALE)
+        .optional()
+        .describe("Image pixels per CSS pixel. Default 1."),
+      mode: modeArg,
+      overwrite: z.boolean().optional(),
+    }),
+    run: async (
+      { nodeIds, path, format, scale = 1, mode, overwrite = false },
+      { host, renderer, files, fonts },
+    ) => {
+      const read = await host.read();
+      if (!read.ok) return hostError(read);
+      if (renderer === undefined || files === undefined) return noRenderWindow();
+      const { document } = read;
+      const exported = await exportToFile(
+        { document, nodeIds, path, format, scale, mode, overwrite },
+        { renderer, files, fonts },
+      );
+      if (!exported.ok) {
+        const { kind, reason, message } = exported;
+        if (kind === "read") return readError(exported);
+        return { ok: false, error: { kind, reason, message } };
+      }
+      const { ok: _, diagnostics, ...file } = exported;
+      return { ok: true, output: withDiagnostics(file, diagnostics) };
     },
   }),
   defineTool({
@@ -3384,15 +3442,6 @@ function setsFamily(write: StyleWrite, outcome: Outcome & { ok: true }): boolean
       value !== null &&
       !rejected.some((each) => each.property === property && each.value === value),
   );
-}
-
-/** Every node of the artboards holding those of `ids` that `doc` has: what a capture renders. */
-function artboardNodes(doc: Document, ids: readonly string[]): string[] {
-  const boards = new Set(
-    ids.filter((each) => Object.hasOwn(doc.nodes, each)).map((each) => artboardOf(doc, each)),
-  );
-  const children = childrenIndex(doc);
-  return [...boards].flatMap((board) => subtree(doc, board, children));
 }
 
 /** The mode a capture renders when none is asked: the first. */

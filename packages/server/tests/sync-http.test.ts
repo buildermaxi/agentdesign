@@ -41,6 +41,7 @@ const renderer: ChromiumRenderer = {
   },
   measure: async () => ({ ok: true, elements: [] }),
   accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
+  print: async () => ({ ok: true, bytes: new Uint8Array(), pages: [] }),
   close: async () => undefined,
 };
 const PHOTO = join(import.meta.dir, "../../core/tests/fixtures/images/photo.png");

@@ -1,5 +1,11 @@
-import { checkProjectName, DESIGN_EXTENSION, type ResolvedImage } from "@opendesign/core";
-import { addImages, type AssetStore } from "@opendesign/mcp";
+import {
+  checkProjectName,
+  DESIGN_EXTENSION,
+  isExportFormat,
+  isExportScale,
+  type ResolvedImage,
+} from "@opendesign/core";
+import { addImages, type AssetStore, type ExportServices, exportToFile } from "@opendesign/mcp";
 import { basename, dirname, join } from "node:path";
 import type { AssetUsage } from "./asset-usage.ts";
 import { createFileAtomic, type CreateResult, type WriteResult } from "./atomic-write.ts";
@@ -23,6 +29,8 @@ export type DocumentActionsOptions = {
   library: ImageLibrary;
   usage: AssetUsage;
   images: AssetStore;
+  /** What writes nodes as images and PDFs. */
+  exporting: ExportServices;
   /** Writes over what is there, and records the images it uses. */
   writeFile(path: string, text: string): Promise<WriteResult>;
   /**
@@ -48,6 +56,7 @@ type DocumentAction =
   | "move"
   | "copy"
   | "export"
+  | "export-nodes"
   | "extract"
   | "add-image"
   | "add-images";
@@ -203,6 +212,16 @@ export function createDocumentActions(
       return outcome.ok
         ? { ok: true, path: outcome.path, missing: outcome.missing }
         : failed(outcome.message);
+    },
+    async "export-nodes"({ document: id, nodes, to, format, scale, mode, replace }) {
+      if (!isExportFormat(format) || !isExportScale(scale)) return failed("it is no known format.");
+      const now = await service.find(id)?.host.read();
+      if (now === undefined) return CLOSED;
+      if (!now.ok) return failed(now.message, now.reason);
+      const { document } = now;
+      const asked = { document, nodeIds: nodes, path: to, format, scale, mode, overwrite: replace };
+      const outcome = await exportToFile(asked, options.exporting);
+      return outcome.ok ? { ok: true } : failed(outcome.message, outcome.reason);
     },
     async extract({ bundle, to }) {
       // Before anything is written: nothing is created that could not be opened.

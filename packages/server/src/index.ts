@@ -57,6 +57,8 @@ export {
   type DocumentView,
   type LoadedDocument,
 } from "./document-service.ts";
+export { createExportFiles } from "./export-files.ts";
+export { serveFolder } from "./folder.ts";
 export {
   type CachedFace,
   type CachedFamily,
@@ -103,9 +105,11 @@ export {
   measureNodes,
   pageReady,
   type PageSession,
+  printNodes,
   RenderError,
   setDensity,
 } from "./page.ts";
+export { pdfPages } from "./pdf.ts";
 export { type HowToWrite, type SaveDesign } from "./save-design.ts";
 export { THUMBNAIL_MAX_RATIO, THUMBNAIL_SIDE } from "./thumbnail-page.ts";
 export { openZip } from "./zip.ts";

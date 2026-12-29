@@ -116,7 +116,7 @@ const NO_LINKS: ReadonlySet<string> = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP",
  */
 export async function createFileAtomic(
   path: string,
-  data: string,
+  data: string | Uint8Array,
   ops: CreateFileOps = CREATE_OPS,
   mode = 0o666,
 ): Promise<CreateResult> {
@@ -149,14 +149,14 @@ export async function createFileAtomic(
 /** Writes and flushes a file that must not exist yet; removes it if that fails once created. */
 async function writeNew(
   path: string,
-  data: string,
+  data: string | Uint8Array,
   ops: Pick<AtomicWriteOps, "open" | "rm">,
   mode: number,
 ) {
   const handle = await ops.open(path, "wx", mode);
   let closed = false;
   try {
-    await handle.writeFile(data, "utf8");
+    await handle.writeFile(data, typeof data === "string" ? "utf8" : undefined);
     await handle.sync();
     closed = true;
     // A close can report a write that failed late: the file is then not trusted either.

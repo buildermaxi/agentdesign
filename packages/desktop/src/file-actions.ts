@@ -1,4 +1,13 @@
-import { DESIGN_EXTENSION, projectName } from "@opendesign/core";
+import {
+  DESIGN_EXTENSION,
+  EXPORT_EXTENSIONS,
+  exportFileName,
+  type ExportFormat,
+  type ExportOutcome,
+  type ExportRequest,
+  hasExportExtension,
+  projectName,
+} from "@opendesign/core";
 import {
   type ActionFailure,
   type ActionInput,
@@ -10,7 +19,7 @@ import { basename, dirname, join } from "node:path";
 import type { Tab, Tabs } from "./tabs.ts";
 
 /**
- * Rename, Move to…, Save a Copy… (#168) and Export Bundle… (#71): what the human does with the file
+ * Rename, Move to…, Save a Copy… (#168), Export… (#5) and Export Bundle… (#71): what the human does with the file
  * of an open document, which stays open meanwhile. The server does it, where the dialog says.
  */
 export type FileActions = {
@@ -25,6 +34,11 @@ export type FileActions = {
    * its last changes on disk first (#71).
    */
   exportBundle(): Promise<void>;
+  /**
+   * Writes nodes of the tab's document as images or a PDF: one file where the save dialog says, or
+   * one for each node in the folder picked, none over another.
+   */
+  exportNodes(id: number, request: ExportRequest): Promise<ExportOutcome>;
   /**
    * Opens a design in a tab. A bundle is extracted next to it first, its images into the library;
    * where the save dialog says when that place is taken.
@@ -45,6 +59,10 @@ export type FileActionsDeps = {
   choosePath(suggested: string, title: string): Promise<string | null>;
   /** The bundle's save dialog, `suggested` first. `null`: canceled. */
   chooseBundlePath(suggested: string): Promise<string | null>;
+  /** The save dialog of an exported file, `suggested` first. `null`: canceled. */
+  chooseExportPath(suggested: string, format: ExportFormat): Promise<string | null>;
+  /** Picks the folder of several, `current` first. `null`: canceled. */
+  chooseExportFolder(current: string): Promise<string | null>;
   /** Where the design of a bundle goes, `suggested` being taken (`problem`). `null`: canceled. */
   chooseDesignPath(suggested: string, problem: string): Promise<string | null>;
   isBundle(path: string): boolean;
@@ -128,6 +146,57 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
       }
     },
 
+    async exportNodes(id, { nodes, format, scale, mode }) {
+      const tab = tabs.list().find((open) => open.id === id);
+      const [first] = nodes;
+      if (tab === undefined || first === undefined) return failure("The design is closed.");
+      const write = (ids: string[], to: string, replace: boolean) =>
+        act("export-nodes", {
+          document: tab.document,
+          nodes: ids,
+          to,
+          format,
+          scale,
+          mode,
+          replace,
+        });
+      const [extension = ""] = EXPORT_EXTENSIONS[format];
+      const near = dirname(tab.path);
+
+      if (nodes.length === 1 || format === "pdf") {
+        const name = nodes.length === 1 ? exportFileName(first.name) : projectName(tab.path);
+        const picked = await deps.chooseExportPath(join(near, `${name}${extension}`), format);
+        if (picked === null) return CANCELED;
+        // As `designPath`: only the name typed was asked about.
+        const typed = hasExportExtension(picked, format);
+        const to = typed ? picked : `${picked}${extension}`;
+        const ids = nodes.map((node) => node.id);
+        const written = await withLastChanges(tab, () => write(ids, to, typed));
+        if (written.ok) return { ok: true };
+        return failure(isTaken(written) ? `${basename(to)} already exists.` : written.message);
+      }
+
+      const folder = await deps.chooseExportFolder(near);
+      if (folder === null) return CANCELED;
+      const lost = await tabs.settled(tab.id);
+      if (lost !== null) return failure(`${lost}.`);
+      for (const [done, { id: node, name }] of nodes.entries()) {
+        const file = exportFileName(name);
+        let written: ActionOutput<"export-nodes"> = { ok: false, reason: TAKEN, message: "" };
+        for (let n = 1; !written.ok && isTaken(written) && n <= MAX_SAME_NAME; n++) {
+          const to = join(folder, `${file}${n === 1 ? "" : ` ${n}`}${extension}`);
+          // oxlint-disable-next-line no-await-in-loop -- each name once the last is taken
+          written = await write([node], to, false);
+        }
+        if (!written.ok) {
+          const why = isTaken(written) ? "every name for it is taken." : written.message;
+          const before = done === 0 ? "" : ` ${done} of ${nodes.length} were exported before it.`;
+          return failure(`“${name}” was not exported: ${why}${before}`);
+        }
+      }
+      return { ok: true };
+    },
+
     async open(path) {
       if (!deps.isBundle(path)) return tabs.open(path);
       let to: string | null = null;
@@ -152,6 +221,14 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
     },
   };
 }
+
+const CANCELED: ExportOutcome = { ok: false, reason: "canceled", message: "Nothing was picked." };
+const failure = (message: string): ExportOutcome => ({ ok: false, reason: "failed", message });
+/** What the server answers for a file that is there, and was not to be replaced. */
+const TAKEN = "already-exists";
+const isTaken = (outcome: object) => "reason" in outcome && outcome.reason === TAKEN;
+/** The most files of one name side by side: `Home.png`, `Home 2.png`… */
+const MAX_SAME_NAME = 1000;
 
 /**
  * The design a save dialog's answer names. One typed without the extension gets it, and that file

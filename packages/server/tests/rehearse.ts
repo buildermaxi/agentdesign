@@ -212,6 +212,7 @@ const NO_WINDOW: NativeSide = {
     capture: async () => ({ ok: false, reason: "render-failed", message: "No window." }),
     measure: async () => ({ ok: false, reason: "render-failed", message: "No window." }),
     accessibility: async () => ({ ok: false, reason: "render-failed", message: "No window." }),
+    print: async () => ({ ok: false, reason: "render-failed", message: "No window." }),
   },
   shrink: async () => null,
   trash: async () => undefined,

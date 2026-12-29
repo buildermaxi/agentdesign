@@ -4,6 +4,7 @@ import { createAgentActivity } from "./agent-activity.ts";
 import { defaultAssetsFolder, defaultFontsFolder } from "./assets-folder.ts";
 import { type ChromiumRenderer, createChromiumRenderer } from "./chromium.ts";
 import { createDocumentActions } from "./document-actions.ts";
+import { createExportFiles } from "./export-files.ts";
 import type { ServedDocument } from "./document.ts";
 import { openDesigns } from "./designs.ts";
 import { serveFolder } from "./folder.ts";
@@ -81,6 +82,7 @@ export async function serve(
     await designs.close();
   };
   const renderer = options.renderer ?? createChromiumRenderer({ resources });
+  const exportFiles = createExportFiles(folder);
   const activity = createAgentActivity({
     documentOf(on) {
       const document =
@@ -106,6 +108,7 @@ export async function serve(
         library,
         usage,
         images: createImageImport({ library, version: SERVER_VERSION }),
+        exporting: { files: exportFiles, renderer, fonts: undefined },
         writeFile: async (path, text) =>
           usage.writeDesign(path, text, () => writeDesignFile(path, text)),
         owned: false,
@@ -158,6 +161,7 @@ export async function serve(
       app,
       renderer,
       images: resources,
+      files: exportFiles,
     },
     place: { kind: "folder", path: folder.root },
     ...(options.port === undefined ? {} : { port: options.port }),

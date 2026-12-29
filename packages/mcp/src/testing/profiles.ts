@@ -20,7 +20,7 @@ const without = (...needs: ToolNeed[]) =>
 
 const REMOTE = {
   references: true,
-  services: without("fonts"),
+  services: without("fonts", "files"),
   place: { kind: "project", id: "0123456789abcdef", name: "Shop" },
   caller: "ann/laptop",
 } as const;

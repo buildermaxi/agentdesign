@@ -1,3 +1,4 @@
+import type { ExportRequest } from "@opendesign/core";
 import type { ActionFailure, HostAction } from "@opendesign/server";
 import { describe, expect, test } from "bun:test";
 import { createFileActions, type RunAction } from "../src/file-actions.ts";
@@ -46,6 +47,14 @@ function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
       },
       chooseBundlePath: async (suggested) => {
         suggestions.push(suggested);
+        return person.picked;
+      },
+      chooseExportPath: async (suggested, format) => {
+        suggestions.push(`${format}: ${suggested}`);
+        return person.picked;
+      },
+      chooseExportFolder: async (current) => {
+        suggestions.push(`folder: ${current}`);
         return person.picked;
       },
       chooseDesignPath: async (suggested) => {
@@ -182,5 +191,95 @@ describe("opening", () => {
     expect(await h.actions.open("/d/b.opendesign.zip")).toBe(false);
     expect(h.status()).toBe("Could not open the bundle b.opendesign.zip: It is no zip.");
     expect(h.opened).toEqual([]);
+  });
+});
+
+const sent = (h: ReturnType<typeof harness>) =>
+  h.asked.map(([, input]) => {
+    const { nodes: ids, to, replace } = input as { nodes: string[]; to: string; replace: boolean };
+    return [ids.join(), to, replace];
+  });
+
+describe("Export…", () => {
+  const taken: ActionFailure = { ok: false, reason: "already-exists", message: "`x` exists." };
+  const nodes = [
+    { id: "n1", name: "Home" },
+    { id: "n2", name: "a/b: c" },
+    { id: "n3", name: "Home" },
+  ];
+  const [home, odd] = nodes as [(typeof nodes)[0], (typeof nodes)[0]];
+  const png: ExportRequest = { nodes: [home], format: "png", scale: 2, mode: "dark" };
+
+  test("one node goes where the dialog says, over a file it asked about", async () => {
+    const h = harness();
+    h.picked = "/e/x.PNG";
+    expect(await h.actions.exportNodes(1, png)).toEqual({ ok: true });
+    expect(h.suggestions).toEqual(["png: /d/Home.png"]);
+    const input = { document: "doc", nodes: ["n1"], to: "/e/x.PNG", format: "png", scale: 2 };
+    expect(h.asked).toEqual([["export-nodes", { ...input, mode: "dark", replace: true }]]);
+  });
+
+  test("the name suggested is one a file may have, and several pages take the design's", async () => {
+    const h = harness();
+    await h.actions.exportNodes(1, { ...png, nodes: [odd], format: "jpeg" });
+    await h.actions.exportNodes(1, { ...png, nodes: [odd], format: "pdf" });
+    await h.actions.exportNodes(1, { ...png, nodes, format: "pdf" });
+    expect(h.suggestions).toEqual(["jpeg: /d/a-b- c.jpg", "pdf: /d/a-b- c.pdf", "pdf: /d/a.pdf"]);
+  });
+
+  test("a name typed without the extension gets it, and never replaces that file", async () => {
+    const h = harness({ "export-nodes": [taken] });
+    h.picked = "/e/v1.0";
+    expect(await h.actions.exportNodes(1, { ...png, nodes, format: "pdf" })).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "v1.0.pdf already exists.",
+    });
+    expect(sent(h)).toEqual([["n1,n2,n3", "/e/v1.0.pdf", false]]);
+  });
+
+  test("several images go in a folder, each to a name that is free", async () => {
+    const h = harness({ "export-nodes": [taken, { ok: true }, { ok: true }, taken, taken] });
+    h.picked = "/e";
+    expect(await h.actions.exportNodes(1, { ...png, nodes })).toEqual({ ok: true });
+    expect(h.suggestions).toEqual(["folder: /d"]);
+    expect(sent(h)).toEqual([
+      ["n1", "/e/Home.png", false],
+      ["n1", "/e/Home 2.png", false],
+      ["n2", "/e/a-b- c.png", false],
+      ["n3", "/e/Home.png", false],
+      ["n3", "/e/Home 2.png", false],
+      ["n3", "/e/Home 3.png", false],
+    ]);
+  });
+
+  test("one of several that fails ends it, and says how many were written", async () => {
+    const h = harness({ "export-nodes": [{ ok: true }, failed("The disk is full.")] });
+    h.picked = "/e";
+    expect(await h.actions.exportNodes(1, { ...png, nodes })).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "“a/b: c” was not exported: The disk is full. 1 of 3 were exported before it.",
+    });
+    expect(h.asked).toHaveLength(2);
+  });
+
+  test("nothing is written when it is canceled, or when a change of the person is not there", async () => {
+    const h = harness();
+    for (const asked of [png, { ...png, nodes }]) {
+      h.picked = null;
+      h.lost = null;
+      // oxlint-disable-next-line no-await-in-loop -- one dialog, then the next
+      expect(await h.actions.exportNodes(1, asked)).toMatchObject({ reason: "canceled" });
+      h.picked = "/e/x.png";
+      h.lost = "the server did not take a change of yours";
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      expect(await h.actions.exportNodes(1, asked)).toMatchObject({
+        reason: "failed",
+        message: "the server did not take a change of yours.",
+      });
+    }
+    expect(await h.actions.exportNodes(9, png)).toMatchObject({ reason: "failed" });
+    expect(h.asked).toEqual([]);
   });
 });

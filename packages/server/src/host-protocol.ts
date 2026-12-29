@@ -111,6 +111,16 @@ export type HostActions = {
     document: string;
     to: string;
   }): { ok: true; path: string; missing: string[] } | ActionFailure;
+  /** Writes nodes to one file, an image or a PDF (#5). `replace`: as for `move`. */
+  "export-nodes"(input: {
+    document: string;
+    nodes: string[];
+    to: string;
+    format: string;
+    scale: number;
+    mode: string;
+    replace: boolean;
+  }): Done;
   /**
    * Extracts a bundle, its images into the library, and gives the design's file, to open. `taken`:
    * nothing was put anywhere, as the place, next to the bundle or `to`, is not free: `problem` says
@@ -165,7 +175,9 @@ export type ActionHandlers = {
 /** The image a program sends as bytes, not as JSON: it is not an action's input. */
 export const IMAGE_BYTES_ACTION = "image-bytes";
 
-type Shape = Readonly<Record<string, "text" | "text?" | "number?" | "flag" | "texts" | "object">>;
+type Shape = Readonly<
+  Record<string, "text" | "text?" | "number" | "number?" | "flag" | "texts" | "object">
+>;
 
 /** What each action is given: anything else is refused before it runs. */
 const SHAPES: Readonly<Record<HostAction, Shape>> = {
@@ -177,6 +189,15 @@ const SHAPES: Readonly<Record<HostAction, Shape>> = {
   move: { document: "text", to: "text", replace: "flag" },
   copy: { document: "text", to: "text", replace: "flag" },
   export: { document: "text", to: "text" },
+  "export-nodes": {
+    document: "text",
+    nodes: "texts",
+    to: "text",
+    format: "text",
+    scale: "number",
+    mode: "text",
+    replace: "flag",
+  },
   extract: { bundle: "text", to: "text?" },
   duplicate: { path: "text" },
   "rename-file": { path: "text", name: "text" },
@@ -217,6 +238,8 @@ function isOf(kind: Shape[string], value: unknown): boolean {
       return typeof value === "string";
     case "text?":
       return value === null || typeof value === "string";
+    case "number":
+      return Number.isFinite(value);
     case "number?":
       return value === null || Number.isSafeInteger(value);
     case "flag":
