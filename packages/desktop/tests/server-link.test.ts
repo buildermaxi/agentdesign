@@ -250,6 +250,19 @@ describe("a server of the window's own", () => {
       message: "it does not answer.",
     });
     expect((await own.now?.client.identity())?.ok).toBe(true);
+    // The window goes elsewhere all the same: it leaves no process behind.
+    own.drop();
+    expect(running).toEqual([]);
+    await Bun.sleep(20);
+    expect([running, own.told.reached.length, await own.reach()]).toEqual([[], 1, null]);
+  });
+
+  test("left while it starts, it keeps nobody waiting for it", async () => {
+    const own = link();
+    void own.start();
+    const reaching = own.reach();
+    expect((await own.quit([])).ok).toBe(true);
+    expect(await reaching).toBeNull();
   });
 });
 
@@ -354,6 +367,17 @@ describe("a server that was there", () => {
     // It is back: that it was waited for, and what was there instead, are no longer true.
     expect(joined.told.reports).toHaveLength(2);
     expect(joined.told.withdrawn).toEqual(joined.told.reports);
+  });
+
+  test("that stopped keeps nobody waiting for it once the window left it", async () => {
+    const theirs = await program(IDENTITY);
+    const joined = link({ port: theirs.port });
+    await joined.start();
+    await stop(theirs.server);
+    await until(() => joined.now === null);
+    const reaching = joined.reach();
+    await joined.quit([]);
+    expect(await reaching).toBeNull();
   });
 });
 

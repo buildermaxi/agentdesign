@@ -9,6 +9,9 @@ const MAX_RETRY_MS = 30_000;
 /** Between two looks at one that has none. */
 const FINE_MS = 60_000;
 
+/** What to do about a secret that could not be taken off the disk. */
+export const CANNOT_WRITE = "Check that agentdesign can write in its data folder, then try again.";
+
 export type ServersOptions = {
   store: PlacesStore;
   credentials: Credentials;
@@ -34,10 +37,12 @@ export type Servers = {
   signedIn(origin: string, account: Account): void;
   /**
    * What to show Cloudflare Access; two empty texts forget it. Gives why it is refused: it is tried
-   * first, and nothing is kept of one that does not pass.
+   * first, and nothing is kept of one that does not pass. `undefined`: something else was given for
+   * this server meanwhile, and nothing came of this.
    */
-  setAccess(origin: string, id: string, secret: string): Promise<string | null>;
-  remove(origin: string): void;
+  setAccess(origin: string, id: string, secret: string): Promise<string | null | undefined>;
+  /** Forgets a server and its secrets. False, the server still listed, when they stay on the disk. */
+  remove(origin: string): boolean;
 };
 
 type Watched = {
@@ -47,6 +52,8 @@ type Watched = {
   timer: ReturnType<typeof setTimeout> | undefined;
   /** The last look: an earlier one that answers after it says nothing. */
   looks: number;
+  /** The last thing given to show what is in front of it, or taken back. */
+  accesses: number;
 };
 
 export function createServers(options: ServersOptions): Servers {
@@ -61,6 +68,7 @@ export function createServers(options: ServersOptions): Servers {
       failures: 0,
       timer: undefined,
       looks: 0,
+      accesses: 0,
     };
     watched.set(origin, there);
     return there;
@@ -139,18 +147,23 @@ export function createServers(options: ServersOptions): Servers {
     async setAccess(origin, id, secret) {
       if (!isKept(origin)) return "This server is no longer in the list.";
       const access = credentials.of(origin);
+      const one = of(origin);
+      const accesses = ++one.accesses;
       if (id === "" && secret === "") {
-        access.keepHeaders(null);
+        const gone = access.keepHeaders(null);
         options.onAccess(origin);
         await lookBusy(origin);
-        return null;
+        return gone ? null : `The service token is still on the disk. ${CANNOT_WRITE}`;
       }
+      // One line each: a second would be another header.
+      const plain = !/[\r\n]/.test(id + secret);
       const read = readHeaders(`CF-Access-Client-Id: ${id}\nCF-Access-Client-Secret: ${secret}`);
-      if (!read.ok || id === "" || secret === "") {
+      if (!read.ok || !plain || id === "" || secret === "") {
         return "The client ID and the client secret are each one line of plain characters.";
       }
       const tried = await look(origin, { token: access.token, headers: () => read.headers });
       if (!isKept(origin)) return "This server is no longer in the list.";
+      if (one.accesses !== accesses) return undefined;
       if (!tried.ok && tried.reason === "elsewhere") {
         return "Cloudflare Access did not let this app in with them. Check that the service token is allowed for this server, and has not ended.";
       }
@@ -165,11 +178,15 @@ export function createServers(options: ServersOptions): Servers {
     remove(origin) {
       const one = of(origin);
       one.looks++;
+      one.accesses++;
       clearTimeout(one.timer);
-      watched.delete(origin);
-      credentials.of(origin).forget();
-      store.remove(origin);
+      const gone = credentials.of(origin).forget();
+      if (gone) {
+        watched.delete(origin);
+        store.remove(origin);
+      } else Object.assign(one, { state: { is: "signed-out" }, busy: false });
       onChange();
+      return gone;
     },
   };
 }

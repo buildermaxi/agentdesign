@@ -4,7 +4,7 @@ import type { Credentials } from "./credentials.ts";
 import type { PlacesStore } from "./places-store.ts";
 import type { RemoteLink, RemoteLinkOptions } from "./remote-link.ts";
 import type { ServerLink, ServerLinkOptions } from "./server-link.ts";
-import { createServers, type Servers } from "./servers.ts";
+import { CANNOT_WRITE, createServers, type Servers } from "./servers.ts";
 
 /** What the link of a place says, while the window is there. */
 export type LinkEvents = Pick<
@@ -136,11 +136,12 @@ export function createPlaces(options: PlacesOptions): Places {
       : current.at?.origin === at.origin && current.at.project === at.project;
 
   async function goTo(at: RemotePlace | null): Promise<boolean> {
-    if (leaving || isHere(at)) return false;
+    if (leaving || isHere(at) || (at !== null && !URL.canParse(at.origin))) return false;
     leaving = true;
     onChange();
     const left = await options.leave().finally(() => (leaving = false));
     if (left) {
+      current.link.drop();
       current = placeOf(at && remoteAddress(at.origin, at.project), false);
       store.open(at);
       options.onArrived();
@@ -188,14 +189,22 @@ export function createPlaces(options: PlacesOptions): Places {
     async signOut() {
       const { at } = current;
       if (at === null || !(await goTo(null))) return;
-      credentials.of(at.origin).tokens.forget();
+      if (!credentials.of(at.origin).tokens.forget()) {
+        events.report(`Your access to ${hostOf(at.origin)} is still on the disk. ${CANNOT_WRITE}`);
+      }
       await servers.tryNow(at.origin);
     },
     async remove(origin) {
       if (current.at?.origin === origin && !(await goTo(null))) return;
-      servers.remove(origin);
+      if (servers.remove(origin)) return;
+      events.report(
+        `${hostOf(origin)} was not removed: what this app keeps to enter it is still on the disk. ` +
+          CANNOT_WRITE,
+      );
     },
   };
 }
+
+const hostOf = (origin: string) => new URL(origin).host;
 
 type SignedIn = { account: Account; project: string; writes: boolean };

@@ -599,4 +599,33 @@ describe("leaving a server for another", () => {
     expect(h.quits).toHaveLength(2);
     expect(await h.tabs.leaveAll()).toBe(false);
   });
+
+  test("discards only what its own warning named, not what a close was told", async () => {
+    const h = harness();
+    await h.opened(A);
+    const failure = { change: 3, message: "disk full" };
+    h.unsaved.set(A, failure);
+    h.server.quit = { ok: false, unsaved: [{ document: `${A}#1`, path: A, ...failure }] };
+    expect(await h.tabs.close(h.idOf(A))).toBe(false);
+    // The person goes elsewhere: they were told nothing of what that loses.
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.quits).toEqual([[]]);
+    // Nor does that warning end the app.
+    expect(await h.tabs.prepareToQuit()).toBe(false);
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.quits).toEqual([[], [], []]);
+    expect(h.bar()).toEqual([A]);
+    await h.tabs.leaveAll();
+    expect(h.quits.at(-1)).toContainEqual({ document: `${A}#1`, change: 3 });
+  });
+
+  test("what a page alone has is told again to who goes elsewhere", async () => {
+    const h = harness();
+    await h.opened(A);
+    Object.assign(h.page(A), { lost: "It is refused.", last: "x" });
+    expect(await h.tabs.close(h.idOf(A))).toBe(false);
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.bar()).toEqual([A]);
+    expect(await h.tabs.leaveAll()).toBe(true);
+  });
 });

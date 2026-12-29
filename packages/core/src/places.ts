@@ -58,11 +58,15 @@ export const MAX_SERVERS = 100;
 const MAX_PROJECTS = 10_000;
 /** The longest address of a server, and the longest value sent for what is in front of it. */
 const MAX_ORIGIN_LENGTH = 512;
+const MAX_PORT = 65_535;
 export const MAX_ACCESS_LENGTH = 1024;
 
 /** Whether `value` is the origin of a server elsewhere: in clear, one of this machine alone. */
 export const isServerOrigin = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= MAX_ORIGIN_LENGTH && ORIGIN.test(value);
+  typeof value === "string" &&
+  value.length <= MAX_ORIGIN_LENGTH &&
+  ORIGIN.test(value) &&
+  Number(/:(\d+)$/.exec(value)?.[1] ?? 0) <= MAX_PORT;
 
 const ORIGIN =
   /^(?:https:\/\/(?:[a-z0-9._-]+|\[[0-9a-f:.]+\])|http:\/\/(?:localhost|127\.0\.0\.1))(?::\d{1,5})?$/;

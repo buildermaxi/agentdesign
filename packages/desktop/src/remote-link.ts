@@ -37,7 +37,8 @@ export type RemoteLinkOptions = {
 export type TokenStore = {
   read(): string | null;
   keep(token: string): void;
-  forget(): void;
+  /** False when it is still on the disk. */
+  forget(): boolean;
 };
 
 export type RemoteLink = ServerLink & {
@@ -235,6 +236,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       first.resolve(null);
       return { ok: true };
     },
+    drop: () => undefined,
   };
 }
 

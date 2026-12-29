@@ -28,10 +28,11 @@ type Link = {
   first: boolean;
   started: boolean;
   tried: number;
+  dropped: boolean;
 };
 
 function harness(first: RemoteAddress | string | null = null) {
-  const { credentials, tokens, headers } = fakeCredentials({ [HOME]: "od_1" });
+  const fake = fakeCredentials({ [HOME]: "od_1" });
   const said: string[] = [];
   const links: Link[] = [];
   let kept = [{ origin: HOME, projects: ann.projects }];
@@ -47,8 +48,8 @@ function harness(first: RemoteAddress | string | null = null) {
     remove: (origin) => void (kept = kept.filter((one) => one.origin !== origin)),
     open: (place) => void (last = place),
   };
-  const make = (link: Omit<Link, "started" | "tried">): ServerLink => {
-    const made = Object.assign(link, { started: false, tried: 0 });
+  const make = (link: Omit<Link, "started" | "tried" | "dropped">): ServerLink => {
+    const made = Object.assign(link, { started: false, tried: 0, dropped: false });
     links.push(made);
     return {
       now: link.remote === null ? ({ owned: true } as Reached) : null,
@@ -59,12 +60,13 @@ function harness(first: RemoteAddress | string | null = null) {
       shown: () => undefined,
       installedFonts: () => undefined,
       quit: async () => ({ ok: true }),
+      drop: () => void (made.dropped = true),
     };
   };
-  const h = { tokens, headers, said, links, store, leaves: true, look: 0 };
+  const h = Object.assign(fake, { said, links, store, leaves: true, look: 0 });
   const places = createPlaces({
     store,
-    credentials,
+    credentials: fake.credentials,
     look: async () => {
       h.look++;
       return { ok: true, account: ann };
@@ -108,6 +110,7 @@ test("the window goes to a project and back, on another link each time", async (
     [`${HOME}/projects/5a0b`, true],
   ]);
   expect(h.said).toEqual(["arrived"]);
+  expect(h.links.map(({ dropped }) => dropped)).toEqual([true, false]);
   expect(h.store.last).toEqual(SHOP);
   expect(h.places.report()).toMatchObject({ here: { ...SHOP, name: "Shop" }, ends: false });
   // It is there already.
@@ -205,4 +208,16 @@ test("what the person changes for a server is tried by the window on it too", as
   expect(h.links[1]!.tried).toBe(1);
   expect(await h.places.servers.setAccess(HOME, "id", "s3cret")).toBeNull();
   expect(h.links[1]!.tried).toBe(2);
+});
+
+test("a server whose secrets stay on the disk is told of, and stays", async () => {
+  const h = harness();
+  h.stuck = true;
+  await h.places.remove(HOME);
+  expect(h.store.servers).toHaveLength(1);
+  await h.places.goTo(SHOP);
+  h.said.length = 0;
+  await h.places.signOut();
+  expect(h.said.filter((said) => said.includes("still on"))).toHaveLength(1);
+  expect(h.places.report().here).toBeNull();
 });

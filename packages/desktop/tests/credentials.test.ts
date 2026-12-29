@@ -83,3 +83,19 @@ test("with no safe place, they last as long as the app, and nothing is written",
   expect(await fs.readdir(folder)).toEqual([]);
   expect(start(false).of(HOME).token()).toBeNull();
 });
+
+test("what cannot be taken off the disk is told, and is not read again", async () => {
+  const now = start();
+  now.of(HOME).tokens.keep("od_person_1");
+  now.of(HOME).keepHeaders(PASS);
+  await fs.chmod(folder, 0o500);
+  try {
+    expect(now.of(HOME).forget()).toBe(false);
+    expect(now.of(HOME).keepHeaders(null)).toBe(false);
+    expect([now.of(HOME).token(), now.of(HOME).headers()]).toEqual([null, {}]);
+  } finally {
+    await fs.chmod(folder, 0o700);
+  }
+  expect(now.of(HOME).forget()).toBe(true);
+  expect(await fs.readdir(folder)).toEqual([]);
+});

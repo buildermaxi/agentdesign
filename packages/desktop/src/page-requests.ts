@@ -52,10 +52,11 @@ export type PageRequests = {
   forget(): void;
 };
 type Answer = (message: MainMessage) => void;
+type Link = Pick<ServerLink, "reach" | "now" | "joined" | "remote">;
 
 export type PageRequestsOptions = {
-  /** That of the place the window is in. */
-  link(): Pick<ServerLink, "reach" | "now" | "joined" | "remote">;
+  /** That of the place the window is in: another one, once it went elsewhere. */
+  link(): Link;
   /** Picks an image file. `null`: nothing was picked. */
   pickImageFile(): Promise<string | null>;
   /** Picks another folder for new files. `null`: none. */
@@ -70,6 +71,8 @@ export type PageRequestsOptions = {
   report(message: string): void;
 };
 
+/** Of what was asked of a server the window left since. */
+const LEFT = "The window went to another place.";
 /** Said until the server is back. */
 export const NO_ANSWER = "agentdesign's server does not answer.";
 /** `what` it is about, as in "This server does not …". */
@@ -111,15 +114,15 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   let libraryQueue: Promise<unknown> = Promise.resolve();
   /** The last list Home was given: only its files are shown in the file manager. */
   let listed: ProjectsReport | null = null;
-  /** Counts the servers left. */
-  let serversLeft = 0;
+  /** The window is no longer on the server of `link`: what is asked of that one goes to no other. */
+  const isLeft = (link: Link) => options.link() !== link;
 
+  /** `link`: the server it is asked of, wherever the window goes meanwhile. */
   async function act<A extends HostAction>(
     action: A,
     input: ActionInput<A>,
+    link: Link = options.link(),
   ): Promise<ActionOutput<A> | ActionFailure> {
-    // The one it is asked of, wherever the window goes meanwhile.
-    const link = options.link();
     const reached = await link.reach();
     if (reached === null) return failure(NO_ANSWER);
     if (link.remote) {
@@ -149,34 +152,50 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     return { ok: false, message: left.message, change };
   }
 
-  async function list<T>(name: HostList, read: (value: unknown) => T | undefined) {
-    const reached = await options.link().reach();
+  async function list<T>(
+    name: HostList,
+    read: (value: unknown) => T | undefined,
+    link: Link = options.link(),
+  ) {
+    const reached = await link.reach();
     const value = await reached?.client.list(name).catch(() => null);
     return read(value) ?? null;
   }
 
-  /** One that fails keeps none of the next from running. */
-  const failed = (error: unknown) => report(error instanceof Error ? error.message : String(error));
+  /**
+   * Does `work` after what is in `queue`, unless the window left the server it was for. One that
+   * fails keeps none of the next from running.
+   */
+  function after(queue: Promise<unknown>, work: (link: Link) => Promise<void>): Promise<unknown> {
+    const link = options.link();
+    return queue
+      .then(() => (isLeft(link) ? undefined : work(link)))
+      .catch((error: unknown) => {
+        if (!isLeft(link)) report(detail(error));
+      });
+  }
 
   // --- Home ---------------------------------------------------------------------------------------
 
-  async function sendProjects(message: string | null): Promise<void> {
-    const server = serversLeft;
-    const projects = await list("files", readProjectsReport);
-    if (server !== serversLeft) return;
+  async function sendProjects(link: Link, message: string | null): Promise<void> {
+    const projects = await list("files", readProjectsReport, link);
+    if (isLeft(link)) return;
     if (projects !== null) listed = projects;
     if (listed === null) return report(NO_ANSWER);
     home({ type: "projects", report: listed, message });
   }
 
-  async function answerProjects(message: Projects): Promise<void> {
+  async function answerProjects(link: Link, message: Projects): Promise<void> {
     switch (message.type) {
       case "projects-read":
         // Always answered: a document opening may fail, and Home must not wait for a list.
-        return sendProjects(null);
+        return sendProjects(link, null);
       case "projects-open":
         if (!isOpenablePath(message.path)) {
-          return sendProjects(`${basename(message.path)} is not an agentdesign file or bundle.`);
+          return sendProjects(
+            link,
+            `${basename(message.path)} is not an agentdesign file or bundle.`,
+          );
         }
         // Not waited for: a bundle may ask where to extract, and the queue would wait for it.
         return options.openPath(message.path);
@@ -187,43 +206,46 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         return;
       case "projects-folder": {
         const picked = await options.chooseFolder(listed?.folder ?? "");
-        if (picked === null) return;
-        const changed = await act("folder", { path: picked });
-        if (!changed.ok) report(changed.message);
-        return sendProjects(null);
+        if (picked === null || isLeft(link)) return;
+        const changed = await act("folder", { path: picked }, link);
+        if (!changed.ok && !isLeft(link)) report(changed.message);
+        return sendProjects(link, null);
       }
       case "projects-duplicate":
-        return sendProjects((await act("duplicate", { path: message.path })).message);
+        return sendProjects(link, (await act("duplicate", { path: message.path }, link)).message);
       case "projects-forget":
-        return sendProjects((await act("forget", { paths: message.paths })).message);
+        return sendProjects(link, (await act("forget", { paths: message.paths }, link)).message);
       case "projects-rename": {
         const { path, name } = message;
-        return sendProjects((await act("rename-file", { path, name })).message);
+        return sendProjects(link, (await act("rename-file", { path, name }, link)).message);
       }
       case "projects-trash":
-        return sendProjects((await act("trash", { paths: message.paths })).message);
+        return sendProjects(link, (await act("trash", { paths: message.paths }, link)).message);
     }
   }
 
   // --- The Library screen -------------------------------------------------------------------------
 
-  async function answerLibrary(message: Library, answer: Answer): Promise<void> {
-    const show = (library: LibraryReport, said: string | null) =>
-      answer({ type: "library", report: library, message: said });
+  async function answerLibrary(link: Link, message: Library, answer: Answer): Promise<void> {
+    const show = (library: LibraryReport, said: string | null) => {
+      if (!isLeft(link)) answer({ type: "library", report: library, message: said });
+    };
     if (message.type !== "library-read") {
       const done =
         message.type === "library-delete"
-          ? await act("delete-images", { hashes: message.hashes, forget: message.forget })
-          : await act("empty-library", { hashes: message.hashes });
+          ? await act("delete-images", { hashes: message.hashes, forget: message.forget }, link)
+          : await act("empty-library", { hashes: message.hashes }, link);
       if ("report" in done) return show(done.report, done.message);
+      if (isLeft(link)) return;
       // An outcome all the same: the window's confirmation waits for one.
       const why = `The image library failed: ${done.message}`;
       report(why);
-      const now = await list("library", readLibraryReport);
+      const now = await list("library", readLibraryReport, link);
       if (now !== null) show(now, why);
       return;
     }
-    const now = await list("library", readLibraryReport);
+    const now = await list("library", readLibraryReport, link);
+    if (isLeft(link)) return;
     if (now === null) report("The image library could not be read.");
     else show(now, null);
   }
@@ -231,6 +253,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   // --- Images and fonts ---------------------------------------------------------------------------
 
   async function chooseImage(): Promise<ChosenImage> {
+    const link = options.link();
     let path: string | null;
     try {
       path = await options.pickImageFile();
@@ -238,22 +261,23 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
       return { ok: false, reason: "failed", message: `The file dialog failed: ${detail(error)}` };
     }
     if (path === null) return { ok: false, reason: "canceled", message: "No image was picked." };
-    if (options.link().remote) {
+    if (link.remote) {
       const { size } = await fs.stat(path);
       if (size > MAX_IMAGE_BYTES) return chosen(failure("The image is too large."));
-      return addImage(new Uint8Array(await fs.readFile(path)));
+      return addImage(new Uint8Array(await fs.readFile(path)), link);
     }
-    return chosen(await act("add-image", { path }));
+    return chosen(await act("add-image", { path }, link));
   }
 
-  async function addImage(bytes: Uint8Array): Promise<ChosenImage> {
-    const reached = await options.link().reach();
+  async function addImage(bytes: Uint8Array, link = options.link()): Promise<ChosenImage> {
+    const reached = await link.reach();
+    if (isLeft(link)) return chosen(failure(LEFT));
     const added = await reached?.client.addImage(bytes).catch(() => null);
     return chosen(added ?? { ok: false, message: NO_ANSWER });
   }
 
   /** An image in the text of its address goes to a server elsewhere as any other. */
-  async function sendImage(source: string): Promise<ResolvedImage> {
+  async function sendImage(source: string, link: Link): Promise<ResolvedImage> {
     if (!/^data:image\//i.test(source)) {
       return { ok: false, message: absent("download images", true) };
     }
@@ -261,19 +285,20 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
       .then((read) => read.arrayBuffer())
       .catch(() => null);
     if (bytes === null) return { ok: false, message: "It is no image." };
-    const added = await addImage(new Uint8Array(bytes));
+    const added = await addImage(new Uint8Array(bytes), link);
     return added.ok ? { ok: true, src: added.src } : { ok: false, message: added.message };
   }
 
   async function resolveImages(sources: string[]): Promise<ResolvedImage[]> {
-    if (options.link().remote) {
+    const link = options.link();
+    if (link.remote) {
       const added: ResolvedImage[] = [];
       // The server takes few at a time.
       // oxlint-disable-next-line no-await-in-loop -- one after the other
-      for (const source of sources) added.push(await sendImage(source));
+      for (const source of sources) added.push(await sendImage(source, link));
       return added;
     }
-    const added = await act("add-images", { sources });
+    const added = await act("add-images", { sources }, link);
     return "images" in added
       ? added.images
       : sources.map(() => ({ ok: false, message: added.message }));
@@ -291,11 +316,12 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     // Checked by the page, face by face.
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),
     listHome() {
-      homeQueue = homeQueue.then(() => sendProjects(null)).catch(failed);
+      homeQueue = after(homeQueue, (link) => sendProjects(link, null));
     },
     forget() {
-      serversLeft++;
       listed = null;
+      // The next server waits for nothing of this one.
+      [homeQueue, libraryQueue] = [Promise.resolve(), Promise.resolve()];
     },
     receive(message, answer) {
       switch (message.type) {
@@ -308,12 +334,12 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         case "projects-forget":
         case "projects-folder":
           // One at a time: each outcome reaches Home in order.
-          homeQueue = homeQueue.then(() => answerProjects(message)).catch(failed);
+          homeQueue = after(homeQueue, (link) => answerProjects(link, message));
           return true;
         case "library-read":
         case "library-delete":
         case "library-empty":
-          libraryQueue = libraryQueue.then(() => answerLibrary(message, answer)).catch(failed);
+          libraryQueue = after(libraryQueue, (link) => answerLibrary(link, message, answer));
           return true;
         case "choose-image":
         case "add-image": {

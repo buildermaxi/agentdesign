@@ -39,8 +39,7 @@ function harness(origins: readonly string[] = [HOME]) {
     remove: (origin) => void (servers = servers.filter((one) => one.origin !== origin)),
     open: () => undefined,
   };
-  const h = {
-    ...kept,
+  const h = Object.assign(kept, {
     store,
     asked: [] as { origin: string; token: string | null; headers: object }[],
     poked: [] as string[],
@@ -50,7 +49,7 @@ function harness(origins: readonly string[] = [HOME]) {
     ): Promise<{ ok: true; account: Account } | NotThere> => ({ ok: true, account: ann() }),
     list: () => made.at(-1)!.list(),
     state: (at = 0) => h.list()[at]?.state,
-  };
+  });
   const all = createServers({
     store,
     credentials: kept.credentials,
@@ -149,6 +148,13 @@ test("what Cloudflare Access is shown is tried first: one it refuses is not kept
   expect(await h.all.setAccess(HOME, "id", "wrong")).toContain("did not let this app in");
   expect([h.headers, h.poked]).toEqual([{}, []]);
   expect(await h.all.setAccess(HOME, "id", "s3cret\nAuthorization: x")).toContain("one line");
+  for (const [id, secret] of [
+    ["id", "s3cret\nX-Extra: 1"],
+    ["id\r\nX-Extra: 1", "s3cret"],
+  ] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    expect(await h.all.setAccess(HOME, id, secret)).toContain("one line");
+  }
   expect(await h.all.setAccess(HOME, "id", "")).toContain("one line");
   expect(await h.all.setAccess(HOME, "id", "s3cret")).toBeNull();
   expect(h.headers[HOME]).toEqual({
@@ -170,4 +176,37 @@ test("a server removed is forgotten with its secrets, whatever it still answers"
   await looking;
   expect(h.list().map(({ origin }) => origin)).toEqual([LAB]);
   expect(h.tokens).toEqual({ [LAB]: "od_1" });
+});
+
+test("a service token still being tried is not kept once another is given, or it is forgotten", async () => {
+  const h = harness();
+  h.answer = async (_origin, access) => passes(access);
+  await h.all.setAccess(HOME, "old", "s3cret");
+  for (const [id, secret, kept] of [
+    ["", "", undefined],
+    ["new", "s3cret", "new"],
+  ] as const) {
+    const slow = Promise.withResolvers<{ ok: true; account: Account }>();
+    h.answer = () => slow.promise;
+    const first = h.all.setAccess(HOME, "late", "s3cret");
+    h.answer = async (_origin, access) => passes(access);
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await h.all.setAccess(HOME, id, secret);
+    slow.resolve({ ok: true, account: ann() });
+    // Nothing to tell: another answer is the one waited for.
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    expect(await first).toBeUndefined();
+    expect(h.headers[HOME]?.["cf-access-client-id"]).toBe(kept);
+  }
+});
+
+test("a server whose secrets stay on the disk stays in the list, to be removed again", async () => {
+  const h = harness();
+  h.stuck = true;
+  expect(h.all.remove(HOME)).toBe(false);
+  expect(h.list().map(({ origin }) => origin)).toEqual([HOME]);
+  expect(await h.all.setAccess(HOME, "", "")).toContain("still on");
+  h.stuck = false;
+  expect(h.all.remove(HOME)).toBe(true);
+  expect(h.list()).toEqual([]);
 });

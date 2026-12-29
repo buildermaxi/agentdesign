@@ -63,3 +63,18 @@ test("a file that makes no sense is no server, and one bad entry takes no other 
   await fs.writeFile(path, "[");
   expect(createPlacesStore(path).servers).toEqual([]);
 });
+
+test("an address nothing can be at is no server, nor the place to start on", async () => {
+  const project = "5a0b";
+  for (const origin of ["https://design.example.com:99999", "https://[::::]"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await fs.mkdir(join(folder, "sub"), { recursive: true });
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await fs.writeFile(
+      path,
+      JSON.stringify({ servers: [{ origin, projects: [] }], last: { origin, project } }),
+    );
+    const store = createPlacesStore(path);
+    expect([store.servers, store.last]).toEqual([[], null]);
+  }
+});

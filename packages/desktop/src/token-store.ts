@@ -30,14 +30,19 @@ export function createSecretStore(path: string, origin: string, vault: Vault): S
       return {};
     }
   };
-  function write(kept: Record<string, string>): void {
+  /** False when the file stays as it was. */
+  function write(kept: Record<string, string>): boolean {
     try {
-      if (Object.keys(kept).length === 0) return rmSync(path, { force: true });
-      mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, JSON.stringify(kept), { mode: 0o600 });
+      if (Object.keys(kept).length === 0) rmSync(path, { force: true });
+      else {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, JSON.stringify(kept), { mode: 0o600 });
+      }
+      return true;
     } catch (error) {
       // The window goes on with the token it has.
-      console.error("A secret of a server could not be kept:", error);
+      console.error("The secrets of the servers could not be written:", error);
+      return false;
     }
   }
   return {
@@ -61,8 +66,8 @@ export function createSecretStore(path: string, origin: string, vault: Vault): S
       }
     },
     forget() {
-      const { [origin]: _, ...others } = read();
-      write(others);
+      const { [origin]: mine, ...others } = read();
+      return mine === undefined || write(others);
     },
   };
 }

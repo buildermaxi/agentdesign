@@ -9,9 +9,10 @@ export type ServerCredentials = RemoteAccess & {
   readonly passes: boolean;
   /** Those given until the app ends, in place of the ones kept. */
   lendHeaders(headers: Readonly<Record<string, string>>): void;
-  /** `null` forgets them. */
-  keepHeaders(headers: Readonly<Record<string, string>> | null): void;
-  forget(): void;
+  /** `null` forgets them. False when they are still on the disk. */
+  keepHeaders(headers: Readonly<Record<string, string>> | null): boolean;
+  /** False when something is still on the disk: this process no longer uses it. */
+  forget(): boolean;
 };
 
 export type Credentials = {
@@ -36,10 +37,10 @@ export function createCredentials(paths: {
   function make(origin: string): ServerCredentials {
     const tokens = createSecretStore(paths.tokens, origin, vault);
     const passes = createSecretStore(paths.headers, origin, vault);
-    // Read once needed: the system may ask the person to allow it.
+    // Read once needed: the system may ask the person to allow it. `null`: there is none, or no more.
     let token: string | null | undefined;
     let headers: Readonly<Record<string, string>> | undefined;
-    const readToken = () => (token ??= tokens.read());
+    const readToken = () => (token === undefined ? (token = tokens.read()) : token);
     return {
       token: readToken,
       headers: () => (headers ??= headersIn(passes.read())),
@@ -51,7 +52,7 @@ export function createCredentials(paths: {
         },
         forget() {
           token = null;
-          tokens.forget();
+          return tokens.forget();
         },
       },
       get passes() {
@@ -62,20 +63,20 @@ export function createCredentials(paths: {
       },
       keepHeaders(given) {
         headers = given ?? {};
-        if (given === null) passes.forget();
-        else {
-          passes.keep(
-            Object.entries(given)
-              .map(([name, value]) => `${name}: ${value}`)
-              .join("\n"),
-          );
-        }
+        if (given === null) return passes.forget();
+        passes.keep(
+          Object.entries(given)
+            .map(([name, value]) => `${name}: ${value}`)
+            .join("\n"),
+        );
+        return true;
       },
       forget() {
         token = null;
         headers = {};
-        tokens.forget();
-        passes.forget();
+        // Both, whatever comes of the first.
+        const gone = [tokens.forget(), passes.forget()];
+        return gone.every(Boolean);
       },
     };
   }

@@ -789,7 +789,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   async function setAccess(origin: string, id: string, secret: string): Promise<void> {
     const refused = await places.servers.setAccess(origin, id, secret);
-    if (!window.isDestroyed()) windowPage.channel.send({ type: "server-access", origin, refused });
+    if (refused === undefined || window.isDestroyed()) return;
+    windowPage.channel.send({ type: "server-access", origin, refused });
   }
 
   async function copyPlace(what: PlaceText): Promise<void> {
@@ -1219,9 +1220,13 @@ const NO_BROWSER = `The guide could not be opened: it is at ${SERVER_GUIDE}`;
 /** The system's keeper of secrets, where it has one. */
 const systemVault = (): Vault => ({
   // Without one, Electron on Linux only hides what it is given behind a key anybody knows.
-  safe:
-    safeStorage.isEncryptionAvailable() &&
-    (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text"),
+  // Asked once needed: the system may ask the person.
+  get safe() {
+    return (
+      safeStorage.isEncryptionAvailable() &&
+      (process.platform !== "linux" || safeStorage.getSelectedStorageBackend() !== "basic_text")
+    );
+  },
   encryptString: (text) => safeStorage.encryptString(text),
   decryptString: (bytes) => safeStorage.decryptString(bytes),
 });

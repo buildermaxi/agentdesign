@@ -73,14 +73,15 @@ function read(path: string): Kept {
     unknown
   >;
   const seen = new Set<string>();
+  const place = readRemotePlace(last);
   return {
     // One that makes no sense takes no other with it.
     servers: (Array.isArray(servers) ? servers : []).slice(0, MAX_SERVERS).flatMap((one) => {
       const { origin, projects } = (one ?? {}) as Record<string, unknown>;
-      if (!isServerOrigin(origin) || seen.has(origin)) return [];
+      if (!isServerOrigin(origin) || !URL.canParse(origin) || seen.has(origin)) return [];
       seen.add(origin);
       return [{ origin, projects: readServerProjects(projects) ?? [] }];
     }),
-    last: readRemotePlace(last) ?? null,
+    last: place !== undefined && URL.canParse(place.origin) ? place : null,
   };
 }

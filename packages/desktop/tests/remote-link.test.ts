@@ -123,7 +123,7 @@ function link(kept: string | null = null, options: Partial<RemoteLinkOptions> = 
     tokens: {
       read: () => told.kept,
       keep: (token) => void (told.kept = token),
-      forget: () => void (told.kept = null),
+      forget: () => ((told.kept = null), true),
     },
     ask: (one) => void told.asks.push(one),
     onAccount: ({ account, project, writes }) =>
