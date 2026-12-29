@@ -234,7 +234,7 @@ describe("renderer", () => {
     await settle();
     expect(gate()?.querySelector('[role="alert"]')?.textContent).toBe("It expired.");
     // A token does too, for a server from before the codes: it is not to be read on the screen.
-    await type("od_person_abc");
+    await type(" od_person_abc");
     expect(field.type).toBe("password");
     expect(gate()?.textContent).not.toContain("as Ann");
     gate()!.querySelector("button")!.click();

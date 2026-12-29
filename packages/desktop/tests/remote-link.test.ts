@@ -2,6 +2,7 @@
 // real ones, in real Electron, are in `smoke/remote.ts`.
 
 import {
+  type CodeAnswer,
   HOST_EVENTS_PATH,
   HOST_PATH,
   type HostList,
@@ -192,6 +193,24 @@ test("a code signs in with what it gave, and one refused leaves what was asked",
   expect(one.told.asks.at(-1)).toBeNull();
   expect(one.told.accounts.at(-1)).toMatchObject({ name: "Ann", project: "Shop" });
   expect(JSON.stringify(one.told)).not.toContain(CODE);
+});
+
+test("a look still on its way when a code is sent says nothing while it is used", async () => {
+  state.granted = false;
+  const used = Promise.withResolvers<CodeAnswer>();
+  const one = link("od_ann", { enter: () => used.promise });
+  await one.start();
+  const before = asked.length;
+  await until(() => asked.length > before);
+  const entering = one.signIn(CODE);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(one.told.asks.at(-1)).toEqual({ message: null, busy: true });
+  used.resolve({ is: "refused", of: "code", message: "This code expired." });
+  await entering;
+  expect(one.told.asks.at(-1)).toEqual({ message: "This code expired.", busy: false });
+  // It is looked at again, as before.
+  state.granted = true;
+  await until(() => one.now !== null);
 });
 
 test("a server that goes is waited for, and nothing asked meanwhile waits or goes elsewhere", async () => {

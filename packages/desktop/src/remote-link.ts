@@ -94,6 +94,8 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   let stopListening = noop;
   let retry: ReturnType<typeof setTimeout> | undefined;
   let failures = 0;
+  /** The codes sent: what a look from before one finds is not about it. */
+  let codes = 0;
   /** What was said since the server was last there. */
   let said: string | null = null;
 
@@ -151,9 +153,10 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
 
   async function lookAgain(server: RemoteClient): Promise<void> {
     const used = token;
+    const before = codes;
     const found = await look(server);
-    // Another token was typed meanwhile, or the window goes.
-    if (ending || used !== token || now !== null) return;
+    // Another token or a code was typed meanwhile, or the window goes.
+    if (ending || used !== token || before !== codes || now !== null) return;
     if (found.is === "there") {
       const why = whyNot(found);
       if (why === null) return up(server, found);
@@ -183,6 +186,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   async function enter(server: RemoteClient, typed: string): Promise<void> {
     const read = readCodeFor(origin, typed);
     if (!read.ok) return ask(read.message);
+    codes++;
     clearTimeout(retry);
     ask(null, true);
     const answer = await options.enter(read.value);

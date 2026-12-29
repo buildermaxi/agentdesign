@@ -65,7 +65,7 @@ export function SignIn(props: {
       >
         <TextInput
           // A code is read as it is typed, and works once; a token is not to be seen.
-          type={app && !token.startsWith("od_") ? "text" : "password"}
+          type={app && !token.trimStart().startsWith("od_") ? "text" : "password"}
           class="od-gate-field"
           aria-label={app ? "Code" : "Code or token"}
           autocomplete={app ? "off" : "current-password"}
