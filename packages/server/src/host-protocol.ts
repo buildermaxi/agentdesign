@@ -46,18 +46,26 @@ export function readIdentity(value: unknown): HostIdentity | undefined {
   return { name, version, protocols, schema, environment, kind, folder };
 }
 
-/** Why this build cannot use the server, if so. */
+const update = (serverIsOlder: boolean) =>
+  serverIsOlder
+    ? "the server is the older of the two: update it."
+    : "this app is the older of the two: update it.";
+
+/**
+ * Why this build cannot use the server, if so, and which of the two to update. Its version is only said:
+ * what tells is the protocol, then the format of the designs, each on its own.
+ */
 export function incompatibility({ version, protocols, schema }: HostIdentity): string | undefined {
   if (!SYNC_PROTOCOLS.some((one) => protocols.includes(one))) {
     return (
       `it is version ${version}, and speaks version ${protocols.join(", ")} of the protocol, not ` +
-      `${SYNC_PROTOCOLS.join(", ")}: update the older of the two.`
+      `${SYNC_PROTOCOLS.join(", ")}: ${update(Math.max(...protocols) < Math.max(...SYNC_PROTOCOLS))}`
     );
   }
   if (schema !== SCHEMA_VERSION) {
     return (
       `it is version ${version}, and its designs are of format ${schema}, not ${SCHEMA_VERSION}: ` +
-      "update the older of the two."
+      update(schema < SCHEMA_VERSION)
     );
   }
   return undefined;

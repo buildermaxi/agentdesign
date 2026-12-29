@@ -182,7 +182,10 @@ test("with no server, the section says how to have one, and copies the commands"
   expect(s.text()).toContain("This computer");
   expect(s.text()).toContain("Documents / agentdesign");
   expect(s.text()).toContain("In this window");
-  expect(s.text()).toContain("agentdesign up");
+  // The commands download a version, and none is published yet: the guide comes first.
+  expect(s.text()).toMatch(/From source, for now.*Once a version is published.*agentdesign up/s);
+  // Into a pipe, a download that fails would pass for a success.
+  expect(s.text()).toContain("install.sh && sh install-agentdesign.sh");
   s.button("Copy the command that starts it").click();
   expect(s.asked()).toEqual([{ type: "place-copy", what: "up" }]);
   await s.deliver({ type: "place-copied", what: "up", ok: true });

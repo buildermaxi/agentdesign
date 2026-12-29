@@ -3,6 +3,7 @@ import {
   StreamableHTTPClientTransport,
   type Transport,
 } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { TreeEntry } from "@opendesign/core";
 import { MILESTONE_1_CARD } from "@opendesign/core/testing";
 
@@ -33,6 +34,15 @@ export function connectAgent(
     new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers } }),
     name,
   );
+}
+
+/** The same client over stdio, to the program `command` starts, which is given `env` and no more. */
+export function connectAgentByStdio(
+  [command, ...args]: readonly [string, ...string[]],
+  name: string,
+  env: Record<string, string>,
+): Promise<Agent> {
+  return connectAgentOver(new StdioClientTransport({ command, args, env, stderr: "ignore" }), name);
 }
 
 /** The same client over another transport: a relay in a process of its own. */

@@ -1,5 +1,6 @@
 import { createServer, type IncomingMessage, type ServerResponse, STATUS_CODES } from "node:http";
 import type { Duplex } from "node:stream";
+import { BUILD_VERSION } from "@opendesign/core";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { DEFAULT_PORT, MCP_PATH } from "./endpoint.ts";
@@ -13,7 +14,7 @@ export { DEFAULT_PORT, MCP_PATH };
 /** The only address the server listens on. */
 const LOOPBACK = "127.0.0.1";
 
-const SERVER_INFO = { name: "agentdesign", version: "0.0.0" };
+const SERVER_INFO = { name: "agentdesign", version: BUILD_VERSION };
 
 export type McpServerOptions = {
   /** Told of every tool call. */

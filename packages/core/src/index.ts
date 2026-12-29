@@ -1,3 +1,4 @@
+export { BUILD_VERSION, SOURCE_VERSION } from "./build-version.ts";
 export {
   parseDeclarationList,
   type CssDeclaration,
