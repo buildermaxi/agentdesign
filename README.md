@@ -145,7 +145,7 @@ by hand, from a clone, and has backups and the move of a project; [docs/server.m
 
 | Tool | Does |
 |---|---|
-| `get_guide` | How to work in agentdesign and the exact supported CSS, or one `topic`: `workflow`, `css`, `review`, `devices`, `import` (needs no open document) |
+| `get_guide` | How to work in agentdesign and the exact supported CSS, or one `topic`: `workflow`, `css`, `review`, `lint`, `devices`, `import`, `code` (needs no open document) |
 | `get_document_info` | The open files and the one you look at, a file's pages, counts and last save, and the app's version (needs no open document) |
 | `open_file`, `create_file` | Opens a `.opendesign` file, or creates one with an empty page (never over an existing file), in a tab of the window |
 | `get_tree` | Pages and artboards, or one subtree, without styles |
@@ -153,6 +153,7 @@ by hand, from a clone, and has backups and the move of a project; [docs/server.m
 | `get_node` | One node or page, or several, with styles |
 | `get_tokens` | Every design token |
 | `export_html` | A node's HTML, which `insert_html` reads back identically |
+| `get_jsx`, `get_tailwind` | A node as a React component, styled inline or with Tailwind CSS 4 classes, with the tokens and images it uses |
 | `screenshot` | An image of an artboard, a node or a region of it, rendered away from the screen and sized for a model |
 | `get_computed_styles` | Nodes' boxes relative to their artboard, overflow, and computed styles, as Chrome lays them out |
 | `insert_html` | Inserts HTML under a node, or in place of one (`replace`); `<od-clone node="ID">` copies a subtree, with `style`, a name and a new text as overrides |

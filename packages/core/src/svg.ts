@@ -500,6 +500,29 @@ export function scopeSvgIds(tree: SvgElement, prefix: string): SvgElement {
   return root;
 }
 
+/** The ID in a local `url()`, quoted or not. */
+const LOCAL_URL_ID = /url\(\s*(?:"#([^"]+)"|'#([^']+)'|#([^\s"'()]+))\s*\)/gi;
+
+/** The IDs `tree` gives its elements, and those its `href`s and `url()`s refer to. */
+export function svgIds(tree: SvgElement): { defined: Set<string>; used: Set<string> } {
+  const defined = new Set<string>();
+  const used = new Set<string>();
+  const stack = [tree];
+  for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+    for (const [name, value] of element.attributes) {
+      if (name === "id") defined.add(value);
+      else if (name === "href") used.add(value.slice(1));
+      else {
+        for (const [, double, single, bare] of value.matchAll(LOCAL_URL_ID)) {
+          used.add((double ?? single ?? bare) as string);
+        }
+      }
+    }
+    for (const child of element.children) stack.push(child);
+  }
+  return { defined, used };
+}
+
 function isKeptElement(element: Element): boolean {
   return element.namespaceURI === SVG_NAMESPACE && SVG_ELEMENTS.has(svgName(element));
 }
