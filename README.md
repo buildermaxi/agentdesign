@@ -39,7 +39,8 @@ cd ~/Library/Application\ Support && mkdir -p agentdesign && cp -R Electron/{ass
 
 ## On a server, from your other devices
 
-On a Linux machine that is always on, with [Tailscale](https://tailscale.com/download), as a normal user:
+On a Linux machine that is always on, with [Tailscale](https://tailscale.com/download), as a normal user. The line with `sudo` lets that
+user change all of Tailscale on the machine, not the address of this server alone:
 
 ```bash
 curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh &&

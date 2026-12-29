@@ -184,8 +184,11 @@ test("with no server, the section says how to have one, and copies the commands"
   expect(s.text()).toContain("In this window");
   // A version is published: the two commands are the way, and nothing says to wait for one.
   expect(s.text()).toMatch(/Set one up on a Linux machine\s*curl .*agentdesign up/s);
-  // Into a pipe, a download that fails would pass for a success.
-  expect(s.text()).toContain("install.sh && sh install-agentdesign.sh");
+  // Into a pipe, a download that fails would pass for a success. The last part has the shell of a new user
+  // find the command, which the second one is.
+  expect(s.text()).toContain(
+    'install.sh && sh install-agentdesign.sh && export PATH="$HOME/.local/bin:$PATH"',
+  );
   s.button("Copy the command that starts it").click();
   expect(s.asked()).toEqual([{ type: "place-copy", what: "up" }]);
   await s.deliver({ type: "place-copied", what: "up", ok: true });
