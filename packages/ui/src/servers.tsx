@@ -291,8 +291,6 @@ function NoServer(props: ServersProps) {
         </div>
       </div>
       <h4>Set one up on a Linux machine</h4>
-      <PlaceLine>From source, for now: the guide has each step.</PlaceLine>
-      <PlaceLine>Once a version is published, these two commands do it:</PlaceLine>
       <Command {...props} what="install" label="Copy the command that installs it" />
       <Command {...props} what="up" label="Copy the command that starts it" />
       <div class="od-no-server-foot">

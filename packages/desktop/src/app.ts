@@ -1253,7 +1253,7 @@ function headersOf(path: string): ReturnType<typeof readHeaders> {
   }
 }
 
-const SERVER_GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/self-hosting.md";
+const SERVER_GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/remote-access.md";
 const NO_BROWSER = `The guide could not be opened: it is at ${SERVER_GUIDE}`;
 
 /** The system's keeper of secrets, where it has one. */

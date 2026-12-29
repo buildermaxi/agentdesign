@@ -7,6 +7,7 @@ import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LatencyPage, TraceEvent } from "../../../../scripts/latency-page.ts";
+import { runEntry } from "../entry.ts";
 import { click, key, type Modifier, sendEvents, typeText } from "../smoke/input.ts";
 
 const DIST = dirname(fileURLToPath(import.meta.url));
@@ -224,7 +225,7 @@ async function scenarios(contents: WebContents, rttMs: number): Promise<Scenario
   return done;
 }
 
-async function run(): Promise<void> {
+async function run(): Promise<boolean> {
   const out = process.argv.find((arg) => arg.startsWith("--out="))?.slice("--out=".length);
   if (out === undefined) throw new Error("No --out.");
   app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
@@ -260,12 +261,7 @@ async function run(): Promise<void> {
     assert(measured.worstPaintMs < rttMs, `${name}: an edit waited for the network.`);
   }
   console.log(`Trace: ${out}`);
+  return true;
 }
 
-run().then(
-  () => app.exit(0),
-  (error: unknown) => {
-    console.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
-    app.exit(1);
-  },
-);
+void runEntry(app, run);

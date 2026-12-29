@@ -7,6 +7,9 @@
 ## Changes
 <!-- Short bullets per file / area -->
 
+## Who it reaches
+<!-- For each client it affects (app, browser, local agent, remote agent, read only): who can start it, who sees it happen, how they recover when it fails (refusal, undo, new connection, restart). "One client" or "No client" if so -->
+
 ## Verification
 <!-- Exact commands run on HEAD + actual results, and what was NOT tested -->
 
