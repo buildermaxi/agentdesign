@@ -3,14 +3,14 @@ import type { Duplex } from "node:stream";
 import { BUILD_VERSION } from "@opendesign/core";
 import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
-import { DEFAULT_PORT, MCP_PATH } from "./endpoint.ts";
+import { DEFAULT_PORT, MCP_PATH, NOT_RUN } from "./endpoint.ts";
 import { type CallObserver, observeCalls } from "./calls.ts";
 import { connectionOf, type Place } from "./connection.ts";
 import { serverInstructions } from "./instructions.ts";
 import { registerPrompts } from "./prompts.ts";
 import { registerTools, type ToolServices, type VerifiedCaller } from "./tools.ts";
 
-export { DEFAULT_PORT, MCP_PATH };
+export { DEFAULT_PORT, MCP_PATH, NOT_RUN };
 /** The only address the server listens on. */
 const LOOPBACK = "127.0.0.1";
 

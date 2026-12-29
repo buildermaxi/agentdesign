@@ -12,6 +12,7 @@ import {
   createTransactions,
   type DocumentHost,
   FALLBACK_AGENT_ID,
+  NOT_RUN,
   notRunningInstructions,
   type RunningMcpServer,
   SERVER_INSTRUCTIONS,
@@ -641,7 +642,7 @@ test("a call the server itself says it did not make, as it stops, is refused and
   state.status = 503;
   state.said = JSON.stringify({
     jsonrpc: "2.0",
-    error: { code: -32000, message: "The server is stopping." },
+    error: { code: -32000, message: "The server is stopping.", data: { reason: NOT_RUN } },
     id: null,
   });
   const refused = toolError(await agent.call("create_page", { name: "P" }));

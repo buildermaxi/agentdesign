@@ -241,6 +241,7 @@ export {
   MCP_PATH,
   type McpEndpoint,
   type McpServerOptions,
+  NOT_RUN,
   pathOf,
   refuseUpgrade,
   type RunningMcpServer,

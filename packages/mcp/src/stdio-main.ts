@@ -2,7 +2,8 @@
 // app, or of `agentdesign serve`. A Node entry: `scripts/build.ts` bundles it into `dist/mcp.mjs`.
 
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
+import { format, parseArgs } from "node:util";
+import { redactor } from "./redact.ts";
 import { DEFAULT_MCP_URL, serveBridge } from "./stdio.ts";
 
 const USAGE = `Usage: agentdesign mcp [--url <url>] [--headers <file>]
@@ -16,12 +17,32 @@ is open, or \`agentdesign serve\`. It may start before them, and starts neither.
 
 // stdout carries protocol messages only: whatever logs, from here or from a dependency, goes to
 // stderr.
-console.log = console.error;
-console.info = console.error;
-console.debug = console.error;
+const toStderr = console.error.bind(console);
+/** Takes the secrets of the server's address out of all that is logged, once there is an address. */
+let redact = (text: string) => text;
+const logged = (...args: unknown[]) => toStderr(redact(format(...args)));
+console.log = logged;
+console.info = logged;
+console.debug = logged;
+console.warn = logged;
+console.error = logged;
 
 function log(message: string): void {
   console.error(`agentdesign mcp: ${message}`);
+}
+
+/** Why the command line was not understood, never with what it holds, which may be an address. */
+function whyNotRead(error: unknown): string {
+  switch ((error as { code?: unknown } | null)?.code) {
+    case "ERR_PARSE_ARGS_UNKNOWN_OPTION":
+      return "An option is not one of these.";
+    case "ERR_PARSE_ARGS_INVALID_OPTION_VALUE":
+      return "An option has no value, or one it does not take.";
+    case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL":
+      return "An argument is not one of an option: the address goes after --url.";
+    default:
+      return "The command line could not be read.";
+  }
 }
 
 /** The endpoint to relay to, or `undefined` once the command line has been answered on stderr. */
@@ -37,7 +58,7 @@ function endpoint(): { url: string; headers?: Record<string, string> } | undefin
       strict: true,
     }));
   } catch (error) {
-    log(error instanceof Error ? error.message : String(error));
+    log(whyNotRead(error));
     console.error(USAGE);
     process.exitCode = 2;
     return undefined;
@@ -49,7 +70,8 @@ function endpoint(): { url: string; headers?: Record<string, string> } | undefin
   const url = values.url ?? DEFAULT_MCP_URL;
   const parsed = URL.canParse(url) ? new URL(url) : undefined;
   if (parsed?.protocol !== "http:" && parsed?.protocol !== "https:") {
-    log(`--url must be an HTTP URL, such as ${DEFAULT_MCP_URL}; got ${url}.`);
+    // Not quoted: it may hold a login or a token, and cannot be told apart.
+    log(`--url must be an HTTP URL, such as ${DEFAULT_MCP_URL}: the one given is not.`);
     console.error(USAGE);
     process.exitCode = 2;
     return undefined;
@@ -88,6 +110,7 @@ function readHeadersFile(path: string): Record<string, string> | string {
 
 const target = endpoint();
 if (target !== undefined) {
+  redact = redactor(new URL(target.url));
   // Whatever goes wrong while relaying is logged and the bridge keeps serving: an agent shows a
   // server whose process ended as broken, with nothing the user can act on.
   process.on("uncaughtException", (error) => log(`unexpected error: ${error.stack ?? error}`));
