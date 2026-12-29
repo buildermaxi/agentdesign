@@ -24,6 +24,7 @@ import { crc32, deflateSync } from "node:zlib";
 import type { FileMeasurements, FrameStats } from "../../../../scripts/perf-report.ts";
 import { TO_MAIN } from "../../src/channels.ts";
 import { type RunningApp, startApp } from "../driver.ts";
+import { runEntry } from "../entry.ts";
 import { checkLayout, LOD_SHOWN_PX, SETTLED } from "../culling-check.ts";
 import { click, key, type Modifier, sendEvents } from "../smoke/input.ts";
 
@@ -673,13 +674,12 @@ async function measure(
   };
 }
 
-async function run(): Promise<void> {
+async function run(): Promise<boolean> {
   const out = argument("out");
   if (out === undefined) throw new Error("No --out.");
   if (process.argv.includes("--list")) {
     await writeFile(out, JSON.stringify(PERF_FILES.map((file) => file.name)));
-    app.exit(0);
-    return;
+    return true;
   }
   const name = argument("file");
   if (name === undefined) throw new Error("No --file.");
@@ -697,17 +697,13 @@ async function run(): Promise<void> {
     projectsRecord: join(folder, "projects.json"),
     thumbnailsDir: join(folder, "thumbnails"),
   });
-  let code = 0;
   try {
     await writeFile(out, `${JSON.stringify(await measure(running, folder, name), null, 2)}\n`);
-  } catch (error) {
-    console.error(error instanceof Error ? (error.stack ?? error.message) : String(error));
-    code = 1;
   } finally {
     await running.tabs.prepareToQuit();
     await rm(folder, { recursive: true, force: true });
   }
-  app.exit(code);
+  return true;
 }
 
-void run();
+void runEntry(app, run);

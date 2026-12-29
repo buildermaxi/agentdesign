@@ -73,6 +73,7 @@ test("what runs Electron has it downloaded by a step of its own before", () => {
   expect(downloading.map(({ run }) => run)).toEqual([
     "smoke --shard=editing",
     "smoke --shard=rest",
+    "smoke:serve",
     "parity",
     "smoke",
   ]);

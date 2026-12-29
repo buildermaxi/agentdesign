@@ -234,8 +234,9 @@ export function readPlaceText(value: unknown): PlaceText | undefined {
 
 /** What installs a server on a Linux machine, then starts it. */
 export const SERVER_COMMANDS = {
-  // Not `curl … | sh`, which passes for a success when the download fails.
+  // Not `curl … | sh`, which passes for a success when the download fails. The installer cannot change the PATH of
+  // the shell it is run from, where `up` comes next.
   install:
-    "curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh && sh install-agentdesign.sh",
+    'curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh && sh install-agentdesign.sh && export PATH="$HOME/.local/bin:$PATH"',
   up: "agentdesign up",
 } as const;

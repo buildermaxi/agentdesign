@@ -5,9 +5,8 @@ The same designs from a browser, from the app and by agents, on a machine that i
 Tunnel, on the same machine, gives it an address with TLS. Who may reach what is in
 [server.md](server.md#the-remote-server).
 
-**This is where to start**: from a clone, as a service of the system with a user of its own.
-[remote-access.md](remote-access.md) does the same with a few commands and no clone, but it is pending: it downloads a published version,
-and [there is none yet](https://github.com/buildermaxi/agentdesign/releases). The parts here on Cloudflare, on connecting, and on moving a
+**[remote-access.md](remote-access.md) does this with a few commands and no clone**, and is where to start. This guide is the other way,
+by hand: from a clone, as a service of the system with a user of its own. Its parts on Cloudflare, on connecting, and on moving a
 project hold for both.
 
 Everything in `<…>` is to replace. The addresses below use `design.example.com`.

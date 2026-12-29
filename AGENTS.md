@@ -69,7 +69,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run verify-release <version> [--install]`: a published version as anyone gets it, read only. `verify-release.yml` runs it
   after a release, on x64 and arm64: never a check of a pull request.
 - `bun run smoke:serve [<file>] [-t <test>]`: that server end to end, with a real MCP client and that Chromium, the page
-  included. A gate when `packages/server`, `packages/ui` or `packages/mcp/evals` changes, and CI runs it. A new file goes in
+  included, and `dev:fixture`, in Electron. A gate when `packages/server`, `packages/ui`, `packages/mcp/evals` or that
+  fixture changes, and CI runs it. A new file goes in
   `ENTRIES` of `scripts/smoke-serve.ts`: `bun run test` fails on one with tests that nothing runs.
 - `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a
   change to a tool's description, the instructions or the guide: it calls a model and costs. `packages/mcp/evals/README.md`.
@@ -77,6 +78,11 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   the tolerances of `packages/desktop/tests/parity/compare.ts`. A gate when either renderer changes, and CI runs it.
 - `bun run dev [-- path/to/file.opendesign]`: builds into `dist/` and launches the app. `-- --join=<address>`: on the
   `agentdesign serve` there, on this machine, or a project of one elsewhere.
+- `bun run dev:fixture [<file>] [--replay] [--pause] [--remote] [--keep]`: the app of this checkout on a synthetic design, or
+  on a copy of `<file>`, with its build, data and ports its own: several may run at once, beside the app someone works in.
+  It says its addresses, ends with Ctrl+C and deletes its folder. `--replay` does an agent's request with no model: stale
+  state, saved content, someone else's edits and undo, each with a case that must be caught and its control. A replay that
+  fails keeps its folder. `--pause` leaves the person's part to one, `--remote` is on a remote server, whose access ends.
 - `bun run rehearse <file>`: a copy of a design from the app's server to `agentdesign serve` and back, checked at each step.
 - `bun run perf`: measures generated test files in real Electron against `scripts/perf-budgets.json`. By hand
   only, not in `check` or CI.
@@ -107,8 +113,26 @@ the app's bundle. `@opendesign/core/testing` holds the generators of the propert
 says how to add a tool or a host. A change to the table above, to `lib` or `types` in a `tsconfig.json`, to the
 dependencies of a package or to the lint needs the owner's approval before it is written.
 
+## Which proof
+The contract to read before a change, and the smallest test that would catch its mistake: run it while you work, extend it
+for what is new, then run the gates of "Commands". `dev:fixture` shows the change in a scene anyone can have again.
+
+| A change to | Its contract | Smallest regression |
+|---|---|---|
+| an MCP tool | `docs/server.md`, "Adding a tool" | `packages/mcp/tests/tools.test.ts`; the trace every host must pass, or where else it is tested: `packages/mcp/tests/host-trace.test.ts` |
+| what a role is told, offered or refused | `docs/server.md`, "Adding a tool", "The remote server" | `packages/mcp/tests/connection.test.ts`: every text and tool, on each kind of connection; `packages/server/tests/remote.test.ts`: each refusal |
+| a text agents read | `packages/mcp/evals/README.md` | `packages/mcp/tests/descriptions.test.ts`, `packages/mcp/tests/guide.test.ts`; evals by hand: they cost |
+| a save, a conflict, a restart | `docs/server.md`, "What a save guarantees" | `packages/server/tests/save-design.test.ts`, `packages/server/tests/request-replay.test.ts` |
+| the editor: a control, a gesture | `docs/shared-editing.md` | its file in `packages/ui/tests`, on the shipped component, as `packages/ui/tests/quad-control.test.ts`; its group of `smoke` |
+| joining, signing in, access | `docs/server.md`, "The app and its server", "Signing in a device" | `packages/server/tests/invitation.test.ts`, `packages/server/tests/access-store.test.ts`, `packages/desktop/tests/places.test.ts`; `smoke -- --only=joined,remote` |
+| rendering | `docs/server.md`, "Rendering" | `packages/server/tests/capture.test.ts`; `parity` |
+| a release, the installed command | `docs/remote-access.md` | `packages/server/tests/installed-command.test.ts`; `scripts/smoke-install.sh`, which CI runs |
+
+One change often has several clients: a person in the app or a browser, an agent here or elsewhere, one who only reads. Say
+in the PR who can start it, who sees it, and how each recovers.
+
 ## Hard invariants
-- The table above is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
+- The table of "Map" is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
   (isolated installs, see `bunfig.toml`) and by lint. Editing any of those to make an import compile changes the
   architecture: ask first.
 - Import another package as `@opendesign/<name>`, never by relative path.
