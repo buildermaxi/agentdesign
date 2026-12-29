@@ -67,7 +67,7 @@ function Notes({ host }: { host: PanelHost }) {
       <div role="status">
         {conflict.value ? (
           <p class="od-field-message">
-            The notes changed while you wrote. Yours are not saved: choose which to keep.
+            The notes changed while you wrote, and yours are not saved. They now say:
           </p>
         ) : null}
       </div>
