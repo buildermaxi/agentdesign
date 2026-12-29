@@ -221,3 +221,12 @@ export const PARITY_TOKENS: Record<string, readonly [string, string, string]> = 
   "--ink": ["#111827", "#f9fafb", "#3b1d00"],
   "--muted": ["#6b7280", "#374151", "#7a4b00"],
 };
+
+/** The fixtures of a run: all of them, or the one named `only`. None would compare nothing, and pass. */
+export function chosenFixtures(fixtures: readonly Fixture[], only: string | undefined): Fixture[] {
+  const chosen = fixtures.filter(({ name }) => only === undefined || name === only);
+  if (chosen.length === 0) {
+    throw new Error(only === undefined ? "There is no fixture." : `No fixture is named ${only}.`);
+  }
+  return chosen;
+}

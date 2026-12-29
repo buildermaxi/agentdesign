@@ -41,6 +41,7 @@ import {
   RENDERER_ORIGIN,
 } from "../../src/renderer-protocol.ts";
 import { type RunningApp, startApp } from "../driver.ts";
+import { runEntry } from "../entry.ts";
 import {
   actualSize,
   AGENT,
@@ -1339,15 +1340,9 @@ async function runOffline(fontsDir: string): Promise<void> {
   }
 }
 
-async function main(): Promise<void> {
-  let code: number | null = null;
+/** Whether every check passed. */
+async function main(): Promise<boolean> {
   paintWhenCovered();
-  // A window that closes ends the app: with checks left, that is a failure, whatever it says.
-  app.on("quit", () => {
-    if (code !== null) return;
-    console.error("The app quit before the checks ended.");
-    process.exit(1);
-  });
   reportTo(argument("report"));
   try {
     console.log("Smoke test, Electron", process.versions.electron);
@@ -1379,16 +1374,15 @@ async function main(): Promise<void> {
           : remote !== undefined
             ? runRemote(remote, Number(argument("port")), argument("folder") ?? "")
             : run());
-    code = endReport() ? 0 : 1;
+    return endReport();
   } catch (error) {
     endReport(error);
-    console.error(error);
+    throw error;
   }
-  code ??= 1;
-  app.exit(code);
 }
 
-void main();
+// A window that closes ends the app: with checks left, that is a failure, whatever it says.
+void runEntry(app, main);
 
 /** The names of the pages of the document `text`, in order. */
 function pageNames(text: string | undefined): (string | undefined)[] {
