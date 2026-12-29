@@ -59,6 +59,7 @@ import { type PendingField, pendingFields, settleDrafts } from "./drafts.ts";
 import {
   canvasInsets,
   createPanelLayout,
+  leftEnd,
   type PanelFonts,
   type PanelGesture,
   type PanelHost,
@@ -345,7 +346,14 @@ export function startRenderer(options: RendererOptions): Renderer {
     for (const area of [agentsArea, threadArea]) area.style.width = `${layout.right.width.value}px`;
   });
   // What stands at the edge of the canvas stands beside the panel over it.
-  effect(() => canvas.style.setProperty("--od-canvas-left", `${canvasInsets(layout).left}px`));
+  effect(() => canvas.style.setProperty("--od-canvas-left", `${leftEnd(layout)}px`));
+  /** What the canvas's bars take of its bottom: more in a small window, where they take several lines. */
+  const barsHeight = (): number => {
+    const bars = documentArea.querySelector(".od-bars");
+    return bars === null
+      ? 0
+      : canvas.getBoundingClientRect().bottom - bars.getBoundingClientRect().top;
+  };
   // One of the two at a time: the thread is kept, what is written in it too, under the Agents panel.
   effect(() => {
     threadArea.hidden = !layout.thread.value || layout.agents.value;
@@ -1220,7 +1228,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     return createEditor(canvas, session.document, {
       ...options.editor,
       readOnly: !session.writable,
-      insets: () => canvasInsets(layout),
+      insets: () => canvasInsets(layout, barsHeight()),
       thread,
       now,
       resources,

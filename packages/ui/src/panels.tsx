@@ -21,7 +21,7 @@ import {
 } from "./panel-host.ts";
 import { StartCard, type StartHost } from "./start-card.tsx";
 import { TokensPanel } from "./tokens-panel.tsx";
-import { CanvasBars, CanvasMessageArea, type ToolbarHost } from "./toolbar.tsx";
+import { CanvasBars, type ToolbarHost } from "./toolbar.tsx";
 
 export type ShellProps = {
   layout: PanelLayout;
@@ -60,7 +60,6 @@ export function Shell({ layout, host, canvas, toolbar, isMac = false, start }: S
             {start === undefined ? null : (
               <StartCard key={current.key} host={{ ...start, ...toolbar }} panels={current} />
             )}
-            <CanvasMessageArea host={toolbar} />
             <CanvasBars key={current.key} host={toolbar} />
           </div>
         )}

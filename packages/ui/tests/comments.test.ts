@@ -301,6 +301,17 @@ describe("the thread's panel", () => {
     expect(asked()).toHaveLength(2);
   });
 
+  test("what stands at the top left of the canvas is beside the left panel, or its button", async () => {
+    const e = editorOn();
+    const left = () =>
+      query<HTMLElement>(e, ".od-canvas")!.style.getPropertyValue("--od-canvas-left");
+    await settle();
+    expect(left()).toBe("246px");
+    query<HTMLButtonElement>(e, 'aside[data-side="left"] .od-panel-toggle')!.click();
+    await settle();
+    expect(left()).toBe("58px");
+  });
+
   test("says which layer it is about, in its artboard, and when each message was written", () => {
     const e = editorOn();
     const { commentId } = e.run("addComment", { nodeId: e.ids.Inner, text: "Hm" });

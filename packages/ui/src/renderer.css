@@ -1016,7 +1016,7 @@ body::before {
   pointer-events: auto;
 }
 
-.od-bars .od-ui-button {
+.od-bars .od-floating-bar .od-ui-button {
   height: 34px;
   border-radius: 9px;
 }
@@ -1311,9 +1311,9 @@ body::before {
 /* Where the canvas says something about a drop or a paste (`toolbar.tsx`), above its bars. */
 .od-canvas-message-area {
   position: absolute;
-  right: 16px;
-  bottom: 102px;
-  left: 16px;
+  right: 2px;
+  bottom: calc(100% + 12px);
+  left: 2px;
   z-index: 1;
   display: flex;
   justify-content: center;

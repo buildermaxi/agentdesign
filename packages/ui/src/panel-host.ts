@@ -119,8 +119,10 @@ export const PANEL_MAX_WIDTH = 480;
 export const PANEL_DEFAULT_WIDTHS = { left: 232, right: 265 } as const;
 /** How far the panels float from the edges of the canvas (`.od-panel` in `renderer.css`). */
 export const PANEL_MARGIN_PX = 14;
+/** A collapsed panel's button (`.od-panel-collapsed`). */
+const PANEL_BUTTON_PX = 44;
 /**
- * What the canvas's bars take at its bottom (`.od-bars`), and what the names of the artboards and
+ * What the canvas's bars take at its bottom on one line (`.od-bars`), and what the names of the artboards and
  * who works on them take above a fit.
  */
 const BARS_PX = 90;
@@ -144,14 +146,21 @@ const FOLDED_AT_FIRST = ["appearance", "transform", "effects", "raw"];
 export const rightShown = ({ right, agents, thread }: PanelLayout): boolean =>
   !right.collapsed.value || agents.value || thread.value;
 
-/** What floats over the edges of the canvas now. Read in a render, it follows the panels. */
-export function canvasInsets(layout: PanelLayout): Insets {
+/** Where the left panel ends, or the button it leaves: what stands at the top of the canvas starts there. */
+export const leftEnd = ({ left }: PanelLayout): number =>
+  PANEL_MARGIN_PX + (left.collapsed.value ? PANEL_BUTTON_PX : left.width.value);
+
+/**
+ * What floats over the edges of the canvas now, its bars taking `bars` px of the bottom. Read in a
+ * render, it follows the panels.
+ */
+export function canvasInsets(layout: PanelLayout, bars = 0): Insets {
   const { left, right } = layout;
   return {
     left: left.collapsed.value ? 0 : PANEL_MARGIN_PX + left.width.value,
     right: rightShown(layout) ? PANEL_MARGIN_PX + right.width.value : 0,
     top: NAMES_PX,
-    bottom: BARS_PX,
+    bottom: Math.max(BARS_PX, bars),
   };
 }
 

@@ -143,6 +143,7 @@ export function CanvasBars({ host }: { host: ToolbarHost }) {
   const groups = TOOLS.map((group) => group.filter(({ id }) => host.has(id)));
   return (
     <div class="od-bars">
+      <CanvasMessageArea host={host} />
       <div class="od-bars-side">
         {host.has("undo") ? (
           <FloatingBar label="History" class="od-history" {...BAR_EVENTS}>
@@ -208,8 +209,8 @@ function ZoomMenu({ host }: { host: ToolbarHost }) {
   );
 }
 
-/** What the canvas says about the last drop or paste (#171), above the bars until it is closed. */
-export function CanvasMessageArea({ host }: { host: ToolbarHost }) {
+/** What the canvas says about the last drop or paste (#171), above the bars, however tall, until it is closed. */
+function CanvasMessageArea({ host }: { host: ToolbarHost }) {
   const message = host.message.value;
   return (
     // Always there: a reader hears only of what changes in a region it knows.
