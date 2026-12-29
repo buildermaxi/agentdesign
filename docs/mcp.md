@@ -17,10 +17,10 @@ Without it, `bun run check` fails.
 <!-- generated: connections -->
 | Connection | Given by | Tools | Without | A design is named by |
 | --- | --- | --- | --- | --- |
-| App | the desktop app, on its own machine | 61 | nothing | its absolute path |
-| Folder | `agentdesign serve <folder>`, on its own machine | 58 | `add_image`, `list_fonts`, `add_google_font` | its absolute path |
-| Remote, write | `agentdesign serve --remote`, with the `write` role in the project | 58 | `list_fonts`, `add_google_font`, `export_file` | `opendesign://…`, never a path |
-| Remote, read | `agentdesign serve --remote`, with the `read` role in the project | 20 | every tool that writes, or reads what only a writer makes | `opendesign://…`, never a path |
+| App | the desktop app, on its own machine | 63 | nothing | its absolute path |
+| Folder | `agentdesign serve <folder>`, on its own machine | 60 | `add_image`, `list_fonts`, `add_google_font` | its absolute path |
+| Remote, write | `agentdesign serve --remote`, with the `write` role in the project | 60 | `list_fonts`, `add_google_font`, `export_file` | `opendesign://…`, never a path |
+| Remote, read | `agentdesign serve --remote`, with the `read` role in the project | 21 | every tool that writes, or reads what only a writer makes | `opendesign://…`, never a path |
 <!-- end: connections -->
 
 - What the agent reads (its instructions, the tools' descriptions, the guide, the prompts) is written for its connection. It is
@@ -57,11 +57,12 @@ The first sentence of each tool's description, and that of the connections told 
 | `get_tokens` | Returns `modes`, the token modes (the first is the default), and `tokens`, each with `name`, `type`, `values` (per mode, as stored) and `value` (in the first mode); one that points to another token also has `aliases` and `resolved`, per mode. | yes | yes | yes | yes |
 | `find_nodes` | Lists, in document order, nodes that meet every criterion given. | yes | yes | yes | yes |
 | `get_guide` | Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and the list of its topics.<br>**Remote, read:** Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its topics. | yes | yes | yes | yes |
-| `get_document_info` | Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`, else the only open file, else the active one (or null): `name`, `path`, `schema`, `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk). | yes | yes | yes | yes |
+| `get_document_info` | Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`, else the only open file, else the active one (or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk). | yes | yes | yes | yes |
+| `get_notes` | Returns the project's `notes`, its brief (or empty), and their `length`. | yes | yes | yes | yes |
 | `list_files` | Lists the user's design files, as their Home shows them, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Folder:** Lists the design files of the folder served, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Remote:** Lists the designs of this project, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk). | yes | yes | yes | yes |
 | `get_selection` | Returns `nodes`, what the user has selected, in order, as get_tree entries, and its `file`: what they call "this". | yes | yes | yes | yes |
 | `list_checkpoints` | Returns `checkpoints`, yours, oldest first: `id`, `name`, `time`, `entries` (how many undo_my_changes would undo) and `expired: true` if it would refuse. | yes | yes | yes | – |
-| `get_transaction_diff` | Returns `diff`, what the transaction changes so far: `nodes` `added`, `removed`, `moved` (`from`, `to`) and `changed` (each property's value `before` and `after`), `pages`, `tokens` and `comments` the same way, and `modes`, or null when unchanged. | yes | yes | yes | – |
+| `get_transaction_diff` | Returns `diff`, what the transaction changes so far: `nodes` `added`, `removed`, `moved` (`from`, `to`) and `changed` (each property's value `before` and `after`), `pages`, `tokens` and `comments` the same way, `modes` and `notes`, null when unchanged. | yes | yes | yes | – |
 | `wait_for_changes` | Waits until someone else changes the document. | yes | yes | yes | yes |
 | `get_comments` | Returns `comments`, those pinned to nodes on the canvas, oldest first, each with `id`, `nodeId`, `nodeName`, `pageId`, `detached` (its node was deleted), `text`, `author`, `time`, `resolved`, `replies` and, when an agent works on it, `claimedBy`. | yes | yes | yes | yes |
 
@@ -105,6 +106,7 @@ The first sentence of each tool's description, and that of the connections told 
 | `rename_page` | Renames a page of the document. | yes | yes | yes | – |
 | `delete_page` | Deletes a page with everything on it, in one undo step. | yes | yes | yes | – |
 | `move_page` | Moves a page to `index` among the pages, counted without it. | yes | yes | yes | – |
+| `set_notes` | Replaces all the project's notes, even what the user wrote since you read them: call get_notes just before, and keep what still holds. | yes | yes | yes | – |
 | `open_file` | Opens a design file in a tab and shows it to the user; the others stay open.<br>**Remote:** Opens a design of this project; the others stay open. | yes | yes | yes | yes |
 | `create_file` | Creates a design file with one page and opens it in a tab: at `path`, its missing folders created, or in the user's projects folder.<br>**Folder:** Creates a design file with one page and opens it in a tab: at `path`, its missing folders created, or in the folder served.<br>**Remote, write:** Creates a design with one page in this project, and opens it. | yes | yes | yes | – |
 | `start_working_on_nodes` | Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with your client's name.<br>**Remote, write:** Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with the name of your access. | yes | yes | yes | – |

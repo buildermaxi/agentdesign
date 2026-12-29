@@ -113,6 +113,8 @@ const BUTTON_SIZE: FontSize = { css: "13.3333px", pixels: 13.3333 };
 
 /** How a kind of code writes the styles of an element. */
 type StyleWriter = {
+  /** The styles in fewer declarations, before their images have a file name: a shorthand reads none. */
+  shorten?(styles: Styles): Styles;
   /** The attributes of a node, with their leading space, and where its children are. */
   node(id: NodeId, node: Node, styles: Styles, place: Place): { attributes: string; inside: Place };
   /** The attributes of a styled part of Text node `id`. */
@@ -132,11 +134,10 @@ export function exportJsx(
   options: ExportHtmlOptions = {},
 ): ExportCodeResult {
   return exportCode(doc, nodeId, options, (shown) => {
-    const compact = stylesCompactor(shown.tokens);
-    const write = (styles: Styles) => styleAttribute(compact(styles));
     return {
-      node: (_, _node, styles, place) => ({ attributes: write(styles), inside: place }),
-      range: (_, styles) => write(styles),
+      shorten: stylesCompactor(shown.tokens),
+      node: (_, _node, styles, place) => ({ attributes: styleAttribute(styles), inside: place }),
+      range: (_, styles) => styleAttribute(styles),
     };
   });
 }
@@ -225,13 +226,14 @@ function exportCode(
   const files = new Map<string, string>();
   const tokens = new Set<string>();
   /** Styles as the code says them: tokens resolved or noted, images under their file name. */
-  const read = (styles: Styles): Styles => {
+  const read = (styles: Styles, shorten = (each: Styles) => each): Styles => {
     const written: Styles = {};
-    for (const [property, value] of Object.entries(resolve ? resolveStyles(doc, styles) : styles)) {
+    const said = shorten(resolve ? resolveStyles(doc, styles) : styles);
+    for (const [property, value] of Object.entries(said)) {
       for (const name of tokenReferences(value)) tokens.add(name);
       const named = withNames(value, names);
       written[property] =
-        property === "background-image"
+        property === "background-image" || property === "background"
           ? named.replaceAll(/asset:\/\/[0-9a-f]{64}/g, (src) => fileOf(files, src))
           : named;
     }
@@ -260,13 +262,20 @@ function exportCode(
       hidden.push(id);
       continue;
     }
-    const { attributes, inside } = writer.node(id, node, read(node.styles), entry.place);
+    const { attributes, inside } = writer.node(
+      id,
+      node,
+      read(node.styles, writer.shorten),
+      entry.place,
+    );
     if (node.type === "Image") {
       push(depth, `<img src=${attributeValue(fileOf(files, node.src))} alt=""${attributes} />`);
     } else if (node.type === "Svg") {
       writeSvg(icons.get(id), attributes, depth, push);
     } else if (node.type === "Text") {
-      const content = textChildren(node, (styles) => writer.range(id, read(styles)));
+      const content = textChildren(node, (styles) =>
+        writer.range(id, read(styles, writer.shorten)),
+      );
       push(depth, element(node.tag, attributes, content));
     } else {
       const own = children.get(id) ?? [];

@@ -2,19 +2,28 @@
 import { File } from "lucide-preact";
 import { Message, useMessage } from "./field-message.tsx";
 import { Icon } from "./icon.tsx";
+import { NotesSection } from "./notes-section.tsx";
 import type { PanelHost } from "./panel-host.ts";
 import { Writing } from "./panel-section.tsx";
 import { TextField } from "./text-field.tsx";
 
 /**
- * The page shown, when nothing is selected: its name. No canvas color: the canvas follows the
+ * The page shown, when nothing is selected: its name, then the project notes. No canvas color: the canvas follows the
  * app's appearance (#185), and a page has none in the file.
  */
 export function PageSection({ host }: { host: PanelHost }) {
   const id = host.shownPage.value;
   const page = host.store.pages.value.find((one) => one.id === id);
-  if (page === undefined) return <p class="od-panel-empty">Nothing selected.</p>;
-  return <PageName key={page.id} host={host} page={page} />;
+  return (
+    <>
+      {page === undefined ? (
+        <p class="od-panel-empty">Nothing selected.</p>
+      ) : (
+        <PageName key={page.id} host={host} page={page} />
+      )}
+      <NotesSection host={host} />
+    </>
+  );
 }
 
 /** One page's name: its text and its message are for that page only. */

@@ -591,7 +591,8 @@ body::before {
 /* The shared controls (`controls.tsx`). */
 .od-ui-button,
 .od-ui-input,
-.od-ui-select {
+.od-ui-select,
+.od-ui-textarea {
   box-sizing: border-box;
   height: 36px;
   margin: 0;
@@ -619,7 +620,25 @@ body::before {
   padding: 0 10px;
 }
 
-.od-ui-input::placeholder {
+/* As tall as its text, between its `rows` and a limit it scrolls past. */
+.od-ui-textarea {
+  display: block;
+  field-sizing: content;
+  width: 100%;
+  height: auto;
+  min-height: 92px;
+  max-height: 320px;
+  padding: 8px 10px;
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+
+.od-ui-textarea[aria-invalid] {
+  border-color: var(--od-ui-danger-border);
+}
+
+.od-ui-input::placeholder,
+.od-ui-textarea::placeholder {
   color: var(--od-ui-text-muted);
 }
 
@@ -699,7 +718,8 @@ body::before {
   background: var(--od-ui-surface-hover);
 }
 
-.od-ui-input:enabled:hover {
+.od-ui-input:enabled:hover,
+.od-ui-textarea:enabled:hover {
   border-color: var(--od-ui-border-strong);
 }
 
@@ -800,7 +820,8 @@ body::before {
 
 /* On the border itself, so it takes no room around a field. */
 .od-ui-input:focus-visible:enabled,
-.od-ui-select:focus-visible:enabled {
+.od-ui-select:focus-visible:enabled,
+.od-ui-textarea:focus-visible {
   border-color: var(--od-ui-accent);
   outline: 1px solid var(--od-ui-accent);
 }
@@ -2422,6 +2443,26 @@ body::before {
 .od-section {
   padding-bottom: 14px;
   border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-notes {
+  padding: 0 16px;
+}
+
+.od-notes-hint {
+  margin: 6px 0 0;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-notes .od-field-message {
+  margin: 8px 0;
+}
+
+.od-notes-choice {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
 }
 
 .od-section[data-folded] {

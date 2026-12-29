@@ -240,7 +240,7 @@ export function followDocument(options: FollowingOptions): Following {
       if (pending.length === 0) return;
       const target = fieldTarget(view, shared.document);
       for (const field of pending) {
-        fields.push({ ...field, id: ++lastField, target });
+        fields.push({ target, ...field, id: ++lastField });
       }
     },
     renew() {

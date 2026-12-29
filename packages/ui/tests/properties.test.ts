@@ -1636,7 +1636,7 @@ describe("properties panel", () => {
       }
     }
     expect([...seen].toSorted()).toEqual(
-      [...SECTIONS, "color", "mode", "page", "raw", "tokens-color"].toSorted() as string[],
+      [...SECTIONS, "color", "mode", "notes", "page", "raw", "tokens-color"].toSorted() as string[],
     );
   });
 

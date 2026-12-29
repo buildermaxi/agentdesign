@@ -224,6 +224,14 @@ describe("the page of a document in the app", () => {
   });
 });
 
+/** Types in the field labelled `label`, as a person does. */
+function typeIn(p: Awaited<ReturnType<typeof opened>>, label: string, text: string) {
+  const field = p.container.querySelector<HTMLInputElement>(`[aria-label="${label}"]`)!;
+  field.value = text;
+  field.dispatchEvent(new p.window.Event("input", { bubbles: true }) as unknown as Event);
+  return field;
+}
+
 describe("before a page closes", () => {
   test("what was just done is on the server when it answers, and nothing more is changed", async () => {
     const p = await opened();
@@ -282,6 +290,84 @@ describe("before a page closes", () => {
     expect(p.of("document-state").at(-1)?.unsaved).toBe(true);
     expect((await p.settled())?.lost).toContain("field");
     expect(p.following().shared.client.drafts).toHaveLength(0);
+  });
+
+  test("notes someone replaced while they were written are reported before close, and kept", async () => {
+    const p = await opened();
+    const notes = () =>
+      p.container.querySelector<HTMLTextAreaElement>('[aria-label="Project notes"]')!;
+    notes().value = "Mine";
+    notes().dispatchEvent(new p.window.Event("input", { bubbles: true }) as unknown as Event);
+    p.host.write({ kind: "agent", id: "claude" }, "setNotes", { text: "Theirs" });
+    await p.pass();
+    expect(notes().value).toBe("Mine");
+    expect((await p.settled())?.lost).toContain("the project notes changed while you wrote them");
+    expect(p.host.session.document.meta.notes).toBe("Theirs");
+    // Someone else edits it here: what was written is still the person's, about no page.
+    const link = p.of("link-open")[0]!.link;
+    p.deliver({ type: "link-text", link, text: JSON.stringify({ type: "editor", who: "other" }) });
+    await settle();
+    const kept = p.container.querySelector(".od-sharing")?.textContent;
+    expect(kept).toContain("Unsaved project notes edit");
+    expect(kept).toContain("Mine");
+    expect(kept).not.toContain("Home");
+    expect(notes().value).toBe("Theirs");
+    expect(notes().readOnly).toBe(true);
+  });
+
+  test("notes sent as an agent's were on their way are refused, and kept to be made again", async () => {
+    const p = await opened();
+    p.host.write({ kind: "agent", id: "claude" }, "setNotes", { text: "Theirs" });
+    p.following().shared.execute("setNotes", { text: "Mine" }, { time: 0 });
+    expect((await p.settled())?.lost).toBe("the server did not take a change of yours");
+    expect(p.host.session.document.meta.notes).toBe("Theirs");
+    expect(p.container.querySelector(".od-sharing")?.textContent).toContain("Mine");
+  });
+
+  test.each([
+    ["replaced meanwhile", "Mine", "Mine, and more"],
+    ["too long", "a".repeat(8_001), "b".repeat(8_001)],
+  ])(
+    "notes %s and written again since the warning are news, unchanged they are not",
+    async (why, first, then) => {
+      const p = await opened();
+      typeIn(p, "Project notes", first);
+      if (why === "replaced meanwhile") {
+        p.host.write({ kind: "agent", id: "claude" }, "setNotes", { text: "Theirs" });
+        await p.pass();
+      }
+      const warned = await p.settled();
+      expect(warned?.lost).toContain("project notes");
+      p.deliver({ type: "release" });
+      expect(await p.settled()).toEqual(warned!);
+      p.deliver({ type: "release" });
+      typeIn(p, "Project notes", then);
+      const again = await p.settled();
+      expect(again?.lost).toBe(warned!.lost);
+      expect(again?.last).not.toBe(warned!.last);
+    },
+  );
+
+  test("what is typed while a close waits for the server is not lost in silence", async () => {
+    const p = await opened();
+    const notes = typeIn(p, "Project notes", "First");
+    p.deliver({ type: "settle", id: 7 });
+    await settle();
+    expect(notes.readOnly).toBe(true);
+    // An input method may still end its word there.
+    typeIn(p, "Project notes", "First, then more");
+    typeIn(p, "Page name", "Late");
+    await p.pass();
+    const { lost } = p.of("settled").at(-1)!;
+    expect(lost).toContain("project notes");
+    expect(lost).toContain("Page name");
+    expect(p.host.session.document.meta.notes).toBe("First");
+    // Kept, and sent at the next close.
+    p.deliver({ type: "release" });
+    await settle();
+    expect(notes.readOnly).toBe(false);
+    expect((await p.settled())?.lost).toBeNull();
+    expect(p.host.session.document.meta.notes).toBe("First, then more");
   });
 
   test("a change the server did not take is said", async () => {

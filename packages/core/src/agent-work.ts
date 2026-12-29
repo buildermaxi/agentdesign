@@ -50,7 +50,7 @@ export type RequestKey =
 /** What `agent` changed on one board for one request. */
 export type AgentRequest = {
   agent: string;
-  /** The artboard; `null` for what is on none: pages, tokens and their modes. */
+  /** The artboard; `null` for what is on none: pages, tokens and their modes, the project notes. */
   board: string | null;
   key: RequestKey;
   /** When it last changed something there (ISO 8601). */

@@ -41,7 +41,7 @@ export type CommentChange = (typeof COMMENT_CHANGES)[number];
 /**
  * One change to the document (a command, a gesture, an undo or a redo), summarized by what it
  * touched, each in the order the change first touched it: nodes, pages, tokens, whether the list of
- * token modes changed, and comments. Built from the change's patches, and from the claims on
+ * token modes changed, comments, and whether the project notes changed. Built from the change's patches, and from the claims on
  * comments that were taken or ended (#202).
  */
 export type ChangeSummary = {
@@ -50,6 +50,7 @@ export type ChangeSummary = {
   tokens: { name: string; change: EntryChange }[];
   modes: boolean;
   comments: { id: string; changes: CommentChange[] }[];
+  notes: boolean;
 };
 
 /** What the patches of one entry (a node, a page, a token, a comment) did to it. */
@@ -120,6 +121,7 @@ export function summarizeChanges(patches: readonly Patch[]): ChangeSummary {
   /** The last value each comment's `resolved` was set to. */
   const resolved = new Map<string, boolean>();
   let modes = false;
+  let notes = false;
   for (const patch of patches) {
     const [area, key, field, sub] = patch.path as PathSegment[];
     if (typeof key !== "string") continue;
@@ -138,6 +140,8 @@ export function summarizeChanges(patches: readonly Patch[]): ChangeSummary {
         if (sub === undefined) tokens.whole(field, patch.op);
         else tokens.field(field, String(sub));
       }
+    } else if (area === "meta") {
+      if (key === "notes") notes = true;
     } else if (area === "comments") {
       if (field === undefined) comments.whole(key, patch.op);
       else if (field === "replies" && sub !== undefined && patch.path.length === 4) {
@@ -153,7 +157,14 @@ export function summarizeChanges(patches: readonly Patch[]): ChangeSummary {
     }
   }
 
-  const summary: ChangeSummary = { nodes: [], pages: [], tokens: [], modes, comments: [] };
+  const summary: ChangeSummary = {
+    nodes: [],
+    pages: [],
+    tokens: [],
+    modes,
+    comments: [],
+    notes,
+  };
   for (const [id, change] of nodes.entries()) {
     if (typeof change === "string") {
       summary.nodes.push({ id, changes: [change] });
@@ -191,6 +202,7 @@ export function isEmptySummary(summary: ChangeSummary): boolean {
     summary.pages.length === 0 &&
     summary.tokens.length === 0 &&
     !summary.modes &&
-    summary.comments.length === 0
+    summary.comments.length === 0 &&
+    !summary.notes
   );
 }

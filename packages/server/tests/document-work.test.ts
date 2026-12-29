@@ -266,7 +266,7 @@ describe("requests", () => {
     expect(work().failures).toHaveLength(1);
   });
 
-  test("are told by board: both ends of a move, where a node was deleted, none for pages and tokens", async () => {
+  test("are told by board: both ends of a move, where a node was deleted, none for pages, tokens and notes", async () => {
     await opened();
     const claude = await agent("claude");
     await claude("move_nodes", { nodeIds: [title], parent: second });
@@ -277,10 +277,20 @@ describe("requests", () => {
     expect(brief()[0]).toBe("claude second comment 1/1");
     await claude("rename_page", { pageId, name: "Home" });
     await claude("set_token", { name: "--ink", type: "color", value: "#000000" });
-    expect(brief().slice(0, 2)).toEqual(["claude null change 1/1", "claude null change 1/1"]);
+    await claude("set_notes", { text: "Calm." });
+    expect(brief().slice(0, 3)).toEqual(Array(3).fill("claude null change 1/1"));
+    expect(work().requests[0]).toMatchObject({ nodeIds: [], changes: 1, undone: 0 });
     // A board that went is still told of, by the ID it had.
     await claude("delete_nodes", { nodeIds: [first] });
     expect(brief()[0]).toBe("claude first change 1/1");
+  });
+
+  test("the notes undone show as undone, on no board", async () => {
+    await opened();
+    const claude = await agent("claude");
+    await claude("set_notes", { text: "Calm." });
+    await claude("undo_my_changes");
+    expect(work().requests).toMatchObject([{ board: null, changes: 1, undone: 1, nodeIds: [] }]);
   });
 
   test("talk in a thread is no work, nor is what a person does", async () => {
@@ -364,6 +374,7 @@ describe("checks", () => {
     // Elsewhere, or in a thread: what it shows is the same.
     await codex("set_text", { nodeId: other, text: "Theirs" });
     await codex("reply_to_comment", { commentId: bigger, text: "Seen." });
+    await codex("set_notes", { text: "Calm." });
     expect(work().checks).toHaveLength(2);
     await humanColor(document, title, "red");
     expect(work().checks).toEqual([]);

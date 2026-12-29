@@ -156,7 +156,7 @@ describe("the agents' changes in the design shown", () => {
       "claude, A",
       "claude, Far",
       "codex, A",
-      "claude, Pages and tokens",
+      "claude, Pages, tokens and notes",
     ]);
     const titles = r
       .groups()
@@ -168,7 +168,7 @@ describe("the agents' changes in the design shown", () => {
     expect(titles[2]![0]).not.toBe("");
     expect(titles[3]).toEqual(["Changed the design"]);
     expect(r.groups()[0]?.textContent).toContain("3 changes · Saved · 1 undone");
-    // Pages and tokens are on no board: there is nowhere to go.
+    // Pages, tokens and notes are on no board: there is nowhere to go.
     expect(r.button("Show change", r.groups()[3]!)).toBeUndefined();
   });
 

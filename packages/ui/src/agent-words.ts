@@ -42,6 +42,8 @@ const DONE: ReadonlyMap<string, string> = new Map([
   ["find_nodes", "Searched the layers"],
   ["get_guide", "Read the guide"],
   ["get_document_info", "Read the document"],
+  ["get_notes", "Read the notes"],
+  ["set_notes", "Updated the notes"],
   ["open_file", "Opened a file"],
   ["create_file", "Created a file"],
   ["list_files", "Read the files"],

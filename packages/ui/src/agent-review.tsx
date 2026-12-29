@@ -333,7 +333,7 @@ function groupsOf(work: DocumentWork, calls: readonly AgentCall[]): Group[] {
 }
 
 function boardName(doc: Document, board: NodeId | null): string {
-  if (board === null) return "Pages and tokens";
+  if (board === null) return "Pages, tokens and notes";
   return Object.hasOwn(doc.nodes, board) ? nodeNameIn(doc, board) : "A deleted board";
 }
 

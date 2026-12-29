@@ -54,6 +54,8 @@ export type PanelStore = {
   ranges(id: NodeId): ReadonlySignal<readonly TextRange[]> | undefined;
   /** The document's tokens, a copy. */
   readonly tokens: ReadonlySignal<Readonly<Tokens>>;
+  /** The project notes, empty for none. */
+  readonly notes: ReadonlySignal<string>;
   /** The children of a page or a node, in order: empty for one that has none or is gone. */
   children(parent: ParentId): ReadonlySignal<readonly NodeId[]>;
   /** A node's parent, or `undefined` once it left the document. */
@@ -77,6 +79,7 @@ export function createPanelStore(doc: Document): PanelStore {
   const styles = new Map<NodeId, Signal<Readonly<Styles>>>();
   const ranges = new Map<NodeId, Signal<readonly TextRange[]>>();
   const tokens = signal<Readonly<Tokens>>(copyTokens(doc.tokens));
+  const notes = signal("");
   const places = new Map<NodeId, Place>();
   /** Each parent's children, unordered, and the signal of their order. */
   const members = new Map<ParentId, Set<NodeId>>();
@@ -95,6 +98,7 @@ export function createPanelStore(doc: Document): PanelStore {
       for (const id of styles.keys()) if (!Object.hasOwn(doc.nodes, id)) styles.delete(id);
       for (const id of ranges.keys()) if (!Object.hasOwn(doc.nodes, id)) ranges.delete(id);
       readTokens();
+      readNotes();
       for (const id of Object.keys(doc.relations)) {
         const relation = doc.relations[id]!;
         places.set(id, { parent: relation.parent, sortKey: relation.sortKey });
@@ -143,6 +147,10 @@ export function createPanelStore(doc: Document): PanelStore {
     else if (JSON.stringify(currentRanges.peek()) !== JSON.stringify(nextRanges)) {
       currentRanges.value = nextRanges;
     }
+  }
+
+  function readNotes(): void {
+    notes.value = doc.meta.notes ?? "";
   }
 
   function readTokens(): void {
@@ -218,6 +226,10 @@ export function createPanelStore(doc: Document): PanelStore {
     let touchedTokens = false;
     for (const { path } of patches) {
       const [area, key] = path;
+      if (area === "meta") {
+        readNotes();
+        continue;
+      }
       if (area === "tokens") {
         touchedTokens = true;
         continue;
@@ -265,6 +277,7 @@ export function createPanelStore(doc: Document): PanelStore {
       const parts = ranges.get(id)?.peek() ?? [];
       if (parts.length > 0) lines.push(`ranges ${id} ${JSON.stringify(parts)}`);
     }
+    lines.push(`notes ${JSON.stringify(notes.peek())}`);
     lines.push(`tokens ${JSON.stringify(sortedTokens(tokens.peek()))}`);
     for (const parent of Array.from(children.keys()).toSorted()) {
       const list = children.get(parent)!.peek();
@@ -279,6 +292,7 @@ export function createPanelStore(doc: Document): PanelStore {
     styles: (id) => styles.get(id),
     ranges: (id) => ranges.get(id),
     tokens,
+    notes,
     children: childSignal,
     parentOf: (id) => places.get(id)?.parent,
     applyPatches,

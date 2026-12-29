@@ -107,6 +107,12 @@ export const NODE_TYPES = [
   "Svg",
 ] as const satisfies readonly Node["type"][];
 
+/** What the design says of itself. */
+export type Meta = {
+  /** The project notes (schema 14), absent when there are none (`isNotes`). */
+  notes?: string;
+};
+
 export type Document = {
   schema: number;
   pages: Record<PageId, Page>;
@@ -115,7 +121,7 @@ export type Document = {
   tokens: Tokens;
   /** Comments pinned to nodes (schema 6): they travel with the design. */
   comments: Record<CommentId, Comment>;
-  meta: Record<string, never>;
+  meta: Meta;
 };
 
 /** An empty, valid document: no page, no node. */

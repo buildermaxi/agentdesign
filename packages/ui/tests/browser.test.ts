@@ -857,6 +857,20 @@ test("where the server grants no write, nothing on the page asks for one: keys, 
   expect(serializeDocument(v.link("card").client.document!)).toBe(before);
 });
 
+test("where the server grants no write, the notes are there to read and copy, or said to be none", async () => {
+  const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
+  v.link("card").read();
+  await settle();
+  const section = () => v.query('[data-section="notes"]')!;
+  expect(section().textContent).toContain("This design has no notes.");
+  expect(section().querySelector("textarea")).toBeNull();
+  v.agent("card", "setNotes", { text: "Calm." });
+  v.link("card").read();
+  await settle();
+  const field = section().querySelector("textarea")!;
+  expect([field.value, field.readOnly, field.disabled]).toEqual(["Calm.", true, false]);
+});
+
 const row = (v: ReturnType<typeof visit>) => v.query(".od-sharing")!.textContent;
 const button = (v: ReturnType<typeof visit>, label: string) =>
   [...v.container.querySelectorAll<HTMLButtonElement>(".od-sharing button")].find(
