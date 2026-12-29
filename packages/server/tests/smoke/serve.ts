@@ -3,7 +3,7 @@
 // `bun run install-browser`.
 
 import { openDocument, readImageHeader, serializeDocument } from "@opendesign/core";
-import { decodePng, sha256 } from "@opendesign/mcp";
+import { decodePng, sha256, VISUAL_CHECKS } from "@opendesign/mcp";
 import {
   type Agent,
   buildWalletCard,
@@ -13,9 +13,10 @@ import {
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createChromiumRenderer } from "../../src/chromium.ts";
 import { FONT_INDEX_FILE, FONT_INDEX_VERSION } from "../../src/font-cache.ts";
+import { visualArguments } from "../installed-build.ts";
 import { buildServe, DIST } from "../../../../scripts/build.ts";
 
 type Running = { url: string; folder: string; agent: Agent; stop(): Promise<number> };
@@ -169,19 +170,64 @@ test("a link out of the folder is not followed, on Node as in the tests", async 
   expect(await stop()).toBe(0);
 });
 
-test("without its browser, a screenshot says what to run, and the design goes on", async () => {
+test("without its browser, each visual check says what to run, and the design goes on", async () => {
   const server = await start({ PLAYWRIGHT_BROWSERS_PATH: join(folder, "none") });
   const { pageId } = output(await server.agent.call("create_file", { name: "card" }));
   const { nodeId } = output(
     await server.agent.call("create_artboard", { pageId, name: "Board", width: 100, height: 50 }),
   );
-  const shot = await server.agent.call("screenshot", { nodeId });
-  expect(shot.isError).toBe(true);
-  expect(shot.structuredContent).toMatchObject({ error: { reason: "render-failed" } });
-  expect(JSON.stringify(shot.structuredContent)).toContain("bun run install-browser");
+  for (const check of VISUAL_CHECKS) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    const looked = await server.agent.call(check, visualArguments(check, nodeId as string));
+    expect(looked.isError).toBe(true);
+    expect(looked.structuredContent).toMatchObject({ error: { reason: "render-failed" } });
+    expect(JSON.stringify(looked.structuredContent)).toContain("bun run install-browser");
+    expect(JSON.stringify(looked.structuredContent)).toContain("still open, change and save");
+  }
   output(await server.agent.call("rename_page", { pageId, name: "Still works" }));
   expect(await server.stop()).toBe(0);
 });
+
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+test("a browser that never answers the check of the start does not hold the end", async () => {
+  const env = { PLAYWRIGHT_BROWSERS_PATH: join(folder, "browsers") };
+  // Where it is looked for there, which only a refusal says.
+  const chromium = JSON.stringify(join(import.meta.dir, "../../src/chromium.ts"));
+  const asked = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `console.log(await (await import(${chromium})).checkChromium({ inServer: true }))`,
+    ],
+    { env: { ...process.env, ...env }, stdout: "pipe" },
+  );
+  const path = /doesn't exist at (.+)/.exec(await new Response(asked.stdout).text())![1]!.trim();
+  const started = join(folder, "started");
+  await fs.mkdir(dirname(path), { recursive: true });
+  await fs.writeFile(path, `#!/bin/sh\necho $$ > '${started}'\nexec sleep 300\n`, { mode: 0o755 });
+  const server = await start(env);
+  let pid = "";
+  while (!pid.endsWith("\n")) {
+    // oxlint-disable-next-line no-await-in-loop -- until the browser is there
+    pid = await fs.readFile(started, "utf8").catch(() => "");
+    // oxlint-disable-next-line no-await-in-loop -- the wait between two looks
+    await Bun.sleep(20);
+  }
+  // The check itself gives up after a minute.
+  expect(await Promise.race([server.stop(), Bun.sleep(30_000).then(() => "still there")])).toBe(0);
+  // Killed with it: gone once the system has cleared it, or this test ends at its limit.
+  while (isAlive(Number(pid))) {
+    // oxlint-disable-next-line no-await-in-loop -- the wait between two looks
+    await Bun.sleep(20);
+  }
+}, 120_000);
 
 const FIXTURES = join(import.meta.dir, "../../..");
 

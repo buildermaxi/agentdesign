@@ -1,4 +1,5 @@
 import {
+  BUILD_VERSION,
   type AgentClient,
   type AgentsActivity,
   type AgentServerStatus,
@@ -86,7 +87,6 @@ import { createServerLink, isLocalAddress, type Reached, type ServerLink } from 
 import { createTabs, type Tab, type TabPage, type Tabs, type TabState } from "./tabs.ts";
 import { createSettingsStore } from "./settings-store.ts";
 import type { Vault } from "./token-store.ts";
-import { APP_VERSION } from "./version.ts";
 
 /** The one permission granted, to the renderer's page alone: listing the installed fonts. */
 export const GRANTED_PERMISSION = "local-fonts";
@@ -670,7 +670,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const startLink = (events: LinkEvents, first: boolean): ServerLink => {
     const link = createServerLink({
       settings: {
-        version: APP_VERSION,
+        version: BUILD_VERSION,
         port: options.mcpPort ?? DEFAULT_PORT,
         assets,
         fonts,

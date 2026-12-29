@@ -5,9 +5,10 @@ The same designs from a browser, from the app and by agents, on a machine that i
 Tunnel, on the same machine, gives it an address with TLS. Who may reach what is in
 [server.md](server.md#the-remote-server).
 
-**[remote-access.md](remote-access.md) does this with one command**, and is where to start. This guide is the same by hand: from a
-clone, as a service of the system with a user of its own. Its parts on Cloudflare, on connecting, and on moving a project
-hold for both.
+**This is where to start**: from a clone, as a service of the system with a user of its own.
+[remote-access.md](remote-access.md) does the same with a few commands and no clone, but it is pending: it downloads a published version,
+and [there is none yet](https://github.com/buildermaxi/agentdesign/releases). The parts here on Cloudflare, on connecting, and on moving a
+project hold for both.
 
 Everything in `<…>` is to replace. The addresses below use `design.example.com`.
 
@@ -25,31 +26,51 @@ Everything in `<…>` is to replace. The addresses below use `design.example.com
 
 ## What it needs
 
-- Linux with systemd, 2 GB of memory (a screenshot runs Chromium), Node 24 at `/usr/bin/node`. Debian's own `nodejs` is
-  too old.
-- Bun and git, to build.
+- Linux with systemd, which starts the server with the machine and again if it ends, and 2 GB of memory (a screenshot runs Chromium).
+- You as `root` for the commands of this page, and the server as a **normal user** with no right to anything else, which
+  [Install](#install) makes: Chromium's sandbox refuses `root`.
+- Node 24 at `/usr/bin/node`, where the service looks for it: one of `nvm`, in a home, is not seen there. Debian's own `nodejs` is
+  too old: [NodeSource](https://github.com/nodesource/distributions) has it.
+- [Bun](https://bun.com/docs/installation) and git, to build. Bun's installer puts it in `~/.bun/bin`: open a new shell, or
+  `export PATH="$HOME/.bun/bin:$PATH"`, if `bun` is not found.
+- An address with HTTPS, without which a browser does not sign in. One of these, to choose now, as the service has it in `--url`:
+  - **Private**, for your own devices: [Tailscale](https://tailscale.com/download) on the machine and on each of them. In its
+    [DNS settings](https://login.tailscale.com/admin/dns), turn on MagicDNS, which gives the machine a name such as
+    `box.tail1234.ts.net`, and HTTPS Certificates. `root` may give the address; another user needs
+    `sudo tailscale set --operator=<user>` once. [Then](#an-address-tailscale-serve).
+  - **A domain of your own**, open to the internet: [Cloudflare Tunnel](#an-address-cloudflare-tunnel), which makes its DNS record and has
+    the certificate, or a proxy you run, with [TLS and the `Host` left as it is](remote-access.md#cloudflare-tunnel-or-your-own-proxy).
 - Chromium's sandbox needs user namespaces for programs that are not root. Debian allows them. Ubuntu 24.04 and
   later restrict them: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, kept in a file of
   `/etc/sysctl.d/`. Never turn the sandbox off.
 
 ## Install
 
-As root, a user of its own, the code, and the browser of the screenshots:
+As root, a user of its own, the code, and what it builds. Each line runs only if the one before worked: where it stops, the last
+message says why, and nothing after it ran.
 
 ```sh
-useradd --system --create-home --home-dir /var/lib/agentdesign --shell /usr/sbin/nologin agentdesign
-chmod 700 /var/lib/agentdesign
-git clone https://github.com/buildermaxi/agentdesign.git /opt/agentdesign
-cd /opt/agentdesign
-bun install --frozen-lockfile
-bun run build:serve
-export PLAYWRIGHT_BROWSERS_PATH=/opt/agentdesign/browsers
-bun run install-browser
-bun run --cwd packages/server playwright-core install-deps chromium-headless-shell
+useradd --system --create-home --home-dir /var/lib/agentdesign --shell /usr/sbin/nologin agentdesign &&
+  chmod 700 /var/lib/agentdesign &&
+  git clone https://github.com/buildermaxi/agentdesign.git /opt/agentdesign &&
+  cd /opt/agentdesign &&
+  bun install --frozen-lockfile &&
+  bun run build:serve
 ```
 
-The last line installs the system libraries Chromium needs, with `apt`. `build:serve` writes `dist/`: `serve.mjs`, its
-page in `renderer/`, `access.mjs` and `mcp.mjs`, which run on Node alone.
+`build:serve` writes `dist/`: `serve.mjs`, its page in `renderer/`, `access.mjs` and `mcp.mjs`, which run on Node alone. All of them say the
+same version, `0.1.0+source.<commit>`: a build of a clone is never taken for a published one.
+
+Then the browser of the visual checks (`screenshot`, `lint`, `get_computed_styles`, `get_accessibility_tree`, `render_modes`,
+`render_breakpoints`), and with `apt` the system libraries it needs. The server runs without them, and designs open and save: only those six
+tools fail, and say so. So this can wait, or be done again:
+
+```sh
+cd /opt/agentdesign &&
+  export PLAYWRIGHT_BROWSERS_PATH=/opt/agentdesign/browsers &&
+  bun run install-browser &&
+  bun run --cwd packages/server playwright-core install-deps chromium-headless-shell
+```
 
 `/etc/systemd/system/agentdesign.service`:
 
@@ -103,6 +124,13 @@ systemctl status agentdesign
 
 access invite Ann Shop --url https://design.example.com   # a link with a code for one device of Ann
 ```
+
+Three things to be ready, each on its own:
+
+- **The server** answers: `systemctl status agentdesign` says `active`, and its address opens the page.
+- **Designs open and save**: the folder of each project is the server's user's to write, as `install -d -o agentdesign` makes it.
+- **The visual checks run**: a line of `journalctl -u agentdesign`, soon after each start, says `Visual checks (…): ready`, or what
+  to do. Even then, `lint` and `render_breakpoints` name in `notChecked` the rules a server cannot check, such as `missing-font`.
 
 - **A person signs in with a code**: it works once, within 5 minutes or `--expires` (`24h`, `7d` at most), and the device then
   stays signed in for 90 days or `--days`. Make one for each device, and another when it ends.
@@ -247,22 +275,37 @@ A design added, moved or removed in the folder by hand is found by `access rebui
 The designs, the images and the database go together. Stopped, they agree; it takes seconds, and views wait:
 
 ```sh
-systemctl stop agentdesign
-tar -C /var/lib -czf /root/agentdesign-$(date +%F).tar.gz agentdesign
+systemctl stop agentdesign &&
+  (umask 077 && tar -C /var/lib -czf /root/agentdesign-$(date +%F).tar.gz agentdesign)
 systemctl start agentdesign
 ```
 
-The archive holds everything, hashes of tokens but no token. Keep it as private as the designs. To restore:
+The archive holds all that is in `/var/lib/agentdesign`, hashes of tokens but no token. Keep it as private as the designs. A project whose
+folder is elsewhere is not in it: `access list` has the folder of each, to add to the `tar` line and to those below.
+
+A restore brings the accesses of that day back too: **a token or a device revoked since is valid again**, and so is a code not used
+yet. So they are looked at before the server starts:
 
 ```sh
 systemctl stop agentdesign
-mv /var/lib/agentdesign /var/lib/agentdesign.before
-tar -C /var/lib -xzpf /root/agentdesign-<date>.tar.gz
+access list > /root/access-now.txt
+mv /var/lib/agentdesign /var/lib/agentdesign.before &&
+  tar -C /var/lib -xzpf /root/agentdesign-<date>.tar.gz &&
+  access list | diff /root/access-now.txt -
+```
+
+A line with `<` was so before the restore, one with `>` is so now. `access revoke <ID>` for each `<` line that says `revoked`, and for
+each `>` line with an invitation. For a `>` line that gives a right you had taken back, `access deny <who> <project>`, or
+`access remove <who>`. Compare again, until no `>` line lets in someone it should not. If the first list could not be made, read all of
+the second, and revoke what you do not know. Then:
+
+```sh
 systemctl start agentdesign
 ```
 
-A restore brings the accesses of that day back too: a token or a device revoked since is valid again. Look at `access list`, and revoke
-it. Remove `agentdesign.before` once the designs were looked at.
+`-p` and root give each file back to its owner, `agentdesign`. Remove `agentdesign.before` once the designs were looked at.
+[remote-access.md](remote-access.md#put-a-backup-back) has the same for a server installed with no clone: its paths, its service and its
+user are others.
 
 ## Upgrade, and go back
 
@@ -272,13 +315,15 @@ Back up first. Then, as root:
 cd /opt/agentdesign
 git rev-parse HEAD                   # to go back to
 systemctl stop agentdesign
-git pull --ff-only
-bun install --frozen-lockfile
-bun run build:serve
-PLAYWRIGHT_BROWSERS_PATH=/opt/agentdesign/browsers bun run install-browser
-systemctl start agentdesign
+git pull --ff-only &&
+  bun install --frozen-lockfile &&
+  bun run build:serve &&
+  PLAYWRIGHT_BROWSERS_PATH=/opt/agentdesign/browsers bun run install-browser &&
+  systemctl start agentdesign
 systemctl status agentdesign
 ```
+
+What fails there leaves the server stopped, with the message last. Designs and accesses are as they were.
 
 The app and the server must speak the same version of their protocol: one that does not is refused with a message that names
 both versions. Browsers get the new page when they are reloaded.
@@ -293,8 +338,10 @@ stay signed in, codes not used yet wait for the newer version or end, and signin
 (`git remote -v` says which one it follows). Each person signs in once more; tokens and projects stay. Update the app and
 the server together: until then the app only says that what answers is no agentdesign server.
 
-To go back, `git checkout <commit>` and the same from `bun install` on. A design or a database that the newer version
-wrote in a newer format is refused by the older one, not read wrong: restore the backup then.
+To go back, stop the server, `git checkout <commit>` and the same from `bun install` on. Designs, accesses and what you revoked stay. A
+design or a database that the newer version wrote in a newer format is refused by the older one, not read wrong: the server does not start on
+such a database, and starts without such a design. Nothing looks at that for you here, as `agentdesign update` does where it is installed:
+[restore the backup](#back-up-restore) then, before you start it.
 
 ## Move a project there, and back
 
@@ -345,7 +392,7 @@ it finds them when it starts, and downloads the Google fonts again on its own.
 | 403, "invalid Host header" | the proxy changed the `Host`, or `--url` is not exactly the address used, its port included |
 | The page asks to sign in in another tab | the session of Cloudflare Access ended: it is not agentdesign's. The page goes on once you are in |
 | The app says something else answers there | Cloudflare Access, with no service token, or with one that ended: Settings, Servers, "…", Cloudflare Access |
-| "Chromium did not start" | the browser is not installed under `PLAYWRIGHT_BROWSERS_PATH`, a library is missing, or user namespaces are restricted |
+| "Chromium is not installed", or "did not start" | the browser is not installed under `PLAYWRIGHT_BROWSERS_PATH`, a library is missing, or user namespaces are restricted |
 | A font is said to be missing | only the fonts of the machine and of the project's `fonts` folder show: import them as above |
 | 429 | too much at once: it says when to try again |
 

@@ -1,6 +1,7 @@
 # Publishes what `scripts/install.sh` installs, from a tag such as `v0.2.0` on a commit of `main` that
 # passed CI. `releases/latest/download/install.sh` then gives this one, but for a version with a dash
 # (`v0.2.0-rc.1`), which only who asks for it gets.
+# `verify-release.yml` then looks at what is public.
 # Servers run what this makes: the actions are pinned to a commit, and what builds cannot publish.
 name: Release
 on:

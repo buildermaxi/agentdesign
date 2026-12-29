@@ -145,7 +145,8 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
   number. A code gives nothing that is kept until it is taken, the service token that let it through included.
 - **What a device keeps is its credential alone**: the browser's cookie (`HttpOnly`, for this host), or the app's token with the
   system's keeper of secrets. Where there is none, it is in memory alone, and the client says that closing it takes another code.
-- **Older versions meet it.** The table of codes is added to `access.sqlite` without a new version of the file, so an older server
+- **Older versions meet it.** A change of `access.sqlite`, or of the format of a design, that an older version would read wrong takes
+  a new version of it: the older one then refuses it, and `agentdesign update` stops rather than go back on it (`newer-data.ts`). The table of codes is added to `access.sqlite` without a new version of the file, so an older server
   opens it: the devices are tokens like others there. It takes no code, and `invitation-client.ts` says so.
 
 ## Rendering

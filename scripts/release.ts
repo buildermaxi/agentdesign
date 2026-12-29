@@ -91,12 +91,14 @@ const archs = asked.split(",").map((arch) => {
   return arch as Arch;
 });
 await rm(OUT, { recursive: true, force: true });
-if (!(await buildServe({ elsewhere: true }))) process.exit(1);
+if (!(await buildServe({ elsewhere: true, version }))) process.exit(1);
 const archives = await Promise.all(archs.map((arch) => pack(version, arch)));
+await cp(join(root, "scripts/install.sh"), join(OUT, "install.sh"));
 const sums = await Promise.all(
-  archives.map(async (file) => `${sha256(await Bun.file(join(OUT, file)).bytes())}  ${file}\n`),
+  [...archives, "install.sh"].map(
+    async (file) => `${sha256(await Bun.file(join(OUT, file)).bytes())}  ${file}\n`,
+  ),
 );
 await Bun.write(join(OUT, "SHA256SUMS"), sums.join(""));
-await cp(join(root, "scripts/install.sh"), join(OUT, "install.sh"));
 await rm(join(OUT, "work"), { recursive: true });
 console.log(`agentdesign ${version}, in ${OUT}: ${archives.join(", ")}`);
