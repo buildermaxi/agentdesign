@@ -15,6 +15,7 @@ import {
   parseMainMessage,
   parseSyncServerMessage,
   readAccount,
+  readAgentWork,
   snapshotPath,
   SYNC_SOCKET_PATH,
   type SyncClient,
@@ -353,6 +354,46 @@ describe("two agents of the same name", () => {
     };
     expect(pages.map(({ id }) => id)).toContain(pageId as string);
     expect(pages).toHaveLength(2);
+  });
+});
+
+/** Two agents in one design, each with a page of its own: those left once the first undid. */
+async function left(tokens: readonly [string, string]) {
+  const { shop } = remote.projects;
+  const [a, b] = await Promise.all(tokens.map((token) => remote.agent(token, shop, "same")));
+  if (a === undefined || b === undefined) throw new Error("No agent.");
+  const { path: file } = await call(a, "create_file", { name: "card" });
+  await call(a, "create_page", { file, name: "A" });
+  await call(b, "create_page", { file, name: "B" });
+  const names = async () =>
+    ((await call(b, "get_tree", { file })) as { pages: { name: string }[] }).pages
+      .map(({ name }) => name)
+      .filter((name) => name.length === 1);
+  const seen = await call(a, "undo_my_changes", { file, preview: true });
+  expect(await names()).toEqual(["A", "B"]);
+  const { entries } = await call(a, "undo_my_changes", { file });
+  expect(seen.entries).toBe(entries);
+  return { names: await names(), whose: seen.whose as string };
+}
+
+describe("whose work undo_my_changes takes back", () => {
+  test("two tokens of one principal are one author, and the preview says so", async () => {
+    const { shop } = remote.projects;
+    const { token, principal } = remote.token("agent", "claude", { shop: "write" });
+    const second = remote.store.issue(principal, 1);
+    const { names, whose } = await left([token, second.token]);
+    expect(names).toEqual([]);
+    expect(whose).toContain("every client whose token is of the same principal as yours");
+    expect(whose).toContain(`claude#${principal.slice(0, 12)}`);
+    expect(whose).not.toContain(shop);
+  });
+
+  test("two principals of one label are two", async () => {
+    const one = remote.token("agent", "claude", { shop: "write" });
+    const other = remote.token("agent", "claude", { shop: "write" });
+    const { names, whose } = await left([one.token, other.token]);
+    expect(names).toEqual(["B"]);
+    expect(whose).toContain(`claude#${one.principal.slice(0, 12)}`);
   });
 });
 
@@ -1078,8 +1119,8 @@ describe("images and fonts", () => {
       expect(text).not.toContain(remote.base);
       return { status: answer.status, value: answer.ok ? (JSON.parse(text) as never) : null };
     };
-    const lists = ["files", "library", "agents", "fonts"] as const;
-    const [files, library, agents, fonts] = await Promise.all(
+    const lists = ["files", "library", "agents", "fonts", "work"] as const;
+    const [files, library, agents, fonts, work] = await Promise.all(
       lists.map((list) => at(hostListPath(list))),
     );
     expect(files?.value).toMatchObject({
@@ -1093,6 +1134,7 @@ describe("images and fonts", () => {
       calls: [{ tool: "open_file" }, { tool: "list_files" }],
     });
     expect(fonts?.value).toEqual([] as never);
+    expect(work?.value).toEqual([] as never);
     // As the page and the app read them.
     for (const [type, report] of [
       ["projects", files],
@@ -1229,6 +1271,49 @@ describe("images and fonts", () => {
     expect(await writer.act("trash", { paths: [] })).toBeNull();
     remote.store.grant(bob.principal, shop, null);
     expect(await why()).toContain("no access to it");
+  });
+
+  test("what agents did in a design is told by its reference, whoever comes back to it", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const claude = remote.token("agent", "claude", { shop: "write" });
+    const agent = await remote.agent(claude.token, shop);
+    const path = await onlyFile(agent);
+    await call(agent, "open_file", { path });
+    await call(agent, "create_page", { name: "SECRET NAME" });
+    await refused(agent, "get_node", { nodeIds: ["SECRET ID"] });
+    // A reader sees it, as they see the design.
+    const ann = remote.token("person", "Ann", { shop: "read", bank: "read" });
+    const workIn = async (project: string) => {
+      const answer = await fetch(`${remote.url}/projects/${project}${hostListPath("work")}`, {
+        headers: ann.bearer,
+      });
+      const text = await answer.text();
+      for (const hidden of ["SECRET", remote.base, "card"]) expect(text).not.toContain(hidden);
+      return readAgentWork(JSON.parse(text)) ?? [];
+    };
+    const view = remote.view(ann.token, shop, path);
+    await live(view);
+    const { document, generation } = view.scope ?? {};
+    const by = `claude#${claude.principal.slice(0, 12)}`;
+    const told = await workIn(shop);
+    expect(told).toMatchObject([
+      {
+        document,
+        generation,
+        requests: [{ agent: by, board: null, changes: 1, undone: 0, saved: "saved" }],
+        failures: [{ agent: by, board: null }],
+      },
+    ]);
+    expect(await workIn(bank)).toEqual([]);
+    // Gone and back, both the agent and the person find it as it was.
+    await agent.close();
+    view.close();
+    await remote.agent(remote.store.issue(claude.principal, 1).token, shop);
+    const again = remote.view(ann.token, shop, path);
+    await live(again);
+    expect([again.scope?.document, again.scope?.generation]).toEqual([document, generation]);
+    expect(await workIn(shop)).toEqual(told);
   });
 
   test("who listens to a project is told of its changes, until the access ends", async () => {

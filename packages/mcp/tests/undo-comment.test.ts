@@ -92,6 +92,42 @@ describe("forComment and undo_comment_changes", () => {
     expect(Object.values(replies).map(({ text }) => text)).toEqual(["Done", "Blue, rather"]);
   });
 
+  test("says the comment is still resolved once its work is undone, and leaves its thread alone", async () => {
+    const f = await fixture();
+    const work = { nodeIds: [f.board], style: "color: red", forComment: f.first };
+    const undo = { commentId: f.first };
+    output(await f.claude.call("set_styles", work));
+    output(await f.claude.call("reply_to_comment", { ...undo, text: "Done" }));
+    output(await f.claude.call("resolve_comment", undo));
+    const thread = structuredClone(f.session.document.comments[f.first]);
+    expect(output(await f.claude.call("undo_comment_changes", undo))).toMatchObject({
+      entries: 1,
+      stillResolved: true,
+    });
+    expect(f.session.document.comments[f.first]).toEqual(thread as never);
+    // Nothing left to undo: there is nothing to ask again about it.
+    expect(output(await f.claude.call("undo_comment_changes", undo))).not.toHaveProperty(
+      "stillResolved",
+    );
+    // Reopened, then done and undone once more: it is open already.
+    output(await f.claude.call("resolve_comment", { ...undo, resolved: false }));
+    output(await f.claude.call("set_styles", work));
+    expect(output(await f.claude.call("undo_comment_changes", undo))).not.toHaveProperty(
+      "stillResolved",
+    );
+    // One refused says why, and nothing of the comment.
+    output(await f.claude.call("set_styles", work));
+    output(await f.claude.call("resolve_comment", undo));
+    await f.run("setStyles", {
+      nodeIds: [f.board],
+      declarations: [{ property: "color", value: "blue" }],
+    });
+    const refused = toolError(await f.claude.call("undo_comment_changes", undo));
+    expect(refused).toMatchObject({ kind: "undo", reason: "conflict" });
+    expect(refused).not.toHaveProperty("stillResolved");
+    expect(f.session.document.comments[f.first]?.resolved).toBe(true);
+  });
+
   test("undoes the caller's work for one comment, and says what it touched", async () => {
     const f = await fixture();
     output(

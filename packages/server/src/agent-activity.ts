@@ -113,10 +113,7 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
             ? { state: "unavailable", reason: asName(result.reason) }
             : { ...result, notChecked: result.notChecked.map(asName) },
       };
-      // Asked the same again, only the last answer counts.
-      checks = checks.filter(
-        (other) => !isSame(other.on, on) || askedBy(other.check) !== askedBy(check),
-      );
+      checks = checks.filter((other) => !isSame(other.on, on) || !replaces(check, other.check));
       checks.push({ on: openingOf(on), check });
       if (checks.length > MAX_WORK_CHECKS) checks.shift();
     }
@@ -290,12 +287,21 @@ function isFor(
   return revisions.some((revision) => changes.includes(revision));
 }
 
-/** What a check asks, of what: whatever it found, and when. */
-const askedBy = ({ agent, board, tool, nodeIds, modes, widths, result }: AgentCheck) =>
-  JSON.stringify([
-    [agent, board, tool, nodeIds, modes, widths],
-    result.state === "done" ? result.skipped : null,
-  ]);
+/**
+ * Whether `check` answers what `other` asked: asked the same again, the last answer counts. One that
+ * could not look takes away no answer, and any answer takes its place.
+ */
+function replaces(check: AgentCheck, other: AgentCheck): boolean {
+  if (askedBy(check) !== askedBy(other)) return false;
+  if (other.result.state === "unavailable") return true;
+  return (
+    check.result.state === "done" &&
+    JSON.stringify(check.result.skipped) === JSON.stringify(other.result.skipped)
+  );
+}
+
+const askedBy = ({ agent, board, tool, nodeIds, modes, widths }: AgentCheck) =>
+  JSON.stringify([agent, board, tool, nodeIds, modes, widths]);
 
 /** When something was last done, among what is told of a document. */
 const lastOf = ({ requests, checks, failures }: DocumentWork): number =>

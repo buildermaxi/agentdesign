@@ -183,9 +183,10 @@ function RequestRow(
   const failed = made.filter(({ failure }) => failure !== null);
   const listed = opened ? made : failed;
   const isShown = design.shown.value === key;
-  const there = [...request.nodeIds, ...(board === null ? [] : [board])].filter((id) =>
-    Object.hasOwn(doc.nodes, id),
-  );
+  const isThere = (id: NodeId) => Object.hasOwn(doc.nodes, id);
+  const left = request.nodeIds.filter(isThere);
+  // Nothing it wrote is left: its board shows what is there now.
+  const there = left.length > 0 || board === null ? left : [board].filter(isThere);
   // Undone, it is no longer in the design: whether it was once saved says nothing now.
   const state = undone === changes ? "Undone" : SAVES[saved];
   return (
@@ -377,7 +378,10 @@ function newsOf(doc: Document, work: DocumentWork, calls: readonly AgentCall[]):
   for (const check of work.checks) {
     const what = toolWords(check.tool, false) ?? check.tool;
     const text = `${what} of ${boardName(doc, check.board)}: ${checkOutcome(check)}.`;
-    news.push({ key: `check ${check.call} ${check.board}`, state: "", text });
+    // One that could not look is a call that failed, which it is still told as once it is retired.
+    const failed = check.result.state === "unavailable";
+    const key = failed ? `call ${check.call}` : `check ${check.call} ${check.board}`;
+    news.push({ key, state: "", text });
   }
   const checked = new Set(work.checks.map(({ call }) => call));
   const named = new Set([

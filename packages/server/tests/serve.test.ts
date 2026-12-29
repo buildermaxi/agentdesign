@@ -454,3 +454,34 @@ test("closing waits for the writes running, then refuses the rest", async () => 
   expect(["Page 1", "Page 1,Last"]).toContain(pagesIn(await read(path)).join(","));
   expect((await fs.readdir(designs)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
 });
+
+describe("whose work undo_my_changes takes back", () => {
+  test.each([
+    ["one declared name is one author", "same", "same", []],
+    ["two names are two", "one", "two", ["B"]],
+  ])("%s", async (_, first, second, stay) => {
+    const [a, b] = [
+      await connectAgent(service.url, first),
+      await connectAgent(service.url, second),
+    ];
+    try {
+      const { path: file } = output(await a.call("create_file", { name: "card" }));
+      for (const [each, name] of [
+        [a, "A"],
+        [b, "B"],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        output(await each.call("create_page", { file, name }));
+      }
+      const pages = async () => pagesIn(await read(file as string)).slice(1);
+      const seen = output(await a.call("undo_my_changes", { file, preview: true }));
+      expect(await pages()).toEqual(["A", "B"]);
+      expect(seen.whose).toContain(`every client that calls itself \`${first}\``);
+      const { entries } = output(await a.call("undo_my_changes", { file }));
+      expect(entries).toBe(seen.entries);
+      expect(await pages()).toEqual(stay);
+    } finally {
+      await Promise.all([a.close(), b.close()]);
+    }
+  });
+});

@@ -8,6 +8,7 @@ import {
   createSession,
   type Document,
   getDescendants,
+  HISTORY_LIMIT,
   type Patch,
   serializeDocument,
   type Session,
@@ -785,4 +786,92 @@ describe("undoAuthor: what it names of nodes one inside the other (#199)", () =>
     };
     expect(growthRatio(undoAndBack, 1000, 8000)).toBeLessThan(24);
   }, 60_000);
+});
+
+/** What is there to tell apart: the document, its text, and what Undo and Redo would do. */
+const stateOf = (session: Session) => ({
+  document: structuredClone(session.document),
+  text: session.serialize(),
+  can: [session.canUndo, session.canRedo],
+  last: session.lastEntry,
+  standing: [...session.entriesStanding()],
+});
+
+describe("undoAuthor only looked at (`preview`)", () => {
+  test("says what the undo then does, and changes nothing", () => {
+    const s = startDocument();
+    s.run(A, "setStyles", styles([s.n], "color", "red"));
+    s.run(B, "setStyles", styles([s.m], "color", "blue"));
+    const { nodeId } = s.run<{ nodeId: string }>(A, "createNode", {
+      parent: s.m,
+      type: "Frame",
+      tag: "div",
+    });
+    s.run(A, "deleteNodes", { nodeIds: [nodeId] });
+    s.session.undo();
+    const before = stateOf(s.session);
+    const seen = s.session.undoAuthor({ author: A, time: 1e6, preview: true });
+    expect(stateOf(s.session)).toEqual(before);
+    expect(serializeDocument(s.session.document)).toBe(before.text);
+    // The step taken back before is still there to redo.
+    expect(before.can).toEqual([true, true]);
+    expect(seen).toMatchObject({ ok: true, entries: 2, patches: [] });
+    const done = s.undo(A);
+    if (!seen.ok || !done.ok) throw new Error("A conflict.");
+    expect<object>({ ...done, patches: [] }).toEqual(seen);
+  });
+
+  test("tells a conflict as the undo would", () => {
+    const s = startDocument();
+    s.run(A, "setStyles", styles([s.n], "color", "red"));
+    s.run(human, "setStyles", styles([s.n], "color", "blue"));
+    const before = stateOf(s.session);
+    const seen = s.session.undoAuthor({ author: A, time: 1e6, preview: true });
+    expect(seen).toMatchObject({ ok: false, reason: "conflict" });
+    expect(stateOf(s.session)).toEqual(before);
+    expect(s.undo(A)).toEqual(seen);
+  });
+});
+
+describe("lastEntry and entriesStanding", () => {
+  test("follow each entry through Undo, Redo and an undo of its author's work", () => {
+    const s = startDocument();
+    expect(bench().session.lastEntry).toBe(0);
+    s.run(A, "setStyles", styles([s.n], "color", "red"));
+    const first = s.session.lastEntry;
+    s.run(B, "setStyles", styles([s.m], "color", "blue"));
+    const second = s.session.lastEntry;
+    expect(second).toBeGreaterThan(first);
+    const standing = () => {
+      const all = s.session.entriesStanding();
+      return [all.get(first), all.get(second)];
+    };
+    expect(standing()).toEqual([true, true]);
+    s.session.undo();
+    expect(standing()).toEqual([true, false]);
+    s.session.redo();
+    expect(standing()).toEqual([true, true]);
+    s.undo(A);
+    expect(standing()).toEqual([false, true]);
+    // The person takes that undo back: the agent's work stands again.
+    s.session.undo();
+    expect(standing()).toEqual([true, true]);
+    s.session.redo();
+    expect(standing()).toEqual([false, true]);
+  });
+
+  test("an entry undone leaves once something else is done, and one past the limit too", () => {
+    const s = startDocument();
+    s.run(A, "setStyles", styles([s.n], "color", "red"));
+    const gone = s.session.lastEntry;
+    s.session.undo();
+    s.run(B, "setStyles", styles([s.n], "color", "blue"));
+    const old = s.session.lastEntry;
+    expect(s.session.entriesStanding().has(gone)).toBe(false);
+    for (let i = 0; i < HISTORY_LIMIT; i++) {
+      s.run(human, "renamePage", { pageId: s.pageId, name: `${i}` });
+    }
+    expect(s.session.entriesStanding().has(old)).toBe(false);
+    expect(s.session.entriesStanding().size).toBe(HISTORY_LIMIT);
+  });
 });

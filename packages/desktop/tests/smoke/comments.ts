@@ -300,4 +300,63 @@ export async function commentChecks(running: RunningApp, folder: string): Promis
       }
     },
   );
+
+  await check(
+    "undone from its thread, a resolved comment's work leaves the rendering it was before, and Reopen asks it again",
+    async () => {
+      const path = join(folder, "comment-reopen.opendesign");
+      let board = "";
+      let asked = "";
+      let beside = "";
+      await writeDocument(path, (exec) => {
+        const { pageId } = exec("createPage", { name: "Comments" });
+        const size = { width: 200, height: 100 };
+        board = exec("createArtboard", { pageId, name: "Board", ...size }).nodeId as string;
+        beside = exec("createArtboard", { pageId, name: "Beside", ...size }).nodeId as string;
+        asked = exec("addComment", { nodeId: board, text: "Darker?" }).commentId as string;
+      });
+      assert(await openFile(running, path), "open was refused");
+      await openedDocument(running);
+      const agent = await connect(url, "reopen-agent");
+      const picture = async (nodeId: string) => {
+        const { content } = await agent.call("screenshot", { nodeId, scale: 1 });
+        const image = content.find(({ type }) => type === "image") as { data?: string } | undefined;
+        assert(image?.data !== undefined, "no image", content);
+        return image.data;
+      };
+      try {
+        const before = await picture(board);
+        const style = "background-color: #222222; border-radius: 20px";
+        output(await agent.call("set_styles", { nodeIds: [board], style, forComment: asked }));
+        output(await agent.call("reply_to_comment", { commentId: asked, text: "Done" }));
+        output(await agent.call("resolve_comment", { commentId: asked }));
+        assert((await picture(board)) !== before, "the work does not show");
+        const painted = await controller.host.execute(
+          "setStyles",
+          { nodeIds: [beside], declarations: [{ property: "background-color", value: "#00ff00" }] },
+          { kind: "human" },
+        );
+        assert(painted.ok, "the person's change failed", painted);
+        const mine = await picture(beside);
+
+        await contents.executeJavaScript(NEXT_FRAMES);
+        await click(contents, await centre(contents, pin(asked)));
+        await click(contents, await centre(contents, ".od-comment-undo"));
+        await centre(contents, ".od-comment-reopen");
+        assertEqual(await picture(board), before, "the board as it renders");
+        assertEqual(await picture(beside), mine, "the person's board as it renders");
+        const comment = async () => (await openedDocument(running)).comments[asked];
+        const answered = await comment();
+        assertEqual(answered?.resolved, true, "still resolved: nobody asked it again");
+        // The offer has the keys.
+        await key(contents, "Return");
+        await waitFor("the comment to be open again", async () =>
+          (await comment())?.resolved === false ? true : undefined,
+        );
+        assertEqual((await comment())?.replies, answered?.replies, "its replies");
+      } finally {
+        await agent.close();
+      }
+    },
+  );
 }

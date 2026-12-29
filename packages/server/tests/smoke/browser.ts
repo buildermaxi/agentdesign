@@ -933,3 +933,50 @@ test("a downloaded font whose file is damaged is explained", async () => {
     expect.stringMatching(/^The file of the font “Redacted” did not load .* in “monospace”/),
   ]);
 }, 60_000);
+
+test("a resolved comment's work is undone from its thread in the browser, and it is asked again", async () => {
+  const { board, first } = await design("card", words("Hello"));
+  const page = await visit();
+  await openFromHome(page, "card");
+  await layer(page, "Hello").last().waitFor();
+  await page.keyboard.press("c");
+  await press(page, "Hello");
+  await page.locator(".od-comment-field").fill("Darker?");
+  await page.keyboard.press("Enter");
+  const thread = async () => {
+    const { comments } = await call<{
+      comments: { id: string; resolved: boolean; replies: unknown[] }[];
+    }>("get_comments", {});
+    return comments[0]!;
+  };
+  await until(
+    async () => (await call<{ comments: unknown[] }>("get_comments", {})).comments.length === 1,
+  );
+  const { id } = await thread();
+  const color = async () => {
+    const styles = `getComputedStyle(document.querySelector('.od-canvas [data-od-id="${board}"]'))`;
+    return await page.evaluate(`${styles}.backgroundColor`);
+  };
+  const before = await color();
+  await call("set_styles", {
+    nodeIds: [board],
+    style: "background-color: #0000ff",
+    forComment: id,
+  });
+  await call("set_styles", { nodeIds: [first], style: "color: #ff0000" });
+  await call("reply_to_comment", { commentId: id, text: "Done" });
+  await call("resolve_comment", { commentId: id });
+  await until(async () => (await color()) === "rgb(0, 0, 255)");
+  await page.locator(".od-comment-undo").click();
+  await page.getByRole("button", { name: "Reopen comment" }).waitFor();
+  expect(await color()).toBe(before);
+  // The rest of the agent's work is there still.
+  const text = `getComputedStyle(document.querySelector('.od-canvas [data-od-id="${first}"]')).color`;
+  expect(await page.evaluate(text)).toBe("rgb(255, 0, 0)");
+  const { replies } = await thread();
+  // By keyboard: the offer has the keys.
+  await page.keyboard.press("Enter");
+  await until(async () => !(await thread()).resolved);
+  expect((await thread()).replies).toEqual(replies);
+  expect(said).toEqual([]);
+});
