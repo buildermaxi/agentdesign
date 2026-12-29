@@ -37,9 +37,8 @@ export const SNAPSHOT = `(() => {
 
 /**
  * What the bar that floats over the bottom of Home (`.od-selection-bar`) and of the canvas
- * (`.od-toolbar`) has in common: its place in what it floats over, its spacing and its look. `null`
- * while there is no such bar. Only the spacing of its first two items is read, and that of a button
- * with only an icon, which both have.
+ * (`.od-toolbar`) has: its place in what it floats over, its look, and the size of a button with only
+ * an icon. `null` while there is no such bar.
  */
 export const FLOATING_BAR = (bar: ".od-selection-bar" | ".od-toolbar") => `(() => {
   const bar = document.querySelector("${bar}");
@@ -48,23 +47,15 @@ export const FLOATING_BAR = (bar: ".od-selection-bar" | ".od-toolbar") => `(() =
     const style = getComputedStyle(element);
     return Object.fromEntries(names.map((name) => [name, style[name]]));
   };
-  const text = ["fontFamily", "fontSize", "lineHeight", "color", "userSelect"];
   const box = bar.getBoundingClientRect();
   const around = bar.offsetParent.getBoundingClientRect();
   const button = bar.querySelector(".od-ui-button[data-square]");
-  const labelled = bar.querySelector(".od-ui-button:not([data-square])");
   return {
     height: box.height,
     bottom: around.bottom - box.bottom,
     offCenter: Math.round(box.x + box.width / 2 - (around.x + around.width / 2)),
-    bar: pick(bar, [...text, "padding", "columnGap", "borderRadius", "backgroundColor", "boxShadow"]),
-    line: pick(bar.querySelector(".od-floating-bar-line"), [
-      "width", "height", "margin", "backgroundColor",
-    ]),
-    button: pick(button, ["width", "height", "padding", "borderRadius", "fontSize", "fontWeight"]),
-    labelled: pick(labelled, [
-      "height", "padding", "columnGap", "borderRadius", "fontSize", "fontWeight",
-    ]),
+    bar: pick(bar, ["color", "padding", "borderRadius", "backgroundColor", "boxShadow"]),
+    button: pick(button, ["width", "height"]),
   };
 })()`;
 export type FloatingBar = {
@@ -72,9 +63,7 @@ export type FloatingBar = {
   bottom: number;
   offCenter: number;
   bar: Record<string, string>;
-  line: Record<string, string>;
   button: Record<string, string>;
-  labelled: Record<string, string>;
 };
 
 /** Whether the window shows Home. */

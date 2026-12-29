@@ -9,7 +9,7 @@ import {
   thumbnailPath,
 } from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
-import { CONNECT_AGENT, shortPath, shownProjects } from "../src/home.tsx";
+import { CONNECT_AGENT, folderLabel, shownProjects } from "../src/home.tsx";
 import { timeAgo } from "../src/time-ago.ts";
 import { page, settle } from "./helpers.ts";
 import { localHost } from "./local-host.ts";
@@ -92,6 +92,11 @@ function home(options: { dropped?: string } = {}) {
     );
     await settle();
   };
+  /** Opens the menu of the button named `label`, and picks the option `value`. */
+  const pick = async (label: string, value: string) => {
+    await click(container.querySelector<HTMLElement>(`.od-home [aria-label="${label}"]`)!);
+    await click(container.querySelector<HTMLElement>(`.od-option[data-value="${value}"]`)!);
+  };
   const key = async (target: HTMLElement, name: string) => {
     target.dispatchEvent(
       new window.KeyboardEvent("keydown", {
@@ -117,6 +122,7 @@ function home(options: { dropped?: string } = {}) {
     sentOf,
     report,
     click,
+    pick,
     key,
   };
 }
@@ -133,7 +139,7 @@ describe("the Home screen", () => {
     expect(h.container.querySelector(".od-home-files")?.textContent).toBe("4 files");
     expect(h.container.querySelector(".od-home-path")?.textContent).toBe("/Documents/agentdesign");
     const wallet = h.card("Wallet");
-    expect(wallet.textContent).toContain("Edited 9 days ago · 3 pages");
+    expect(wallet.textContent).toContain("3 pages · Edited 9 days ago");
     expect(wallet.querySelector("img")?.getAttribute("src")).toBe(thumbnailPath("a".repeat(64)));
     const gone = h.card("Gone");
     expect(gone.hasAttribute("data-missing")).toBe(true);
@@ -292,12 +298,12 @@ describe("the Home screen", () => {
     expect(h.button("Duplicate")?.disabled).toBe(false);
   });
 
-  test("New file, Open… and the projects folder go to the main process", async () => {
+  test("New file, Open file and the projects folder go to the main process", async () => {
     const h = home();
     await h.report();
     await h.click(h.button("New file")!);
-    await h.click(h.button("Open…")!);
-    await h.click(h.button("Change")!);
+    await h.click(h.button("Open file")!);
+    await h.pick("Projects folder", "change");
     expect(h.sentOf("run-action")).toEqual([
       { type: "run-action", action: "new" },
       { type: "run-action", action: "open" },
@@ -312,7 +318,7 @@ describe("the Home screen", () => {
     expect(text).toContain("No designs yet");
     expect(text).toContain(CONNECT_AGENT);
     expect(h.button("New file")).toBeDefined();
-    expect(h.button("Open…")).toBeDefined();
+    expect(h.button("Open file")).toBeDefined();
     await h.click(h.button("Connect an agent…")!);
     expect(h.sentOf("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
     // The panel's report has what the dialog shows. Open already, it stays.
@@ -612,8 +618,50 @@ describe("Home's toolbar and cards (#194)", () => {
     await h.report({ ...REPORT, projects: [] });
     expect(h.container.querySelector(".od-home-search")).toBeNull();
     expect(h.container.querySelector(".od-home-files")).toBeNull();
-    await h.click(h.button("Change")!);
+    await h.pick("Projects folder", "change");
     expect(h.sentOf("projects-folder")).toHaveLength(1);
+  });
+
+  test("the … of a card does what the selection bar does, to that file alone", async () => {
+    const h = home();
+    await h.report();
+    const menu = "Actions for Wallet";
+    const { path } = REPORT.projects[0]!;
+    await h.pick(menu, "open");
+    expect(h.sentOf("projects-open")).toEqual([{ type: "projects-open", path }]);
+    await h.pick(menu, "reveal");
+    expect(h.sentOf("projects-reveal")).toEqual([{ type: "projects-reveal", path }]);
+    // Neither the button nor what it opens selects the card.
+    expect(h.container.querySelector(".od-home-card[data-selected]")).toBeNull();
+    expect(h.container.querySelector(".od-selection-bar")).toBeNull();
+
+    await h.pick(menu, "rename");
+    const field = h.card("Wallet").querySelector("input")!;
+    expect(h.container.ownerDocument.activeElement).toBe(field);
+    await h.key(field, "Escape");
+
+    // The Trash asks first, about this file, which shows as selected.
+    await h.click(h.card("Ciel"));
+    await h.pick(menu, "trash");
+    expect(h.sentOf("projects-trash")).toEqual([]);
+    expect(h.card("Wallet").hasAttribute("data-selected")).toBe(true);
+    expect(h.card("Ciel").hasAttribute("data-selected")).toBe(false);
+    await h.click(h.button("Move 1 file to the Trash")!);
+    expect(h.sentOf("projects-trash")).toEqual([{ type: "projects-trash", paths: [path] }]);
+    await h.report(REPORT, "Moved.");
+
+    await h.pick(menu, "duplicate");
+    expect(h.sentOf("projects-duplicate")).toEqual([{ type: "projects-duplicate", path }]);
+    // One action at a time: the next ones wait for its answer.
+    await h.pick(menu, "duplicate");
+    expect(h.sentOf("projects-duplicate")).toHaveLength(1);
+    await h.report(REPORT, "Duplicated.");
+
+    await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "Escape");
+    await h.click(h.container.querySelector<HTMLElement>('[aria-label="Actions for Gone"]')!);
+    expect(
+      [...h.container.querySelectorAll(".od-option")].map((one) => one.textContent?.trim()),
+    ).toEqual(["Remove from list"]);
   });
 
   test("a card without a thumbnail says why, when it is known", async () => {
@@ -676,14 +724,14 @@ describe("helpers", () => {
   });
 
   test.each([
-    ["/Users/me/Documents/agentdesign", "/Users/me", "~/Documents/agentdesign"],
-    ["C:\\Users\\me\\Documents", "C:\\Users\\me", "~\\Documents"],
+    ["/Users/me/Documents/agentdesign", "/Users/me", "Documents / agentdesign"],
+    ["C:\\Users\\me\\Documents", "C:\\Users\\me", "Documents"],
     ["/Users/me", "/Users/me", "~"],
     // Another person's folder, and a home that is the disk's root.
     ["/Users/melanie/designs", "/Users/me", "/Users/melanie/designs"],
     ["/designs", "/", "/designs"],
-  ])("shortPath of %s at home in %s is %s", (path, from, short) => {
-    expect(shortPath(path, from)).toBe(short);
+  ])("folderLabel of %s at home in %s is %s", (path, from, short) => {
+    expect(folderLabel(path, from)).toBe(short);
   });
 
   test("shownProjects sorts names as people read them", () => {

@@ -1,5 +1,6 @@
 /** @jsxImportSource preact */
 import type { LucideIcon } from "lucide-preact";
+import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
@@ -7,11 +8,16 @@ import { type Option, OptionList, Popup } from "./popup.tsx";
 
 /**
  * An icon that opens a list of things to do, or to choose from (`selected`): the "…" of a card, of a
- * row or of a heading. `panel` draws it as the small buttons of the side panels.
+ * row or of a heading. `panel` draws it as the small buttons of the side panels; with `children`, it
+ * is a line of text that says what is chosen, drawn by its `class`.
  */
 export function MenuButton(props: {
   label: string;
-  icon: LucideIcon;
+  /** What the pointer over it says; the label when left out. */
+  title?: string;
+  icon?: LucideIcon;
+  class?: string;
+  children?: ComponentChildren;
   options: readonly Option[];
   selected?: string | null;
   panel?: boolean;
@@ -25,7 +31,7 @@ export function MenuButton(props: {
   const own = {
     ref: button,
     "aria-label": label,
-    title: label,
+    title: props.title ?? label,
     "aria-haspopup": "listbox" as const,
     "aria-expanded": open,
     disabled: props.disabled,
@@ -33,12 +39,16 @@ export function MenuButton(props: {
   };
   return (
     <>
-      {props.panel === true ? (
+      {props.children !== undefined ? (
+        <button {...own} type="button" class={`od-menu-line ${props.class ?? ""}`}>
+          {props.children}
+        </button>
+      ) : props.panel === true && props.icon !== undefined ? (
         <button {...own} type="button" class="od-panel-action">
           <Icon of={props.icon} />
         </button>
       ) : (
-        <Button {...own} quiet icon={props.icon} />
+        <Button {...own} quiet {...(props.icon === undefined ? {} : { icon: props.icon })} />
       )}
       {open ? (
         <Popup anchor={button} class="od-menu" onClose={close}>
