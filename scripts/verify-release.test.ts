@@ -111,7 +111,7 @@ test("a file that is missing is asked for so many times, and what needs it is no
   expect(told(failed)).toContain("answered 404, asked 3 times at most");
   expect(told(failed)).toContain("gh release upload v0.2.0 agentdesign-linux-arm64.tar.gz");
   expect(left.map(({ what }) => what)).toEqual(["the arm64 archive is 0.2.0, for arm64"]);
-  expect(reportOf("0.2.0", checks, true)).toContain("1 to repair");
+  expect(reportOf("0.2.0", checks, true)).toContain("1 to repair, 1 not checked");
 });
 
 test("one that comes late is waited for, and a refusal is not asked again", async () => {
@@ -152,7 +152,11 @@ test("a prerelease is not what `latest` gives, with a stable version there or no
   first.set(path, [503]);
   expect(told((await verify("0.3.0-rc.1")).failed)).toContain("--latest=false");
   first.set(path, [503, 503]);
-  expect(told((await verify("0.3.0-rc.1")).left)).toContain("answered 503");
+  const unknown = await verify("0.3.0-rc.1");
+  expect(told(unknown.left)).toContain("answered 503");
+  const report = reportOf("0.3.0-rc.1", unknown.checks, false);
+  expect(report).toContain("1 not checked");
+  expect(report).not.toContain("all is well");
 });
 
 test("an archive that is damaged is not looked into", async () => {

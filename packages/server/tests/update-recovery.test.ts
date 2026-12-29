@@ -32,6 +32,8 @@ let serving: string | undefined;
 let ups: Map<string, () => Promise<boolean> | boolean>;
 /** What a version says it cannot read, in place of what this one would. */
 let unread: Map<string, string | (() => Promise<string>)>;
+/** Each program the command ran, with what it gave it. */
+let ran: string[];
 let seeded: Awaited<ReturnType<typeof seed>>;
 
 const DESIGNS = ["designs/card", "designs/deep/list", "elsewhere/bank/card"];
@@ -44,7 +46,7 @@ beforeEach(async () => {
   data = join(home, "data");
   proxy = await startProxy();
   port = await freePort();
-  [server, serving, ups, unread] = [undefined, undefined, new Map(), new Map()];
+  [server, serving, ups, unread, ran] = [undefined, undefined, new Map(), new Map(), []];
   await Promise.all(["0.1.0", "0.2.0"].map(install));
   await fs.symlink("versions/0.1.0", join(home, "current"));
   seeded = await seed();
@@ -135,6 +137,7 @@ async function run(version: string, ...args: string[]): Promise<{ code: number; 
 
 const said = (code: number, out = ""): Ran => ({ code, out, err: "" });
 async function answer(command: string, args: readonly string[]): Promise<Ran> {
+  ran.push([command, ...args].join(" "));
   if (command.endsWith("/agentdesign")) {
     const version = command.includes("/current/") ? await current() : command.split("/").at(-2)!;
     const instead = args[0] === "up" ? ups.get(version) : undefined;
@@ -421,6 +424,52 @@ test("the accesses of an older version are left as they are when only looked at"
   expect(await newerData(data)).toEqual([]);
   expect(tables()).toEqual(before);
 });
+
+test.skipIf(process.getuid?.() === 0).each(["access.sqlite", "."])(
+  "with %s of the data unreadable, an update stops before anything, and the server that works goes on",
+  async (name) => {
+    let fetched = 0;
+    const mirror = Bun.serve({
+      port: 0,
+      fetch() {
+        fetched++;
+        return new Response("exit 1");
+      },
+    });
+    const former = process.env.AGENTDESIGN_RELEASES_URL;
+    process.env.AGENTDESIGN_RELEASES_URL = mirror.url.origin;
+    const path = join(data, name);
+    const { mode } = await fs.stat(path);
+    ups.set("0.2.0", () => false);
+    // Open before, as one that people work in is.
+    await allIsWell();
+    ran = [];
+    try {
+      await fs.chmod(path, 0);
+      for (const version of [["0.2.0"], []]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other, on one server
+        const { code, text } = await run("0.1.0", "update", ...version);
+        expect(code).toBe(1);
+        expect(text).toContain(join(data, "access.sqlite"));
+        expect(text).toContain("Nothing was downloaded or changed");
+        expect(text).toContain("chmod");
+      }
+      // No `systemctl stop`, no `up`, and no version asked for or switched to.
+      expect([ran, fetched]).toEqual([[], 0]);
+      expect([serving, await current()]).toEqual(["0.1.0", "0.1.0"]);
+      expect((await reads(seeded.shop, seeded.active.token)).files).toBe(2);
+      expect(await status(seeded.revoked.token)).toBe(401);
+    } finally {
+      await fs.chmod(path, mode);
+      await mirror.stop(true);
+      if (former === undefined) delete process.env.AGENTDESIGN_RELEASES_URL;
+      else process.env.AGENTDESIGN_RELEASES_URL = former;
+    }
+    ups.clear();
+    expect((await run("0.1.0", "update", "0.2.0")).code).toBe(0);
+    await allIsWell();
+  },
+);
 
 test.skipIf(process.getuid?.() === 0).each(["designs/deep/list.opendesign", "designs/deep"])(
   "an update that fails and leaves %s unreadable is not gone back on: what is in it is not known",

@@ -606,13 +606,16 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
  * What the store of the data folder `folder` says to one that may not be of its version: whether a newer
  * agentdesign made its tables, or else where the projects are. `undefined` when there is none. It asks and
  * changes nothing, where `openAccessStore` adds the tables that lack. The connection is not `readOnly`: SQLite
- * may then refuse a file in WAL mode that no one has open.
+ * may then refuse a file in WAL mode that no one has open. Throws when it cannot be looked at.
  */
 export function lookAtAccess(
   folder: string,
 ): { file: string; newer: boolean; folders: string[] } | undefined {
   const file = join(folder, ACCESS_FILE);
-  if (!fs.existsSync(file)) return undefined;
+  // Not `existsSync`, for which a file in a folder that cannot be read is not there.
+  if (fs.statSync(file, { throwIfNoEntry: false }) === undefined) return undefined;
+  // SQLite says less of why, and may go through what this process has open already.
+  fs.accessSync(file, fs.constants.R_OK);
   const db = new DatabaseSync(file);
   try {
     db.exec("PRAGMA busy_timeout = 5000");

@@ -6,10 +6,12 @@ import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { accessCommand, invite as inviteDevice, readDays, readLife } from "./access-command.ts";
 import {
+  ACCESS_FILE,
   type AccessStore,
   checkPrincipalName,
   DEFAULT_CREDENTIAL_DAYS,
   INVITATION_MS,
+  lookAtAccess,
   openAccessStore,
   type Principal,
   type Project,
@@ -588,6 +590,7 @@ async function update(system: InstalledSystem, version: string | undefined): Pro
   const versions = join(home, "versions");
   const current = () => fs.realpath(join(home, "current")).catch(() => release);
   const was = await current();
+  mustSeeAccess(dataOf(system));
   // What the version that ran did not read either is no reason to stay with it.
   const known = new Set((await newerThan(system, was)) ?? []);
   if (version !== undefined && (await isVersion(join(versions, version)))) {
@@ -626,6 +629,24 @@ async function update(system: InstalledSystem, version: string | undefined): Pro
     }),
   );
   if (now !== release) say(`${former} is kept, to go back: \`agentdesign update ${former}\`.`);
+}
+
+/**
+ * Stops an update while the accesses cannot be looked at. A server that runs has them open and goes on, but
+ * none could start again, of any version: what cannot be known is no reason to try.
+ */
+function mustSeeAccess(data: string): void {
+  try {
+    lookAtAccess(data);
+  } catch (error) {
+    const file = join(data, ACCESS_FILE);
+    throw new Stop(
+      `${file} cannot be looked at (${errorMessage(error)}), and no version starts without it.\n` +
+        "Nothing was downloaded or changed: a server that runs goes on. Make it your user's to read and write, " +
+        `then update again: \`chmod 700 ${data} && chmod 600 ${file}*\`, after \`sudo chown -R $USER ${data}\` ` +
+        `if it is another's. If it is damaged, put a backup back: ${GUIDE}#put-a-backup-back.`,
+    );
+  }
 }
 
 /**

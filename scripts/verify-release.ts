@@ -255,11 +255,15 @@ async function install({ version, releases, folder }: VerifyOptions): Promise<Ch
 
 /** What was looked at, for a person, the parts of a machine that was not at hand included. */
 export function reportOf(version: string, checks: readonly Check[], installed: boolean): string {
-  const failed = checks.filter(({ ok }) => ok === false).length;
+  const count = (what: string, state: Check["ok"]) => {
+    const { length } = checks.filter(({ ok }) => ok === state);
+    return length === 0 ? [] : [`${length} ${what}`];
+  };
+  const open = [...count("to repair", false), ...count("not checked", null)];
   const signs = { true: "ok", false: "**FAILED**", null: "not checked" };
   const others = ARCHS.filter((arch) => !installed || arch !== process.arch);
   return [
-    `### agentdesign ${version}, as published: ${failed === 0 ? "all is well" : `${failed} to repair`}`,
+    `### agentdesign ${version}, as published: ${open.length === 0 ? "all is well" : open.join(", ")}`,
     "",
     "| | What | |",
     "|---|---|---|",
