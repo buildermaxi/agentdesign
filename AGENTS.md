@@ -116,7 +116,7 @@ for what is new, then run the gates of "Commands". `dev:fixture` shows the chang
 | A change to | Its contract | Smallest regression |
 |---|---|---|
 | an MCP tool | `docs/server.md`, "Adding a tool" | `packages/mcp/tests/tools.test.ts`; the trace every host must pass, or where else it is tested: `packages/mcp/tests/host-trace.test.ts` |
-| what a role is offered, or refused | `docs/server.md`, "The remote server" | `packages/server/tests/remote.test.ts`: the tools a read access lists, and each refusal |
+| what a role is told, offered or refused | `docs/server.md`, "Adding a tool", "The remote server" | `packages/mcp/tests/connection.test.ts`: every text and tool, on each kind of connection; `packages/server/tests/remote.test.ts`: each refusal |
 | a text agents read | `packages/mcp/evals/README.md` | `packages/mcp/tests/descriptions.test.ts`, `packages/mcp/tests/guide.test.ts`; evals by hand: they cost |
 | a save, a conflict, a restart | `docs/server.md`, "What a save guarantees" | `packages/server/tests/save-design.test.ts`, `packages/server/tests/request-replay.test.ts` |
 | the editor: a control, a gesture | `docs/shared-editing.md` | its file in `packages/ui/tests`, on the shipped component, as `packages/ui/tests/quad-control.test.ts`; its group of `smoke` |
