@@ -15,7 +15,14 @@ import { nodeNameIn } from "./node-name.ts";
 import { unreadNodes } from "./read-tree.ts";
 import { svgIdPrefix } from "./render-page.ts";
 import { textSegments } from "./rich-text.ts";
-import { parseSvg, scopeSvgIds, type SvgContent, type SvgElement, svgIds } from "./svg.ts";
+import {
+  parseSvg,
+  scopeSvgIds,
+  splitSvg,
+  type SvgContent,
+  type SvgElement,
+  svgIds,
+} from "./svg.ts";
 import { type PreflightPlace, preflightStyles, TAG_STYLES, tailwindClasses } from "./tailwind.ts";
 import { firstMode, renameTokenReferences, tokenReferences } from "./tokens.ts";
 import { childrenIndex } from "./tree.ts";
@@ -159,7 +166,11 @@ export function exportTailwind(
     };
     return {
       node(id, node, styles, place) {
-        const all = preflightStyles(node.tag, styles, place);
+        // A family on an icon's root is an attribute, which the class of a reset would win over.
+        const named =
+          node.type === "Svg" && splitSvg(node.markup).attributes.includes(' font-family="');
+        const inherits = named ? new Set([...place.inherits, "font-family"]) : place.inherits;
+        const all = preflightStyles(node.tag, styles, { ...place, inherits });
         // A tab is 8 spaces wide on the canvas, 4 after the reset.
         if (node.type === "Text" && node.text.includes("\t")) all["tab-size"] = "8";
         return { attributes: write(id, all), inside: placeInside(node.tag, all, place) };

@@ -634,15 +634,18 @@ describe("a family in the markup of an svg (#7)", () => {
     expect([...(await missingFonts(d, nodeIds, fonts))]).toEqual(["nope"]);
   });
 
-  test("set_svg that names no family says nothing of one", async () => {
-    const f = await fixture();
-    const { nodeIds } = output<Written>(
-      await f.call("insert_html", { parent: f.board, html: icon("") }),
-    );
-    const markup = icon(`font-weight="700"`);
-    expect(output(await f.call("set_svg", { nodeId: nodeIds[0], markup }))).toEqual({
-      diagnostics: [],
-    });
+  test("set_svg that names no family says nothing of one, the node's own style included", async () => {
+    const fonts = createMemoryFontService(INSTALLED, GOOGLE);
+    const f = await fixture(fonts);
+    const html = icon("").replace("<svg", `<svg style="font-family: Nope"`);
+    const { nodeIds } = f.run<Written>("insertHtml", { parent: f.board, html });
+    for (const markup of [icon(`font-weight="700"`), "<svg><title>A &amp; B</title></svg>"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one write after the other
+      expect(output(await f.call("set_svg", { nodeId: nodeIds[0], markup }))).toEqual({
+        diagnostics: [],
+      });
+    }
+    expect(fonts.fetched).toEqual([]);
   });
 });
 

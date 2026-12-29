@@ -48,7 +48,9 @@ import {
   WORKING_MARK_TTL_MS,
   missingNodes,
   unreadNodes,
+  type Node,
   nodeFontFamilies,
+  svgFontFamilies,
 } from "@opendesign/core";
 import { basename } from "node:path";
 import * as z from "zod";
@@ -1328,6 +1330,9 @@ export const TOOLS: readonly ToolDefinition[] = [
         mayNameFonts(args.markup),
         (document) => runCommand(context, "setSvg", args, document),
         () => () => [args.nodeId],
+        [],
+        // Its own style is not this write's to report.
+        (node) => (node.type === "Svg" ? svgFontFamilies(node.markup) : []),
       ),
   }),
   defineTool({
@@ -3266,7 +3271,7 @@ const MAY_NAME_FONTS = new RegExp(`font|[&\\\\]|<${CLONE_TAG}`, "i");
  * it means that is neither installed nor cached (`missingFontDiagnostics`). `check` says whether the
  * write may set a family at all; `uses(outcome)` then gives, from the document after the write, the
  * nodes whose `font-family` to check (`undefined`: none was set), and `tokens` the tokens to check
- * in every mode. The check reads the document the write went to (a `current` token passed to `write`),
+ * in every mode. `families` gives the values to check of a node. The check reads the document the write went to (a `current` token passed to `write`),
  * never one opened just after. Without a font service, or when that document cannot be read
  * anymore, the outcome is unchanged.
  */
@@ -3276,6 +3281,7 @@ async function fontChecked(
   write: (document?: HostExecuteOptions) => Promise<Outcome>,
   uses: (outcome: Outcome & { ok: true }) => ((doc: Document) => readonly string[]) | undefined,
   tokens: readonly string[] = [],
+  families: (node: Node) => string[] = nodeFontFamilies,
 ): Promise<Outcome> {
   const { host, fonts } = context;
   if (fonts === undefined || !check) return write();
@@ -3292,7 +3298,7 @@ async function fontChecked(
   for (const token of tokens) values.push({ value: `var(${token})`, token });
   for (const nodeId of nodeIds(doc)) {
     const node = doc.nodes[nodeId];
-    for (const value of node === undefined ? [] : nodeFontFamilies(node)) {
+    for (const value of node === undefined ? [] : families(node)) {
       values.push({ value, nodeId });
     }
   }

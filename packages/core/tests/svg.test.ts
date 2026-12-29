@@ -906,6 +906,38 @@ describe("text", () => {
     ]);
   });
 
+  test("an icon with no text names no family: nothing in it is drawn with one", () => {
+    const { nodes } = importHtml(
+      `<svg font-family="Inter"><path style="font-family: 'Myriad Pro'" d="M0 0"/><title>x</title></svg>`,
+      NO_TOKENS,
+    );
+    expect(nodeFontFamilies({ ...nodes[0], name: null } as unknown as SvgNode)).toEqual([]);
+  });
+
+  test("a text property no node style holds is kept from the root's `style`; the rest is the node's", () => {
+    const style = "text-anchor: middle; color: red; dominant-baseline: central !important";
+    const { nodes, diagnostics } = importHtml(
+      `<svg style="${style}"><text>a</text></svg>`,
+      NO_TOKENS,
+    );
+    const markup = `<svg dominant-baseline="central" text-anchor="middle"><text>a</text></svg>`;
+    expect(diagnostics).toEqual([]);
+    expect(nodes[0]).toMatchObject({ styles: { color: "red" }, markup });
+    // `setSvg` reads no node style: it keeps those, and says that the others are left out.
+    const alone = sanitizeSvgMarkup(`<svg style="${style}"><text>a</text></svg>`);
+    expect(alone.ok && [alone.markup, reasons(alone.diagnostics)]).toEqual([
+      markup,
+      [["unsupported-attribute", "svg", "style"]],
+    ]);
+    const only = sanitizeSvgMarkup(`<svg style="text-anchor: middle"></svg>`);
+    expect(only.ok && only.diagnostics).toEqual([]);
+    for (const value of ["bogus", "var(--a)", "url(https://x)"]) {
+      const refused = importSvg(`<svg style="text-anchor: ${value}"></svg>`);
+      expect(refused.markup).toBe("<svg></svg>");
+      expect(refused.diagnostics).toHaveLength(1);
+    }
+  });
+
   test("a lettered icon is saved, reopened and exported, its IDs scoped", () => {
     const w = workspace();
     const icon = w.svg(w.frame(w.page()), LETTERED.Figma?.source);

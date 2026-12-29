@@ -182,6 +182,7 @@ export {
   type SvgDiagnostic,
   type SvgDiagnosticReason,
   type SvgElement,
+  svgFontFamilies,
   svgTitle,
   XML_NAMESPACE,
   XML_SPACE,

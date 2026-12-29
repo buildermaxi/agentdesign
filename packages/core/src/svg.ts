@@ -267,6 +267,12 @@ const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * What the `style` of the root holds that no style of a node does: kept in the markup, where the
+ * texts inherit it. The rest of that `style` is the node's.
+ */
+export const SVG_ROOT_STYLES: ReadonlySet<string> = new Set(["text-anchor", "dominant-baseline"]);
+
+/**
  * What the values of `white-space` do to the text of a `text` or a `tspan`, as `xml:space`: Chrome
  * draws both alike, and reads no `white-space` attribute. The text never wraps. `pre-wrap` and
  * `break-spaces` have no equal: Chrome draws no text that is only white space under them, so what is
@@ -521,7 +527,8 @@ export function svgTitle(markup: string): string | undefined {
  * `svgTitle`: a text may read `font-family="…"`, and is no tag.
  */
 export function svgFontFamilies(markup: string): string[] {
-  if (!markup.includes(FONT_FAMILY_START)) return [];
+  // A `<` is a tag's: with no text, none is drawn in the family a path or a group kept.
+  if (!markup.includes("<text") || !markup.includes(FONT_FAMILY_START)) return [];
   const values = new Set<string>();
   for (const [tag] of markup.matchAll(/<[^<>]*>/g)) {
     // A `"` is escaped in a value: this is the attribute, never a part of another's.
@@ -638,11 +645,16 @@ function keptElement(
       drop("unsupported-attribute", `\`${written}\` is not supported in an svg: dropped.`);
       continue;
     }
-    if (isRoot && readByCaller(attr.name)) continue;
-    if (!isRoot && attr.name === "style") {
-      fromStyle = styleAttributes(attr.value, tag, diagnostics);
+    if (attr.name === "style") {
+      let ofNode = false;
+      const leave = isRoot ? () => (ofNode = true) : undefined;
+      fromStyle = styleAttributes(attr.value, tag, diagnostics, leave);
+      if (ofNode && !readByCaller("style")) {
+        drop("unsupported-attribute", unsupportedAttributeMessage("style", isRoot));
+      }
       continue;
     }
+    if (isRoot && readByCaller(attr.name)) continue;
     if (!ATTRIBUTES.has(attr.name)) {
       drop("unsupported-attribute", unsupportedAttributeMessage(attr.name, isRoot));
       continue;
@@ -685,12 +697,14 @@ function addText(element: SvgElement, text: string): void {
  * last `!important` declaration, else the last one. Only a declaration of `STYLE_PROPERTIES` whose
  * value passes the checks of an attribute and the property's grammar takes part. Any other one,
  * and what cannot be read, is dropped with a diagnostic, as Chrome ignores an invalid one: the
- * attribute of that name, if any, then stays.
+ * attribute of that name, if any, then stays. On the root, `leave` is called for each declaration
+ * that is the node's (all but `SVG_ROOT_STYLES`), which is neither kept nor reported.
  */
 function styleAttributes(
   style: string,
   tag: string,
   diagnostics: SvgDiagnostic[],
+  leave?: () => void,
 ): [string, string][] {
   const out = new Map<string, { value: string; important: boolean }>();
   const drop = (reason: SvgDiagnosticReason, declaration: string, message: string) => {
@@ -698,6 +712,10 @@ function styleAttributes(
   };
   readDeclarationList(style, {
     declaration: ({ property, value, important }) => {
+      if (leave !== undefined && !SVG_ROOT_STYLES.has(property)) {
+        leave();
+        return;
+      }
       const declaration = `${property}: ${value}`;
       const set = (name: string, kept: string) => {
         if (important || out.get(name)?.important !== true)
@@ -726,6 +744,10 @@ function styleAttributes(
       } else set(property, value);
     },
     diagnostic: ({ property, value, message }) => {
+      if (leave !== undefined && !SVG_ROOT_STYLES.has(property)) {
+        leave();
+        return;
+      }
       drop(
         "unsupported-attribute",
         property === "" ? value : `${property}: ${value}`,

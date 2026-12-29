@@ -353,10 +353,10 @@ async function run(): Promise<void> {
     );
 
     await check(
-      "the schema 1 fixture was migrated to 12, and backed up before its first write",
+      "the schema 1 fixture was migrated to 13, and backed up before its first write",
       async () => {
         assertEqual(JSON.parse(original).schema, 1, "the fixture's schema");
-        assertEqual(SCHEMA_VERSION, 12, "this build's schema");
+        assertEqual(SCHEMA_VERSION, 13, "this build's schema");
         assertEqual(
           JSON.parse(await readFile(samplePath, "utf8")).schema,
           SCHEMA_VERSION,

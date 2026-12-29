@@ -173,6 +173,15 @@ describe("exportJsx", () => {
 `);
   });
 
+  test("the family of an icon's own root is not reset in Tailwind", () => {
+    const [plain, named] = ["", ` font-family="monospace"`].map((attributes) => {
+      const { w, ids } = design(`<svg${attributes}><text>a</text></svg>`);
+      return done(exportTailwind(w.doc, ids[0])).code;
+    });
+    expect(plain).toContain("[font-family:initial]");
+    expect(named).not.toContain("[font-family:");
+  });
+
   test("a text comes back as it is, whatever JSX reads in it", () => {
     const texts = [
       "{braces} <b>&amp;</b> \"quotes\" 'and' \\n",

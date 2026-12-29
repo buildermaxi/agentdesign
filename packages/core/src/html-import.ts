@@ -35,7 +35,7 @@ import {
   type TextRange,
 } from "./rich-text.ts";
 import { enterTag, type NestingContext, nestingViolation, PAGE_CONTEXT } from "./nesting.ts";
-import { isSvgRoot, sanitizeSvgElement, type SvgDiagnosticReason } from "./svg.ts";
+import { isSvgRoot, sanitizeSvgElement, SVG_ROOT_STYLES, type SvgDiagnosticReason } from "./svg.ts";
 import type { Tokens } from "./tokens.ts";
 import { listedUpTo } from "./unknown-ids.ts";
 
@@ -871,6 +871,8 @@ function readElement(
     styles = parsed.styles;
     wraps = parsed.wraps === true;
     for (const { reason, message, property, value } of parsed.diagnostics) {
+      // Kept in the markup, or reported, by the sanitizer.
+      if (type === "Svg" && SVG_ROOT_STYLES.has(property)) continue;
       report(reason, message, { attribute: "style", property, value });
     }
   }
