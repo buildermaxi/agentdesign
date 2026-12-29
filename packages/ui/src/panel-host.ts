@@ -10,7 +10,7 @@ import type {
 } from "@opendesign/core";
 import { type ReadonlySignal, type Signal, signal } from "@preact/signals";
 import type { Insets, Rect } from "./camera.ts";
-import type { CommandRun, SelectedText } from "./editor.ts";
+import type { CommandRun, Editor, SelectedText } from "./editor.ts";
 import type { ComputedStyle, NodeMetrics } from "./metrics.ts";
 import type { PanelStore } from "./panel-store.ts";
 
@@ -63,6 +63,8 @@ export type PanelHost = {
   readonly writable: boolean;
   /** Runs a command as the human. */
   run(name: CommandName, input: unknown): CommandRun;
+  /** `run("moveNodes", input)`, where the canvas's measures place what becomes an artboard. */
+  moveNodes: Editor["moveNodes"];
   /** Runs commands as one gesture of the human. */
   readonly gesture: PanelGesture;
   /** Node `id`'s border box and computed metrics on the canvas, `null` when it does not render. */

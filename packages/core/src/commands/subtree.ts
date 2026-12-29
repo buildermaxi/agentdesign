@@ -1,4 +1,10 @@
-import { type ArtboardPlacer, artboardPlacer, noRoomForArtboards } from "../artboards.ts";
+import {
+  type ArtboardPlacer,
+  artboardPlacer,
+  type ArtboardWidths,
+  noRoomForArtboards,
+  type UnmeasuredFailure,
+} from "../artboards.ts";
 import type { Document, Node, NodeId, ParentId, Position, Relation } from "../document.ts";
 import type { ImportedNode } from "../html-import.ts";
 import type { IdGenerator } from "../ids.ts";
@@ -155,13 +161,15 @@ function givenName({ name }: { name?: string }): { name?: string } {
 
 /**
  * A subtree to add, with where its root goes. A root placed on a page is an artboard: it takes
- * `position`, or else goes to the right of the page's artboards.
+ * `position`, or else goes to the right of the page's artboards. `copyOf`: the artboard it is a copy
+ * of, as wide as it.
  */
 export type Placement = {
   node: ImportedNode;
   parent: ParentId;
   sortKey: SortKey;
   position?: Position;
+  copyOf?: NodeId;
 };
 
 /**
@@ -169,22 +177,27 @@ export type Placement = {
  * from `ids`, in document order; children get sort keys of their own. Returns the roots' IDs, in the
  * order of `placements`. Siblings already in `doc` keep their sort keys. The roots placed on a page
  * without a `position` are placed one after the other, to the right of its artboards; when one
- * would pass `MAX_COORDINATE`, nothing is added and the reason is returned instead. `added`, when
+ * would pass `MAX_COORDINATE`, or needs a width `widths` lacks, nothing is added and the reason is
+ * returned instead. `added`, when
  * given, is told the ID of each node added, in document order.
  */
 export function addSubtrees(
   doc: Document,
   placements: readonly Placement[],
   ids: IdGenerator,
+  widths: ArtboardWidths,
   added?: (node: ImportedNode, id: NodeId) => void,
-): { ok: true; patches: Patch[]; nodeIds: NodeId[] } | { ok: false; message: string } {
+):
+  | { ok: true; patches: Patch[]; nodeIds: NodeId[] }
+  | { ok: false; message: string }
+  | UnmeasuredFailure {
   const patches: Patch[] = [];
   const nodeIds: NodeId[] = [];
   // Iterative, so a deep tree cannot overflow the call stack. `root` marks the placed subtrees.
   const stack: [ImportedNode, ParentId, SortKey, Position | undefined][] = [];
   const placers = new Map<ParentId, ArtboardPlacer>();
   const positions: (Position | undefined)[] = [];
-  for (const { node, parent, position } of placements) {
+  for (const [i, { node, parent, position, copyOf }] of placements.entries()) {
     if (!Object.hasOwn(doc.pages, parent)) {
       positions.push(undefined);
     } else if (position !== undefined) {
@@ -192,14 +205,19 @@ export function addSubtrees(
     } else {
       let placer = placers.get(parent);
       if (placer === undefined) {
-        placer = artboardPlacer(doc, parent);
+        placer = artboardPlacer(doc, parent, widths);
         placers.set(parent, placer);
       }
-      const next = placer.next(node.styles);
-      if (next === null) return { ok: false, message: noRoomForArtboards(parent) };
+      const next = placer.next(node.styles, copyOf ?? i);
+      if (next === null) {
+        return widths.refusal() ?? { ok: false, message: noRoomForArtboards(parent) };
+      }
       positions.push(next);
     }
   }
+  // Once they are all placed: every width missing is asked for at once.
+  const unmeasured = widths.refusal();
+  if (unmeasured !== undefined) return unmeasured;
   const roots = new Set<ImportedNode>();
   for (let i = placements.length - 1; i >= 0; i--) {
     const { node, parent, sortKey } = placements[i] as Placement;

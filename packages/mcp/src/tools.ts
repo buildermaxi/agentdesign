@@ -147,6 +147,7 @@ import {
   type Renderer,
   type RenderPage,
 } from "./renderer.ts";
+import { executeMeasured } from "./placement.ts";
 import {
   DEFAULT_FIND_LIMIT,
   DEFAULT_TREE_DEPTH,
@@ -822,15 +823,24 @@ function undoOutcome(
   return { ok: false, error: { kind: "undo", ...failure } };
 }
 
-/** Runs command `name` through the host and passes its output, or its failure, on unchanged. */
+/**
+ * Runs command `name` through the host and passes its output, or its failure, on unchanged; when an
+ * artboard's width had to be guessed to place others (`executeMeasured`), `diagnostics` says it.
+ */
 async function runCommand(
-  { host, author }: ToolContext,
+  { host, author, renderer, fonts }: ToolContext,
   name: CommandName,
   input: unknown,
   options?: HostExecuteOptions,
 ): Promise<Outcome> {
-  const result = await host.execute(name, input, author, options);
-  if (result.ok) return { ok: true, output: result.output as Record<string, unknown> };
+  const ran = await executeMeasured(host, { renderer, fonts }, name, input, author, options);
+  const { result } = ran;
+  if (result.ok) {
+    const output = result.output as Record<string, unknown>;
+    if (ran.diagnostics.length === 0) return { ok: true, output };
+    const own = (output.diagnostics as unknown[] | undefined) ?? [];
+    return { ok: true, output: { ...output, diagnostics: [...own, ...ran.diagnostics] } };
+  }
   const kind = isHostFailureReason(result.reason) ? "host" : "command";
   const error: ToolError = { kind, reason: result.reason, message: result.message };
   return refusal(error, "unknownIds" in result ? result.unknownIds : undefined);

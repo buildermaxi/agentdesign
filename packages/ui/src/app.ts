@@ -119,7 +119,7 @@ export type RendererOptions = {
   /** Milliseconds, for the session's history merging. */
   now?: () => number;
   /** What the editor measures and times with; the DOM's and the window's by default. */
-  editor?: Pick<EditorOptions, "measure" | "timers" | "isMac" | "metrics">;
+  editor?: Pick<EditorOptions, "measure" | "imageSize" | "timers" | "isMac" | "metrics">;
   /** The gestures' idle timer; the window's by default. */
   timers?: Timers;
   /**
@@ -1208,6 +1208,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         target.shownMode.value = target.editor.shownMode();
       },
       run: (name, input) => (open === target ? runHuman(target, name, input) : NO_DOCUMENT),
+      moveNodes: (input) => (open === target ? target.editor.moveNodes(input) : NO_DOCUMENT),
       gesture: gestureHost(session, () => (open === target ? target : undefined)),
       measure: (id) => (open === target ? target.editor.measure(id) : null),
       computed: (id) => (open === target ? target.editor.computed(id) : null),
