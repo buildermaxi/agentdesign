@@ -573,6 +573,7 @@ export {
   type TabsReport,
   WINDOW_COLORS,
 } from "./tabs.ts";
+export { type Appearance, type AppSettings, readAppearance } from "./app-settings.ts";
 export {
   type CachedFontFace,
   type FontAdded,

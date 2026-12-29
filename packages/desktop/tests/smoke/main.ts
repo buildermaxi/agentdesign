@@ -88,6 +88,7 @@ import { hostTraceChecks } from "./host-trace.ts";
 import { leaveRemote, leftBehind, prepareRemote, returnToRemote, TEST_VAULT } from "./remote.ts";
 import { joinedChecks, serverChecks } from "./server.ts";
 import { homeAfterMissingFile, homeChecks } from "./home.ts";
+import { settingsChecks } from "./settings.ts";
 import { fontChecks, offlineFontChecks, writeFontDocument } from "./fonts.ts";
 import { connect, isPortFree, mcpChecks, output } from "./mcp.ts";
 import { renderChecks } from "./render.ts";
@@ -1089,6 +1090,7 @@ async function run(): Promise<void> {
     await group("css", () => cssChecks(running, folder, SCREENS, { measureAlone, writeDocument }));
     await group("lint", () => lintChecks(running, folder, SCREENS, PHOTO));
     await group("home", () => homeChecks(running, folder, home.projectsDir, trashDir));
+    await group("settings", () => settingsChecks(running, folder));
     await group("appearance", () => appearanceChecks(running, folder));
     await group("browser", () =>
       browserChecks(running, folder, { distDir: DIST, assetsDir, fontsDir }, PHOTO),

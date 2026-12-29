@@ -1,4 +1,5 @@
 import {
+  actionById,
   ACTIONS,
   type ActionDefinition,
   acceleratorOf,
@@ -48,12 +49,14 @@ export function menuTemplate(
   platform: Platform,
   runners: MenuRunners,
 ): MenuItemConstructorOptions[] {
-  const template: MenuItemConstructorOptions[] = platform === "mac" ? [{ role: "appMenu" }] : [];
+  const isMac = platform === "mac";
+  const template: MenuItemConstructorOptions[] = isMac ? [appMenu(platform, runners)] : [];
   for (const name of MENU_ORDER) {
     const submenu: MenuItemConstructorOptions[] = [];
     let group: number | null = null;
     for (const action of ACTIONS as readonly ActionDefinition[]) {
       if (action.menu?.menu !== name || !menuShownOn(action, platform)) continue;
+      if (isMac && action.id === "settings") continue;
       if (group !== null && action.menu.group !== group) submenu.push({ type: "separator" });
       group = action.menu.group;
       submenu.push(menuItem(action, platform, runners));
@@ -61,6 +64,27 @@ export function menuTemplate(
     if (submenu.length > 0) template.push({ label: name, submenu });
   }
   return template;
+}
+
+/** A Mac's app menu: the one Electron builds, and Settings where every app of a Mac has it. */
+function appMenu(platform: Platform, runners: MenuRunners): MenuItemConstructorOptions {
+  const separator = { type: "separator" } as const;
+  return {
+    role: "appMenu",
+    submenu: [
+      { role: "about" },
+      separator,
+      menuItem(actionById("settings"), platform, runners),
+      separator,
+      { role: "services" },
+      separator,
+      { role: "hide" },
+      { role: "hideOthers" },
+      { role: "unhide" },
+      separator,
+      { role: "quit" },
+    ],
+  };
 }
 
 function menuItem(

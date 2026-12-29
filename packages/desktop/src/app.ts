@@ -73,6 +73,7 @@ import {
 import { createRemoteLink, type RemoteLink } from "./remote-link.ts";
 import { createServerLink, isLocalAddress, type Reached, type ServerLink } from "./server-link.ts";
 import { createTabs, type Tab, type TabPage, type Tabs, type TabState } from "./tabs.ts";
+import { createSettingsStore } from "./settings-store.ts";
 import { createTokenStore, type Vault } from "./token-store.ts";
 import { APP_VERSION } from "./version.ts";
 
@@ -255,6 +256,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   ]);
   app.enableSandbox();
   await app.whenReady();
+  const settings = createSettingsStore(data("settings.json"));
+  // The window's pages and its own color follow it, as they follow the system.
+  nativeTheme.themeSource = settings.now.appearance;
   // The Dock's on a Mac, the window's elsewhere.
   const icon = join(options.distDir, "icon.png");
   app.dock?.setIcon(icon);
@@ -526,7 +530,14 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       case "open-palette":
         toRenderer("command-palette");
         return focusShown();
+      case "settings-close":
+        return closeSettings();
+      case "appearance":
+        settings.change({ appearance: message.appearance });
+        nativeTheme.themeSource = message.appearance;
+        return tellSettings();
       case "tab-activate":
+        leaveSettings();
         tabs.activate(message.id);
         // The click gave the focus to the tab bar's page.
         return focusShown();
@@ -551,6 +562,43 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** The page the keys go to, and the menu's actions with them. */
   const keysPage = (): Page => (editedTab === null ? shownPage() : windowPage);
   const status = (message: string) => shownPage().channel.report(message);
+
+  // --- Settings -----------------------------------------------------------------------------------
+
+  /** The Settings screen, while it shows: the window's own page has it, over the tab to go back to. */
+  let settingsOver: { tab: number | null } | null = null;
+  function tellSettings(): void {
+    windowPage.channel.tell({
+      type: "settings",
+      settings: settingsOver === null ? null : settings.now,
+    });
+  }
+
+  /** Shows the Settings screen, or leaves it. */
+  function toggleSettings(): void {
+    if (settingsOver !== null) return closeSettings();
+    if (editedTab !== null) endTabEdit();
+    const tab = tabs.active?.id ?? null;
+    // A document's page would hide it.
+    tabs.activate(null);
+    settingsOver = { tab };
+    tellSettings();
+    focusShown();
+  }
+
+  /** Takes the Settings screen away, for the tab that shows next. */
+  function leaveSettings(): void {
+    if (settingsOver === null) return;
+    settingsOver = null;
+    tellSettings();
+  }
+
+  /** The same, back to what the window showed. */
+  function closeSettings(): void {
+    const back = settingsOver?.tab ?? null;
+    leaveSettings();
+    if (back !== null) tabs.activate(back);
+  }
 
   // --- The server ---------------------------------------------------------------------------------
 
@@ -759,6 +807,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function showTab(shown: Tab<DocumentPage> | null, left: Tab<DocumentPage> | null): void {
     if (window.isDestroyed()) return;
     link.shown(shown?.document ?? null);
+    if (shown !== null) leaveSettings();
     shown?.page.view.setVisible(true);
     if (left !== null) {
       left.page.view.setVisible(false);
@@ -1022,6 +1071,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if (tabs.active !== null) editTabName(tabs.active.id);
       },
       agents: toggleAgents,
+      settings: toggleSettings,
+      leaveSettings,
       moveTo: () => void fileActions.moveTo(),
       saveCopy: () => void fileActions.saveCopy(),
       // On Home, only a text field can undo (the palette's), as the field over a tab's name: the
@@ -1174,6 +1225,10 @@ function setUpMenu(
     rename(): void;
     /** Opens the Agents panel, or closes it. */
     agents(): void;
+    /** Shows Settings, or leaves it. */
+    settings(): void;
+    /** Takes Settings away, for a tab. */
+    leaveSettings(): void;
     moveTo(): void;
     saveCopy(): void;
     /** The document Undo and Redo are for, or `null` for a field of the window's own page. */
@@ -1191,13 +1246,18 @@ function setUpMenu(
     const [path] = chosen.filePaths;
     if (!chosen.canceled && path !== undefined) await files.openPath(path);
   };
+  /** Home shows behind Settings already: showing it is leaving them. */
+  const showTab = (show: () => void) => {
+    files.leaveSettings();
+    show();
+  };
   const main: Record<MainActionId, () => void> = {
     new: () => files.newFile(),
     open: () => void openFile(),
     close() {
       if (tabs.active !== null) void tabs.close(tabs.active.id);
     },
-    home: () => void tabs.activate(null),
+    home: () => showTab(() => void tabs.activate(null)),
     rename: () => files.rename(),
     "move-to": () => files.moveTo(),
     "save-copy": () => files.saveCopy(),
@@ -1212,18 +1272,19 @@ function setUpMenu(
       if (page === null) window.webContents.redo();
       else page.channel.send({ type: "history", kind: "redo" });
     },
-    "next-tab": () => tabs.step(1),
-    "previous-tab": () => tabs.step(-1),
-    "tab-1": () => void tabs.activateAt(1),
-    "tab-2": () => void tabs.activateAt(2),
-    "tab-3": () => void tabs.activateAt(3),
-    "tab-4": () => void tabs.activateAt(4),
-    "tab-5": () => void tabs.activateAt(5),
-    "tab-6": () => void tabs.activateAt(6),
-    "tab-7": () => void tabs.activateAt(7),
-    "tab-8": () => void tabs.activateAt(8),
-    "tab-9": () => void tabs.activateAt(9),
+    "next-tab": () => showTab(() => tabs.step(1)),
+    "previous-tab": () => showTab(() => tabs.step(-1)),
+    "tab-1": () => showTab(() => void tabs.activateAt(1)),
+    "tab-2": () => showTab(() => void tabs.activateAt(2)),
+    "tab-3": () => showTab(() => void tabs.activateAt(3)),
+    "tab-4": () => showTab(() => void tabs.activateAt(4)),
+    "tab-5": () => showTab(() => void tabs.activateAt(5)),
+    "tab-6": () => showTab(() => void tabs.activateAt(6)),
+    "tab-7": () => showTab(() => void tabs.activateAt(7)),
+    "tab-8": () => showTab(() => void tabs.activateAt(8)),
+    "tab-9": () => showTab(() => void tabs.activateAt(9)),
     agents: () => files.agents(),
+    settings: () => files.settings(),
     "copy-mcp-url": () => {
       const agents = link.now?.agents;
       if (agents?.on !== true) return;

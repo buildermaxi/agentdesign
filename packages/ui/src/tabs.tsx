@@ -20,6 +20,8 @@ import { RenameField } from "./rename-field.tsx";
 export type TabBarProps = {
   /** `null` until the main process said: Home alone. */
   report: ReadonlySignal<TabsReport | null>;
+  /** Settings are in the place of what every tab shows: none is the one shown. */
+  covered?: ReadonlySignal<boolean>;
   /** The bar is the window's title bar (a Mac): it moves the window where nothing is. */
   isMac: boolean;
   activate(id: number | null): void;
@@ -62,7 +64,9 @@ export function withMoved(tabs: readonly TabEntry[], id: number, index: number):
 export function TabBar(props: TabBarProps) {
   const report = props.report.value;
   const tabs = report?.tabs ?? [];
+  const covered = props.covered?.value === true;
   const active = report?.active ?? null;
+  const home = active === null && !covered;
   const editing = props.editing.value;
   const list = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -128,8 +132,8 @@ export function TabBar(props: TabBarProps) {
       <button
         type="button"
         class="od-tab od-tab-home"
-        data-active={active === null}
-        aria-current={active === null ? "page" : undefined}
+        data-active={home}
+        aria-current={home ? "page" : undefined}
         onClick={() => props.activate(null)}
       >
         <Icon of={LayoutGrid} size={TAB_ICON_PX} />

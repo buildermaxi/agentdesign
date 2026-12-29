@@ -3,7 +3,7 @@ import type { MainMessage } from "@opendesign/core";
 /** What a page is told again each time it loads: the last of each type. */
 type Lasting = Extract<
   MainMessage,
-  { type: "document" | "notice" | "fonts" | "unavailable" | "sign-in" | "account" }
+  { type: "document" | "notice" | "fonts" | "unavailable" | "sign-in" | "account" | "settings" }
 >;
 
 /** What would go with a page: why, and the name of the last change that only the page has. */

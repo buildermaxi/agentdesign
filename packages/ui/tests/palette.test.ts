@@ -246,6 +246,7 @@ describe("availability", () => {
     expect(p.availability()).toEqual([
       "new",
       "open",
+      "settings",
       // The tabs, from Home too (#167).
       "next-tab",
       "previous-tab",

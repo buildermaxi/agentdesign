@@ -194,6 +194,10 @@ describe("parseMainMessage", () => {
     { type: "sign-in", ask: {} },
     { type: "sign-in", ask: { place: "design.example.com", message: 1, busy: false } },
     { type: "account", name: "Ann", project: "Shop" },
+    { type: "settings" },
+    { type: "settings", settings: {} },
+    { type: "settings", settings: { appearance: "sepia" } },
+    { type: "settings", settings: { appearance: "dark", token: "x" } },
     { type: "account", name: "Ann", project: "Shop", writes: "yes" },
     { type: "account", name: "Ann", project: "Shop", writes: true, token: "x" },
     { type: "link-opened", link: 0 },
@@ -347,6 +351,9 @@ describe("parseRendererMessage", () => {
     { type: "sign-in", token: "od_person_abc" },
     { type: "sign-out" },
     { type: "open-palette" },
+    { type: "settings-close" },
+    { type: "appearance", appearance: "system" },
+    { type: "appearance", appearance: "dark" },
   ])("accepts %j", (message) => {
     expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
   });
@@ -415,6 +422,10 @@ describe("parseRendererMessage", () => {
     { type: "run-action" },
     { type: "run-action", action: "new", extra: 1 },
     { type: "open-palette", query: "x" },
+    { type: "settings-close", to: 1 },
+    { type: "appearance" },
+    { type: "appearance", appearance: "sepia" },
+    { type: "appearance", appearance: "dark", design: true },
     { type: "availability", available: ["nudge"] },
     { type: "availability", available: ["new", 1] },
     { type: "availability", available: Array.from({ length: 100 }, () => "new") },
@@ -462,6 +473,8 @@ test.each([
   { type: "sign-in", ask: null },
   { type: "sign-in", ask: { place: "design.example.com", message: null, busy: true } },
   { type: "account", name: "Ann", project: "Shop", writes: false },
-])("accepts %j of a window on a server elsewhere", (message) => {
+  { type: "settings", settings: { appearance: "light" } },
+  { type: "settings", settings: null },
+])("accepts %j of the window's own page", (message) => {
   expect<unknown>(parseMainMessage(message)).toEqual({ ok: true, value: message });
 });

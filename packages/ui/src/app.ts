@@ -3,6 +3,7 @@ import {
   type AgentClient,
   type AgentsReport,
   type AgentsStatus,
+  type AppSettings,
   type Author,
   type BridgeApi,
   type CachedFontFace,
@@ -49,7 +50,7 @@ import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
 import { type Actions, createActions } from "./actions.ts";
-import { effect, type Signal, signal } from "@preact/signals";
+import { computed, effect, type Signal, signal } from "@preact/signals";
 import { h, render } from "preact";
 import { CULLING_HOOK, CULLING_MIN_NODES } from "./culling.ts";
 import { type PendingField, pendingFields, settleDrafts } from "./drafts.ts";
@@ -72,6 +73,7 @@ import {
 } from "./agents-panel.tsx";
 import { createDialogs } from "./dialog.tsx";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
+import { SettingsItem, SettingsView } from "./settings.tsx";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
 import { PaletteItem, TabBar } from "./tabs.tsx";
 import {
@@ -295,6 +297,10 @@ export function startRenderer(options: RendererOptions): Renderer {
   const empty = dom.createElement("div");
   empty.className = "od-empty";
   empty.hidden = !inWindow;
+  // Settings: in the place of Home, or of a document whose page the main process hides.
+  const settingsArea = dom.createElement("div");
+  settingsArea.className = "od-settings-area";
+  settingsArea.hidden = true;
   const tabBar = dom.createElement("div");
   const documentArea = dom.createElement("div");
   documentArea.className = "od-document";
@@ -314,7 +320,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   const threadArea = dom.createElement("div");
   threadArea.className = "od-thread-area";
   threadArea.hidden = true;
-  stage.append(empty, documentArea, threadArea, libraryArea, agentsArea);
+  stage.append(empty, settingsArea, documentArea, threadArea, libraryArea, agentsArea);
   if (inWindow) container.append(tabBar);
   container.append(notice, status, stage);
   // The canvas sits between the panels; the editor of each document draws into it.
@@ -421,6 +427,9 @@ export function startRenderer(options: RendererOptions): Renderer {
   const tabsReport = signal<TabsReport | null>(null);
   /** The tab whose name is a field in the bar (#168). */
   const tabEditing = signal<number | null>(null);
+  /** What the Settings screen shows, while it does. */
+  const settings = signal<AppSettings | null>(null);
+  const settingsShown = computed(() => settings.value !== null);
   const agentsStatus = signal<AgentsStatus | null>(null);
   const agentsReport = signal<AgentsReport | null>(null);
   const copiedSnippet = signal<CopiedSnippet | null>(null);
@@ -438,12 +447,18 @@ export function startRenderer(options: RendererOptions): Renderer {
           }),
           ...(native
             ? [
+                h(SettingsItem, {
+                  settings,
+                  platform: isMac ? "mac" : "other",
+                  toggle: () => bridge.send({ type: "run-action", action: "settings" }),
+                }),
                 h("span", { class: "od-tabs-line", "aria-hidden": "true" }),
                 h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }),
               ]
             : []),
         ],
         report: tabsReport,
+        covered: settingsShown,
         // The app's bar is its window's title bar: a browser has its own.
         isMac: isMac && native,
         activate(id) {
@@ -547,11 +562,60 @@ export function startRenderer(options: RendererOptions): Renderer {
   const homeSearch = () => empty.querySelector<HTMLInputElement>(".od-home-search input");
   /** Home shows while neither a document nor, in the window, another tab does. */
   function showHome(): void {
-    const shown = inWindow && open === null && (tabsReport.peek()?.active ?? null) === null;
+    const shown =
+      inWindow &&
+      open === null &&
+      (tabsReport.peek()?.active ?? null) === null &&
+      !settingsShown.peek();
     // Shown again, it starts without the message of its last action.
     if (shown && empty.hidden) projectsMessage.value = null;
     empty.hidden = !shown;
   }
+
+  /** Escape leaves Settings, wherever the focus is: what is over them takes its own first. */
+  const settingsKeys = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(dom.activeElement))
+      return;
+    event.preventDefault();
+    bridge.send({ type: "settings-close" });
+  };
+
+  /** Shows the Settings screen with `shows`, or takes it away for what the window shows. */
+  function showSettings(shows: AppSettings | null): void {
+    const shown = settingsShown.peek();
+    settings.value = shows;
+    if (shown === (shows !== null)) return;
+    settingsArea.hidden = shows === null;
+    if (shows === null) {
+      const focused = settingsArea.contains(dom.activeElement) || dom.activeElement === dom.body;
+      view?.removeEventListener("keydown", settingsKeys);
+      render(null, settingsArea);
+      showHome();
+      if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
+    } else {
+      closeLibrary();
+      actions.close();
+      dialogs.hide();
+      projectsMessage.value = null;
+      view?.addEventListener("keydown", settingsKeys);
+      showHome();
+      render(
+        h(SettingsView, {
+          settings,
+          report: projectsReport,
+          message: projectsMessage,
+          platform: isMac ? "mac" : "other",
+          setAppearance: (appearance) => bridge.send({ type: "appearance", appearance }),
+          chooseFolder: account.peek() === null ? homeFiles.chooseFolder : null,
+          showShortcuts: () => actions.run("keyboard-shortcuts"),
+        }),
+        settingsArea,
+      );
+    }
+    actions.changed();
+  }
+
   /** Tells the panels' signals apart per document: a new one renders new panels. */
   let panelKey = 0;
   const libraryReport = signal<LibraryReport | null>(null);
@@ -795,6 +859,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "delete-unused-images":
       case "empty-image-library":
       case "agents":
+      case "settings":
         return true;
       case "search-files":
         // The list, not the field, which is drawn a moment after the list arrives.
@@ -1268,6 +1333,9 @@ export function startRenderer(options: RendererOptions): Renderer {
         const signIn = (token: string) => bridge.send({ type: "sign-in", token });
         return gate.show(h(SignIn, { ...ask, signIn }));
       }
+      case "settings":
+        showSettings(message.settings);
+        return;
       case "account":
         account.value = {
           name: message.name,
@@ -1431,6 +1499,7 @@ const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
   "command-palette",
   "keyboard-shortcuts",
   "agents",
+  "settings",
   "copy-mcp-url",
   "image-library",
   "delete-unused-images",

@@ -6,6 +6,12 @@ import {
   type RendererActionId,
   RENDERER_ACTIONS,
 } from "./actions.ts";
+import {
+  type Appearance,
+  type AppSettings,
+  readAppearance,
+  readAppSettings,
+} from "./app-settings.ts";
 import { isAssetReference } from "./asset-reference.ts";
 import {
   type CachedFontFace,
@@ -181,6 +187,8 @@ export type MainMessage =
    * `message` saying why. `ask`: `null` once they did. Answered by `sign-in`s.
    */
   | { type: "sign-in"; ask: SignInAsked | null }
+  /** The Settings screen shows, in the place of the rest, or no longer does (`null`). */
+  | { type: "settings"; settings: AppSettings | null }
   /** Who signed in, to which project, and whether they may change it. */
   | { type: "account"; name: string; project: string; writes: boolean };
 
@@ -247,6 +255,10 @@ export type RendererMessage =
    * document's, which only the main process reaches.
    */
   | { type: "open-palette" }
+  /** The human leaves the Settings screen for what the window showed before. */
+  | { type: "settings-close" }
+  /** The human picked how the app looks. */
+  | { type: "appearance"; appearance: Appearance }
   /**
    * The actions that may run now, as the renderer sees them (a document open, a selection, no text
    * edited), sent when that changes: the menu enables its items from it.
@@ -365,6 +377,13 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       const ask = fields.ask === null ? null : readSignInAsked(fields.ask);
       if (ask === undefined) return invalid("sign-in: `ask` is not what is asked, nor null.");
       return valid({ type: "sign-in", ask });
+    }
+    case "settings": {
+      const shape = exactKeys(fields, ["type", "settings"]);
+      if (shape !== undefined) return shape;
+      const settings = fields.settings === null ? null : readAppSettings(fields.settings);
+      if (settings === undefined) return invalid("settings: `settings` is not settings, nor null.");
+      return valid({ type: "settings", settings });
     }
     case "account": {
       const shape = exactKeys(fields, ["type", "name", "project", "writes"]);
@@ -520,6 +539,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
   const fields = message.value;
   switch (fields.type) {
     case "ready":
+    case "settings-close":
     case "sign-out": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
@@ -621,6 +641,13 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
     case "open-palette": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: "open-palette" });
+    }
+    case "appearance": {
+      const shape = exactKeys(fields, ["type", "appearance"]);
+      if (shape !== undefined) return shape;
+      const appearance = readAppearance(fields.appearance);
+      if (appearance === undefined) return invalid("appearance: not system, light or dark.");
+      return valid({ type: "appearance", appearance });
     }
     case "availability": {
       const shape = exactKeys(fields, ["type", "available"]);
