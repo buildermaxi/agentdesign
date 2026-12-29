@@ -19,9 +19,12 @@ export function codeTopic(): string[] {
     "- **`hidden`**: the hidden nodes, left out with all they hold. Show one (set_node_props) to have " +
       "its code; a component of a hidden node renders nothing.",
     "- **`inherited`**: for a node inside an artboard, the text styles it takes from the nodes " +
-      "around it. They are not in the code: set them where the component goes, or export the artboard.",
+      "around it, a line they draw under it included. They are not in the code: set them on the element " +
+      "that holds the component, or export the artboard.",
     "- **`unsupported`** (get_tailwind): styles no class can hold, such as a font whose name has a " +
       "quote. They are in the element's `style`, so nothing is missing.",
+    "- **`renamed`** (get_tailwind): the document's tokens named as a variable of Tailwind's own utilities " +
+      "(`--tw-…`), each with the name the code and `css` have for it.",
     "",
     "## What Tailwind's code counts on",
     "- **The default theme**: `p-4` for 16 px, `rounded-lg` for 8 px, with a root font size of 16 px. In a " +

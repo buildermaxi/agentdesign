@@ -247,7 +247,14 @@ describe("the tools' pointers to the guide", () => {
     [
       ["get_jsx", "get_tailwind"],
       "code",
-      ["`:root` rule", "`{ file, src }`", "**`hidden`**", "**`inherited`**", "**`unsupported`**"],
+      [
+        "`:root` rule",
+        "`{ file, src }`",
+        "**`hidden`**",
+        "**`inherited`**",
+        "**`unsupported`**",
+        "**`renamed`**",
+      ],
     ],
     [["checkpoint"], "workflow", ["stays undone", `${HISTORY_LIMIT} entries`, "list_checkpoints"]],
     [

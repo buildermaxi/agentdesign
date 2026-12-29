@@ -193,6 +193,7 @@ const RADII: Readonly<Record<string, number>> = {
   "3xl": 24,
   "4xl": 32,
 };
+const OVERFLOWS: ReadonlySet<string> = new Set(["visible", "hidden", "clip", "scroll", "auto"]);
 const WEIGHTS: Readonly<Record<string, string>> = {
   "100": "thin",
   "200": "extralight",
@@ -437,13 +438,14 @@ export function tailwindClasses(
     if (property === "z-index" && value === "auto") put("z-auto", property);
     else put(integer((ARBITRARY[property] as readonly [string])[0], value), property);
   }
-  const overflow = left.get("overflow-x");
-  if (overflow !== undefined && overflow === left.get("overflow-y")) {
+  const overflow = left.get("overflow-x") ?? "";
+  if (OVERFLOWS.has(overflow) && overflow === left.get("overflow-y")) {
     put(`overflow-${overflow}`, "overflow-x", "overflow-y");
   }
   for (const axis of ["x", "y"]) {
-    const value = left.get(`overflow-${axis}`);
-    if (value !== undefined) put(`overflow-${axis}-${value}`, `overflow-${axis}`);
+    const value = left.get(`overflow-${axis}`) ?? "";
+    // Another, such as `overlay`, is written as the property.
+    if (OVERFLOWS.has(value)) put(`overflow-${axis}-${value}`, `overflow-${axis}`);
   }
 
   // Text. A named size also sets a line height, which the node's own replaces.
@@ -480,7 +482,10 @@ export function tailwindClasses(
     const value = left.get(property);
     const [utility] = ARBITRARY[property] as readonly [string];
     if (value === "auto" || value === "from-font") put(`${utility}-${value}`, property);
-    else if (value !== undefined) put(pixelCount(utility, value), property);
+    // Only an offset has a class for less than 0.
+    else if (value !== undefined && !(utility === "decoration" && value.startsWith("-"))) {
+      put(pixelCount(utility, value), property);
+    }
   }
   for (const [property, utility] of Object.entries(COLORS)) {
     const value = left.get(property);
@@ -719,7 +724,7 @@ const heading = (size: string, margin: string): Styles => ({
   ...vertical(margin),
 });
 /** What Chrome gives each tag and Tailwind's reset takes away, whatever holds the element. */
-const TAG_STYLES: Readonly<Partial<Record<NodeTag, Styles>>> = {
+export const TAG_STYLES: Readonly<Partial<Record<NodeTag, Styles>>> = {
   p: vertical("1em"),
   h1: heading("2em", "0.67em"),
   h2: heading("1.5em", "0.83em"),

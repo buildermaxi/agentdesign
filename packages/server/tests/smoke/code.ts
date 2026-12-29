@@ -27,11 +27,13 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, chromium, type Page } from "playwright-core";
 import {
+  acceptedValues,
+  ANY_TOKENS,
   classesOf,
   compileTailwind,
   renderComponent,
   rewriteHtml,
-} from "../../../core/tests/code.ts";
+} from "@opendesign/core/tests/code";
 
 const SCREENS = join(import.meta.dir, "../../../core/tests/fixtures/screens");
 
@@ -157,6 +159,13 @@ const SHOWN_ALIKE: Readonly<Record<string, (computed: string) => string>> = {
     computed.replaceAll(/(?:, )?rgba\(0, 0, 0, 0\) 0px 0px 0px 0px/g, "").replace(/^, /, "") ||
     "none",
   scale: (computed) => computed.replace(/^(\S+) \1$/, "$1"),
+  // Past half of a side, a corner is as round as it gets.
+  ...Object.fromEntries(
+    MVP_PROPERTIES.filter((property) => property.endsWith("-radius")).map((property) => [
+      property,
+      (computed: string) => computed.replaceAll(/\b(?:9999px|[\d.]+e\+\d+px)/g, "full"),
+    ]),
+  ),
   "justify-self": (computed) => computed.replace(/^(?:flow|flex)-/, ""),
 };
 
@@ -234,6 +243,45 @@ describe("each supported property computes in Tailwind as on the canvas", () => 
   });
 });
 
+describe("each value a property accepts, in Tailwind as on the canvas", () => {
+  test.each(Object.keys(CSS_EXAMPLES))("%s", async (property) => {
+    const html = acceptedValues(property).map(
+      (value) =>
+        `<div style="width: 200px; height: 100px; font-size: 20px; color: red; font-weight: 600">` +
+        `<div style="${property}: ${inline(value)}">Some text</div></div>`,
+    );
+    const { doc, board } = boardOf(html.join(""), ANY_TOKENS);
+    await expectSame(doc, board);
+  });
+});
+
+test("tokens named as Tailwind's own variables", async () => {
+  const names = {
+    dimension: ["leading", "tracking", "translate-x", "translate-y", "blur"],
+    number: ["scale-x"],
+    fontWeight: ["font-weight"],
+    shadow: ["shadow", "ring-shadow"],
+  };
+  const values = { dimension: "32px", number: "2", fontWeight: "600", shadow: "0px 4px 8px red" };
+  const { doc, board } = boardOf(
+    `<div style="line-height: var(--tw-leading); letter-spacing: var(--tw-tracking); box-shadow: var(--tw-shadow); ` +
+      `translate: var(--tw-translate-x) var(--tw-translate-y); font-weight: var(--tw-font-weight); ` +
+      `scale: var(--tw-scale-x); filter: blur(var(--tw-blur)); border-width: 2px; border-style: dashed">x</div>`,
+    {
+      modes: ["default"],
+      items: Object.fromEntries(
+        Object.entries(names).flatMap(([type, all]) =>
+          all.map((name) => [
+            `--tw-${name}`,
+            { type, values: { default: values[type as keyof typeof values] } },
+          ]),
+        ),
+      ) as Document["tokens"]["items"],
+    },
+  );
+  await expectSame(doc, board);
+});
+
 test("tokens, in each form and each mode", async () => {
   const html = TOKEN_EXAMPLES.accepted
     .map(({ declaration }) => `<div style="${inline(declaration)}">Some text</div>`)
@@ -297,6 +345,132 @@ test("a token named as a variable of Tailwind's theme keeps the design's value",
   await expectSame(doc, board);
 });
 
+/** What the text of an element takes from around it, and what its size comes to. */
+const TEXT_PROPERTIES = MVP_PROPERTIES.filter((property) =>
+  /^(?:color|font-|line-height|letter-|word-|text-(?!decoration|overflow)|white-|overflow-wrap|visibility|-webkit-text)/.test(
+    property,
+  ),
+);
+const TEXT_OF = `(properties) =>
+  Object.fromEntries([...document.querySelectorAll("[data-od-id], [data-of] > *")].map((element) => {
+    const computed = getComputedStyle(element);
+    const id = element.dataset.odId ?? element.parentElement.dataset.of;
+    return [id, properties.map((property) => property + ": " + computed.getPropertyValue(property)
+      // As far as four decimals of a size, times two, say.
+      .replace(/\\d+\\.\\d+(?=px)/g, (px) => Number(px).toFixed(2)))];
+  }))`;
+type Texts = Record<string, string[]>;
+async function texts(html: string): Promise<Texts> {
+  await page.setContent(html);
+  return page.evaluate<Texts>(`(${TEXT_OF})(${JSON.stringify(TEXT_PROPERTIES)})`);
+}
+
+/** Each shown node inside the artboard, exported alone in a box that has its `inherited`. */
+async function expectSameInside(doc: Document, board: NodeId): Promise<number> {
+  const exported = exportRenderPage(doc, board);
+  if (!exported.ok) throw new Error(exported.message);
+  const onCanvas = await texts(exported.html);
+  const inner = Object.keys(onCanvas).filter((id) => {
+    const type = doc.nodes[id]?.type;
+    const { hidden } = exportJsx(doc, id) as { hidden?: NodeId[] };
+    return id !== board && (type === "Frame" || type === "Text") && hidden?.includes(id) !== true;
+  });
+  const expected = Object.fromEntries(inner.map((id) => [id, onCanvas[id]]));
+  for (const write of [exportJsx, exportTailwind]) {
+    const classes: string[] = [];
+    let css = "";
+    const boxed = inner.map((id) => {
+      const code = write(doc, id);
+      if (!code.ok) throw new Error(code.message);
+      const { html } = renderComponent(code.code);
+      classes.push(...classesOf(html));
+      css += code.css ?? "";
+      const style = Object.entries(code.inherited ?? {}).map((each) => each.join(": "));
+      return `<div data-of="${id}" style="${inline(style.join("; "))}">${html}</div>`;
+    });
+    if (write === exportTailwind) {
+      // oxlint-disable-next-line no-await-in-loop -- one page
+      css += await compileTailwind(classes, { preflight: true });
+      // The page of a codebase without the reset's font and line, as the canvas.
+      css += "html { font-family: initial; line-height: normal }";
+    }
+    // oxlint-disable-next-line no-await-in-loop -- one page
+    expect(await texts(`<style>${css}</style>${boxed.join("")}`)).toEqual(expected as Texts);
+  }
+  return inner.length;
+}
+
+describe("a node exported from inside an artboard, in a box with its `inherited`", () => {
+  test("has the text styles of the canvas: the reference screens", async () => {
+    let nodes = 0;
+    for (const file of readdirSync(SCREENS).filter((name) => name.endsWith(".html"))) {
+      const { doc, board } = boardOf(readFileSync(join(SCREENS, file), "utf8"));
+      // oxlint-disable-next-line no-await-in-loop -- one page
+      nodes += await expectSameInside(doc, board);
+    }
+    expect(nodes).toBeGreaterThan(200);
+  });
+
+  test("has them: in headings, buttons and sizes in `em`", async () => {
+    const text = `${svg}<span>Text</span><p style="font-size: 2em">Twice</p>`;
+    const { doc, board } = boardOf(
+      ["h1", "h2", "h3", "h4", "h5", "h6"]
+        .map((tag) => `<${tag} style="display: flex">${text}</${tag}>`)
+        .join("") +
+        `<div style="font-size: 20px; color: red; font-weight: 700; letter-spacing: 0.1em; line-height: 150%; ` +
+        `text-indent: 1em; text-transform: uppercase; text-shadow: 0 0 1px red; white-space: nowrap; word-spacing: 1em; ` +
+        `text-underline-offset: 3px; font-style: italic; font-variant-numeric: tabular-nums; text-align: right; ` +
+        `overflow-wrap: anywhere; word-break: break-all; text-wrap-style: balance; -webkit-text-stroke: 1px red">` +
+        `<button style="display: flex">${text}</button><button style="display: flex; font-size: 1.5em; color: blue">${text}</button>` +
+        `<h2 style="display: flex">${text}</h2><div style="font-size: 80%">${text}<div style="font-size: smaller">${text}</div></div>` +
+        `<div style="font-size: calc(2px + 1em)">${text}</div>` +
+        `<div style="font-weight: bolder; color: currentColor">${text}</div><div style="font-weight: lighter">${text}</div>` +
+        `<p style="font-size: 0.5em; color: currentColor; font-weight: lighter">Own</p>` +
+        `<button style="font-size: 0.5em; color: currentColor; font-weight: bolder">Own</button></div>`,
+    );
+    expect(await expectSameInside(doc, board)).toBeGreaterThan(20);
+  });
+
+  test("has the line drawn by what is around it, where it reaches it", async () => {
+    const outer = ["display: block", "display: flex", "display: grid"];
+    const own = [
+      "",
+      "display: flex",
+      "display: inline-block",
+      "display: inline-flex",
+      "position: absolute",
+    ];
+    for (const styles of outer.flatMap((a) => own.map((b) => [a, b] as const))) {
+      for (const tag of ["div", "button"]) {
+        const { doc, board } = boardOf(
+          `<div style="font-family: Arial; color: red; text-decoration: underline; width: 200px; height: 60px; ${styles[0]}">` +
+            `<${tag} style="${styles[1]}"><p style="margin: 0; color: blue; font-size: 30px">Text</p></${tag}></div>`,
+        );
+        const id = Object.keys(doc.nodes).find(
+          (each) => doc.nodes[each]?.type === "Text",
+        ) as NodeId;
+        const shot = async (html: string, selector: string) => {
+          await page.setContent(html);
+          return (await page.locator(selector).screenshot()).toString("base64");
+        };
+        const exported = exportRenderPage(doc, board);
+        const code = exportJsx(doc, id);
+        if (!exported.ok || !code.ok) throw new Error("Not exported");
+        const style = Object.entries(code.inherited ?? {}).map((each) => each.join(": "));
+        // On white, in a box of one size: only the letters and the line are compared.
+        const plain = `<style>p { width: 100px; height: 40px; background: white }</style>`;
+        const box = `<div style="${inline(style.join("; "))}">${renderComponent(code.code).html}</div>`;
+        // oxlint-disable-next-line no-await-in-loop -- one page
+        const wanted = await shot(plain + exported.html, `[data-od-id="${id}"]`);
+        // oxlint-disable-next-line no-await-in-loop -- one page
+        expect((await shot(plain + box, "p")) === wanted, `${tag} ${styles.join(" > ")}`).toBe(
+          true,
+        );
+      }
+    }
+  });
+});
+
 const DOCUMENTS = 40;
 test(`${DOCUMENTS} random documents: every artboard's code gives the canvas's boxes`, async () => {
   let elements = 0;
@@ -316,6 +490,8 @@ test(`${DOCUMENTS} random documents: every artboard's code gives the canvas's bo
       const expected = await canvas(doc, id);
       elements += expected.length;
       const [jsx, code] = [exportJsx(doc, id), exportTailwind(doc, id)];
+      // oxlint-disable-next-line no-await-in-loop -- one page
+      await expectSameInside(doc, id);
       // oxlint-disable-next-line no-await-in-loop -- one page
       expect(differences(expected, await rendered(jsx)), `seed ${seed}`).toEqual([]);
       const where = `seed ${seed} ${code.ok ? code.code : ""}`;

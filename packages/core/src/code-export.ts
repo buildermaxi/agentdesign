@@ -1,6 +1,6 @@
 import { assetHash } from "./asset-reference.ts";
 import { stylesCompactor } from "./css-compact.ts";
-import type { Styles } from "./css-styles.ts";
+import { resolveStyleValue, type Styles } from "./css-styles.ts";
 import type { Document, Node, NodeId, NodeTag, TextNode } from "./document.ts";
 import {
   documentInMode,
@@ -14,8 +14,8 @@ import { unreadNodes } from "./read-tree.ts";
 import { svgIdPrefix } from "./render-page.ts";
 import { textSegments } from "./rich-text.ts";
 import { parseSvg, scopeSvgIds, type SvgElement, svgIds } from "./svg.ts";
-import { type PreflightPlace, preflightStyles, tailwindClasses } from "./tailwind.ts";
-import { firstMode, tokenReferences } from "./tokens.ts";
+import { type PreflightPlace, preflightStyles, TAG_STYLES, tailwindClasses } from "./tailwind.ts";
+import { firstMode, renameTokenReferences, tokenReferences } from "./tokens.ts";
 import { childrenIndex } from "./tree.ts";
 
 /**
@@ -47,6 +47,8 @@ export type ExportCodeResult =
       /** The text styles the node takes from what is around it in the design, which are not in the code. */
       inherited?: Styles;
       unsupported?: UnsupportedStyle[];
+      /** The new names of the tokens that had one of Tailwind's own variables, by their name. */
+      renamed?: Record<string, string>;
     }
   | Extract<ExportHtmlResult, { ok: false }>;
 
@@ -72,9 +74,17 @@ const INHERITED_PROPERTIES = [
   "visibility",
   "-webkit-text-stroke-width",
   "-webkit-text-stroke-color",
+  "text-underline-offset",
+];
+/** What draws a line under a text: it is not inherited, and shows under all an element holds. */
+const LINE_PROPERTIES = [
+  "text-decoration-line",
+  "text-decoration-style",
+  "text-decoration-color",
+  "text-decoration-thickness",
 ];
 
-/** Those of them a `button` takes too: Chrome gives it the others. */
+/** The inherited properties a `button` takes too: Chrome gives it the others. */
 const INHERITED_BY_BUTTON: ReadonlySet<string> = new Set([
   "text-wrap-style",
   "white-space",
@@ -83,7 +93,14 @@ const INHERITED_BY_BUTTON: ReadonlySet<string> = new Set([
   "visibility",
   "-webkit-text-stroke-width",
   "-webkit-text-stroke-color",
+  "text-underline-offset",
 ]);
+/** Chrome's own text styles of a `button`, where they are not those of a page. */
+const BUTTON_TEXT: Readonly<Styles> = {
+  "font-family": "Arial",
+  "font-size": "13.3333px",
+  "text-align": "center",
+};
 
 /** How a kind of code writes the styles of an element. */
 type StyleWriter = {
@@ -118,7 +135,8 @@ export function exportJsx(
 /**
  * `exportJsx` with Tailwind CSS 4 classes in place of the styles. The classes give what the canvas
  * shows on a page with Tailwind's reset (`preflightStyles`) and its default theme, or without the reset.
- * What no class can hold stays in `style`, and is in `unsupported`.
+ * What no class can hold stays in `style`, and is in `unsupported`. A token named as one of the variables
+ * Tailwind's utilities write (`--tw-leading`) would lose its value to them: it gets another name.
  */
 export function exportTailwind(
   doc: Document,
@@ -126,15 +144,16 @@ export function exportTailwind(
   options: ExportHtmlOptions = {},
 ): ExportCodeResult {
   const unsupported: UnsupportedStyle[] = [];
-  const exported = exportCode(doc, nodeId, options, (shown) => {
+  const names = ownNames(doc);
+  const exported = exportCode(doc, nodeId, { ...options, names }, (shown) => {
     const isToken = (name: string) => Object.hasOwn(shown.tokens.items, name);
     const write = (id: NodeId, styles: Styles) => {
       const { classes, rest } = tailwindClasses(styles, isToken);
       for (const [property, value] of Object.entries(rest)) {
         unsupported.push({ nodeId: id, property, value });
       }
-      const names = classes.length === 0 ? "" : ` className="${classes.join(" ")}"`;
-      return names + styleAttribute(rest);
+      const className = classes.length === 0 ? "" : ` className="${classes.join(" ")}"`;
+      return className + styleAttribute(rest);
     };
     return {
       node(id, node, styles, place) {
@@ -161,10 +180,24 @@ function placeInside(tag: NodeTag, styles: Styles, place: Place): Place {
   };
 }
 
+/** A name of its own for each token named as a variable of Tailwind's utilities. */
+function ownNames(doc: Document): Map<string, string> {
+  const names = new Map<string, string>();
+  const taken = new Set<string>();
+  for (const name of Object.keys(doc.tokens.items).toSorted()) {
+    if (!name.startsWith("--tw-")) continue;
+    let own = `--token-${name.slice(2)}`;
+    while (Object.hasOwn(doc.tokens.items, own) || taken.has(own)) own += "-";
+    taken.add(own);
+    names.set(name, own);
+  }
+  return names;
+}
+
 function exportCode(
   doc: Document,
   nodeId: NodeId,
-  options: ExportHtmlOptions,
+  options: ExportHtmlOptions & { names?: ReadonlyMap<string, string> },
   createWriter: (doc: Document) => StyleWriter,
 ): ExportCodeResult {
   const missing = unreadNodes(doc, [{ id: nodeId }]);
@@ -175,6 +208,7 @@ function exportCode(
     doc = shown;
   }
   const resolve = options.tokens === "resolved";
+  const names = options.names ?? new Map<string, string>();
   const files = new Map<string, string>();
   const tokens = new Set<string>();
   /** Styles as the code says them: tokens resolved or noted, images under their file name. */
@@ -182,10 +216,11 @@ function exportCode(
     const written: Styles = {};
     for (const [property, value] of Object.entries(resolve ? resolveStyles(doc, styles) : styles)) {
       for (const name of tokenReferences(value)) tokens.add(name);
+      const named = withNames(value, names);
       written[property] =
         property === "background-image"
-          ? value.replaceAll(/asset:\/\/[0-9a-f]{64}/g, (src) => fileOf(files, src))
-          : value;
+          ? named.replaceAll(/asset:\/\/[0-9a-f]{64}/g, (src) => fileOf(files, src))
+          : named;
     }
     return written;
   };
@@ -235,15 +270,20 @@ function exportCode(
   }
 
   const { tag, styles: own } = doc.nodes[nodeId] as Node;
-  const taken = INHERITED_PROPERTIES.filter(
-    (property) =>
-      Object.hasOwn(inherited, property) &&
-      !Object.hasOwn(own, property) &&
-      (tag !== "button" || INHERITED_BY_BUTTON.has(property)),
-  );
+  const relative = (property: string) => fromAround(doc, property, own[property]) !== undefined;
+  // A line is drawn in the color and for the size of what is around the node.
+  const lined = Object.hasOwn(inherited, "text-decoration-line");
+  const taken = [...INHERITED_PROPERTIES, ...LINE_PROPERTIES].filter((property) => {
+    if (!Object.hasOwn(inherited, property)) return false;
+    if (LINE_PROPERTIES.includes(property)) return true;
+    if (lined && (property === "color" || property === "font-size")) return true;
+    if (relative(property)) return true;
+    return !Object.hasOwn(own, property) && (tag !== "button" || INHERITED_BY_BUTTON.has(property));
+  });
   const around = read(Object.fromEntries(taken.map((name) => [name, inherited[name] as string])));
   const body = lines.length === 0 ? "  return null;" : `  return (\n${lines.join("\n")}\n  );`;
-  const css = resolve ? "" : tokenRule(doc, tokens);
+  const css = resolve ? "" : tokenRule(doc, tokens, names);
+  const renamed = resolve ? [] : [...names].filter(([name]) => tokens.has(name));
   return {
     ok: true,
     code: `export function ${componentName(nodeNameIn(doc, nodeId))}() {\n${body}\n}\n`,
@@ -251,27 +291,173 @@ function exportCode(
     assets: [...files].map(([src, file]) => ({ file, src })),
     ...(hidden.length === 0 ? {} : { hidden }),
     ...(taken.length === 0 ? {} : { inherited: around }),
+    ...(renamed.length === 0 ? {} : { renamed: Object.fromEntries(renamed) }),
   };
 }
 
-/** Where node `id` is in the design, and what it inherits there, the nearest ancestor's first. */
+/** Where node `id` is in the design, and the text styles it takes from there. */
 function placeOf(doc: Document, id: NodeId): { place: Place; inherited: Styles } {
-  const inherited: Styles = {};
-  let lists = 0;
-  let parent: Styles | undefined;
-  let above = doc.relations[id]?.parent;
-  while (above !== undefined && Object.hasOwn(doc.nodes, above)) {
-    const { tag, styles } = doc.nodes[above] as Node;
-    parent ??= styles;
-    if (tag === "ul" || tag === "ol") lists++;
-    for (const property of INHERITED_PROPERTIES) {
-      const value = styles[property];
-      if (value !== undefined && !Object.hasOwn(inherited, property)) inherited[property] = value;
-    }
-    above = doc.relations[above]?.parent;
+  const above: Node[] = [];
+  let parent = doc.relations[id]?.parent;
+  while (parent !== undefined && Object.hasOwn(doc.nodes, parent)) {
+    above.push(doc.nodes[parent] as Node);
+    parent = doc.relations[parent]?.parent;
   }
-  const inherits = new Set(Object.keys(inherited));
-  return { place: { root: true, parent, inherits, lists }, inherited };
+  const inherited = inheritedStyles(doc, above.toReversed(), doc.nodes[id] as Node);
+  const place = {
+    root: true,
+    parent: above[0]?.styles,
+    inherits: new Set(Object.keys(inherited)),
+    lists: above.filter(({ tag }) => tag === "ul" || tag === "ol").length,
+  };
+  return { place, inherited };
+}
+
+/**
+ * The text styles `node` takes from `above`, the nodes that hold it from the artboard down, as they come
+ * to it in Chrome: a heading's and a button's own count, a length in `em` is of the node that sets it,
+ * and a line drawn under a node is drawn under what it holds.
+ */
+function inheritedStyles(doc: Document, above: readonly Node[], node: Node): Styles {
+  let inherited: Styles = {};
+  /** The font size of the node that sets each property, for its lengths in `em`. */
+  const sizes = new Map<string, string | undefined>();
+  let line: Styles = {};
+  let around: Styles | undefined;
+  for (const { tag, styles } of above) {
+    const own = { ...TAG_STYLES[tag], ...styles };
+    // What the element's own size, color and weight may count from, a button's too.
+    const { "font-size": sizeAround, color: colorAround, "font-weight": weightAround } = inherited;
+    if (stopsLine(tag, styles, around)) line = {};
+    if (tag === "button") {
+      const kept = Object.entries(inherited).filter(([name]) => INHERITED_BY_BUTTON.has(name));
+      inherited = { ...Object.fromEntries(kept), ...BUTTON_TEXT };
+    }
+    const ownSize = own["font-size"];
+    if (ownSize !== undefined) {
+      const counted = fromAround(doc, "font-size", ownSize);
+      inherited["font-size"] = counted === undefined ? ownSize : fontSizeIn(counted, sizeAround);
+    }
+    const size = inherited["font-size"];
+    for (const property of INHERITED_PROPERTIES) {
+      const value = own[property];
+      if (value === undefined || property === "font-size") continue;
+      const counted = fromAround(doc, property, value);
+      if (counted === undefined) inherited[property] = value;
+      else if (property === "font-weight") {
+        const weight = resolveStyleValue(property, weightAround ?? "400", doc.tokens);
+        inherited[property] = weightIn(counted, weight);
+      } else inherited[property] = counted.replaceAll("currentcolor", colorAround ?? "black");
+      sizes.set(property, size);
+    }
+    const drawn = own["text-decoration-line"];
+    if (drawn !== undefined && drawn !== "none") {
+      const lines = new Set([
+        ...(line["text-decoration-line"]?.split(" ") ?? []),
+        ...drawn.split(" "),
+      ]);
+      const color = own["text-decoration-color"] ?? "currentcolor";
+      line = {
+        "text-decoration-line": [...lines].join(" "),
+        "text-decoration-style": own["text-decoration-style"] ?? "solid",
+        "text-decoration-color": color === "currentcolor" ? (inherited["color"] ?? "black") : color,
+        "text-decoration-thickness": emsIn(own["text-decoration-thickness"] ?? "auto", size),
+      };
+    }
+    around = styles;
+  }
+
+  for (const [property, size] of sizes) {
+    const value = inherited[property];
+    if (value === undefined || size === inherited["font-size"]) continue;
+    // A token's own value may be in `em` too.
+    const literal = resolveStyleValue(property, value, doc.tokens) ?? value;
+    const counted = emsIn(literal, size, property === "line-height");
+    if (counted !== literal) inherited[property] = counted;
+  }
+  if (node.type === "Image" || node.type === "Svg") return inherited;
+  if (stopsLine(node.tag, node.styles, around)) return inherited;
+  // What a line is when nothing says it is left out.
+  const plain: Styles = {
+    "text-decoration-style": "solid",
+    "text-decoration-color": inherited["color"] ?? "black",
+    "text-decoration-thickness": "auto",
+  };
+  for (const [property, value] of Object.entries(line)) {
+    if (value !== plain[property]) inherited[property] = value;
+  }
+  return inherited;
+}
+
+/** Whether a line drawn by what holds an element, whose styles are `around`, stops at it. */
+function stopsLine(tag: NodeTag, styles: Styles, around: Styles | undefined): boolean {
+  if (styles["position"] === "absolute") return true;
+  // The items of these are blocks, whatever their `display`.
+  if (/flex|grid|-box/.test(around?.["display"] ?? "")) return false;
+  const display = styles["display"] ?? (tag === "button" ? "inline-block" : "");
+  return display.startsWith("inline-");
+}
+
+/** The values that count from what the parent has, of the properties where that is not a length's `em`. */
+const FROM_AROUND: Readonly<Record<string, RegExp>> = {
+  "font-size": /\d(?:em\b|%)|^(?:larger|smaller)$/,
+  "font-weight": /^(?:bolder|lighter)$/,
+  color: /currentcolor/,
+};
+
+/** `value`, its tokens read, when it counts from what the parent has for `property`. */
+function fromAround(
+  doc: Document,
+  property: string,
+  value: string | undefined,
+): string | undefined {
+  const counts = FROM_AROUND[property];
+  if (counts === undefined || value === undefined) return undefined;
+  const literal = resolveStyleValue(property, value, doc.tokens) ?? value;
+  return counts.test(literal) ? literal : undefined;
+}
+
+/** What `bolder` and `lighter` come to in a parent of weight `around`. */
+function weightIn(value: string, around = "400"): string {
+  const weight = around === "bold" ? 700 : around === "normal" ? 400 : Number(around);
+  if (value === "bolder")
+    return weight < 350 ? "400" : weight < 550 ? "700" : String(Math.max(weight, 900));
+  return weight < 100 ? String(weight) : weight < 550 ? "100" : weight < 750 ? "400" : "700";
+}
+
+/** Chrome's sizes, for the names a font size may have. */
+const NAMED_SIZES: Readonly<Record<string, string>> = {
+  "xx-small": "9px",
+  "x-small": "10px",
+  small: "13px",
+  medium: "16px",
+  large: "18px",
+  "x-large": "24px",
+  "xx-large": "32px",
+  "xxx-large": "48px",
+};
+
+/** The font size `value` comes to in a parent of size `around`. */
+function fontSizeIn(value: string, around: string | undefined): string {
+  if (value === "larger") return times(around, 1.2);
+  if (value === "smaller") return times(around, 1 / 1.2);
+  return emsIn(value, around, true);
+}
+
+/** `value` with each length in `em`, and each percentage with `percents`, worked out of font size `size`. */
+function emsIn(value: string, size: string | undefined, percents = false): string {
+  return value.replaceAll(/(?<![\w.-])(-?\d*\.?\d+)(em\b|%)/g, (written, count, unit) => {
+    if (unit === "em") return times(size, Number(count));
+    return percents ? times(size, Number(count) / 100) : written;
+  });
+}
+
+/** `count` times a font size, which is the canvas's own when no node sets one. */
+function times(size = "medium", count: number): string {
+  const known = NAMED_SIZES[size] ?? size;
+  const [, number, unit] = /^(\d*\.?\d+)(px|rem)$/.exec(known) ?? [];
+  if (number === undefined) return `calc(${known} * ${Number(count.toFixed(4))})`;
+  return `${Number((Number(number) * count).toFixed(4))}${unit}`;
 }
 
 /**
@@ -288,17 +474,23 @@ function fileOf(files: Map<string, string>, src: string): string {
   return file;
 }
 
-/** `:root { … }` with the tokens of `used` and those they point to, by name. */
-function tokenRule(doc: Document, used: ReadonlySet<string>): string {
+/** `value` with the tokens of `names` under their other name. */
+function withNames(value: string, names: ReadonlyMap<string, string>): string {
+  let named = value;
+  for (const [name, other] of names) named = renameTokenReferences(named, name, other);
+  return named;
+}
+
+/** `:root { … }` with the tokens of `used`, to which it adds those they point to, by name. */
+function tokenRule(doc: Document, used: Set<string>, names: ReadonlyMap<string, string>): string {
   const mode = firstMode(doc.tokens);
-  const all = new Set(used);
+  const valueOf = (name: string) => doc.tokens.items[name]?.values[mode] ?? "";
   // A set also visits what is added while it is read.
-  for (const name of all) {
-    for (const other of tokenReferences(doc.tokens.items[name]?.values[mode] ?? "")) all.add(other);
-  }
-  const declarations = [...all]
-    .toSorted()
-    .map((name) => `  ${name}: ${doc.tokens.items[name]?.values[mode]};\n`);
+  for (const name of used) for (const other of tokenReferences(valueOf(name))) used.add(other);
+  const declarations = [...used]
+    .map((name) => [names.get(name) ?? name, valueOf(name)] as const)
+    .toSorted(([a], [b]) => (a < b ? -1 : 1))
+    .map(([name, value]) => `  ${name}: ${withNames(value, names)};\n`);
   return declarations.length === 0 ? "" : `:root {\n${declarations.join("")}}\n`;
 }
 

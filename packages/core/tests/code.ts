@@ -1,7 +1,10 @@
+import { lexer } from "css-tree";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type DefaultTreeAdapterTypes, parseFragment, serialize } from "parse5";
 import { compile } from "tailwindcss";
+import { validateStyle } from "../src/css-styles.ts";
+import type { Tokens } from "../src/index.ts";
 
 /**
  * What the tests of the exported code need (#6): the component rendered to HTML, and its classes
@@ -59,6 +62,64 @@ export function renderComponent(code: string): { name: string; html: string } {
 
 type Element = DefaultTreeAdapterTypes.Element;
 type ParentNode = DefaultTreeAdapterTypes.ParentNode;
+
+type Syntax = {
+  type: string;
+  name?: string;
+  terms?: Syntax[];
+  term?: Syntax;
+};
+type Definitions = Readonly<Record<string, { syntax: Syntax | null } | undefined>>;
+const { properties, types } = lexer as unknown as { properties: Definitions; types: Definitions };
+
+/** Every keyword css-tree's grammar has for a property, but for the names of colors. */
+function keywordsOf(property: string): string[] {
+  const words = new Set<string>();
+  const seen = new Set<Syntax>();
+  const stack = [properties[property]?.syntax];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node === undefined || node === null || seen.has(node)) continue;
+    seen.add(node);
+    const name = node.name ?? "";
+    if (node.type === "Keyword") words.add(name.toLowerCase());
+    if (node.type === "Type" && !/color/.test(name)) stack.push(types[name]?.syntax);
+    if (node.type === "Property") stack.push(properties[name]?.syntax);
+    stack.push(...(node.terms ?? []), node.term);
+  }
+  return [...words];
+}
+
+/** A token of each type, to try in each property. */
+export const ANY_TOKENS: Tokens = {
+  modes: ["default"],
+  items: Object.fromEntries(
+    [
+      ["color", "#3366ff"],
+      ["dimension", "20px"],
+      ["number", "2"],
+      ["fontFamily", "Arial"],
+      ["fontWeight", "600"],
+      ["shadow", "0px 1px 2px #000"],
+      ["gradient", "linear-gradient(red, blue)"],
+    ].map(([type, value]) => [`--${type}`, { type, values: { default: value } }]),
+  ) as Tokens["items"],
+};
+
+const TRIED = (
+  "currentcolor|transparent|red|bolder|lighter|0|1|-1|1.5|0.5px|1px|-3px|9999px|33.3%|50%|-50%|100%|2em|1rem|" +
+  "calc(1px + 2%)|var(--color)|var(--dimension)|var(--number)|var(--fontFamily)|var(--fontWeight)|var(--shadow)|" +
+  "var(--gradient)"
+).split("|");
+
+/** The values the document accepts for a property, among its keywords and those of `TRIED`. */
+export function acceptedValues(property: string): string[] {
+  const values = [...keywordsOf(property), ...TRIED].flatMap((value) => {
+    const result = validateStyle(property, value, ANY_TOKENS);
+    return result.ok ? [result.value] : [];
+  });
+  return [...new Set(values)];
+}
 
 /** Every element of `html` in document order, and `html` written again after `change`. */
 export function rewriteHtml(html: string, change: (element: Element) => boolean | void): string {

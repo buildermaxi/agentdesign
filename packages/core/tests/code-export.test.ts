@@ -23,7 +23,13 @@ import {
   SVG_ICONS,
   TOKEN_EXAMPLES,
 } from "../src/testing.ts";
-import { classesOf, compileTailwind, renderComponent, rewriteHtml } from "./code.ts";
+import {
+  acceptedValues,
+  classesOf,
+  compileTailwind,
+  renderComponent,
+  rewriteHtml,
+} from "./code.ts";
 import { cloneDocument, seededRandom, workspace } from "./helpers.ts";
 
 type Exported = Extract<ExportCodeResult, { ok: true }>;
@@ -73,6 +79,24 @@ const fileOf = (src: string) => `image-${src.slice("asset://".length).slice(0, 1
 const gradient = (color: string, id: string) =>
   `<svg viewBox="0 0 8 8"><linearGradient id="${id}"><stop stop-color="${color}"/></linearGradient>` +
   `<rect width="8" height="8" fill="url(#${id})"/></svg>`;
+
+/** The `inherited` of the element that holds the text "x" alone. */
+const inheritedBy = (html: string, styles?: string) => {
+  const { w } = design(html, styles);
+  const [id] = Object.entries(w.doc.nodes).find(
+    ([, node]) => node.type === "Text" && node.text === "x",
+  ) as [NodeId, unknown];
+  const [jsx, tailwind] = [exportJsx, exportTailwind].map((write) => done(write(w.doc, id)));
+  expect(tailwind?.inherited).toEqual(jsx?.inherited as Styles);
+  return jsx?.inherited;
+};
+const ICON = '<svg viewBox="0 0 8 8"></svg>';
+
+/** A text "x" beside an icon, in a heading or a button with these styles. */
+const headed = (styles: string) => `<h2 style="display: flex${styles}">${ICON}<span>x</span></h2>`;
+const inButton = (styles: string) =>
+  `<div style="font-size: 20px; color: red; font-weight: 700; letter-spacing: 2px; white-space: nowrap">` +
+  `<button style="display: flex${styles}">${ICON}<span>x</span></button></div>`;
 
 describe("exportJsx", () => {
   test("writes a component: elements, inline styles, text and icons", () => {
@@ -214,6 +238,112 @@ describe("exportJsx", () => {
       // Chrome gives a button its own text styles.
       expect(done(write(w.doc, button)).inherited).toEqual({ "white-space": "nowrap" });
     }
+  });
+
+  test("a heading around the node gives it its size and weight", () => {
+    expect(inheritedBy(headed("; color: red"))).toEqual({
+      color: "red",
+      "font-size": "24px",
+      "font-weight": "bold",
+    });
+    expect(inheritedBy(headed("; font-size: 18px; font-weight: 500"))).toEqual({
+      "font-size": "18px",
+      "font-weight": "500",
+    });
+  });
+
+  test("a button around the node keeps out what it does not take itself, and gives its own", () => {
+    const button = { "font-family": "Arial", "font-size": "13.3333px", "text-align": "center" };
+    expect(inheritedBy(inButton(""))).toEqual({ ...button, "white-space": "nowrap" });
+    expect(inheritedBy(inButton("; color: blue; font-size: 2em"))).toEqual({
+      ...button,
+      color: "blue",
+      "font-size": "40px",
+      "white-space": "nowrap",
+    });
+  });
+
+  test.each([
+    ["1.5em", "20px", "30px"],
+    ["150%", "2rem", "3rem"],
+    ["larger", "20px", "24px"],
+    ["1.5em", "large", "27px"],
+    ["1.5em", "calc(1px + 1rem)", "calc(calc(1px + 1rem) * 1.5)"],
+    ["calc(2px + 1em)", "20px", "calc(2px + 20px)"],
+    ["12px", "20px", "12px"],
+  ])("a font size of %s in %s is %s", (inner, outer, size) => {
+    const html = `<div style="font-size: ${inner}"><p>x</p></div>`;
+    expect(inheritedBy(html, `font-size: ${outer}`)).toEqual({ "font-size": size });
+  });
+
+  test("a length in `em` is that of the node that sets it", () => {
+    expect(
+      inheritedBy(
+        `<div style="font-size: 10px"><p>x</p></div>`,
+        "font-size: 20px; letter-spacing: 0.1em; line-height: 150%",
+      ),
+    ).toEqual({ "font-size": "10px", "letter-spacing": "2px", "line-height": "30px" });
+    expect(inheritedBy("<p>x</p>", "font-size: 20px; letter-spacing: 0.1em")).toEqual({
+      "font-size": "20px",
+      "letter-spacing": "0.1em",
+    });
+  });
+
+  test("a size the node sets from the one around it needs it all the same", () => {
+    expect(inheritedBy(`<p style="font-size: 2em">x</p>`, "font-size: 20px")).toEqual({
+      "font-size": "20px",
+    });
+  });
+
+  test("a style the node sets from the one around it needs it all the same", () => {
+    const around = "font-size: 24px; color: red; font-weight: 600";
+    const taken = { color: "red", "font-size": "24px", "font-weight": "600" };
+    const own = "font-size: 0.5em; color: currentColor; font-weight: bolder";
+    expect(inheritedBy(`<p style="${own}">x</p>`, around)).toEqual(taken);
+    expect(inheritedBy(`<button style="${own}">x</button>`, around)).toEqual(taken);
+    // And what is between them, worked out.
+    expect(inheritedBy(`<div style="${own}"><p>x</p></div>`, around)).toEqual({
+      color: "red",
+      "font-size": "12px",
+      "font-weight": "900",
+    });
+    expect(
+      inheritedBy(`<div style="font-weight: lighter"><p>x</p></div>`, "font-weight: 600"),
+    ).toEqual({ "font-weight": "400" });
+  });
+
+  test("a line drawn by what is around the node is told, where it reaches it", () => {
+    const line = "text-decoration: underline";
+    const underline = { "text-decoration-line": "underline" };
+    expect(inheritedBy("<div><p>x</p></div>", line)).toEqual(underline);
+    // It is of the color of the node that draws it.
+    expect(inheritedBy(`<div style="color: blue"><p>x</p></div>`, `${line}; color: red`)).toEqual({
+      ...underline,
+      color: "blue",
+      "text-decoration-color": "red",
+    });
+    expect(
+      inheritedBy(`<div style="text-decoration: line-through 2px"><p>x</p></div>`, line),
+    ).toEqual({
+      "text-decoration-line": "underline line-through",
+      "text-decoration-thickness": "2px",
+    });
+    for (const styles of ["position: absolute", "display: inline-block", "display: inline-flex"]) {
+      expect(inheritedBy(`<p style="${styles}">x</p>`, `${line}; display: block`)).toBeUndefined();
+      expect(
+        inheritedBy(`<div style="${styles}"><p>x</p></div>`, `${line}; display: block`),
+      ).toBeUndefined();
+    }
+    // Drawn by the box, it needs the box's color and size, whatever the text's own.
+    const own = `<p style="color: blue; font-size: 12px">x</p>`;
+    expect(inheritedBy(own, `${line}; color: red; font-size: 40px`)).toEqual({
+      ...underline,
+      color: "red",
+      "font-size": "40px",
+    });
+    // An item of a flex or grid container is a block.
+    const item = `<p style="display: inline-block">x</p>`;
+    expect(inheritedBy(item, `${line}; display: flex`)).toEqual(underline);
   });
 
   test("two icons that share an ID each keep to their own; the others keep their IDs", () => {
@@ -581,6 +711,16 @@ describe("the Tailwind form of each property", () => {
     await expectCompiled(written.flatMap(({ classes }) => classes));
   });
 
+  test("is one Tailwind knows for any value the document accepts", async () => {
+    const all = MVP_PROPERTIES.flatMap((property) =>
+      acceptedValues(property).map((value) => [property, value] as const),
+    );
+    expect(all.length).toBeGreaterThan(1_000);
+    const written = all.map(([property, value]) => plainClasses({ [property]: value }));
+    expect(written.map(({ rest }) => rest)).toEqual(all.map(() => ({})));
+    await expectCompiled(written.flatMap(({ classes }) => classes));
+  });
+
   test("each token form too", async () => {
     await expectCompiled(
       TOKEN_EXAMPLES.accepted.flatMap(({ declaration, styles }) => {
@@ -605,7 +745,7 @@ async function expectCompiled(classes: readonly string[]): Promise<void> {
 const sides = (property: string, ...values: string[]) =>
   Object.fromEntries(
     ["top", "right", "bottom", "left"].map((side, i) => [
-      property.replace("*", side),
+      property.replaceAll("*", side),
       values[i] as string,
     ]),
   );
@@ -672,6 +812,33 @@ describe("tailwindClasses: several properties in one class", () => {
       "w-full",
     ]);
   });
+});
+
+test("a token named as Tailwind's own variables has another name in Tailwind's code", () => {
+  const { w, ids } = design(`<p>Text</p>`);
+  const token = (name: string, value: string) =>
+    w.ok("setToken", { name, type: "dimension", value });
+  token("--tw-leading", "32px");
+  token("--tw-gap", "var(--tw-leading)");
+  token("--token-tw-gap", "1px");
+  w.ok("setStyles", {
+    nodeIds: [ids[0]],
+    declarations: declared("line-height: var(--tw-gap); width: var(--token-tw-gap)"),
+  });
+  const { code, css, renamed } = done(exportTailwind(w.doc, ids[0]));
+  expect(renamed).toEqual({
+    "--tw-gap": "--token-tw-gap-",
+    "--tw-leading": "--token-tw-leading",
+  });
+  expect(css).toBe(
+    ":root {\n  --token-tw-gap: 1px;\n  --token-tw-gap-: var(--token-tw-leading);\n  --token-tw-leading: 32px;\n}\n",
+  );
+  expect(code).toContain("leading-[var(--token-tw-gap-)]");
+  expect(code).not.toContain("--tw-");
+  const jsx = done(exportJsx(w.doc, ids[0]));
+  expect(jsx).not.toHaveProperty("renamed");
+  expect(jsx.css).toContain("--tw-leading: 32px;");
+  expect(done(exportTailwind(w.doc, ids[0], { tokens: "resolved" }))).not.toHaveProperty("renamed");
 });
 
 test("what no class can hold stays in `style` and is listed", () => {
