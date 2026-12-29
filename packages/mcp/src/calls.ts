@@ -101,21 +101,22 @@ function aboutOf(args: unknown, check?: CallCheck): CallAbout {
   };
 }
 
-/** The list some reading tools answer with: empty, it says nothing of the design. */
-const LISTS: ReadonlyMap<unknown, string> = new Map([
+/** The list or the text some reading tools answer with: empty, it says nothing of the design. */
+const FOUND: ReadonlyMap<unknown, string> = new Map([
   ["get_selection", "nodes"],
   ["find_nodes", "matches"],
   ["get_comments", "comments"],
   ["get_tokens", "tokens"],
+  ["get_notes", "notes"],
 ]);
 
 /** Whether a call of `tool` answered with something of a design. */
 function readsDesign(tool: unknown, result: Record<string, unknown>): boolean {
   if (result.isError === true || !isReadTool(tool)) return false;
-  const list = LISTS.get(tool);
-  if (list === undefined) return true;
-  const found = (result.structuredContent as Record<string, unknown> | undefined)?.[list];
-  return Array.isArray(found) && found.length > 0;
+  const field = FOUND.get(tool);
+  if (field === undefined) return true;
+  const found = (result.structuredContent as Record<string, unknown> | undefined)?.[field];
+  return (Array.isArray(found) || typeof found === "string") && found.length > 0;
 }
 
 const idOf = (value: unknown) => (typeof value === "string" ? value : null);

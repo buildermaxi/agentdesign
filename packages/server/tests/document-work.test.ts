@@ -625,7 +625,7 @@ describe("what an agent read (#32)", () => {
     expect(read()).toEqual([]);
   });
 
-  test("is no search, comments or tokens that are none", async () => {
+  test("is no search, comments, tokens or notes that are none", async () => {
     await opened();
     const [claude, codex] = [await agent("claude"), await agent("codex")];
     const { comments } = (await codex("get_comments")) as { comments: { id: string }[] };
@@ -637,6 +637,7 @@ describe("what an agent read (#32)", () => {
     expect(answer).toMatchObject({ comments: [] });
     expect(await claude("find_nodes", { name: "nowhere" })).toMatchObject({ matches: [] });
     expect(await claude("get_tokens")).toMatchObject({ tokens: [] });
+    expect(await claude("get_notes")).toMatchObject({ notes: "" });
     expect(read()).toEqual(["codex get_comments"]);
     await claude("find_nodes", { type: "Text" });
     expect(read()).toEqual(["claude find_nodes", "codex get_comments"]);
