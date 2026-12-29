@@ -1382,9 +1382,9 @@ describe("images and fonts", () => {
       remote.store.revoke(reader.id);
       await expect(agent.call("get_tree", { file: path })).rejects.toThrow();
       expect((await readsIn(shop))[0]?.call).toBe(first?.call);
-      await call(next, "get_tokens", { file: path });
+      await call(next, "get_document_info", { file: path });
       const after = await readsIn(shop);
-      expect(after).toMatchObject([{ agent: by, tool: "get_tokens" }]);
+      expect(after).toMatchObject([{ agent: by, tool: "get_document_info" }]);
       expect(after[0]!.call).toBeGreaterThan(first!.call);
 
       const told = JSON.stringify([
