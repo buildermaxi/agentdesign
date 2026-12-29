@@ -262,6 +262,116 @@ test("the visual checks are told apart from what opens and saves designs", async
   expect((await run("status")).text.match(/Designs open and save/g)).toHaveLength(1);
 });
 
+type Report = {
+  version: string;
+  at: string;
+  result: string;
+  checks: { check: string; result: string; reason?: string; repair?: string }[];
+};
+/** `status --json`: the result of each check, and nothing that says which machine it is. */
+async function report() {
+  const { code, text } = await run("status", "--json");
+  const read = JSON.parse(text) as Report;
+  const told = JSON.stringify({ ...read, at: "" });
+  for (const own of [base, NAME, "example.com", "127.0.0.1", "7431"])
+    expect(told).not.toContain(own);
+  expect(told).not.toMatch(/\bann\b/);
+  for (const { result, reason, repair } of read.checks) {
+    expect([result, reason === undefined]).toEqual([result, result === "ok"]);
+    if (result === "failed") expect(repair).toBeString();
+  }
+  const results = Object.fromEntries(read.checks.map(({ check, result }) => [check, result]));
+  return { code, read, results };
+}
+const addressRepair = async () =>
+  (await report()).read.checks.find(({ check }) => check === "address")?.repair;
+const ALL_OK = {
+  server: "ok",
+  address: "ok",
+  "starts-with-machine": "ok",
+  saves: "ok",
+  "visual-checks": "ok",
+};
+
+test("`status --json` gives each result, when, and nothing of the machine", async () => {
+  const before = await report();
+  expect([before.code, before.read.result]).toEqual([1, "failed"]);
+  expect(before.results).toEqual({
+    server: "failed",
+    address: "skipped",
+    "starts-with-machine": "skipped",
+    saves: "skipped",
+    "visual-checks": "skipped",
+  });
+  await run("up");
+  const start = Date.now();
+  const { code, read, results } = await report();
+  expect([code, read.result, read.version]).toEqual([0, "ok", "0.1.0"]);
+  expect(Date.parse(read.at)).toBeGreaterThanOrEqual(start);
+  expect(results).toEqual(ALL_OK);
+
+  await fs.rm(join(base, "designs"), { recursive: true });
+  system.checkBrowser = () => Promise.resolve(`Executable doesn't exist at ${base}/browsers`);
+  const broken = await report();
+  expect([broken.code, broken.read.result]).toEqual([1, "failed"]);
+  expect(broken.results).toEqual({ ...ALL_OK, saves: "failed", "visual-checks": "failed" });
+  expect((await run("status", "--jsn")).code).toBe(2);
+});
+
+test("what was not looked at, or not seen, is not said to have failed", async () => {
+  await run("up", "--url", "https://design.example.com");
+  // Nothing past the server is known while it does not answer.
+  running = false;
+  let looked = 0;
+  system.reaches = () => (looked++, Promise.resolve("no"));
+  const down = await report();
+  expect(down.code).toBe(1);
+  expect(down.results).toEqual({
+    ...ALL_OK,
+    server: "failed",
+    address: "skipped",
+    saves: "skipped",
+    "visual-checks": "skipped",
+  });
+  expect(looked).toBe(0);
+  const { text } = await run("status");
+  expect(text).toMatch(/NO {2}Server .*\n.*agentdesign up/);
+  expect(text).toMatch(/-- {2}Address .*\n.*the server does not answer/);
+  expect(text.match(/NO {2}/g)).toHaveLength(1);
+
+  // What fails by itself is said all the same.
+  system.checkBrowser = () => Promise.resolve("no browser");
+  expect((await report()).results["visual-checks"]).toBe("failed");
+  system.checkBrowser = () => Promise.resolve(undefined);
+
+  running = true;
+  expect((await report()).results).toEqual({ ...ALL_OK, address: "failed" });
+  system.reaches = () => Promise.resolve("guarded");
+  const guarded = await report();
+  expect([guarded.code, guarded.read.result]).toEqual([0, "unknown"]);
+  expect(guarded.results).toEqual({ ...ALL_OK, address: "unknown" });
+  expect((await run("status")).text).toMatch(/\?\? {2}Address .*\n.*asks who comes first/);
+
+  system.reaches = () => Promise.resolve("yes");
+  const { run: ask } = system;
+  system.run = (command, args) =>
+    command === "loginctl" ? Promise.resolve(failed(127)) : ask(command, args);
+  const silent = await report();
+  expect([silent.code, silent.read.result]).toEqual([0, "unknown"]);
+  expect(silent.results).toEqual({ ...ALL_OK, "starts-with-machine": "unknown" });
+});
+
+test("an address of the tailnet that does not answer has one repair, for what is wrong", async () => {
+  await run("up");
+  system.reaches = () => Promise.resolve("no");
+  expect(await addressRepair()).toContain("agentdesign up");
+  const { run: ask } = system;
+  system.run = (command, args) =>
+    command === "tailscale" ? Promise.resolve(failed()) : ask(command, args);
+  expect(await addressRepair()).toBe("`sudo tailscale up`");
+  expect((await run("status")).text).toContain("`sudo tailscale up`");
+});
+
 test("not as root", async () => {
   system.user.root = true;
   const { code, text } = await run("up");

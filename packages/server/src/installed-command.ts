@@ -44,8 +44,9 @@ const USAGE = `Usage: agentdesign <command>
                     your tailnet, through Tailscale. With it: the address of your own proxy.
                     --folder is where the first designs go (default ~/designs).
                     --tailscale goes back from --url to Tailscale.
-  status            Whether it runs, where, whether it can save, whether visual checks can run, and
-                    what repairs each.
+  status [--json]   Whether it runs, where, whether it can save, whether visual checks can run, and
+                    what repairs each. --json: the same for a program, without your addresses,
+                    folders and names, so it can be shared.
   invite <name> [--read] [--project <project>] [--expires <5m, 24h, 3d>] [--days <days>]
                     A link and a code that sign in one device of a person, once, within 5 minutes or
                     --expires. The device stays signed in for --days (default ${DEFAULT_CREDENTIAL_DAYS}). Again for
@@ -96,8 +97,7 @@ export async function installedCommand(
         await up(system, rest);
         return 0;
       case "status":
-        options(rest, {}, 0);
-        return (await status(system)) ? 0 : 1;
+        return await status(system, options(rest, { json: { type: "boolean" } }, 0).values);
       case "invite":
         await invite(system, rest);
         return 0;
@@ -401,55 +401,205 @@ profile ${name} ${home}/browsers/**/{chrome-headless-shell,headless_shell} flags
 
 /** Has the server start with the machine and stay once the person signs out. */
 async function linger({ run, user, say }: InstalledSystem): Promise<void> {
-  if (await lingers({ run, user })) return;
+  if ((await lingers({ run, user })) === true) return;
   await run("loginctl", ["--no-ask-password", "enable-linger"]);
-  if (await lingers({ run, user })) return;
+  if ((await lingers({ run, user })) === true) return;
   say(
     "The server stops when you sign out of this machine. To keep it, once: " +
       `\`sudo loginctl enable-linger ${user.name}\`.`,
   );
 }
 
-async function lingers({ run, user }: Pick<InstalledSystem, "run" | "user">): Promise<boolean> {
+/** Whether the server starts with the machine, or `undefined` when the machine does not say. */
+async function lingers({
+  run,
+  user,
+}: Pick<InstalledSystem, "run" | "user">): Promise<boolean | undefined> {
   const { out } = await run("loginctl", ["show-user", user.name, "--property=Linger"]);
-  return out.trim() === "Linger=yes";
+  const said = /^Linger=(yes|no)$/.exec(out.trim())?.[1];
+  return said === undefined ? undefined : said === "yes";
 }
 
-/** Says how the server is, and gives whether all is well. */
-async function status(system: InstalledSystem): Promise<boolean> {
-  const { run, say } = system;
+/**
+ * What a look at one thing found. `failed`: it was seen not to work. `unknown`: it was looked at, and
+ * what is there cannot be seen from here. `skipped`: what it needs failed, so nothing is said of it.
+ */
+type Result = "ok" | "failed" | "unknown" | "skipped";
+/** How each is shown to a person. */
+const MARKS: Readonly<Record<Result, string>> = {
+  ok: "ok",
+  failed: "NO",
+  unknown: "??",
+  skipped: "--",
+};
+
+type Check = {
+  /** Its name in `--json`: programs may rely on it. */
+  check: "server" | "address" | "starts-with-machine" | "saves" | "visual-checks";
+  /** For the person at the machine alone: it may hold an address or a folder. */
+  label: string;
+  detail?: string;
+  result: Result;
+  /** Why it is not `ok` and the one thing to do. They are shared: nothing that says which machine it is. */
+  reason?: string;
+  repair?: string;
+};
+
+const NEEDS_SERVER = "Nothing to see while the server does not answer.";
+
+/** Says how the server is, and gives the exit code: 1 when something failed. */
+async function status(
+  system: InstalledSystem,
+  { json = false }: { json?: boolean },
+): Promise<number> {
+  const { say } = system;
+  const version = await versionOf(system);
   const setup = await readSetup(system);
-  say(`agentdesign ${await versionOf(system)}`);
-  if (setup === undefined) {
-    say("Not set up yet: `agentdesign up`.");
-    return false;
+  const checks = setup === undefined ? NOT_SET_UP : await lookAtAll(system, setup);
+  const has = (result: Result) => checks.some((each) => each.result === result);
+  const result = has("failed") ? "failed" : has("unknown") ? "unknown" : "ok";
+  if (json) {
+    const at = new Date().toISOString();
+    const shared = checks.map(({ check, result: found, reason, repair }) => ({
+      check,
+      result: found,
+      reason,
+      repair,
+    }));
+    say(JSON.stringify({ version, at, result, checks: shared }, null, 2));
+  } else {
+    say(`agentdesign ${version}`);
+    if (setup === undefined) say("Not set up yet: `agentdesign up`.");
+    else {
+      for (const { label, detail, result: found, reason, repair } of checks) {
+        const more = detail ?? [reason, repair].filter((text) => text !== undefined).join(" ");
+        say(`  ${MARKS[found]}  ${label}${more === "" ? "" : `\n      ${more}`}`);
+      }
+    }
   }
+  return result === "failed" ? 1 : 0;
+}
+
+const NOT_SET_UP: readonly Check[] = [
+  {
+    check: "server",
+    label: "Server",
+    result: "failed",
+    reason: "It is not set up yet.",
+    repair: "`agentdesign up`",
+  },
+  ...(["address", "starts-with-machine", "saves", "visual-checks"] as const).map(
+    (check): Check => ({
+      check,
+      label: check,
+      result: "skipped",
+      reason: "Not looked at: nothing is set up yet.",
+    }),
+  ),
+];
+
+/** Each thing that must work, in the order one needs the other: the first that failed is to repair first. */
+async function lookAtAll(system: InstalledSystem, setup: Setup): Promise<Check[]> {
   const { url, port } = setup;
-  const reached = await system.reaches(url, 5000);
-  const unsaved = await whyUnsaved(system);
-  const checks: [string, boolean, string][] = [
-    [
-      `Server on 127.0.0.1:${port}`,
-      await system.serves(port, url, 0),
-      `\`agentdesign up\` starts it. Its log: \`journalctl --user -u ${UNIT}\`.`,
-    ],
-    [`Address ${url}`, reached !== "no", notReached(setup, "no")],
-    [
-      "Starts with the machine",
-      await lingers(system),
-      `\`sudo loginctl enable-linger ${system.user.name}\`.`,
-    ],
-    ["Designs open and save", unsaved === undefined, unsaved ?? ""],
-    ["Visual checks", (await system.checkBrowser()) === undefined, `They ${BLIND}`],
+  const serves = await system.serves(port, url, 0);
+  /** What works by itself, and still does nothing for anyone with no server. */
+  const served = serves
+    ? ({ result: "ok" } as const)
+    : ({ result: "skipped", reason: NEEDS_SERVER } as const);
+  const [address, starts, unsaved, blind] = await Promise.all([
+    serves ? lookAtAddress(system, setup) : served,
+    lingers(system),
+    whyUnsaved(system),
+    system.checkBrowser(),
+  ]);
+  return [
+    {
+      check: "server",
+      label: `Server on 127.0.0.1:${port}`,
+      ...(serves
+        ? { result: "ok" }
+        : {
+            result: "failed",
+            reason: "It does not answer on this machine.",
+            repair: "`agentdesign up`",
+            detail: `\`agentdesign up\` starts it. Its log: \`journalctl --user -u ${UNIT}\`.`,
+          }),
+    },
+    {
+      check: "address",
+      label: `Address ${url}`,
+      ...address,
+    },
+    {
+      check: "starts-with-machine",
+      label: "Starts with the machine",
+      ...(starts === true
+        ? { result: "ok" }
+        : starts === false
+          ? {
+              result: "failed",
+              reason: "It stops when its user signs out.",
+              repair: "`sudo loginctl enable-linger $USER`",
+              detail: `\`sudo loginctl enable-linger ${system.user.name}\`.`,
+            }
+          : { result: "unknown", reason: "`loginctl` does not say." }),
+    },
+    {
+      check: "saves",
+      label: "Designs open and save",
+      ...(unsaved === undefined
+        ? served
+        : {
+            result: "failed",
+            reason: "The server cannot read and write all that it needs.",
+            repair: "`agentdesign status`, on the machine, names what to repair.",
+            detail: unsaved,
+          }),
+    },
+    {
+      check: "visual-checks",
+      label: "Visual checks",
+      ...(blind === undefined
+        ? served
+        : {
+            result: "failed",
+            reason: "Their browser does not start.",
+            repair: "`agentdesign setup-browser`",
+            detail: `They ${BLIND}`,
+          }),
+    },
   ];
-  for (const [what, well, advice] of checks)
-    say(`  ${well ? "ok" : "NO"}  ${what}${well ? "" : `\n      ${advice}`}`);
-  if (reached === "guarded") say(`      ${notReached(setup, reached)}`);
-  if (setup.httpsPort !== null && reached === "no") {
-    const { code } = await run("tailscale", ["status"]);
-    if (code !== 0) say("      Tailscale is not connected: `sudo tailscale up`.");
+}
+
+async function lookAtAddress(
+  system: InstalledSystem,
+  setup: Setup,
+): Promise<Omit<Check, "check" | "label">> {
+  const reached = await system.reaches(setup.url, 5000);
+  if (reached === "yes") return { result: "ok" };
+  if (reached === "guarded") {
+    return {
+      result: "unknown",
+      reason: "Something before it asks who comes first, so what is behind was not seen.",
+      repair: "Open the address in a browser.",
+      detail: notReached(setup, reached),
+    };
   }
-  return checks.every(([, well]) => well);
+  const failed = { result: "failed", reason: "It does not lead to the server." } as const;
+  const detail = notReached(setup, reached);
+  if (setup.httpsPort === null) {
+    return { ...failed, repair: "Lead it to the server in your proxy, with its `Host`.", detail };
+  }
+  if ((await system.run("tailscale", ["status"])).code !== 0) {
+    const repair = "`sudo tailscale up`";
+    return {
+      ...failed,
+      reason: "Tailscale is not connected.",
+      repair,
+      detail: `Tailscale is not connected: ${repair}.`,
+    };
+  }
+  return { ...failed, repair: "Wait a minute for its certificate, then `agentdesign up`.", detail };
 }
 
 /** Why the designs of a project cannot be written, or `undefined`. It is the server's user who asks. */
