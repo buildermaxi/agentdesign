@@ -74,6 +74,14 @@ describe("a run", () => {
     ]);
   }, 60_000);
 
+  test("fails when a file nobody wrote down takes `test` from `import()`", async () => {
+    await Bun.write(
+      join(root, "smoke/code.ts"),
+      'const { test } = await import("bun:test"); test("fails", () => { throw 1; });',
+    );
+    expect(await said(PASSES)).toEqual(["smoke/code.ts (completeness)"]);
+  }, 60_000);
+
   test.each([
     ["has no test", 'import { test } from "bun:test"; void test;', "smoke/two.ts (completeness)"],
     [

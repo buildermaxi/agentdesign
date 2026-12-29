@@ -146,6 +146,8 @@ test("what a report has no business telling is left out of it", () => {
       String.raw`{\"authorization\":\"Bearer made-up\"}`,
       String.raw`{\"authorization\":\"Bearer <redacted>\"}`,
     ],
+    ["https://a.test/projects/1#code=K7QM-2F9X-WT3B", "https://a.test/projects/1#code=<redacted>"],
+    ["the code K7QM-2F9X-WT3B, on a node-with-font", "the code <redacted>, on a node-with-font"],
     ["made.up@example.test wrote", "<redacted> wrote"],
     [`key ${"a1".repeat(20)}.`, "key <redacted>."],
     ["Expected: 12\nReceived: 13", "Expected: 12\nReceived: 13"],

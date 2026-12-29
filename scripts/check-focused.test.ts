@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkFocused, readSources } from "./check-focused.ts";
+import { checkFocused, filesWithTests, readSources } from "./check-focused.ts";
 import { runTests } from "./test.ts";
 
 const IMPORT = 'import { describe, it, test } from "bun:test";';
@@ -30,6 +30,8 @@ describe("a focused test is refused", () => {
     ["the method taken out", "const { only } = test; only('a', () => {});"],
     ["the method renamed", "const { only: one } = describe; one('a', () => {});"],
     ["the method by a string", "const { 'only': one } = it; one('a', () => {});"],
+    ["a constant key", 'const key = "only"; test[key]("a", () => {});'],
+    ["an object that has it", "const kit = { test, one: it }; kit.one.only('a', () => {});"],
     ["inside a group", 'describe("a", () => { test.only("b", () => {}); });'],
   ])("%s", async (_name, code) => {
     expect(await lines(code)).toEqual([1]);
@@ -62,6 +64,21 @@ describe("a focused test is refused", () => {
     ]);
   });
 
+  test.each([
+    ["a namespace of it", 'import * as kit from "./kit.ts";', "kit.test.only('a', () => {});"],
+    ["a namespace it exports", 'import { bun } from "./kit.ts";', "bun.it.only('a', () => {});"],
+    ["its default", 'import one from "./kit.ts";', "one.only('a', () => {});"],
+    ["all it exports again", 'import { describe } from "./all.ts";', "describe.only('a');"],
+  ])("by another file's %s", async (_name, start, code) => {
+    const problems = await checkFocused({
+      "kit.ts":
+        'import { test } from "bun:test";\nexport { test };\nexport * as bun from "bun:test";\nexport default test;',
+      "all.ts": 'export * from "bun:test";',
+      "a.test.ts": `${start}\n${code}`,
+    });
+    expect(problems.map(({ file, line }) => `${file}:${line}`)).toEqual(["a.test.ts:2"]);
+  });
+
   test("each by its own line, in TSX and JavaScript too", async () => {
     const code = `${IMPORT}\n\ntest\n  .only("a", () => {});\nit.only("b", () => {});`;
     const problems = await checkFocused({ "b.test.tsx": code, "a.test.js": code });
@@ -73,6 +90,21 @@ describe("a focused test is refused", () => {
     ]);
     expect(problems[0]?.message).toContain("Remove it");
   });
+});
+
+test("the files that register tests are known by what they call, a helper apart", async () => {
+  expect(
+    await filesWithTests({
+      "a.ts": 'import { test } from "bun:test"; test("a", () => {});',
+      "alias.ts": 'import { it as one } from "bun:test"; one.each([1])("a", () => {});',
+      "later.ts": 'const { test } = await import("bun:test"); test("a", () => {});',
+      "required.ts": 'const bun = require("bun:test"); bun.describe("a", () => {});',
+      "helped.ts": 'import { slow } from "./helper.ts"; slow("a", () => {});',
+      "global.ts": 'test("a", () => {});',
+      "helper.ts": 'import { expect, test } from "bun:test"; export const slow = test; expect(1);',
+      "other.ts": '// test("a")\n/a/.test("a"); const it = () => {}; it();',
+    }),
+  ).toEqual(["a.ts", "alias.ts", "global.ts", "helped.ts", "later.ts", "required.ts"]);
 });
 
 describe("what only looks like one passes", () => {

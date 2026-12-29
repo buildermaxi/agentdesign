@@ -154,8 +154,10 @@ export function redact(text: string): string {
         /([\w-]*(?:token|secret|password|cookie|authorization)[\w-]*\\?["']?\s*[=:]\s*\\?["']?)(?!<redacted>|(?:bearer|basic) <redacted>)[^\s"'&,;\\]+/gi,
         "$1<redacted>",
       )
-      .replaceAll(/([?&]code=)[^\s"'&]+/g, "$1<redacted>")
+      .replaceAll(/([?&#]code=)[^\s"'&\\]+/gi, "$1<redacted>")
       .replaceAll(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<redacted>")
+      // An invitation's code as it is shown (`packages/core/src/invitation.ts`).
+      .replaceAll(/\b[\dA-Z]{4}-[\dA-Z]{4}-[\dA-Z]{4}\b/g, "<redacted>")
       // A key or a hash: long, with a digit in it.
       .replaceAll(/(?<![\w-])(?=[\w-]*\d)[\w-]{32,}/g, "<redacted>")
   );

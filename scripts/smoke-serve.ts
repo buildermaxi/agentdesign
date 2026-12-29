@@ -5,7 +5,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readSources } from "./check-focused.ts";
+import { filesWithTests, readSources } from "./check-focused.ts";
 import { conclude, type Failure, reportPath } from "./smoke-report.ts";
 import { isTestFile, type TestCase, testCases } from "./test.ts";
 
@@ -21,20 +21,15 @@ const ENTRIES = [
   "packages/mcp/evals/smoke.ts",
 ];
 
-/** An import of what registers tests: a helper of tests takes `expect` alone. */
-const REGISTERS = /import\s*(?:\*|\{[^}]*\b(?:test|it|describe)\b[^}]*\})[^;]*?from\s*"bun:test"/;
-
 /** The files of `root` with tests that neither `bun run test` finds nor `entries` has, and the reverse. */
 export async function unregistered(
   root: string,
   entries: readonly string[] = ENTRIES,
 ): Promise<{ missing: string[]; gone: string[] }> {
   const sources = await readSources(root);
-  const withTests = Object.keys(sources).filter(
-    (file) => !isTestFile(file) && REGISTERS.test(sources[file]!),
-  );
+  const withTests = await filesWithTests(sources, isTestFile);
   return {
-    missing: withTests.filter((file) => !entries.includes(file)).toSorted(),
+    missing: withTests.filter((file) => !entries.includes(file)),
     gone: entries.filter((file) => !withTests.includes(file)),
   };
 }
