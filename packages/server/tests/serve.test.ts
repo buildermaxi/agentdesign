@@ -1,5 +1,11 @@
-import { connectAgent, type Agent, type ToolResult } from "@opendesign/mcp/testing";
-import type { CaptureRequest, CaptureResult } from "@opendesign/mcp";
+import {
+  type Agent,
+  connectAgent,
+  PROFILES,
+  servedTools,
+  type ToolResult,
+} from "@opendesign/mcp/testing";
+import { type CaptureRequest, type CaptureResult, serverInstructions } from "@opendesign/mcp";
 import {
   createDocument,
   createSession,
@@ -88,6 +94,32 @@ function commentedDocument() {
   if (!comment.ok) throw new Error(comment.message);
   return { commentId: comment.output.commentId, text: session.serialize() };
 }
+
+test("an agent is told and served what the folder's profile says", async () => {
+  const { connection } = PROFILES.folder;
+  const { tools } = await agent.client.listTools();
+  expect(tools.map(({ name }) => name)).toEqual(servedTools(connection));
+  expect(agent.client.getInstructions()).toBe(serverInstructions(connection));
+  expect((await call("get_guide", { topic: "access" })).guide).toContain(designs);
+});
+
+test("an outside image is refused without a step this server does not have", async () => {
+  const { pageId } = await call("create_file", { name: "card" });
+  const size = { width: 90, height: 90 };
+  const { nodeId } = await call("create_artboard", { pageId, name: "B", ...size });
+  for (const html of [
+    '<img src="https://example.com/a.png">',
+    '<p style="background-image: url(https://example.com/a.png)">Sale</p>',
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one write after the other
+    const { diagnostics } = (await call("insert_html", { parent: nodeId, html })) as {
+      diagnostics: { message: string }[];
+    };
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.message).toContain("only an image of the library");
+    expect(diagnostics[0]?.message).not.toMatch(/outside image|first|add_image/);
+  }
+});
 
 describe("the folder served", () => {
   test("a path outside it is neither read, created nor listed, whatever leads there", async () => {

@@ -211,6 +211,8 @@ export type LintInput = {
   scope: ReadonlySet<NodeId>;
   /** Whether the image library holds the image of SHA-256 `hash`, as `heldAssets` found it. */
   hasAsset: (hash: string) => boolean;
+  /** False when who asks can add no image: a finding then sends to no tool for it. */
+  addsImages?: boolean;
   /**
    * The families, by `fontFamilyKey`, that are neither installed nor cached, as `missingFonts`
    * found them. Absent: no font is checked.
@@ -1115,6 +1117,8 @@ function tapTargetRule(context: Context): LintFinding[] {
  */
 function missingImageRule(context: Context): LintFinding[] {
   const findings: LintFinding[] = [];
+  const addAgain =
+    context.addsImages === false ? ": it shows as missing." : ": add it again with add_image.";
   const held = (src: string) => {
     const hash = assetHash(src);
     return hash !== undefined && context.hasAsset(hash);
@@ -1127,7 +1131,7 @@ function missingImageRule(context: Context): LintFinding[] {
           "missing-image",
           "error",
           node.id,
-          `The image of \`${node.id}\` is not in the library: add it again with add_image.`,
+          `The image of \`${node.id}\` is not in the library${addAgain}`,
           { src: node.src ?? "" },
         ),
       );
@@ -1139,8 +1143,7 @@ function missingImageRule(context: Context): LintFinding[] {
           "missing-image",
           "error",
           node.id,
-          `The background image \`${src}\` of \`${node.id}\` is not in the library: add it ` +
-            "again with add_image.",
+          `The background image \`${src}\` of \`${node.id}\` is not in the library${addAgain}`,
           { src, property: "background-image" },
         ),
       );

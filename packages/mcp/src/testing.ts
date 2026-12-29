@@ -24,5 +24,6 @@ export {
 } from "./testing/host-trace.ts";
 export { type InventoryEntry, toolInventory } from "./testing/inventory.ts";
 export { encodePng } from "./testing/png.ts";
+export { type Profile, type ProfileName, PROFILES, servedTools } from "./testing/profiles.ts";
 export { type OutstandingRequest, requestReached } from "./testing/reached.ts";
 export { createMemoryWorkspace } from "./testing/workspace.ts";

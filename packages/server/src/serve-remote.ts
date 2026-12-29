@@ -419,8 +419,10 @@ export async function serveRemote(
       }
       return share.images.run(() => allImages.run(download));
     }, caller.allowed);
+    const { name = "" } = store.project(projectId) ?? {};
     return createMcpServer(services, {
       caller,
+      place: { kind: "project", id: projectId, name },
       onCall: project.onCall,
       notes: notesFor(caller, `${address}${projectPath(projectId)}/images`),
     });
@@ -888,7 +890,7 @@ function give(res: ServerResponse, status: number, body: unknown): void {
 /** What an agent of elsewhere is told at the connection. */
 function notesFor({ id, writes }: VerifiedCaller, images: string): string {
   return [
-    `This server is not on your machine. You are \`${id}\` here, whatever your client calls itself: your changes, claims and checkpoints are under that name.${writes ? "" : " You may read this project, not change it."}`,
+    `This server is not on your machine. You are \`${id}\` here, whatever your client calls itself: ${writes ? "your changes, claims and checkpoints are under that name" : "that is the name people see"}.`,
     "Its designs are named `opendesign://…`: the `path` list_files gives, for `path` and `file` in every call. It takes no path, and reads no file.",
     ...(writes
       ? [

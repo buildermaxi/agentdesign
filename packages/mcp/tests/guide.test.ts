@@ -2,10 +2,13 @@ import { createDocument, importHtml } from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   buildGuide,
+  type Connection as Served,
   createMemoryAssetStore,
+  FULL_CONNECTION,
   GUIDE_SECTIONS,
   GUIDE_TOPIC_NAMES,
   GUIDE_TOPICS,
+  guideTopics,
   type GuideTopic,
   IMPORT_REWRITES,
   LINT_RULES,
@@ -14,10 +17,12 @@ import {
   SERVER_INSTRUCTIONS,
   TOOLS,
 } from "../src/index.ts";
+import { PROFILES } from "../src/testing.ts";
 import {
   connect,
   type Connection,
   encodePng,
+  everyService,
   expectSchemaRefusal,
   failingHost,
   memoryFixture,
@@ -53,7 +58,7 @@ describe("the server's instructions", () => {
 
 describe("get_guide's topics", () => {
   test.each(GUIDE_TOPIC_NAMES)("`%s` answers its own text, without a document", async (topic) => {
-    const { call } = await connectTo(failingHost("no-document-open"));
+    const { call } = await connectTo(failingHost("no-document-open"), everyService());
     const { guide } = output<{ guide: string }>(await call("get_guide", { topic }));
     expect(guide).toBe(buildGuide(topic));
     const own: Record<GuideTopic, string> = {
@@ -64,6 +69,7 @@ describe("get_guide's topics", () => {
       devices: "## Status bar",
       import: "## From JSX to HTML",
       code: "## The result",
+      access: "# Your access now",
     };
     for (const [name, heading] of Object.entries(own)) {
       expect({ name, held: guide.includes(`${heading}\n`) }).toEqual({
@@ -74,14 +80,14 @@ describe("get_guide's topics", () => {
   });
 
   test("with none: the workflow, the CSS, and what the other topics hold", async () => {
-    const { call } = await connectTo(memoryFixture().host);
+    const { call } = await connectTo(memoryFixture().host, everyService());
     const { guide } = output<{ guide: string }>(await call("get_guide"));
     expect(guide).toContain(buildGuide("css"));
     const workflow = buildGuide("workflow");
     expect(guide).toContain(workflow.slice(workflow.indexOf("## How to work")));
     const start = guide.indexOf(`${GUIDE_SECTIONS.topics}\n`);
     const topics = guide.slice(start, guide.indexOf("\n\n", start));
-    for (const topic of ["review", "lint", "devices", "import", "code"] as const) {
+    for (const topic of ["review", "lint", "devices", "import", "code", "access"] as const) {
       expect(topics).toContain(`- \`${topic}\`: ${GUIDE_TOPICS[topic]}`);
       expect(guide).not.toContain(buildGuide(topic));
     }
@@ -99,9 +105,11 @@ describe("get_guide's topics", () => {
   test("names only tools that exist", () => {
     const names = new Set(TOOLS.map((tool) => tool.name));
     const verbs = new Set([...names].map((name) => name.split("_")[0]));
-    const text = [SERVER_INSTRUCTIONS, buildGuide(), ...GUIDE_TOPIC_NAMES.map(buildGuide)].join(
-      " ",
-    );
+    const text = [
+      SERVER_INSTRUCTIONS,
+      buildGuide(),
+      ...GUIDE_TOPIC_NAMES.map((topic) => buildGuide(topic)),
+    ].join(" ");
     const named = [...text.matchAll(/(?<![\w-])[a-z]+(?:_[a-z]+)+(?![\w-])/g)]
       .map(([name]) => name)
       .filter((name) => verbs.has(name.split("_")[0] as string));
@@ -185,15 +193,22 @@ async function workshop() {
   };
 }
 
+/** The styles and elements `connection`'s guide shows, but those it says are refused. */
+function taughtTo(connection?: Served): Set<string> {
+  const refused = new Set(IMPORT_REWRITES.map(({ from }) => from));
+  return new Set(
+    [...guideTopics(connection ?? FULL_CONNECTION).keys()]
+      .flatMap((topic) => snippets(buildGuide(topic, connection)))
+      .filter((snippet) => !refused.has(snippet) && !NOT_TAUGHT.has(snippet)),
+  );
+}
+
 describe("the guide's snippets", () => {
   test("each one imports with no diagnostic: the guide teaches nothing the import refuses", async () => {
     const insert = await workshop();
-    const refused = new Set(IMPORT_REWRITES.map(({ from }) => from));
-    const taught = new Set(
-      GUIDE_TOPIC_NAMES.flatMap((topic) => snippets(buildGuide(topic))).filter(
-        (snippet) => !refused.has(snippet) && !NOT_TAUGHT.has(snippet),
-      ),
-    );
+    const taught = taughtTo();
+    // What a host that adds no image is taught besides.
+    for (const snippet of taughtTo(PROFILES.folder.connection)) taught.add(snippet);
     expect(taught.size).toBeGreaterThan(40);
     for (const snippet of taught) {
       // oxlint-disable-next-line no-await-in-loop -- one command after the other
@@ -309,7 +324,7 @@ describe("prompts", () => {
   test.each(["modern", "legacy"] as const)(
     "a %s client lists them, and gets the guide's own text as a request",
     async (era) => {
-      const { client } = await connectTo(memoryFixture().host, { era });
+      const { client } = await connectTo(memoryFixture().host, { era, ...everyService() });
       const { prompts } = await client.listPrompts();
       expect(prompts.map(({ name, title, description }) => ({ name, title, description }))).toEqual(
         PROMPTS.map(({ name, title, description }) => ({ name, title, description })),

@@ -1,5 +1,5 @@
-import { type Agent, connectAgent } from "@opendesign/mcp/testing";
-import { decodePng, type Renderer } from "@opendesign/mcp";
+import { type Agent, connectAgent, PROFILES } from "@opendesign/mcp/testing";
+import { buildGuide, decodePng, type Renderer, SERVER_INSTRUCTIONS } from "@opendesign/mcp";
 import {
   getPages,
   type HostList,
@@ -373,6 +373,14 @@ describe("what a person does to files", () => {
 });
 
 describe("what an agent does", () => {
+  test("it is told what the app's profile says", async () => {
+    const bot = await agent();
+    expect(bot.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+    expect((await call(bot, "get_guide", { topic: "access" })).guide).toBe(
+      buildGuide("access", PROFILES.app.connection),
+    );
+  });
+
   test("a file it opens shows, and is the active one", async () => {
     const path = await put("a");
     const bot = await agent();

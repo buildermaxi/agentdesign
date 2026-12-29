@@ -1,5 +1,7 @@
+import type { Connection } from "./connection.ts";
+
 /** The `code` topic of the guide: what get_jsx and get_tailwind write, and what they count on (#6). */
-export function codeTopic(): string[] {
+export function codeTopic({ writes }: Connection): string[] {
   return [
     "# Handing a design to a codebase",
     "get_jsx and get_tailwind write a node and what it holds as a React component with no props, named " +
@@ -17,8 +19,8 @@ export function codeTopic(): string[] {
     `- **\`assets\`**: each image the code shows, as \`{ file, src }\`: \`image-9f86d081884c\` is the name ` +
       "in the code, always the same for an image, and `src` its `asset://` reference here. Put the " +
       "images in the codebase and replace each name with the image's path there.",
-    "- **`hidden`**: the hidden nodes, left out with all they hold. Show one (set_node_props) to have " +
-      "its code; a component of a hidden node renders nothing.",
+    "- **`hidden`**: the hidden nodes, left out with all they hold. " +
+      `${writes ? "Show one (set_node_props) to have its code; a" : "A"} component of a hidden node renders nothing.`,
     "- **`inherited`**: for a node inside an artboard, the text styles it takes from the nodes " +
       "around it, a line they draw under it included. They are not in the code: set them on the element " +
       "that holds the component, or export the artboard.",
@@ -34,7 +36,7 @@ export function codeTopic(): string[] {
       "code writes that length out instead.",
     "- **Its reset, or none**: Chrome gives a paragraph margins, a button padding, a font and a border. " +
       "The canvas shows them and Tailwind's reset removes them, so they come as classes (`my-[1em]`, " +
-      "`box-content`, `[border:revert]`). Set the property on the node to choose the value yourself.",
+      `\`box-content\`, \`[border:revert]\`).${writes ? " Set the property on the node to choose the value yourself." : ""}`,
     "",
     "get_jsx has no such classes: on a page with a reset, those of its elements that leave a property " +
       "to Chrome change with it.",
