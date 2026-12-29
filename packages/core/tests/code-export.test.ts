@@ -527,6 +527,20 @@ describe("exportJsx", () => {
     }
   });
 
+  test("a background with an image is written as short as `export_html` writes it", () => {
+    const w = workspace();
+    const src = `asset://${"9f".repeat(32)}`;
+    const { nodeIds } = w.ok<{ nodeIds: string[] }>("insertHtml", {
+      parent: w.page(),
+      html: `<div style="background: url(${src}) center / cover no-repeat, #f5f5f5"></div>`,
+    }).output;
+    const { code, assets } = done(exportJsx(w.doc, nodeIds[0] as string));
+    expect(assets).toEqual([{ file: "image-9f9f9f9f9f9f", src }]);
+    expect(code).toContain(
+      `background: "url(image-9f9f9f9f9f9f) center / cover no-repeat, #f5f5f5"`,
+    );
+  });
+
   test("a deep tree does not overflow the stack", () => {
     const doc = createDocument();
     doc.pages.p = { name: "Page", sortKey: "a0" };

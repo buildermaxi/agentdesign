@@ -832,7 +832,18 @@ export const GENERATORS: Partial<Record<CommandName, InputGenerator>> = {
     return input;
   },
   deleteComment: (doc, rng) => ({ commentId: someComment(doc, rng) }),
+  setNotes: (_doc, rng) => ({ text: notesText(rng) }),
 };
+
+/** Project notes: mostly kept, sometimes with CRLF, sometimes none, rarely refused. */
+function notesText(rng: Rng): unknown {
+  const roll = rng();
+  if (roll < 0.03) return "bad\u0001notes";
+  if (roll < 0.05) return "x".repeat(8_001);
+  if (roll < 0.25) return pick(rng, ["", " \n "]);
+  if (roll < 0.4) return `Tone: calm.\r\n\t- ${pick(rng, TEXTS) ?? "Hi"}\r\n`;
+  return `The primary button is black. ${pick(rng, TEXTS) ?? ""}`;
+}
 
 /** Usually a comment, sometimes a node or an unknown ID. */
 function someComment(doc: Document, rng: Rng): string {

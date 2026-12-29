@@ -5,12 +5,13 @@ import { tokenReference, tokenReferences } from "./tokens.ts";
 
 /**
  * What an undo of one author's work names: a node (its fields and its relation), a page, a token,
- * a comment (with its replies), the list of token modes, or, for a path outside those, the
- * document.
+ * a comment (with its replies), the list of token modes, the project notes, or, for a path outside
+ * those, the document.
  */
 export type UndoTarget =
   | { kind: "node" | "page" | "token" | "comment"; id: string }
   | { kind: "modes" }
+  | { kind: "notes" }
   | { kind: "document" };
 
 /**
@@ -115,6 +116,7 @@ export function targetOf(path: readonly PathSegment[]): UndoTarget {
     return { kind: "token", id: name };
   }
   if (root === "tokens" && key === "modes") return { kind: "modes" };
+  if (root === "meta" && key === "notes") return { kind: "notes" };
   return { kind: "document" };
 }
 
@@ -189,6 +191,8 @@ export function pathsOf(target: UndoTarget): PathSegment[][] {
       return [["tokens", "items", target.id]];
     case "modes":
       return [["tokens", "modes"]];
+    case "notes":
+      return [["meta", "notes"]];
     case "document":
       return [[]];
   }

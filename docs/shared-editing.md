@@ -74,6 +74,11 @@ change after `base` that the view had not seen. A reservation does not replace t
 just before it arrived. The view knows what the host will refuse, and stops showing it as soon as the agent's change
 comes: what the person does next is over what they see, never over an agent's change that their own edit hid.
 
+A field of the panels sends what was typed once it is left, over the value it then shows. The project notes are a whole
+text, which an agent replaces in one write (`set_notes`), so they have a rule of their own (`notes-draft.ts`): changed
+since the typing began, both texts show, and nothing is sent until the person keeps one. Notes sent at the same time as an
+agent's are a conflict like any other, and a draft.
+
 An Undo or a Redo asked before someone else's change was seen is refused (`stale`), so it never takes back something the
 person has not seen. So is one asked over an edit of theirs that was then refused: it would take back the one before.
 The view's own operations are no such change: a quick series of Undos each count. A commit

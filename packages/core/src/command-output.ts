@@ -195,6 +195,7 @@ const OUTPUTS: Readonly<Record<CommandName, Shape>> = {
   replyToComment: { required: { replyId: isString } },
   resolveComment: NO_OUTPUT,
   deleteComment: NO_OUTPUT,
+  setNotes: NO_OUTPUT,
 };
 
 /** A plain object with exactly the required keys and some of the optional ones, each passing its check. */
@@ -226,7 +227,7 @@ function isUndoTarget(value: unknown, extra: Readonly<Record<string, Check>>): b
   if (!isFields(value)) return false;
   const { kind } = value;
   const withId = kind === "node" || kind === "page" || kind === "token" || kind === "comment";
-  if (!withId && kind !== "modes" && kind !== "document") return false;
+  if (!withId && kind !== "modes" && kind !== "notes" && kind !== "document") return false;
   const required: Record<string, Check> = { kind: isString, ...extra };
   if (withId) required.id = isString;
   return matches(value, { required });

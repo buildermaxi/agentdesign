@@ -12,6 +12,7 @@ import { type ReadonlySignal, type Signal, signal } from "@preact/signals";
 import type { Insets, Rect } from "./camera.ts";
 import type { CommandRun, Editor, SelectedText } from "./editor.ts";
 import type { ComputedStyle, NodeMetrics } from "./metrics.ts";
+import type { NotesDraft } from "./notes-draft.ts";
 import type { PanelStore } from "./panel-store.ts";
 
 /**
@@ -42,6 +43,8 @@ export type PanelHost = {
   readonly store: PanelStore;
   /** The live document: read for the nesting rule of a drop, never to follow changes. */
   readonly doc: Document;
+  /** The project notes as the person writes them. */
+  readonly notes: NotesDraft;
   /** The canvas selection, in the order it was made. */
   readonly selection: ReadonlySignal<readonly NodeId[]>;
   readonly shownPage: ReadonlySignal<PageId | null>;

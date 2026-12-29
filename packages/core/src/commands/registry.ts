@@ -5,6 +5,7 @@ import { addComment, deleteComment, replyToComment, resolveComment } from "./com
 import type { Command, CommandContext } from "./contract.ts";
 import { insertHtml } from "./html.ts";
 import { addMode, deleteMode, moveMode, renameMode } from "./modes.ts";
+import { setNotes } from "./notes.ts";
 import { deletePage, movePage, renamePage } from "./pages.ts";
 import { setImageSource, setNodeProps, setSvg, setTag } from "./properties.ts";
 import {
@@ -54,6 +55,7 @@ export const COMMANDS = {
   replyToComment,
   resolveComment,
   deleteComment,
+  setNotes,
 } as const;
 
 export type CommandName = keyof typeof COMMANDS;

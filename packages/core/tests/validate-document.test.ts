@@ -701,7 +701,26 @@ describe("validateDocument: tokens and meta", () => {
     expectError(edit([["tokens", "aliases"], {}]), ["tokens", "aliases"], "unknown-key");
   });
 
-  test("rejects any key in meta", () => {
+  test("accepts notes in meta as `setNotes` stores them, and no others", () => {
+    expectValid(edit([["meta", "notes"], "Calm.\n\tNo gradients. \n"]));
+    expectValid(edit([["meta", "notes"], "x".repeat(8_000)]));
+    const refused = [
+      "",
+      " \n",
+      "a\r\nb",
+      "a\u0000",
+      "a\u007f",
+      "a\u0085",
+      "x".repeat(8_001),
+      1,
+      null,
+    ];
+    for (const notes of refused) {
+      expectError(edit([["meta", "notes"], notes]), ["meta", "notes"], "invalid-notes");
+    }
+  });
+
+  test("rejects any other key in meta", () => {
     expectError(edit([["meta", "author"], "me"]), ["meta", "author"], "unknown-key");
   });
 });

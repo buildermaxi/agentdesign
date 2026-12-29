@@ -11,7 +11,7 @@ test("end to end over HTTP: an agent builds the milestone 1 card, uses every bas
   try {
     const { client, call } = connection;
     const { tools } = await client.listTools();
-    expect(tools).toHaveLength(43);
+    expect(tools).toHaveLength(45);
     const { guide } = output<{ guide: string }>(await call("get_guide"));
     expect(guide).toContain("### Properties");
 

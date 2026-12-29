@@ -32,23 +32,26 @@ export type DocumentDiff = {
   modes: { before: string[]; after: string[] } | null;
   tokens: { added: string[]; removed: string[]; changed: ChangedItem[] };
   comments: { added: string[]; removed: string[]; changed: ChangedItem[] };
+  /** The project notes, when they differ: `null` where there are none. */
+  notes: { before: string | null; after: string | null } | null;
 };
 
 /** True when `diff` lists nothing. */
 export function isEmptyDiff(diff: DocumentDiff): boolean {
-  const { nodes, pages, modes, tokens, comments } = diff;
+  const { nodes, pages, modes, tokens, comments, notes } = diff;
   return (
     nodes.added.length + nodes.removed.length + nodes.moved.length + nodes.changed.length === 0 &&
     pages.added.length + pages.removed.length + pages.changed.length === 0 &&
     modes === null &&
     tokens.added.length + tokens.removed.length + tokens.changed.length === 0 &&
-    comments.added.length + comments.removed.length + comments.changed.length === 0
+    comments.added.length + comments.removed.length + comments.changed.length === 0 &&
+    notes === null
   );
 }
 
 /**
  * What differs from `before` to `after`, for an agent to read: nodes added, removed and moved, and
- * per node, page, token and comment in both, each property before and after. Reads both documents,
+ * per node, page, token and comment in both, each property before and after, then the notes. Reads both documents,
  * never modifies them. Lists are in ID order, so the same two documents give the same diff.
  */
 export function diffDocuments(before: Document, after: Document): DocumentDiff {
@@ -86,6 +89,10 @@ export function diffDocuments(before: Document, after: Document): DocumentDiff {
     modes,
     tokens: diffRecords(before.tokens.items, after.tokens.items, TOKEN_EXPANDED),
     comments: diffRecords(before.comments, after.comments, COMMENT_EXPANDED),
+    notes:
+      before.meta.notes === after.meta.notes
+        ? null
+        : { before: before.meta.notes ?? null, after: after.meta.notes ?? null },
   };
 }
 

@@ -470,6 +470,7 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
             name: "agent-created.opendesign",
             path: created,
             schema: createDocument().schema,
+            notesLength: 0,
             pageCount: 1,
             pages: [
               {

@@ -147,6 +147,7 @@ describe("executeCommand", () => {
       replyToComment: { commentId, text: "Yes" },
       resolveComment: { commentId },
       deleteComment: { commentId },
+      setNotes: { text: "Calm." },
     };
     expect(Object.keys(inputs).toSorted()).toEqual(COMMAND_NAMES.toSorted());
 

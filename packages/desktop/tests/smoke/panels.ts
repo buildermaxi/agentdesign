@@ -76,6 +76,14 @@ const EDITOR_VALUES = (id: string) => `(() => {
   return { editor: read(document.querySelector(".od-panel")), node: read(node), color };
 })()`;
 
+const NOTES = `document.querySelector('[aria-label="Project notes"]')`;
+const NOTES_VALUE = `${NOTES}?.value ?? null`;
+const NOTES_RECT = `(() => {
+  const rect = ${NOTES}?.getBoundingClientRect();
+  return rect === undefined ? null : [rect.x, rect.y, rect.width, rect.height];
+})()`;
+const PANEL_RIGHT = `document.querySelector('.od-panel[data-side="right"]').getBoundingClientRect().right`;
+
 export async function panelChecks(running: RunningApp, folder: string): Promise<void> {
   const contents = live(() => running.page);
   const names: Record<string, string> = {};
@@ -109,6 +117,11 @@ export async function panelChecks(running: RunningApp, folder: string): Promise<
   });
 
   const saves = countChanges();
+  const savedNotes = (notes: string | undefined) =>
+    waitFor(`the file with the notes ${notes}`, async () => {
+      const opened = openDocument(await readFile(path, "utf8"));
+      return opened.ok && opened.document.meta.notes === notes ? true : undefined;
+    });
 
   const rows = async (): Promise<Row[]> => {
     await contents.executeJavaScript(NEXT_FRAMES);
@@ -252,6 +265,32 @@ export async function panelChecks(running: RunningApp, folder: string): Promise<
       });
       await sleep(SETTLE_MS);
       assertEqual(saves.count - before, 1, "saves of a rename");
+    });
+
+    await check("with nothing selected, the notes are written in the panel and saved", async () => {
+      await key(contents, "Escape");
+      await key(contents, "Escape");
+      const rect = await waitFor("the notes field", async () => {
+        await contents.executeJavaScript(NEXT_FRAMES);
+        return ((await contents.executeJavaScript(NOTES_RECT)) as Rect | null) ?? undefined;
+      });
+      const right = (await contents.executeJavaScript(PANEL_RIGHT)) as number;
+      assert(rect[3] >= 80 && rect[0] + rect[2] <= right, "the field's box", { rect, right });
+      await click(contents, center(rect));
+      await typed(contents, "For nurses.\nCalm, no red.");
+      await key(contents, "Escape");
+      await savedNotes("For nurses.\nCalm, no red.");
+      const lines = (await contents.executeJavaScript(NOTES_RECT)) as Rect;
+      assert(lines[3] >= rect[3], "the field got shorter than it was empty", { rect, lines });
+      menuAction("undo");
+      await savedNotes(undefined);
+      menuAction("redo");
+      await savedNotes("For nurses.\nCalm, no red.");
+      assertEqual(
+        await contents.executeJavaScript(NOTES_VALUE),
+        "For nurses.\nCalm, no red.",
+        "the field after Undo and Redo",
+      );
     });
 
     await check("a refused drop shows why and changes nothing", async () => {

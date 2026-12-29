@@ -328,6 +328,22 @@
     "forReaders": true
   },
   {
+    "name": "get_notes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true,
+    "forReaders": true
+  },
+  {
+    "name": "set_notes",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": false,
+    "forReaders": false
+  },
+  {
     "name": "open_file",
     "needs": ["app"],
     "routing": "none",
