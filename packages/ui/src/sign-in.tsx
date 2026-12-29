@@ -16,11 +16,13 @@ export function SignIn(props: {
   /** The server is being asked. */
   busy: boolean;
   signIn(token: string): void;
+  /** The code of the link that was opened: it is filled in, and used once the person says so. */
+  code?: string | null;
   /** Leaves without signing in, where there is somewhere to go. */
   leave?: { label: string; run(): void };
 }) {
   const { place, message, busy, leave } = props;
-  const [token, setToken] = useState("");
+  const [token, setToken] = useState(props.code ?? "");
   const field = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!busy) field.current?.querySelector("input")?.focus();
@@ -31,7 +33,11 @@ export function SignIn(props: {
   };
   return (
     <GateCard title={`Sign in to ${place}`}>
-      <p class="od-gate-text">Paste the token the owner of this server gave you.</p>
+      <p class="od-gate-text">
+        {props.code
+          ? "The code of your link is filled in. It signs in this browser, once."
+          : "Paste the token the owner of this server gave you."}
+      </p>
       <form
         ref={field}
         class="od-gate-form"

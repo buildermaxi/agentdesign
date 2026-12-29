@@ -96,7 +96,8 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 The order of the checks is on `serveRemote`; `remote.test.ts` has what each must refuse, and a new route or tool adds
 its own there.
 
-- **Only a credential gives a right.** No address, forwarded header, identity header or client's name does. `Host` and
+- **Only a credential gives a right.** A code gives one, and is none. No address, forwarded header, identity header or
+  client's name does. `Host` and
   `Origin` must be those of `--url`. It listens on 127.0.0.1, and the proxy has the TLS.
 - **An agent calls the MCP, a person everything else**; both may send images. An identity is the credential's: two agents
   of one name have their own claims, checkpoints, undo and transactions. Only a token's hash is kept, and every token ends.
@@ -114,6 +115,28 @@ its own there.
   never gives an access.
 - Known limits: a project has 50 designs open at most, and one an agent opened stays open until the server restarts.
   The history says "human" for every person.
+
+### Signing in a device
+A person signs in with a code that works once; an agent has a token, which no code gives. The addresses, the messages and
+what reads a link are in `packages/core/src/invitation.ts`, the rules of use in `access-store.ts`, a program's client in
+`invitation-client.ts`.
+
+- **A code is for one person and one project**, 5 minutes unless `--expires` says otherwise. It gives one device, which then is
+  that person everywhere they have an access, for `--days`. `POST /auth/invitation` says who and what it is for, and uses nothing:
+  a client shows it before the exchange. No `GET` takes a code.
+- **The exchange is one transaction**: of two at once, one has a device. The project's grant is looked at in it. A project removed
+  or taken back gives no device, and the code is not used.
+- **An answer may be lost.** The client makes an `attempt`, random and in memory alone, and sends the code again with it: for 10
+  minutes it gets the same device. Nobody else does, and a page loaded again has lost it: that takes another code.
+- **A page has a cookie, a program a token.** `POST /auth/session` never gives a page its token, and `/auth/device` refuses a page.
+  The cookie lasts as long as the device, and signing out ends both. A token typed in a page still gives 7 days at most.
+- **The code is in a link after the `#`**, which no server is sent. A page takes it out of its address before anything else
+  (`takeInvitationCode`), as that is also where the name of a design is. It is never kept or logged, by either side, and no message
+  repeats it. A browser may have noted the link in its history as it opened it: by then the code is used, or soon ends.
+- **What a device keeps is its credential alone**: the browser's cookie (`HttpOnly`, for this host), or the app's token with the
+  system's keeper of secrets. Where there is none, it is in memory alone, and the client says that closing it takes another code.
+- **Older versions meet it.** The table of codes is added to `access.sqlite` without a new version of the file, so an older server
+  opens it: the devices are tokens like others there. It takes no code, and `invitation-client.ts` says so.
 
 ## Rendering
 The six tools that render run on Playwright's Chromium in `serve` and remote (`chromium.ts`), on the hidden render window in

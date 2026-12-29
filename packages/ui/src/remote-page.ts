@@ -1,8 +1,12 @@
 import {
   type Account,
+  formatCode,
   projectPath,
   readAccount,
+  readCode,
+  readInvitationRefusal,
   SESSION_PATH,
+  takeInvitationCode,
   type Timers,
 } from "@opendesign/core";
 import { h } from "preact";
@@ -82,7 +86,21 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   /** Counts the sign-ins: a look at the session from before one says nothing of what is now. */
   let signIns = 0;
   let signingIn = false;
+  let askingToken = false;
   let again: unknown = null;
+  /** The code of the link that was opened. It is nowhere else: the address loses it at once. */
+  let code = takeInvitationCode(view);
+  /** What makes a code sent again, with no answer the first time, give the same access (`DEVICE_PATH`). */
+  const attempts = new Map<string, string>();
+  // Before `startBrowserView` listens, which has the name of a design there.
+  view.addEventListener("hashchange", (event) => {
+    const { hash } = view.location;
+    const given = takeInvitationCode(view);
+    if (view.location.hash === hash) return;
+    event.stopImmediatePropagation();
+    code = given;
+    if (askingToken && !signingIn) askToken(null);
+  });
 
   async function look(): Promise<Answer> {
     const answer = await ask("GET").catch(() => null);
@@ -147,21 +165,47 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
 
   function askToken(message: string | null, busy = false): void {
     dom.title = shown === null ? "Sign in — agentdesign" : dom.title;
-    gate.show(h(SignIn, { place, message, busy, signIn: (token) => void signIn(token) }));
+    askingToken = true;
+    const given = code === null ? null : formatCode(code);
+    // Another link is another form: what was typed in the former goes with it.
+    gate.show(
+      h(SignIn, {
+        key: given,
+        place,
+        message,
+        busy,
+        signIn: (typed) => void signIn(typed),
+        code: given,
+      }),
+    );
+  }
+
+  function attemptOf(typed: string): string {
+    const known = attempts.get(typed);
+    if (known !== undefined) return known;
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const made = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    attempts.set(typed, made);
+    return made;
   }
 
   async function signIn(token: string): Promise<void> {
     askToken(null, true);
     signIns++;
     signingIn = true;
-    const answer = await ask("POST", JSON.stringify({ token })).catch(() => null);
+    const typed = readCode(token);
+    const body = typed === undefined ? { token } : { code: typed, attempt: attemptOf(typed) };
+    const answer = await ask("POST", JSON.stringify(body)).catch(() => null);
     signingIn = false;
     const account = answer?.status === 200 ? readAccount(parsed(answer.text)) : undefined;
     if (account !== undefined) return enter(account);
     if (answer !== null && answer.status >= 300 && answer.status < 400) {
       return meet({ is: "elsewhere" });
     }
-    askToken(WHY_NOT[answer?.status ?? 0] ?? "The server does not answer. Try again.");
+    const refused = readInvitationRefusal(parsed(answer?.text ?? ""));
+    askToken(
+      refused?.message ?? WHY_NOT[answer?.status ?? 0] ?? "The server does not answer. Try again.",
+    );
   }
 
   function enter(account: Account): void {
@@ -170,6 +214,8 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
       return reload();
     }
     person = account.id;
+    askingToken = false;
+    code = null;
     const given = account.projects.find(({ id }) => id === project);
     const back = gate.shown;
     if (shown !== null) {

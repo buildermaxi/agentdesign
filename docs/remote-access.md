@@ -32,8 +32,8 @@ agentdesign setup-browser             # once: what screenshots need
 agentdesign up
 ```
 
-`up` prints the address, such as `https://box.tail1234.ts.net`, and a token. Open the address on any device of your tailnet and
-sign in with the token.
+`up` prints the address, such as `https://box.tail1234.ts.net`, and a link with a code. Open the link on any device of your tailnet
+and press "Sign in". The code works once, within 5 minutes: `agentdesign invite <your name>` gives another, for each other device.
 
 It needs no Node, Bun or git, opens no port, and starts again with the machine. Your designs are in `~/designs`
 (`agentdesign up --folder <folder>`, the first time, for another). Run `up` again at any time: it repairs what is broken, restarts the server
@@ -45,26 +45,42 @@ takes it back afterwards. The first lets your user change all of Tailscale on th
 ## Add people and agents
 
 ```sh
-agentdesign invite Ann                 # a person: a link and a token
+agentdesign invite Ann                 # a person: a link with a code, for one device
 agentdesign invite Ann --read          # who may only look
+agentdesign invite Ann --expires 24h   # for who will not open it now: 7d at most
 agentdesign invite claude --agent      # an agent: the command to paste where it runs
 ```
 
-Each token is shown once and lasts 90 days (`--days`). The same command gives another when it ends, with the same rights: yours
-too, since `up` gives a token the first time alone. Give each agent its own name: that is what the history shows.
+A person's code signs in one device, once, within 5 minutes unless `--expires` says otherwise. Whoever has it first is that
+person: send it as you would a password. The device then stays signed in for 90 days (`--days`). The same command signs in
+another, or the same one again, with the same rights: yours too, since `up` gives a code the first time alone.
 
-A name is one identity: every token of `claude` reaches all the projects `claude` was invited to. For an agent that must see one
+An agent's token is shown once and lasts 90 days (`--days`). Give each agent its own name: that is what the history shows.
+
+A name is one identity: every token of `claude`, or device of Ann, reaches all the projects that name was invited to. For an agent that
+must see one
 project alone, use another name.
 
 Being in your tailnet gives no right: everyone signs in. To see and take back what you gave:
 
 ```sh
 agentdesign access list
-agentdesign access revoke <token ID>   # one token
+agentdesign access revoke <ID>         # one device, one token, or a code not used yet
 agentdesign access remove Ann          # everything they have
 ```
 
-The app joins a project by its link too: [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
+**The app** joins a project by its address too, but takes no code yet: `agentdesign access token Ann` gives a token to paste there.
+[Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
+
+### When a code does not work
+
+| What happened | What to do |
+|---|---|
+| It expired, or was not copied whole | `agentdesign invite Ann` again. The former needs nothing: it ends by itself |
+| "This code was used already", and it was not Ann | `agentdesign access list` has each device with when it signed in: revoke that one, then invite Ann again |
+| The server did not answer when it was sent | Press "Sign in" again, in the same page: it gets the same access. A page loaded again needs another code |
+| It was sent to the wrong person | `agentdesign access revoke <ID>`, the one `invite` gave |
+| A device is lost | `agentdesign access revoke <ID>` of that device. The others go on |
 
 ## Cloudflare Tunnel, or your own proxy
 
@@ -76,7 +92,8 @@ agentdesign up --url https://design.example.com
 
 The server listens on `127.0.0.1:7431` alone. Lead your proxy there, with TLS and with the `Host` left as it is. For Cloudflare,
 follow [An address: Cloudflare Tunnel](self-hosting.md#an-address-cloudflare-tunnel), and put Cloudflare Access before it: the
-address is public. With Caddy, this is all:
+address is public. Open the address once and pass Access before you open a link with a code: its own sign-in page would lose what is
+after the `#`, and could read it. With Caddy, this is all:
 
 ```
 design.example.com {
@@ -107,6 +124,9 @@ agentdesign update 0.1.0               # that one. The version before stays on t
 ```
 
 A version that does not start is left for the one before, by itself.
+
+Tokens given before the codes stay good until they end. A version from before the codes takes none, but the devices they signed in
+go on there.
 
 What was not committed in an agent's transaction, and the undo history, end with a restart; no saved change is lost.
 

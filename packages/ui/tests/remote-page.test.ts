@@ -7,6 +7,8 @@ import { QUIET_LINK_MS } from "../src/following.ts";
 import { AGAIN_MS, type Ask, startRemotePage } from "../src/remote-page.ts";
 import { manualTimers, page, settle } from "./helpers.ts";
 
+const CODE = "4HN80VC5RJ2D";
+const LINK = "#code=4HN8-0VC5-RJ2D";
 const ORIGIN = "https://design.example.com";
 const TOKEN = "od_person_abc";
 const SHOP = { id: "5a0b", name: "Shop", writes: true };
@@ -27,6 +29,10 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
   const server = {
     session: start.signedIn ?? null,
     tokens: { [TOKEN]: ANN } as Record<string, Account>,
+    /** Which attempt used each code. */
+    codes: { [CODE]: null } as Record<string, string | null>,
+    /** The next answer is lost, once the request was made. */
+    loses: false,
     up: start.up ?? true,
     /** What a proxy in front does with who it does not know. */
     elsewhere: false,
@@ -34,6 +40,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     held: null as Promise<void> | null,
   };
   const asks: string[] = [];
+  const bodies: string[] = [];
   const ask: Ask = async (method, body) => {
     asks.push(method);
     const session = server.session;
@@ -48,9 +55,23 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
       return { status: 204, text: "" };
     }
     if (method === "POST") {
-      const { token } = JSON.parse(body ?? "") as { token: string };
+      bodies.push(body ?? "");
+      const { token = "", code, attempt } = JSON.parse(body ?? "") as Record<string, string>;
       if (token.startsWith("od_agent")) return { status: 403, text: "" };
-      server.session = server.tokens[token] ?? null;
+      if (code === undefined) server.session = server.tokens[token] ?? null;
+      else {
+        const former = server.codes[code];
+        if (former !== null && former !== attempt) {
+          const error = { message: "This code was used already.", data: { reason: "used" } };
+          return { status: 401, text: JSON.stringify({ error }) };
+        }
+        server.codes[code] = attempt ?? "";
+        server.session = ANN;
+      }
+      if (server.loses) {
+        server.loses = false;
+        return null;
+      }
     }
     return server.session === null
       ? { status: 401, text: "" }
@@ -124,6 +145,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     clock,
     server,
     asks,
+    bodies,
     reads,
     links,
     went,
@@ -164,6 +186,56 @@ test("who opens a project signs in, then has its designs at its own addresses", 
   expect(v.reads.length).toBeGreaterThan(0);
   await v.press("All projects");
   expect(v.went).toEqual(["/"]);
+});
+
+test("the code of a link leaves the address at once, and is used when the person says so", async () => {
+  const v = visit(PAGE + LINK);
+  expect(v.window.location.href).toBe(ORIGIN + PAGE);
+  await settle();
+  // Filled in, and nothing more: the server was only asked who is signed in.
+  expect(v.container.querySelector("input")!.value).toBe("4HN8-0VC5-RJ2D");
+  expect(v.asks).toEqual(["GET"]);
+  // The answer is lost: the same code goes again, as the same attempt.
+  v.server.loses = true;
+  await v.press("Sign in");
+  expect(v.problem()).toContain("does not answer");
+  await v.press("Sign in");
+  expect(v.gate()).toBeNull();
+  expect(v.bodies).toHaveLength(2);
+  expect(v.bodies[1]).toBe(v.bodies[0]!);
+  expect(JSON.parse(v.bodies[0]!)).toEqual({
+    code: CODE,
+    attempt: expect.stringMatching(/^[0-9a-f]{64}$/) as never,
+  });
+  // It is no design's name, as anything else there is.
+  expect(v.container.querySelector(".od-tab-name")).toBeNull();
+  expect(v.window.sessionStorage.getItem(`opendesign.tabs${PAGE}`)).toBe("[]");
+});
+
+test("a code typed is one too, and one refused says why", async () => {
+  const v = visit(PAGE);
+  await settle();
+  v.server.codes[CODE] = "someone else's";
+  await v.signIn(" 4hn8 0vc5 rj2d");
+  expect(v.problem()).toBe("This code was used already.");
+  await v.signIn(TOKEN);
+  expect(v.gate()).toBeNull();
+});
+
+test("a link opened in a page that is there names no design, and signs no one else in", async () => {
+  const v = visit(`${PAGE}#${encodeURIComponent(DESIGN)}`, { signedIn: ANN });
+  await settle();
+  v.window.location.hash = LINK;
+  await settle();
+  expect(v.window.location.href).toBe(ORIGIN + PAGE);
+  expect(v.bodies).toEqual([]);
+  expect(v.links).toHaveLength(1);
+  expect(v.window.sessionStorage.getItem(`opendesign.tabs${PAGE}`)).toBe(JSON.stringify([DESIGN]));
+  // Once the session ends, it is there to sign in again.
+  v.server.session = null;
+  v.links[0]!.become({ state: "failed", reason: "access-ended", message: "It ended." });
+  await settle();
+  expect(v.container.querySelector<HTMLInputElement>(".od-gate input")!.value).toContain("4HN8");
 });
 
 test("the tabs of a project are remembered apart from another's", async () => {

@@ -2,7 +2,7 @@ import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { writeFileAtomic } from "./atomic-write.ts";
 import type { InstalledSystem } from "./installed-system.ts";
-import { readPublicUrl } from "./serve-remote.ts";
+import { readPublicUrl } from "./public-url.ts";
 
 /** What `agentdesign up` was told and did, for the next time: `setup.json`. */
 export type Setup = {

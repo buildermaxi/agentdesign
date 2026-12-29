@@ -268,12 +268,39 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     await layer("Back again").last().waitFor();
     await layer("Just before").last().waitFor();
 
-    // Her token taken back, the page keeps what it shows and asks for another.
+    // Her token taken back, the page keeps what it shows and asks for what signs her in: a code.
+    const linkFor = async (name: string) =>
+      /Link {2}(\S+)/.exec(await owner("invite", name, "Guarded", "--url", guarded.url))?.[1] ?? "";
     await owner("revoke", ann.id);
     await page.locator(".od-gate").getByText("Your session ended").waitFor();
-    await signIn((await tokenOf("Ann")).token);
-    await write("With a new token");
-    await layer("With a new token").last().waitFor();
+    await signIn((await linkFor("Ann")).split("#code=")[1] ?? "");
+    await write("With a code");
+    await layer("With a code").last().waitFor();
+
+    // Her other browser opens a link: what is after the `#` is gone before anything is asked, and used
+    // once she says so.
+    const phone = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    phone.setDefaultTimeout(15_000);
+    await phone.addCookies([{ name: cookie, value, url: guarded.url }]);
+    const tablet = await phone.newPage();
+    await tablet.goto(await linkFor("Ann"));
+    const field = tablet.getByLabel("Token");
+    await field.waitFor();
+    expect(tablet.url()).toBe(origin);
+    expect(await owner("list")).toContain("not used yet");
+    await tablet.getByRole("button", { name: "Sign in" }).click();
+    await tablet.locator(".od-gate").waitFor({ state: "detached" });
+    const kept = await tablet.evaluate("JSON.stringify([location.href, { ...sessionStorage }])");
+    expect(kept).not.toContain("code=");
+    const listed = await owner("list");
+    expect(listed).not.toContain("not used yet");
+    // The last to sign in ends alone: the first browser goes on.
+    const last = [...listed.matchAll(/device ([0-9a-f]{16}), a browser/g)].at(-1)?.[1] ?? "";
+    await owner("revoke", last);
+    await tablet.reload();
+    await tablet.getByLabel("Token").waitFor();
+    await write("Still here");
+    await layer("Still here").last().waitFor();
   } finally {
     await Promise.all(closing.map((close) => close().catch(() => undefined)));
     await browser.close();

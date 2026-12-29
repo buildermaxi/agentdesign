@@ -499,6 +499,22 @@ export {
   thumbnailPath,
 } from "./sync-protocol.ts";
 export {
+  CODE_LENGTH,
+  CODE_LETTERS,
+  DEVICE_PATH,
+  formatCode,
+  type GivenInvitation,
+  INVITATION_PATH,
+  invitationLink,
+  type InvitationRefusal,
+  type InvitationView,
+  readCode,
+  readInvitation,
+  readInvitationRefusal,
+  readInvitationView,
+  takeInvitationCode,
+} from "./invitation.ts";
+export {
   createSyncClient,
   type SyncClient,
   type SyncClientOptions,

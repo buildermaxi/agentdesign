@@ -1,3 +1,4 @@
+import { CODE_LENGTH, CODE_LETTERS, type InvitationRefusal } from "@opendesign/core";
 import { createHash, randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { join } from "node:path";
@@ -32,13 +33,40 @@ export type AccessStore = {
   credentials(): Credential[];
   /** A new credential. Its token is given here once: only its hash is kept. */
   issue(principalId: string, days: number): { id: string; token: string; expiresAt: number };
-  revoke(credentialId: string): boolean;
+  /** Ends a credential, or an invitation no one used: `false` when neither of that ID could be used. */
+  revoke(id: string): boolean;
+
+  invitations(): Invitation[];
+  /**
+   * A code for one more device of a person, who has an access to that project. It works once, for
+   * `lifeMs`, and the device then has `days`. The code is given here once: only its hash is kept.
+   */
+  invite(
+    principalId: string,
+    projectId: string,
+    lasts: { lifeMs: number; days: number },
+  ): { id: string; code: string; expiresAt: number };
+  /** What `code` is for, as it is now. It is as good after as before. */
+  invitation(code: string): Refused | { ok: true; invited: Invited };
+  /**
+   * Uses `code`: one credential, whose token only `attempt` makes again. The same `attempt` gives the
+   * same one for a while (`RETRY_MS`), for a client that had no answer. Without, there is no retry.
+   */
+  accept(
+    code: string,
+    attempt: string | null,
+    device: Device,
+  ): Refused | { ok: true; identity: Identity; token: string };
 
   /** Who has `token`, or `null`: unknown, revoked and expired are not told apart. */
   authenticate(token: string): Identity | null;
-  /** A session of a browser, for the person who gave `identity`'s credential. It ends with it. */
+  /**
+   * A session of a browser, for the person who gave `identity`'s credential. It ends with it, and
+   * sooner for a token someone typed: the browser is not all that has it.
+   */
   openSession(identity: Identity): { secret: string; expiresAt: number };
   resumeSession(secret: string): Identity | null;
+  /** The credential of a browser that was invited ends too: nothing else has it. */
   endSession(identity: Identity): void;
   /**
    * What `identity` may do in the project now, or `null`: its credential, its session and its grant
@@ -77,7 +105,26 @@ export type Credential = {
   createdAt: number;
   expiresAt: number;
   revokedAt: number | null;
+  /** What used an invitation to get it; `null` for a token the owner gave. */
+  device: Device | null;
 };
+export type Device = "browser" | "app";
+/** One that may still be used. */
+export type Invitation = {
+  id: string;
+  principalId: string;
+  /** `null`: the project is gone. */
+  projectId: string | null;
+  expiresAt: number;
+};
+export type Invited = {
+  principal: Principal;
+  project: Project;
+  role: Role;
+  /** When the code ends. */
+  expiresAt: number;
+};
+export type Refused = { ok: false; reason: InvitationRefusal };
 /** Who a request is from, by what it proved. */
 export type Identity = {
   principal: Principal;
@@ -93,6 +140,13 @@ export const DEFAULT_CREDENTIAL_DAYS = 90;
 export const MAX_CREDENTIAL_DAYS = 366;
 /** The longest a browser stays signed in: under what is left of its credential. */
 export const SESSION_MS = 7 * DAY_MS;
+/** How long a code works, unless its owner says otherwise. */
+export const INVITATION_MS = 5 * 60_000;
+export const MAX_INVITATION_MS = 7 * DAY_MS;
+/** How long the client that used a code may ask again for what it got. */
+export const RETRY_MS = 10 * 60_000;
+/** How long a code no one used is still said to have expired, or to be revoked. */
+const FORGET_MS = 30 * DAY_MS;
 
 const ACCESS_FILE = "access.sqlite";
 /** The version of the tables below, as the file says it. */
@@ -135,6 +189,25 @@ const TABLES = `
   ) STRICT;
   PRAGMA user_version = ${TABLES_VERSION};
 `;
+/**
+ * Added to a file of any age, whose version stays: an older agentdesign opens it as before, as when an
+ * update that does not start goes back, and what a device was given is a credential like another there.
+ */
+const INVITATIONS = `
+  CREATE TABLE IF NOT EXISTS invitations (
+    id TEXT PRIMARY KEY,
+    hash TEXT NOT NULL UNIQUE,
+    principal_id TEXT NOT NULL REFERENCES principals (id) ON DELETE CASCADE,
+    project_id TEXT REFERENCES projects (id) ON DELETE SET NULL,
+    days INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    revoked_at INTEGER,
+    used_at INTEGER,
+    attempt_hash TEXT,
+    device TEXT CHECK (device IN ('browser', 'app')),
+    credential_id TEXT UNIQUE REFERENCES credentials (id) ON DELETE CASCADE
+  ) STRICT;
+`;
 
 /** The hash is of the whole token, prefix included: an agent's never passes for a person's. */
 const TOKEN = /^od_(agent|person)_[\w-]{43}$/;
@@ -144,6 +217,12 @@ const SECRET = /^[\w-]{43}$/;
 const newId = () => randomBytes(8).toString("hex");
 const newSecret = () => randomBytes(32).toString("base64url");
 const hashOf = (secret: string) => createHash("sha256").update(secret).digest("hex");
+/** 60 bits, guessed one request at a time while it lasts. Each letter is 5 bits of its byte. */
+const newCode = () =>
+  Array.from(randomBytes(CODE_LENGTH), (byte) => CODE_LETTERS[byte % CODE_LETTERS.length]).join("");
+/** The same for the same attempt, so that it need not be kept to be given again. */
+const deviceToken = (invitationId: string, attempt: string) =>
+  `od_person_${createHash("sha256").update(`${invitationId}:${attempt}`).digest("base64url")}`;
 
 export type OpenAccessStoreOptions = {
   /** Makes the file when there is none. A server never does: it would let no one in, silently. */
@@ -182,6 +261,18 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
   const one = (sql: string, ...values: SQLInputValue[]) => db.prepare(sql).get(...values);
   const run = (sql: string, ...values: SQLInputValue[]) =>
     Number(db.prepare(sql).run(...values).changes);
+  /** Runs `body` as one change, which no other process sees half made. */
+  function atomically<T>(body: () => T): T {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = body();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
   /** Asked at each message: prepared once. */
   const roleQuery = db.prepare(`
     SELECT grants.role AS role
@@ -214,6 +305,87 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     );
     return documentIdAt(projectId, path) as string;
   }
+
+  function addCredential(principalId: string, token: string, days: number) {
+    const now = clock();
+    const added = { id: newId(), expiresAt: now + days * DAY_MS };
+    run(
+      "INSERT INTO credentials (id, principal_id, hash, created_at, expires_at) " +
+        "VALUES (?, ?, ?, ?, ?)",
+      added.id,
+      principalId,
+      hashOf(token),
+      now,
+      added.expiresAt,
+    );
+    return added;
+  }
+
+  /** What an invitation is for now, or that it is for nothing any more. */
+  function invitedBy(row: Row): Refused | { ok: true; invited: Invited } {
+    const given = one(
+      "SELECT principals.kind AS kind, principals.name AS name, projects.name AS project, " +
+        "projects.folder AS folder, grants.role AS role " +
+        "FROM grants JOIN principals ON principals.id = principal_id " +
+        "JOIN projects ON projects.id = project_id WHERE principal_id = ? AND project_id = ?",
+      row.principal_id as string,
+      row.project_id as string | null,
+    );
+    if (given === undefined) return refuse("no-access");
+    return {
+      ok: true,
+      invited: {
+        principal: toPrincipal({ ...given, id: row.principal_id }),
+        project: toProject({ id: row.project_id, name: given.project, folder: given.folder }),
+        role: given.role as Role,
+        expiresAt: row.expires_at as number,
+      },
+    };
+  }
+
+  /** The invitation of `code`, or why it can no longer be used. */
+  function open(code: string): Refused | { ok: true; row: Row } {
+    const row = one("SELECT * FROM invitations WHERE hash = ?", hashOf(code));
+    if (row === undefined) return refuse("unknown");
+    if (row.used_at !== null) return refuse("used");
+    if (row.revoked_at !== null) return refuse("revoked");
+    return (row.expires_at as number) <= clock() ? refuse("expired") : { ok: true, row };
+  }
+
+  /** What `code` gave to this same `attempt`, a moment ago. */
+  function givenBefore(code: string, attempt: string) {
+    const row = one(
+      "SELECT * FROM invitations WHERE hash = ? AND attempt_hash = ? AND used_at > ?",
+      hashOf(code),
+      hashOf(attempt),
+      clock() - RETRY_MS,
+    );
+    if (row === undefined) return undefined;
+    const token = deviceToken(row.id as string, attempt);
+    const identity = authenticate(token);
+    if (identity === null) return refuse("revoked");
+    const now = invitedBy(row);
+    return now.ok ? { ok: true as const, identity, token } : now;
+  }
+
+  function authenticate(token: string): Identity | null {
+    if (!TOKEN.test(token)) return null;
+    const row = one(
+      `SELECT ${WHO}, credentials.expires_at AS expires ` +
+        "FROM credentials JOIN principals ON principals.id = principal_id " +
+        `WHERE hash = ? AND ${VALID}`,
+      hashOf(token),
+      clock(),
+    );
+    return row === undefined ? null : toIdentity(row, null);
+  }
+
+  const isBrowser = (credentialId: string) =>
+    one("SELECT device FROM invitations WHERE credential_id = ?", credentialId)?.device ===
+    "browser";
+  const revokeCredential = (id: string) =>
+    run("UPDATE credentials SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", clock(), id) >
+    0;
 
   return {
     projects: () => all("SELECT id, name, folder FROM projects ORDER BY name, id").map(toProject),
@@ -256,56 +428,104 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
 
     credentials: () =>
       all(
-        "SELECT id, principal_id, created_at, expires_at, revoked_at FROM credentials " +
-          "ORDER BY created_at, id",
+        "SELECT credentials.id AS id, credentials.principal_id AS principal_id, created_at, " +
+          "credentials.expires_at AS expires_at, credentials.revoked_at AS revoked_at, device " +
+          "FROM credentials LEFT JOIN invitations ON credential_id = credentials.id " +
+          "ORDER BY created_at, credentials.id",
       ).map((row) => ({
         id: row.id as string,
         principalId: row.principal_id as string,
         createdAt: row.created_at as number,
         expiresAt: row.expires_at as number,
         revokedAt: row.revoked_at as number | null,
+        device: row.device as Device | null,
       })),
     issue(principalId, days) {
       const kind = one("SELECT kind FROM principals WHERE id = ?", principalId)?.kind;
       if (kind === undefined) throw new Error("No such agent or person.");
       const token = `od_${kind as PrincipalKind}_${newSecret()}`;
-      const now = clock();
-      const issued = { id: newId(), token, expiresAt: now + days * DAY_MS };
-      run(
-        "INSERT INTO credentials (id, principal_id, hash, created_at, expires_at) " +
-          "VALUES (?, ?, ?, ?, ?)",
-        issued.id,
-        principalId,
-        hashOf(token),
-        now,
-        issued.expiresAt,
-      );
-      return issued;
+      return { token, ...addCredential(principalId, token, days) };
     },
     revoke: (id) =>
+      revokeCredential(id) ||
       run(
-        "UPDATE credentials SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+        "UPDATE invitations SET revoked_at = ? " +
+          "WHERE id = ? AND revoked_at IS NULL AND used_at IS NULL AND expires_at > ?",
         clock(),
         id,
+        clock(),
       ) > 0,
 
-    authenticate(token) {
-      if (!TOKEN.test(token)) return null;
-      const row = one(
-        `SELECT ${WHO}, credentials.expires_at AS expires ` +
-          "FROM credentials JOIN principals ON principals.id = principal_id " +
-          `WHERE hash = ? AND ${VALID}`,
-        hashOf(token),
+    invitations: () =>
+      all(
+        "SELECT id, principal_id, project_id, expires_at FROM invitations " +
+          "WHERE used_at IS NULL AND revoked_at IS NULL AND expires_at > ? ORDER BY expires_at, id",
         clock(),
+      ).map((row) => ({
+        id: row.id as string,
+        principalId: row.principal_id as string,
+        projectId: row.project_id as string | null,
+        expiresAt: row.expires_at as number,
+      })),
+    invite(principalId, projectId, { lifeMs, days }) {
+      const now = clock();
+      const row = { principal_id: principalId, project_id: projectId, expires_at: now + lifeMs };
+      const given = invitedBy(row);
+      if (!given.ok) throw new Error("They have no access to that project.");
+      if (given.invited.principal.kind !== "person") {
+        throw new Error("An agent is given a token: only a person signs in with a code.");
+      }
+      run("DELETE FROM invitations WHERE used_at IS NULL AND expires_at <= ?", now - FORGET_MS);
+      const invitation = { id: newId(), code: newCode(), expiresAt: now + lifeMs };
+      run(
+        "INSERT INTO invitations (id, hash, principal_id, project_id, days, expires_at) " +
+          "VALUES (?, ?, ?, ?, ?, ?)",
+        invitation.id,
+        hashOf(invitation.code),
+        principalId,
+        projectId,
+        days,
+        invitation.expiresAt,
       );
-      return row === undefined ? null : toIdentity(row, null);
+      return invitation;
     },
+    invitation(code) {
+      const found = open(code);
+      return found.ok ? invitedBy(found.row) : found;
+    },
+    accept: (code, attempt, device) =>
+      atomically(() => {
+        const before = attempt === null ? undefined : givenBefore(code, attempt);
+        if (before !== undefined) return before;
+        const found = open(code);
+        if (!found.ok) return found;
+        const { row } = found;
+        const now = invitedBy(row);
+        if (!now.ok) return now;
+        const { principal } = now.invited;
+        const token = deviceToken(row.id as string, attempt ?? newSecret());
+        const { id, expiresAt } = addCredential(principal.id, token, row.days as number);
+        run(
+          "UPDATE invitations SET used_at = ?, attempt_hash = ?, device = ?, credential_id = ? " +
+            "WHERE id = ?",
+          clock(),
+          attempt === null ? null : hashOf(attempt),
+          device,
+          id,
+          row.id as string,
+        );
+        const identity: Identity = { principal, credentialId: id, session: null, expiresAt };
+        return { ok: true, identity, token };
+      }),
+
+    authenticate,
     openSession(identity) {
       const now = clock();
       run("DELETE FROM sessions WHERE expires_at <= ?", now);
       const secret = newSecret();
       const until = one("SELECT expires_at FROM credentials WHERE id = ?", identity.credentialId);
-      const expiresAt = Math.min(now + SESSION_MS, Number(until?.expires_at ?? 0));
+      const most = isBrowser(identity.credentialId) ? Infinity : now + SESSION_MS;
+      const expiresAt = Math.min(most, Number(until?.expires_at ?? 0));
       run(
         "INSERT INTO sessions (hash, credential_id, expires_at) VALUES (?, ?, ?)",
         hashOf(secret),
@@ -330,7 +550,9 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
       return row === undefined ? null : toIdentity(row, hash);
     },
     endSession(identity) {
-      if (identity.session !== null) run("DELETE FROM sessions WHERE hash = ?", identity.session);
+      if (identity.session === null) return;
+      run("DELETE FROM sessions WHERE hash = ?", identity.session);
+      if (isBrowser(identity.credentialId)) revokeCredential(identity.credentialId);
     },
     roleOf({ credentialId, session }, projectId) {
       const row = roleQuery.get({
@@ -382,7 +604,12 @@ function prepareTables(db: DatabaseSync, file: string): void {
   if (version() !== TABLES_VERSION) {
     throw new Error(`${file} is of another version of agentdesign: update it.`);
   }
+  // Looked for first: what only reads does not wait for one that writes.
+  const has = db.prepare("SELECT 1 FROM sqlite_schema WHERE name = 'invitations'").get();
+  if (has === undefined) db.exec(INVITATIONS);
 }
+
+const refuse = (reason: InvitationRefusal): Refused => ({ ok: false, reason });
 
 type Row = Record<string, unknown>;
 

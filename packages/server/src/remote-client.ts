@@ -24,7 +24,9 @@ export type RemoteAddress = {
  * The project a person names by its address in a browser, or why it is none. In clear, only one of
  * this machine: the token would go to whoever listens.
  */
-export function readRemoteAddress(given: string): RemoteAddress | string {
+export function readRemoteAddress(link: string): RemoteAddress | string {
+  // The code of an invitation may be there: no message says it.
+  const given = link.replace(/#.*$/s, "");
   const url = URL.canParse(given) ? new URL(given) : null;
   const id = url && /^\/projects\/([0-9a-f]+)\/?$/.exec(url.pathname)?.[1];
   if (url === null || !id || url.username !== "" || url.password !== "") {
