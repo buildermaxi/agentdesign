@@ -40,11 +40,22 @@ export type ServerEntry = {
   access: boolean;
 };
 
+/**
+ * What a window needs to work on a server elsewhere, in the order it is looked at: the first that
+ * fails is what is said, as nothing past it is known. The access of the person and their project come
+ * after, and are asked for (`SignInAsked`); then each design, which its own view follows.
+ * `network`: nothing answers. `edge`: what is in front of the server did not let the app in.
+ * `server`: what answers cannot be used, or the address is no server's.
+ */
+export type AwayStep = "network" | "edge" | "server";
+/** `since`: when it was found so, ISO 8601. */
+export type PlaceAway = { step: AwayStep; since: string; message: string };
+
 export type PlacesReport = {
   /** Where the window is; `null`: on this machine. */
   here: (RemotePlace & { name: string | null }) | null;
   /** Why the server the window is on cannot be used now; `null` while it can. */
-  away: { answers: boolean; message: string } | null;
+  away: PlaceAway | null;
   /** The window's own server ends with it: the agents connected to this machine stop. */
   ends: boolean;
   /** The window is going to another place. */
@@ -153,10 +164,14 @@ function readHere(value: unknown): PlacesReport["here"] | undefined {
 }
 
 function readAway(value: unknown): PlacesReport["away"] | undefined {
-  if (!isFields(value) || exactKeys(value, ["answers", "message"]) !== undefined) return undefined;
-  const { answers, message } = value;
-  return typeof answers === "boolean" && typeof message === "string"
-    ? { answers, message }
+  if (!isFields(value) || exactKeys(value, ["step", "since", "message"]) !== undefined) {
+    return undefined;
+  }
+  const { step, since, message } = value;
+  return (step === "network" || step === "edge" || step === "server") &&
+    typeof since === "string" &&
+    typeof message === "string"
+    ? { step, since, message }
     : undefined;
 }
 

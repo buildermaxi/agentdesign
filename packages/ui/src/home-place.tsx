@@ -15,12 +15,15 @@ import { MenuButton } from "./menu-button.tsx";
 import { folderLabel, hostOf, thisMachine, ThisMachine } from "./place-names.ts";
 import type { Option } from "./popup.tsx";
 import { isOnThisMachine } from "./servers.tsx";
+import { timeAt } from "./time-ago.ts";
 
 /** Where Home's window may go, in the app: a page in a browser is one place. */
 export type HomePlaces = {
   open(place: RemotePlace | null): void;
   /** Shows the servers of the Settings. */
   settings(): void;
+  /** Asks a server again, now. */
+  look(origin: string): void;
 };
 
 const valueOf = (place: RemotePlace) => `${place.origin}/projects/${place.project}`;
@@ -106,23 +109,47 @@ export function ServerAway(props: {
   const { places, go } = props;
   const { away, here } = places;
   if (away === null) return null;
-  const waits = !away.answers && here !== null;
+  const { step, message } = away;
+  const waits = step === "network" && here !== null;
+  const machine = thisMachine(props.platform);
+  // The one that may help is first; an address that is no server's has none, but to leave it.
+  const repair =
+    here === null
+      ? null
+      : step === "edge"
+        ? { label: "Give it a service token", run: go.settings }
+        : { label: "Try now", run: () => go.look(here.origin) };
   return (
     <section class="od-home-away" role="status" aria-label="The server cannot be used">
       <span class="od-place-icon">
         <Icon of={waits ? RefreshCw : Server} size={20} />
       </span>
-      <h2>{waits ? "The server does not answer" : "The server cannot be used"}</h2>
+      <h2>
+        {waits
+          ? "The server does not answer"
+          : step === "edge"
+            ? "The server is behind a sign-in of its own"
+            : "The server cannot be used"}
+      </h2>
       <p>
         {waits
-          ? `${hostOf(here.origin)} is tried again automatically.${props.open ? " Your open designs come back by themselves." : ""}`
-          : away.message}
+          ? `${hostOf(here.origin)} is tried again automatically. If it has another address now, add it in the server settings.${props.open ? " Your open designs come back by themselves." : ""}`
+          : message}
       </p>
+      <p class="od-home-away-since">Since {timeAt(Date.parse(away.since))}</p>
       <div class="od-home-buttons">
-        <Button onClick={go.settings}>Server settings</Button>
-        <Button variant="primary" disabled={places.leaving} onClick={() => go.open(null)}>
-          Work on {thisMachine(props.platform)}
+        <Button
+          variant={repair === null ? "primary" : "normal"}
+          disabled={places.leaving}
+          onClick={() => go.open(null)}
+        >
+          Work on {machine}
         </Button>
+        {repair === null ? null : (
+          <Button variant="primary" onClick={repair.run}>
+            {repair.label}
+          </Button>
+        )}
       </div>
     </section>
   );

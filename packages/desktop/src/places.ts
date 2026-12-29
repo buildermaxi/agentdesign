@@ -68,6 +68,8 @@ export type Places = {
   goTo(at: RemotePlace | null): Promise<boolean>;
   /** Looks at a server now, for the window too when it is on it. */
   tryNow(origin: string): Promise<void>;
+  /** The machine slept: the window looks at its server again, wherever that is but here. */
+  wake(): void;
   /** Signs in where the window is, with a code or a token. */
   signIn(typed: string): void;
   /** Says what a one-time code is for, or with `use`, signs in with it and keeps its server. */
@@ -226,6 +228,7 @@ export function createPlaces(options: PlacesOptions): Places {
       if (current.at?.origin === origin) current.remote?.tryNow();
       await servers.tryNow(origin);
     },
+    wake: () => current.remote?.wake(),
     signIn: (typed) => void current.remote?.signIn(typed),
     code(given, use) {
       if (!keeping) {

@@ -600,7 +600,11 @@ export function startRenderer(options: RendererOptions): Renderer {
           ? {
               places: {
                 report: placesReport,
-                go: { open: goTo, settings: showServers },
+                go: {
+                  open: goTo,
+                  settings: showServers,
+                  look: (origin: string) => bridge.send({ type: "server-look", origin }),
+                },
                 hasOpen: () => (tabsReport.peek()?.tabs.length ?? 0) > 0,
               },
             }
@@ -855,7 +859,7 @@ export function startRenderer(options: RendererOptions): Renderer {
             copied: copiedPlace,
             open: goTo,
             copy: (what) => bridge.send({ type: "place-copy", what }),
-            look: (origin) => bridge.send({ type: "server-look", origin }),
+            look: (origin: string) => bridge.send({ type: "server-look", origin }),
             add: () => askCode(null),
             askCode,
             askAccess,

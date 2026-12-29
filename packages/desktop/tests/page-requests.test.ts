@@ -363,4 +363,18 @@ describe("a window that goes to another place", () => {
     await Bun.sleep(5);
     expect([h.asked, h.home, h.reports]).toEqual([[], [], []]);
   });
+
+  test("is given no font and no agent of the former server", async () => {
+    const former = Promise.withResolvers<unknown>();
+    const list = async (name: string) => {
+      await former.promise;
+      return name === "fonts" ? [] : { agents: [], calls: [] };
+    };
+    const h = places({ list } as Partial<HostClient>);
+    const answers = [h.requests.fonts(), h.requests.agents()];
+    await Bun.sleep(1);
+    h.go();
+    former.resolve(null);
+    expect(await Promise.all(answers)).toEqual([null, null]);
+  });
 });
