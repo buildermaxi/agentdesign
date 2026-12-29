@@ -98,16 +98,21 @@ describe("command properties", () => {
     60_000,
   );
 
-  test(`the ${SEQUENCES} random sequences exercise every command and both kinds of failure`, () => {
-    const parts = PARTS.map(partFrom);
-    const total = (count: (tally: Tally) => number | undefined) =>
-      parts.reduce((sum, tally) => sum + (count(tally) ?? 0), 0);
-    expect(total((tally) => tally.sequences)).toBe(SEQUENCES);
-    for (const name of COMMAND_NAMES)
-      expect(total(({ successes }) => successes.get(name))).toBeGreaterThan(200);
-    expect(total(({ failures }) => failures.get("invalid-input"))).toBeGreaterThan(50);
-    expect(total(({ failures }) => failures.get("rejected"))).toBeGreaterThan(50);
-  }, 60_000);
+  test(
+    `the ${SEQUENCES} random sequences exercise every command and both kinds of failure`,
+    () => {
+      const parts = PARTS.map(partFrom);
+      const total = (count: (tally: Tally) => number | undefined) =>
+        parts.reduce((sum, tally) => sum + (count(tally) ?? 0), 0);
+      expect(total((tally) => tally.sequences)).toBe(SEQUENCES);
+      for (const name of COMMAND_NAMES)
+        expect(total(({ successes }) => successes.get(name))).toBeGreaterThan(200);
+      expect(total(({ failures }) => failures.get("invalid-input"))).toBeGreaterThan(50);
+      expect(total(({ failures }) => failures.get("rejected"))).toBeGreaterThan(50);
+    },
+    // Run alone or in another order, it may have every part to run.
+    60_000 * PARTS.length,
+  );
 
   test("session: undoing everything gives back the start, redoing everything the end", () => {
     const authors: Author[] = [

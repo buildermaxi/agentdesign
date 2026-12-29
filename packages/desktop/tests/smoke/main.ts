@@ -869,11 +869,12 @@ async function run(): Promise<void> {
           let last: number[] = [];
           try {
             await waitFor(what, async () => {
+              last = [];
               last = await pixelAt(running, typeof at === "string" ? await centerOf(at) : at);
               return last.join() === expected.join() ? true : undefined;
             });
           } catch (error) {
-            // Never captured: why, rather than a color.
+            // The last try gave no color: why, rather than the color of one before.
             if (last.length === 0) throw error;
             assertEqual(last, expected, what);
           }
