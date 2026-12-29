@@ -15,7 +15,7 @@ import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
 import { folderLabel, thisMachine } from "./place-names.ts";
 import { Segmented } from "./segmented.tsx";
-import { isOnThisMachine, Servers, type ServersProps } from "./servers.tsx";
+import { AddServer, isOnThisMachine, Servers, type ServersProps } from "./servers.tsx";
 
 /**
  * The Settings screen, in the place of Home or of the document shown: what the person sets for the
@@ -77,6 +77,12 @@ export function SettingsView(props: SettingsViewProps) {
           <SettingsSection
             title="Servers"
             about="Open designs kept on another machine. A window works in one place at a time."
+            action={
+              // With none yet, their card has it.
+              (props.servers.places.value?.servers.length ?? 0) === 0 ? null : (
+                <AddServer add={props.servers.add} />
+              )
+            }
           >
             <Servers {...props.servers} platform={props.platform} />
           </SettingsSection>
@@ -131,11 +137,22 @@ function General(props: SettingsViewProps) {
   );
 }
 
-function SettingsSection(props: { title: string; about: string; children: ComponentChildren }) {
+function SettingsSection(props: {
+  title: string;
+  about: string;
+  /** What adds to it. */
+  action?: ComponentChildren;
+  children: ComponentChildren;
+}) {
   return (
     <section aria-label={props.title}>
-      <h2 class="od-settings-heading">{props.title}</h2>
-      <p class="od-settings-about">{props.about}</p>
+      <div class="od-settings-head">
+        <div>
+          <h2 class="od-settings-heading">{props.title}</h2>
+          <p class="od-settings-about">{props.about}</p>
+        </div>
+        {props.action}
+      </div>
       {props.children}
     </section>
   );

@@ -198,6 +198,7 @@ systemctl restart cloudflared
 
 - **A link with a code**: pass Access first, at `https://design.example.com`, then open it. Sent to sign in to Access, a browser
   takes what is after the `#` along to that page, which could read it, and comes back without. The code then has to be typed.
+  The app opens no page: it sends the code alone, to the server alone.
 - WebSockets need no setting. A call is answered within 45 s at most, and Cloudflare waits 125 s. Turn off what changes
   pages (Rocket Loader, Email Obfuscation) for this name.
 
@@ -206,18 +207,24 @@ systemctl restart cloudflared
 **A browser** opens the link of `access invite`, with the code filled in, or `https://design.example.com`, where it is typed.
 It then lists the person's projects. A project has its own address, `https://design.example.com/projects/<project ID>`, to keep or send. The session is a cookie that lasts as long as the device was given, or 7 days at most for who typed a token.
 
-**The app** joins a project by that address, the first time:
+**The app** takes that link too, or the address and the code: Settings, Servers, "Add server". It says who the code signs in,
+and to what, before it uses it. "Behind Cloudflare Access", there, takes the service token. The app then has an access of its
+own, a device in `access list`, kept with the system's keeper of secrets. Where there is none, it lasts until the app ends, and the
+next start takes another code. The same once it ended or was revoked: "Sign in", beside the server, takes a new code.
+
+The server is listed with its projects: open one there or from the menu of Home, and come back to this computer the same
+way. The app starts again where it was left. "…" beside the server changes the service token, which is sent to that server
+only, and removes the server with all this app keeps of it. The device stays valid on the server until it ends: `access revoke` ends
+it before.
+
+A command line opens a project too, for that start alone:
 
 ```sh
 bun run dev -- --join=https://design.example.com/projects/<project ID>
 bun run dev -- --join=https://design.example.com/projects/<project ID> --join-headers=<file>   # behind Cloudflare Access
 ```
 
-It asks for a token, as it takes no code yet: `access token Ann --days 90` gives one. It keeps it with the system's keeper of secrets; where there is none, it asks again at each
-start. From then on the server is in Settings, Servers, with its other projects: open one there or from the menu of Home,
-and come back to this computer the same way. The app starts again where it was left, but `--join` is for that start alone.
-"…" beside the server has the service token of Cloudflare Access, kept like the token and sent to that server only, and
-removes the server with all this app keeps of it.
+It asks for the link or its code. For a server from before the codes, it takes a token there: `access token Ann --days 90`.
 
 The window has one project at a time, or this computer. When the server does not answer, it waits and says so: it never
 starts a server of its own meanwhile, and nothing is written on this machine. One person edits in one view at a time:

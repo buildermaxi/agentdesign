@@ -37,7 +37,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 ## Stack
 - TypeScript on Bun workspaces. Use `bun` only (`bun add`, `bunx`, `bun test`, `bun run`): never `npm`, `npx`, `yarn` or `pnpm`.
 - Oxc for lint (`oxlint`) and format (`oxfmt`), `tsc` for types.
-- Electron goes in `packages/desktop` only. Its binary downloads on first use (`bun run dev` or `smoke`).
+- Electron goes in `packages/desktop` only. Its binary downloads on first use (`bun run dev` or
+  `smoke`), or with `bun run install-electron`, which CI runs in a step of its own.
 
 ## Commands
 - `bun install`, then once per clone: `git config core.hooksPath .githooks`

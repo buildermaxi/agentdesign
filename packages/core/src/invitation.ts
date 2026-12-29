@@ -80,6 +80,7 @@ export type GivenInvitation = {
   code: string;
 };
 
+const NO_CODE = `A code is ${CODE_LENGTH} letters and digits, such as K7QM-2F9X-WT3B.`;
 const ADDRESS = /^(https?):\/\/([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::(\d{1,5}))?(?:\/[^\s?#]*)?$/i;
 const PROJECT = /\/projects\/([0-9a-f]+)\/?$/;
 
@@ -101,15 +102,30 @@ export function readInvitation(given: string, typed = ""): ParseResult<GivenInvi
     return invalid("This is not an https address: the code would be sent in clear.");
   }
   const code = readCode(typed.trim() === "" ? (inLink ?? "") : typed);
-  if (code === undefined) {
-    return invalid(`A code is ${CODE_LENGTH} letters and digits, such as K7QM-2F9X-WT3B.`);
-  }
+  if (code === undefined) return invalid(NO_CODE);
   const usual = port === undefined || Number(port) === (protocol === "https" ? 443 : 80);
   return valid({
     origin: `${protocol}://${host}${usual ? "" : `:${Number(port)}`}`,
     project: PROJECT.exec(address)?.[1] ?? null,
     code,
   });
+}
+
+/**
+ * What a person gives where the server is known, `origin`: the code, or the whole link. One of another
+ * server is not sent to this one.
+ */
+export function readCodeFor(origin: string, typed: string): ParseResult<string> {
+  if (!/[#/]/.test(typed)) {
+    const code = readCode(typed);
+    return code === undefined ? invalid(NO_CODE) : valid(code);
+  }
+  const read = readInvitation(typed);
+  if (!read.ok) return read;
+  if (read.value.origin === origin) return valid(read.value.code);
+  return invalid(
+    `This link is for another server: ${read.value.origin.replace(/^https?:\/\//, "")}.`,
+  );
 }
 
 /**

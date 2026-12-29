@@ -16,6 +16,7 @@ import {
   File,
   Laptop,
   type LucideIcon,
+  Plus,
   RefreshCw,
   Server,
   Shield,
@@ -42,6 +43,10 @@ export type ServersProps = {
   open(place: RemotePlace | null): void;
   copy(what: PlaceText): void;
   look(origin: string): void;
+  /** Asks for the address of one more, and a code. */
+  add(): void;
+  /** Asks for a new code. */
+  askCode(origin: string): void;
   /** Asks what to show the Cloudflare Access in front of it. */
   askAccess(origin: string): void;
   askRemove(origin: string): void;
@@ -97,8 +102,7 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
   const host = hostOf(origin);
   const here = report.here?.origin === origin ? report.here.project : null;
   // With a problem, there is nothing to open: only where the window is still says so.
-  const listed =
-    state.is === "in" || state.is === "unknown" || state.is === "signed-out" ? projects : [];
+  const listed = state.is === "in" || state.is === "unknown" ? projects : [];
   const shown = listed.length > 0 ? listed : projects.filter(({ id }) => id === here);
   return (
     <PlaceCard
@@ -137,6 +141,10 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
           onClick={() => props.askAccess(origin)}
         >
           Edit access
+        </Button>
+      ) : state.is === "signed-out" ? (
+        <Button aria-label={`Sign in to ${host}`} onClick={() => props.askCode(origin)}>
+          Sign in
         </Button>
       ) : null}
       <MenuButton
@@ -180,9 +188,7 @@ function ServerLine({ server: { state, projects } }: { server: ServerEntry }) {
     case "signed-out":
       return (
         <PlaceLine icon={CircleAlert} problem>
-          {projects.length === 0
-            ? "Your access ended."
-            : "Your access ended. Open a project to sign in again."}
+          Your access ended. Sign in with a new code to go on.
         </PlaceLine>
       );
     case "away":
@@ -280,6 +286,9 @@ function NoServer(props: ServersProps) {
             Keep designs on a machine that is always on, for this app, a browser and agents.
           </PlaceLine>
         </div>
+        <div class="od-place-controls">
+          <AddServer add={props.add} />
+        </div>
       </div>
       <h4>Set one up on a Linux machine</h4>
       <PlaceLine>From source, for now: the guide has each step.</PlaceLine>
@@ -287,7 +296,7 @@ function NoServer(props: ServersProps) {
       <Command {...props} what="install" label="Copy the command that installs it" />
       <Command {...props} what="up" label="Copy the command that starts it" />
       <div class="od-no-server-foot">
-        <p>The guide says how to open it in this app.</p>
+        <p>It prints a link with a code: add it here.</p>
         <Button quiet onClick={props.readGuide}>
           Read the guide
         </Button>
@@ -295,6 +304,12 @@ function NoServer(props: ServersProps) {
     </section>
   );
 }
+
+export const AddServer = ({ add }: { add(): void }) => (
+  <Button variant="primary" icon={Plus} onClick={add}>
+    Add server
+  </Button>
+);
 
 function Command(props: ServersProps & { what: "install" | "up"; label: string }) {
   const { what, label } = props;

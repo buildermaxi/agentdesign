@@ -115,6 +115,16 @@ export function failuresOf(runs: readonly Run[]): Failure[] {
   });
 }
 
+/**
+ * Why `offline` cannot run after `runs`, or `undefined`: it starts on the font cache the main run fills,
+ * and without one it fails on fonts, far from what went wrong (#66).
+ */
+export function whyNotOffline(runs: readonly Run[]): string | undefined {
+  const ended = runs.find(({ run }) => run === "main")?.report?.phase === "ended";
+  if (ended) return undefined;
+  return "It did not run: the main run, whose font cache it starts on, did not reach its end.";
+}
+
 /** The report a run of Electron left at `path`, or `null`. */
 export async function readRunReport(path: string): Promise<RunReport | null> {
   try {
