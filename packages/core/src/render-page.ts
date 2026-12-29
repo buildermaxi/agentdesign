@@ -1,9 +1,10 @@
 import { ARTBOARD_GAP_PX } from "./artboards.ts";
 import { assetHash, backgroundAssetReferences } from "./assets.ts";
 import { serializeInlineStyle, type Styles } from "./css-styles.ts";
-import type { Document, Node, NodeId, Position } from "./document.ts";
+import type { Document, Node, NodeId, ParentId, Position } from "./document.ts";
 import {
   documentInMode,
+  type ElementWriter,
   escapeAttribute,
   type ExportHtmlOptions,
   resolveStyles,
@@ -13,7 +14,7 @@ import {
 import { unreadNodes } from "./read-tree.ts";
 import { parseSvg, scopeSvgIds, serializeSvg, splitSvg } from "./svg.ts";
 import { firstMode } from "./tokens.ts";
-import { getDescendants } from "./tree.ts";
+import { childrenIndex, getDescendants } from "./tree.ts";
 
 /**
  * What an artboard renders in: the same in the editor's scene and in the page of the hidden render
@@ -166,26 +167,45 @@ export function exportRenderPage(
     doc = shown;
   }
   const artboardId = artboardOf(doc, nodeId);
-  const html = renderPage(doc, [artboardId], options.tokens === "resolved");
-  return { ok: true, html, artboardId, assets: artboardAssets(doc, artboardId) };
+  const children = childrenIndex(doc);
+  const slot = slotted(renderArtboard(doc, artboardId, options.tokens === "resolved", children));
+  const html = renderPage(doc, [slot], options.tokens === "resolved");
+  return { ok: true, html, artboardId, assets: artboardAssets(doc, artboardId, children) };
 }
 
+/** What the slot of artboard `id` has for `data-od-id` in `exportArtboardsPage`: no node's ID. */
+export const slotId = (id: NodeId): string => `slot:${id}`;
+
 /**
- * The page of `exportRenderPage` with several artboards, in a row, each in its own slot: they lay
- * out as each would alone, so one render measures them all. `ids` must be artboards of `doc`.
+ * The page of `exportRenderPage` with several artboards, in a row, each in its own slot, which
+ * `slotId` finds: they lay out as each would alone, so one render measures them all. `ids` must be
+ * artboards of `doc`.
  */
 export function exportArtboardsPage(
   doc: Document,
   ids: readonly NodeId[],
 ): { html: string; assets: string[] } {
-  const assets = new Set(ids.flatMap((id) => artboardAssets(doc, id)));
-  return { html: renderPage(doc, ids, false), assets: [...assets].toSorted() };
+  const children = childrenIndex(doc);
+  const assets = new Set(ids.flatMap((id) => artboardAssets(doc, id, children)));
+  const slots = Array.from(artboardMarkups(doc, ids), ([id, markup]) => slotted(markup, id));
+  return { html: renderPage(doc, slots, false), assets: [...assets].toSorted() };
 }
 
-function renderPage(doc: Document, artboardIds: readonly NodeId[], resolve: boolean): string {
-  const slots = artboardIds.map(
-    (id) => `<div style="${ARTBOARD_SLOT_STYLE}">${renderArtboard(doc, id, resolve)}</div>`,
-  );
+/**
+ * What a render page holds of each of the nodes `ids`, itself and all in it: with the tokens, all
+ * its layout depends on in the document.
+ */
+export function artboardMarkups(doc: Document, ids: readonly NodeId[]): Map<NodeId, string> {
+  const children = childrenIndex(doc);
+  return new Map(ids.map((id) => [id, renderArtboard(doc, id, false, children)]));
+}
+
+function slotted(artboard: string, id?: NodeId): string {
+  const named = id === undefined ? "" : ` ${NODE_ID_ATTRIBUTE}="${escapeAttribute(slotId(id))}"`;
+  return `<div${named} style="${ARTBOARD_SLOT_STYLE}">${artboard}</div>`;
+}
+
+function renderPage(doc: Document, slots: readonly string[], resolve: boolean): string {
   let rootStyle = SCENE_ROOT_STYLE;
   if (!resolve) {
     for (const [name, value] of tokenDeclarations(doc)) rootStyle += `; ${name}: ${value}`;
@@ -197,8 +217,16 @@ function renderPage(doc: Document, artboardIds: readonly NodeId[], resolve: bool
   );
 }
 
-function renderArtboard(doc: Document, artboardId: NodeId, resolve: boolean): string {
-  return writeSubtree(doc, artboardId, {
+/** The children of every node of a document (`childrenIndex`), read once for several artboards. */
+type Children = ReadonlyMap<ParentId, readonly NodeId[]>;
+
+function renderArtboard(
+  doc: Document,
+  artboardId: NodeId,
+  resolve: boolean,
+  children: Children,
+): string {
+  const writer: ElementWriter = {
     openTag: (id, node, markupAttributes) => renderTag(doc, id, node, resolve, markupAttributes),
     rangeStyles: (styles) => (resolve ? resolveStyles(doc, styles) : styles),
     svg: (id, node) => {
@@ -208,13 +236,14 @@ function renderArtboard(doc: Document, artboardId: NodeId, resolve: boolean): st
       if (tree === undefined) return { attributes: "", content: "" };
       return splitSvg(serializeSvg(scopeSvgIds(tree, svgIdPrefix(id))));
     },
-  });
+  };
+  return writeSubtree(doc, artboardId, writer, children);
 }
 
 /** The hashes of the images of the library that artboard `id` and what it holds show. */
-function artboardAssets(doc: Document, id: NodeId): string[] {
+function artboardAssets(doc: Document, id: NodeId, children: Children): string[] {
   const hashes = new Set<string>();
-  for (const each of [id, ...getDescendants(doc, id)]) {
+  for (const each of [id, ...getDescendants(doc, id, children)]) {
     const node = doc.nodes[each];
     if (node === undefined) continue;
     const references = backgroundAssetReferences(node);

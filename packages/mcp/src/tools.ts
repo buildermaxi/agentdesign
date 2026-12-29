@@ -828,12 +828,12 @@ function undoOutcome(
  * artboard's width had to be guessed to place others (`executeMeasured`), `diagnostics` says it.
  */
 async function runCommand(
-  { host, author, renderer }: ToolContext,
+  { host, author, renderer, fonts }: ToolContext,
   name: CommandName,
   input: unknown,
   options?: HostExecuteOptions,
 ): Promise<Outcome> {
-  const ran = await executeMeasured(host, renderer, name, input, author, options);
+  const ran = await executeMeasured(host, { renderer, fonts }, name, input, author, options);
   const { result } = ran;
   if (result.ok) {
     const output = result.output as Record<string, unknown>;

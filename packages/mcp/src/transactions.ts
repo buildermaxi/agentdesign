@@ -361,7 +361,7 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
         const result = transaction.session.execute(name, input, {
           author: transaction.author,
           time: clock(),
-          widths: executeOptions?.widths,
+          widths: executeOptions?.widths?.(transaction.session.document),
         });
         if (!result.ok) return result;
         for (const patch of result.patches) transaction.patches.push(patch);

@@ -1,6 +1,6 @@
 import { tokenReference } from "./css-styles.ts";
 import type { Document, Node, NodeId, PageId, Position, Relation } from "./document.ts";
-import type { Tokens } from "./tokens.ts";
+import type { Tokens, TokenType } from "./tokens.ts";
 import { resolveToken } from "./tokens.ts";
 
 /**
@@ -59,16 +59,50 @@ export function placementHeight(
   return extents.includes(null) ? null : Math.max(...(extents as number[]));
 }
 
-/** True when only a render tells how wide an artboard with these styles is, in some token mode. */
+/**
+ * True when only a render tells how wide an artboard with these styles is, in some token mode: its
+ * `width` is not a length placement can read, or something that may widen it is not.
+ */
 export function widthNeedsRender(
   styles: Readonly<Record<string, string>>,
   tokens: Tokens,
 ): boolean {
-  return placementExtents(styles, tokens, "width").includes(null);
+  const untold = (property: string) => {
+    const value = styles[property]?.trim();
+    if (value === undefined || value === "0" || value === "auto") return false;
+    return (
+      !Object.hasOwn(BORDER_KEYWORDS, value) &&
+      tokens.modes.some((mode) => lengthPx(value, styles, tokens, mode) === null)
+    );
+  };
+  return (
+    placementExtents(styles, tokens, "width").includes(null) ||
+    untold("min-width") ||
+    BOX_EDGES.width.some(untold)
+  );
+}
+
+/** The token types that change no size. */
+const PAINT_TOKENS: ReadonlySet<TokenType> = new Set(["color", "shadow", "gradient"]);
+
+/**
+ * The token modes to render to know the widest an artboard gets: one of each group that lays out
+ * the same, as light and dark most often do.
+ */
+export function layoutModes(tokens: Tokens): string[] {
+  const sizing = Object.values(tokens.items).filter(({ type }) => !PAINT_TOKENS.has(type));
+  const seen = new Set<string>();
+  return tokens.modes.filter((mode) => {
+    const values = JSON.stringify(sizing.map((token) => token.values[mode]));
+    if (seen.has(values)) return false;
+    seen.add(values);
+    return true;
+  });
 }
 
 /**
- * Rendered widths, in px, for the artboards whose styles do not tell theirs: given by who runs a
+ * Rendered widths, in px, for the artboards whose styles do not tell theirs: how far right of its
+ * position each reaches, what moves it there (`margin-left`) included. Given by who runs a
  * command that places artboards and can render (`CommandContext.widths`). `null`: it could not be
  * measured, so `ARTBOARD_FALLBACK_WIDTH_PX` counts. One that placement needs and does not find
  * refuses the command (`Unmeasured`) instead of guessing.

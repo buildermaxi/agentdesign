@@ -9,6 +9,7 @@ import {
   exportRenderPage,
   FONT_STYLESHEET_PATH,
   SCENE_ROOT_STYLE,
+  slotId,
   svgIdPrefix,
 } from "../src/index.ts";
 import { ASSETS, SVG_ICONS } from "../src/testing.ts";
@@ -73,6 +74,9 @@ function render(f: ReturnType<typeof fixture>, nodeId: string, tokens?: "var" | 
 /** The slots of a render page. */
 const slot = (page = "") => /<div style="flex: none[^]*(?=<\/div><\/body>)/.exec(page)?.[0] ?? "";
 
+/** `html` without what names its slots, as `exportRenderPage` has them. */
+const unnamed = (html: string) => html.replaceAll(/ data-od-id="slot:[^"]*"/g, "");
+
 test("exportArtboardsPage: the page of one artboard is its render page; several are in one, each in its slot", () => {
   const w = workspace();
   const pageId = w.page();
@@ -80,12 +84,14 @@ test("exportArtboardsPage: the page of one artboard is its render page; several 
   const alone = [first, second].map((id) => {
     const page = exportRenderPage(w.doc, id);
     if (!page.ok) throw new Error(page.message);
-    expect(exportArtboardsPage(w.doc, [id])).toEqual({ html: page.html, assets: page.assets });
+    const { html, assets } = exportArtboardsPage(w.doc, [id]);
+    expect({ html: unnamed(html), assets }).toEqual({ html: page.html, assets: page.assets });
     return page.html;
   });
   const { html } = exportArtboardsPage(w.doc, [first, second]);
   expect(slot(alone[0])).not.toBe("");
-  expect(slot(html)).toBe(slot(alone[0]) + slot(alone[1]));
+  expect(slot(unnamed(html))).toBe(slot(alone[0]) + slot(alone[1]));
+  for (const id of [first, second]) expect(html).toContain(`<div data-od-id="${slotId(id)}" style`);
 });
 
 describe("exportRenderPage", () => {

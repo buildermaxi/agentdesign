@@ -305,8 +305,12 @@ test("artboards whose width only a render tells do not overlap, however they com
     nodes: { children: string[] }[];
   };
   await call("move_nodes", { nodeIds: nodes[0]?.children, parent: pageId });
+  // One its margin moves, and one wider than its `width`.
+  await insert(wide.replace("<div>", `<div style="margin-left: 200px">`));
+  await insert(wide.replace("<div>", `<div style="width: 200px; min-width: max-content">`));
   // At once, as an agent sends them.
-  await Promise.all([1, 2, 3].map(() => insert(wide)));
+  const together = await Promise.all(Array.from({ length: 8 }, () => insert(wide)));
+  expect(together.flatMap(({ diagnostics }) => diagnostics)).toEqual([]);
 
   const saved = JSON.parse(await fs.readFile(join(folder, "widths.opendesign"), "utf8")) as {
     relations: Record<string, { position?: { x: number; y: number } }>;
@@ -316,12 +320,15 @@ test("artboards whose width only a render tells do not overlap, however they com
   );
   const measured = (await call("get_computed_styles", {
     nodeIds: placed.map(({ id }) => id),
-    properties: ["width"],
-  })) as { nodes: { box: { width: number } }[] };
+    properties: ["margin-left"],
+  })) as { nodes: { box: { width: number }; styles: Record<string, string> }[] };
   const boxes = placed
-    .map(({ x }, i) => ({ x, right: x + (measured.nodes[i]?.box.width ?? Number.NaN) }))
+    .map(({ x }, i) => {
+      const { box, styles } = measured.nodes[i]!;
+      return { x, right: x + Number.parseFloat(styles["margin-left"] ?? "") + box.width };
+    })
     .toSorted((a, b) => a.x - b.x);
-  expect(boxes).toHaveLength(15);
+  expect(boxes).toHaveLength(22);
   const gaps = boxes.slice(1).map(({ x }, i) => x - (boxes[i]?.right ?? Number.NaN));
   // The gap of 80 px, and less than one more for a width that is no whole number.
   expect(gaps.filter((gap) => !(gap >= 80 && gap < 81))).toEqual([]);

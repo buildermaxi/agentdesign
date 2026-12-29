@@ -52,8 +52,11 @@ export function getPages(doc: Document): PageId[] {
 }
 
 /** Every descendant of a node, in document order (depth first, children in `sortKey` order). */
-export function getDescendants(doc: Document, nodeId: NodeId): NodeId[] {
-  const children = childrenIndex(doc);
+export function getDescendants(
+  doc: Document,
+  nodeId: NodeId,
+  children: ReadonlyMap<ParentId, readonly NodeId[]> = childrenIndex(doc),
+): NodeId[] {
   const descendants: NodeId[] = [];
   // Iterative, so a deep tree cannot overflow the call stack.
   const first = children.get(nodeId);

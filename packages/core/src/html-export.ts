@@ -1,6 +1,6 @@
 import { stylesCompactor } from "./css-compact.ts";
 import { serializeInlineStyle, type Styles, resolveStyleValue } from "./css-styles.ts";
-import type { Document, Node, NodeId, SvgNode, TextNode } from "./document.ts";
+import type { Document, Node, NodeId, ParentId, SvgNode, TextNode } from "./document.ts";
 import { unreadNodes } from "./read-tree.ts";
 import { textSegments } from "./rich-text.ts";
 import { splitSvg } from "./svg.ts";
@@ -102,8 +102,12 @@ export type ElementWriter = {
  * from `writer`, a Frame's children in `sortKey` order, a Text node's text or an Svg's content as
  * content, an Image with no end tag, and no whitespace between elements.
  */
-export function writeSubtree(doc: Document, nodeId: NodeId, writer: ElementWriter): string {
-  const children = childrenIndex(doc);
+export function writeSubtree(
+  doc: Document,
+  nodeId: NodeId,
+  writer: ElementWriter,
+  children: ReadonlyMap<ParentId, readonly NodeId[]> = childrenIndex(doc),
+): string {
   const out: string[] = [];
   // Iterative, so a deep tree cannot overflow the call stack. An object entry is a closing tag.
   const stack: (NodeId | { close: string })[] = [nodeId];

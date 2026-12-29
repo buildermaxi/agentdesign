@@ -1,6 +1,12 @@
-import { artboardPosition, createDocument, getChildren, getPages } from "@opendesign/core";
+import { artboardPosition, createDocument, getChildren, getPages, slotId } from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
-import { createTransactions, type MeasureRequest, type MeasureResult } from "../src/index.ts";
+import {
+  createMemoryFontService,
+  createTransactions,
+  type FontService,
+  type MeasureRequest,
+  type MeasureResult,
+} from "../src/index.ts";
 import { connect, type Connection, fakeRenderer, memoryFixture, output } from "./helpers.ts";
 
 /**
@@ -19,8 +25,8 @@ const GAP = 80;
 const auto = (width: number, name = "Auto") =>
   `<div data-od-name="${name}"><div style="width: ${width}px; height: 100px"></div></div>`;
 
-const element = (width: number) => ({
-  box: { x: 80, y: 80, width, height: 100 },
+const element = (width: number, x = 80) => ({
+  box: { x, y: 80, width, height: 100 },
   scrollWidth: width,
   scrollHeight: 100,
   clientWidth: width,
@@ -34,7 +40,10 @@ const element = (width: number) => ({
   styles: {},
 });
 
-/** The width of each asked artboard, read in the page's HTML: `null` for a hidden one. */
+/**
+ * The box of each asked artboard, read in the page's HTML: `null` for a hidden one. Any other element
+ * asked for is a slot, at 80 px from the page's edge, from which an artboard's `margin-left` counts.
+ */
 function renderedWidths({ html, nodeIds }: MeasureRequest): MeasureResult {
   const starts = nodeIds.map((id) => html.indexOf(`data-od-id="${id}"`));
   return {
@@ -44,7 +53,9 @@ function renderedWidths({ html, nodeIds }: MeasureRequest): MeasureResult {
       const end = Math.min(html.length, ...starts.filter((other) => other > start));
       const own = html.slice(start, end);
       if (/^[^>]*display: none/.test(own)) return null;
-      return element(Math.max(...Array.from(own.matchAll(/width: ([\d.]+)px/g), (m) => +m[1]!)));
+      const margin = Number(/^[^>]*margin-left: (-?\d+)px/.exec(own)?.[1] ?? 0);
+      const widths = Array.from(own.matchAll(/width: ([\d.]+)px/g), (m) => +m[1]!);
+      return element(Math.max(...widths), 80 + margin);
     }),
   };
 }
@@ -54,10 +65,15 @@ const tokenWidth = ({ html }: MeasureRequest) => Number(/--w: (\d+)px/.exec(html
 
 async function fixture(
   measure: (request: MeasureRequest) => MeasureResult | Promise<MeasureResult> = renderedWidths,
+  fonts?: FontService,
 ) {
   const memory = memoryFixture(createDocument());
   const { renderer, measures } = fakeRenderer(undefined, measure as typeof renderedWidths);
-  connection = await connect(memory.host, { renderer, transactions: createTransactions() });
+  connection = await connect(memory.host, {
+    renderer,
+    transactions: createTransactions(),
+    ...(fonts === undefined ? {} : { fonts }),
+  });
   const { call } = connection;
   const { document: doc } = memory.session;
   const page =
@@ -134,7 +150,7 @@ describe("artboards whose width only a render tells", () => {
     output(await f.call("move_nodes", { nodeIds: moved, parent: f.page }));
     expect(f.lefts(moved)).toEqual([380, 380 + 700 + GAP]);
     // On the page the render showed, both were artboards already.
-    expect(f.measures[0]?.nodeIds).toEqual([moved[0]!]);
+    expect(f.measures[0]?.nodeIds).toEqual([moved[0]!, slotId(moved[0]!)]);
   });
 
   test("in a transaction, the staged artboards are the ones measured", async () => {
@@ -223,6 +239,114 @@ describe("artboards whose width only a render tells", () => {
         reason: "width-not-measured",
         cause: "timeout",
         message: expect.stringContaining("Too slow."),
+        nodeIds: [board],
+      },
+    ]);
+  });
+
+  test("an artboard moved right by its margin: the next goes past its edge, not its width", async () => {
+    const f = await fixture();
+    const html = `<div style="margin-left: 200px"><div style="width: 200px; height: 9px"></div></div>`;
+    const [first = ""] = await f.insert(html);
+    const [next = ""] = await f.insert(auto(100));
+    expect(f.lefts([first, next])).toEqual([0, 200 + 200 + GAP]);
+  });
+
+  test.each(["min-width: max-content", "min-width: 100%", "padding-left: calc(1px + 1em)"])(
+    "a width in px that `%s` may raise is measured",
+    async (style) => {
+      const f = await fixture();
+      const child = `<div style="width: 800px; height: 9px"></div>`;
+      const [board = ""] = await f.insert(`<div style="width: 200px; ${style}">${child}</div>`);
+      const { nodeIds } = output<{ nodeIds: string[] }>(
+        await f.call("create_variants", { artboardId: board, count: 1 }),
+      );
+      expect(f.lefts(nodeIds)).toEqual([800 + GAP]);
+    },
+  );
+
+  test("an artboard changed while it was measured is measured again", async () => {
+    let edit: (() => Promise<unknown>) | undefined;
+    const f = await fixture(async (request) => {
+      const measured = renderedWidths(request);
+      const now = edit;
+      edit = undefined;
+      await now?.();
+      return measured;
+    });
+    const widen = (id: string, width: number) => async () =>
+      output(await f.call("set_styles", { nodeIds: [id], style: `width: ${width}px` }));
+    const [board = ""] = await f.insert(auto(200));
+    const [child = ""] = getChildren(f.doc, board);
+    edit = widen(child, 800);
+    const { nodeIds } = output<{ nodeIds: string[] }>(
+      await f.call("create_variants", { artboardId: board, count: 1 }),
+    );
+    expect(f.lefts(nodeIds)).toEqual([800 + GAP]);
+    // So is what it copies, of which the first clone is as wide.
+    edit = widen(child, 1000);
+    const clone = `<od-clone node="${board}"></od-clone>`;
+    const clones = await f.insert(clone + clone);
+    const [first = NaN, second = NaN] = f.lefts(clones);
+    expect(second - first).toBe(1000 + GAP);
+  });
+
+  test("ten inserts at the same time do not overlap, and none is a guess", async () => {
+    const f = await fixture(async (request) => {
+      await Bun.sleep(5);
+      return renderedWidths(request);
+    });
+    const answers = await Promise.all(
+      Array.from({ length: 10 }, () => f.call("insert_html", { parent: f.page, html: auto(800) })),
+    );
+    const all = answers.map((answer) => output<{ nodeIds: string[]; diagnostics: [] }>(answer));
+    expect(all.flatMap(({ diagnostics }) => diagnostics)).toEqual([]);
+    const lefts = f.lefts(all.flatMap(({ nodeIds }) => nodeIds)) as number[];
+    expect(lefts.toSorted((a, b) => a - b)).toEqual(
+      Array.from({ length: 10 }, (_, i) => i * (800 + GAP)),
+    );
+  });
+
+  test("a font on its way is waited for: its text is as wide as it will show", async () => {
+    let arrived = false;
+    const google = [{ family: "Inter", faces: [] }];
+    const fonts = createMemoryFontService([], google, {
+      download: async () => {
+        await Bun.sleep(30);
+        return (arrived = true);
+      },
+    });
+    const measure = ({ nodeIds }: MeasureRequest): MeasureResult => ({
+      ok: true,
+      elements: nodeIds.map(() => element(arrived ? 1000 : 600)),
+    });
+    const f = await fixture(measure, fonts);
+    const text = `<p style="font-family: Inter">Wide</p>`;
+    // The first of the two is measured before the write that starts the download is done.
+    const ids = await f.insert(text + text);
+    expect(f.lefts(ids)).toEqual([0, 1000 + GAP]);
+  });
+
+  test("a font that does not come in time: the answer says which artboards were measured without it", async () => {
+    const google = [{ family: "Inter", faces: [] }];
+    const fonts = createMemoryFontService([], google, {
+      download: () => new Promise(() => {}),
+      waitMs: 5,
+    });
+    const f = await fixture(renderedWidths, fonts);
+    const [plain = ""] = await f.insert(auto(300));
+    const [board = ""] = await f.insert(
+      `<div style="font-family: Inter"><div style="width: 700px"></div></div>`,
+    );
+    const { nodeIds, diagnostics } = output<{ nodeIds: string[]; diagnostics: object[] }>(
+      await f.call("insert_html", { parent: f.page, html: auto(100) }),
+    );
+    expect(f.lefts([plain, board, ...nodeIds])).toEqual([0, 380, 380 + 700 + GAP]);
+    expect(diagnostics).toEqual([
+      {
+        reason: "width-not-measured",
+        cause: "font-downloading",
+        message: expect.stringContaining("Inter"),
         nodeIds: [board],
       },
     ]);
