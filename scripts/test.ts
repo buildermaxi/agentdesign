@@ -13,11 +13,17 @@ import { join } from "node:path";
 const TEST_FILES = new Bun.Glob("**/*{.,_}{test,spec}.{ts,tsx,js,jsx,mts,cts,mjs,cjs}");
 const FLAGS = ["--parallel", "--no-isolate", "--timeout", "60000"];
 
+/** Whether `file`, a path from the root, is in a dependency or a hidden folder. */
+export const isIgnored = (file: string) => /(^|\/)(node_modules|\.[^/]*)\//.test(file);
+
+/** Whether `bun test` finds `file`, a path from the root. */
+export const isTestFile = (file: string) => TEST_FILES.match(file) && !isIgnored(file);
+
 /** Every test file under `root`, by its path from there. */
 export function testFiles(root: string): string[] {
   return [...TEST_FILES.scanSync({ cwd: root, dot: true })]
     .map((file) => file.replaceAll("\\", "/"))
-    .filter((file) => !/(^|\/)(node_modules|\.[^/]*)\//.test(file))
+    .filter(isTestFile)
     .toSorted();
 }
 
@@ -31,17 +37,55 @@ export function filesNotRun(expected: readonly string[], junit: string): string[
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'" };
 const unescapeXml = (text: string) =>
-  text.replaceAll(/&(amp|lt|gt|quot|apos);/g, (_, name: string) => ENTITIES[name]!);
+  text.replaceAll(
+    /&(?:#(\d+)|(amp|lt|gt|quot|apos));/g,
+    (_, code: string | undefined, name: string) =>
+      code === undefined ? ENTITIES[name]! : String.fromCodePoint(Number(code)),
+  );
 
-/** Runs the tests of `root`. For the tests of this script, `only` the files given, and `quiet`. */
+export type TestCase = {
+  file: string;
+  /** The names of the groups around it. */
+  group: string;
+  name: string;
+  outcome: "passed" | "failed" | "skipped";
+  /** Of a failure, or why it was skipped. */
+  message: string;
+};
+
+/** The tests of a JUnit report of `bun test`, in order. */
+export function testCases(junit: string): TestCase[] {
+  return [...junit.matchAll(/<testcase ([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].map(
+    ([, attributes, inside = ""]) => {
+      const failed = /<(?:failure|error)\b([^>]*)>([^<]*)/.exec(inside);
+      const skipped = /<skipped\b([^>]*)>/.exec(inside);
+      const text = failed?.[2]?.trim() ?? "";
+      return {
+        file: attribute(attributes!, "file"),
+        group: attribute(attributes!, "classname"),
+        name: attribute(attributes!, "name"),
+        outcome: failed !== null ? "failed" : skipped === null ? "passed" : "skipped",
+        message:
+          text === "" ? attribute((failed ?? skipped)?.[1] ?? "", "message") : unescapeXml(text),
+      };
+    },
+  );
+}
+
+const attribute = (attributes: string, name: string) =>
+  unescapeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1] ?? "");
+
+/** Runs the tests of `root`. For tests, `only` the files given, `quiet`, and variables of `env`. */
 export async function runTests({
   root,
   only = [],
   quiet = false,
+  env = {},
 }: {
   root: string;
   only?: readonly string[];
   quiet?: boolean;
+  env?: Readonly<Record<string, string>>;
 }): Promise<{ exitCode: number; notRun: string[] }> {
   const folder = await mkdtemp(join(tmpdir(), "opendesign-junit-"));
   try {
@@ -50,6 +94,7 @@ export async function runTests({
     const output = quiet ? "ignore" : "inherit";
     const child = Bun.spawn([process.execPath, "test", ...FLAGS, ...reporter, ...only], {
       cwd: root,
+      env: { ...process.env, ...env },
       stdio: ["ignore", output, output],
     });
     const exitCode = await child.exited;
