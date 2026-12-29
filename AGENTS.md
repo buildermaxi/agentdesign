@@ -81,7 +81,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run perf`: measures generated test files in real Electron against `scripts/perf-budgets.json`. By hand
   only, not in `check` or CI.
 - `bun run latency`: the page on a host 150 ms away, in real Electron (`docs/shared-editing.md`). By hand only.
-- `bun run cold-open`: a design of a remote server opened in a browser that has nothing of it (`docs/server.md`). By hand only.
+- `bun run cold-open`: a design of a remote server opened in a browser that has nothing of it (`docs/server.md`). By hand only. It
+  needs `install-browser` once.
 - `bun run test` for all tests: unlike `bun test`, it fails and names the files when some did not run.
   `bun test packages/core` for one package, `bun run fmt` to format.
 
