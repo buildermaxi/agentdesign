@@ -18,15 +18,20 @@ export function SignIn(props: {
   signIn(token: string): void;
   /**
    * The code of the link that was opened: it is filled in, and used once the person says so. `null`:
-   * there is none, and one may be typed. Not given: only a token signs in here.
+   * there is none, and one may be typed.
    */
   code?: string | null;
   /** What that code is for, once it is known. */
   invitation?: InvitationView | null;
+  /**
+   * This is the app, on `machine`: it takes a code, or the link it is in, and is told of what is typed
+   * to say what it is for.
+   */
+  app?: { machine: string; typed(text: string): void };
   /** Leaves without signing in, where there is somewhere to go. */
   leave?: { label: string; run(): void };
 }) {
-  const { place, message, busy, code, invitation, leave } = props;
+  const { place, message, busy, code, invitation, app, leave } = props;
   const [token, setToken] = useState(code ?? "");
   const field = useRef<HTMLFormElement>(null);
   useEffect(() => {
@@ -40,12 +45,15 @@ export function SignIn(props: {
     <GateCard title={`Sign in to ${place}`}>
       <p class="od-gate-text">
         {invitation
-          ? whatFor(invitation)
+          ? whatFor(
+              invitation,
+              app ? `Signs ${app.machine} in` : "The code of your link signs this browser in",
+            )
           : code
             ? "The code of your link is filled in. It signs in this browser, once."
-            : code === null
-              ? "Type the code or paste the token the owner of this server gave you."
-              : "Paste the token the owner of this server gave you."}
+            : app
+              ? "Paste the link or type the code the owner of this server gave you. It works once."
+              : "Type the code or paste the token the owner of this server gave you."}
       </p>
       <form
         ref={field}
@@ -56,14 +64,19 @@ export function SignIn(props: {
         }}
       >
         <TextInput
-          type="password"
+          // A code is read as it is typed, and works once; a token is not to be seen.
+          type={app && !token.startsWith("od_") ? "text" : "password"}
           class="od-gate-field"
-          aria-label={code === undefined ? "Token" : "Code or token"}
-          autocomplete="current-password"
+          aria-label={app ? "Code" : "Code or token"}
+          autocomplete={app ? "off" : "current-password"}
           spellcheck={false}
           disabled={busy}
           value={token}
-          onInput={(event) => setToken((event.currentTarget as HTMLInputElement).value)}
+          onInput={(event) => {
+            const { value } = event.currentTarget as HTMLInputElement;
+            setToken(value);
+            app?.typed(value);
+          }}
         />
         <Button variant="primary" disabled={!ready} onClick={send}>
           {busy ? "Signing in…" : "Sign in"}
@@ -82,13 +95,14 @@ export function SignIn(props: {
   );
 }
 
-function whatFor({ name, project, expiresAt }: InvitationView): string {
+/** What a code is for, after `start`, which says what it signs in. */
+export function whatFor({ name, project, expiresAt }: InvitationView, start: string): string {
   const until = new Date(expiresAt).toLocaleString(undefined, {
     dateStyle: "medium",
     timeStyle: "short",
   });
   return (
-    `The code of your link signs this browser in as ${name}, to ${project.writes ? "edit" : "view"} ` +
+    `${start} as ${name}, to ${project.writes ? "edit" : "view"} ` +
     `${project.name}. It works once, until ${until}.`
   );
 }

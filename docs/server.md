@@ -140,6 +140,9 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
 - **The code is in a link after the `#`**, which no server is sent. A page takes it out of its address before anything else
   (`takeInvitationCode`), as that is also where the name of a design is. It is never kept or logged, by either side, and no message
   repeats it. A browser may have noted the link in its history as it opened it: by then the code is used, or soon ends.
+- **The app looks before it uses** (`desktop/src/invitations.ts`), and sends a code only to an address the person finished typing:
+  half of one may be another's. The window's page has the code while it is typed, the main process until it was used, and each answer is known by a
+  number. A code gives nothing that is kept until it is taken, the service token that let it through included.
 - **What a device keeps is its credential alone**: the browser's cookie (`HttpOnly`, for this host), or the app's token with the
   system's keeper of secrets. Where there is none, it is in memory alone, and the client says that closing it takes another code.
 - **Older versions meet it.** The table of codes is added to `access.sqlite` without a new version of the file, so an older server

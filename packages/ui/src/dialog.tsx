@@ -1,5 +1,5 @@
 /** @jsxImportSource preact */
-import { type LucideIcon, X } from "lucide-preact";
+import { CircleAlert, type LucideIcon, X } from "lucide-preact";
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useId, useRef } from "preact/hooks";
 import { Button } from "./controls.tsx";
@@ -72,13 +72,37 @@ export function Dialog(props: {
   );
 }
 
-/** A field of a dialog, under its name. */
-export function DialogField(props: { label: string; children: ComponentChildren }) {
+/** A field of a dialog, under its name; below it, why it is refused, or else a word about it. */
+export function DialogField(props: {
+  label: string;
+  hint?: string;
+  /** `null`: nothing is wrong with it now. Not given: it is never refused by itself. */
+  problem?: string | null;
+  /** Its name, for who looks for it (`data-part`). */
+  part?: string;
+  children: ComponentChildren;
+}) {
+  const { problem, hint } = props;
+  const refused = typeof problem === "string";
   return (
-    <label class="od-dialog-field">
-      <span>{props.label}</span>
-      {props.children}
-    </label>
+    <div class="od-dialog-field" data-part={props.part} data-problem={refused ? "" : undefined}>
+      <label>
+        <span>{props.label}</span>
+        {props.children}
+      </label>
+      {hint === undefined || refused ? null : <p>{hint}</p>}
+      {/* Always there: a reader hears only of what changes in a region it knows. */}
+      {problem === undefined ? null : (
+        <p class="od-dialog-problem" role="alert">
+          {!refused ? null : (
+            <>
+              <Icon of={CircleAlert} />
+              <span>{problem}</span>
+            </>
+          )}
+        </p>
+      )}
+    </div>
   );
 }
 

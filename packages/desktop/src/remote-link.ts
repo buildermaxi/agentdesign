@@ -1,4 +1,4 @@
-import type { Account, HostList } from "@opendesign/core";
+import { type Account, type CodeAnswer, type HostList, readCodeFor } from "@opendesign/core";
 import {
   createRemoteClient,
   type HostIdentity,
@@ -21,7 +21,9 @@ export type RemoteLinkOptions = {
   /** Sent with each request, for what is in front of the server. */
   headers: RemoteAccess["headers"];
   tokens: TokenStore;
-  /** Asks the person for their token, `null` once it is no longer asked. */
+  /** Signs in with a one-time code: what it gives is then in `tokens`. */
+  enter(code: string): Promise<CodeAnswer>;
+  /** Asks the person to sign in, `null` once it is no longer asked. */
   ask(asked: { message: string | null; busy: boolean } | null): void;
   /** Who is signed in, once known. */
   onAccount(signedIn: { account: Account; project: string; writes: boolean }): void;
@@ -42,11 +44,14 @@ export type TokenStore = {
 };
 
 export type RemoteLink = ServerLink & {
-  /** The person typed `token`. */
-  signIn(token: string): Promise<void>;
+  /** The person typed a code, the link it is in, or a token. */
+  signIn(typed: string): Promise<void>;
   /** Looks at the server now, with what is kept for it: the person changed that, or cannot wait. */
   tryNow(): void;
 };
+
+/** A credential, and no code: what a server from before the codes gives. */
+const TOKEN = /^od_/;
 
 /** Between two looks at a server that does not answer: longer each time, up to the most. */
 const RETRY_MS = 1000;
@@ -92,6 +97,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   /** What was said since the server was last there. */
   let said: string | null = null;
 
+  const origin = typeof address === "string" ? "" : address.origin;
   const client: RemoteClient | null =
     typeof address === "string"
       ? null
@@ -167,6 +173,28 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     failures = Math.min(failures + 1, 10);
   }
 
+  /** Signs in with a code, then goes on as at a start: it is used, whatever the server says next. */
+  async function enter(server: RemoteClient, typed: string): Promise<void> {
+    const read = readCodeFor(origin, typed);
+    if (!read.ok) return ask(read.message);
+    clearTimeout(retry);
+    ask(null, true);
+    const answer = await options.enter(read.value);
+    // Signed in from Settings meanwhile, or the window goes.
+    if (now !== null || ending) return;
+    if (answer.is === "in") {
+      asking = false;
+      options.ask(null);
+      token = tokens.read();
+      failures = 0;
+      return again(server, 0);
+    }
+    if (answer.is === "refused") {
+      ask(answer.of === "access" ? `${answer.message} ${BEHIND}` : answer.message);
+    }
+    if (token !== null) again(server, retryMs);
+  }
+
   function whyNot({ identity, account }: Extract<Found, { is: "there" }>): string | null {
     if (person !== null && account.id !== person) {
       return `This window is another person's: close it, and start it again to be ${account.name}.`;
@@ -196,6 +224,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     },
     async signIn(typed) {
       if (client === null || now !== null || ending) return;
+      if (!TOKEN.test(typed)) return enter(client, typed);
       clearTimeout(retry);
       const former = token;
       ask(null, true);

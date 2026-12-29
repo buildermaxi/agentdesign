@@ -1217,8 +1217,8 @@ async function runJoined(port: number, folder: string): Promise<void> {
 }
 
 /**
- * The app on a project of a server elsewhere: `which` is `first`, `again` or `last`, which gives the
- * app no address (`remote.ts`).
+ * The app on a project of a server elsewhere: `which` is `first`, `again`, or `last` and `added`,
+ * which give the app no address (`remote.ts`).
  */
 async function runRemote(which: string, port: number, folder: string): Promise<void> {
   // Synchronous until `startApp`, as in the main run.
@@ -1237,7 +1237,7 @@ async function runRemote(which: string, port: number, folder: string): Promise<v
   const running = await startApp({
     distDir: DIST,
     file: null,
-    ...(which === "last"
+    ...(left !== null && which !== "again"
       ? {}
       : { join: `${origin}/projects/${project}`, joinHeaders: place.headers }),
     mcpPort: 0,
@@ -1250,9 +1250,9 @@ async function runRemote(which: string, port: number, folder: string): Promise<v
   keepInFront(running);
   await (left === null
     ? leaveRemote(running, place, project, own)
-    : which === "last"
-      ? startAgain(running, await startRemote(place), place, left, own)
-      : returnToRemote(running, place, left, own));
+    : which === "again"
+      ? returnToRemote(running, place, left, own)
+      : startAgain(running, await startRemote(place), place, left, own, which));
 }
 
 /**

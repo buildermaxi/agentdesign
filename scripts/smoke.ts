@@ -104,7 +104,9 @@ async function onRemote(): Promise<number> {
   try {
     const run = (which: string) =>
       runElectron("smoke.mjs", [`--remote=${which}`, ...place, `--folder=${folder}`]);
-    return (await run("first")) || (await run("again")) || (await run("last"));
+    return (
+      (await run("first")) || (await run("again")) || (await run("last")) || (await run("added"))
+    );
   } finally {
     await proxy.close();
     await rm(folder, { recursive: true, force: true });

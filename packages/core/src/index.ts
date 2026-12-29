@@ -47,6 +47,9 @@ export {
 } from "./css-styles.ts";
 export { compactStyles } from "./css-compact.ts";
 export {
+  type CodeAnswer,
+  type CodePart,
+  type GivenCode,
   isServerOrigin,
   MAX_SERVERS,
   type PlacesReport,
@@ -466,6 +469,7 @@ export {
   parseMainMessage,
   parseRendererMessage,
   type RendererMessage,
+  type SignInAsked,
   type ResolvedImage,
   type RunnableActionId,
 } from "./bridge.ts";
@@ -532,6 +536,7 @@ export {
   type InvitationRefusal,
   type InvitationView,
   readCode,
+  readCodeFor,
   readInvitation,
   readInvitationRefusal,
   readInvitationView,

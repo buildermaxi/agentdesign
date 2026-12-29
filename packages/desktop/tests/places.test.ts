@@ -20,6 +20,18 @@ const ann: Account = {
   ],
 };
 
+const INVITATION = {
+  name: "Ann",
+  project: ann.projects[0]!,
+  expiresAt: "2026-12-29T12:05:00.000Z",
+};
+const given = (origin: string) => ({
+  origin,
+  code: "4HN80VC5RJ2D",
+  clientId: "",
+  clientSecret: "",
+});
+
 type Link = {
   /** Where it is: `null` for this machine. */
   at: string | null;
@@ -71,6 +83,10 @@ function harness(first: RemoteAddress | string | null = null) {
       h.look++;
       return { ok: true, account: ann };
     },
+    invitation: () => ({
+      look: async () => ({ ok: true, invitation: INVITATION }),
+      accept: async () => ({ ok: true, token: "od_2", account: ann }),
+    }),
     first,
     local: (events, isFirst) => make({ at: null, events, remote: null, first: isFirst }),
     remote(options) {
@@ -208,6 +224,25 @@ test("what the person changes for a server is tried by the window on it too", as
   expect(h.links[1]!.tried).toBe(1);
   expect(await h.places.servers.setAccess(HOME, "id", "s3cret")).toBeNull();
   expect(h.links[1]!.tried).toBe(2);
+});
+
+test("a code is told of, then adds its server, and lets in the window that waits there", async () => {
+  const h = harness();
+  h.store.remove(HOME);
+  // The system may ask the person for its keeper: not before something is to be kept.
+  expect(h.places.report().keeps).toBeNull();
+  expect(await h.places.code(given(HOME), false)).toEqual({ is: "good", invitation: INVITATION });
+  expect(h.places.report()).toMatchObject({ keeps: true, servers: [] });
+  expect(h.tokens).toEqual({ [HOME]: "od_1" });
+  expect(await h.places.code(given(HOME), true)).toEqual({ is: "in" });
+  expect(h.tokens).toEqual({ [HOME]: "od_2" });
+  expect(h.places.report().servers).toMatchObject([
+    { origin: HOME, state: { is: "in", name: "Ann" }, projects: ann.projects },
+  ]);
+  await h.places.goTo(SHOP);
+  expect(await h.places.code(given(HOME), true)).toEqual({ is: "in" });
+  expect(h.links[1]!.tried).toBe(1);
+  expect(await h.links[1]!.remote!.enter("4HN80VC5RJ2D")).toEqual({ is: "in" });
 });
 
 test("a server whose secrets stay on the disk is told of, and stays", async () => {

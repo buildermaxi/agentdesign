@@ -1,6 +1,19 @@
-import type { Account, PlacesReport, RemotePlace } from "@opendesign/core";
-import { type lookAtServer, remoteAddress, type RemoteAddress } from "@opendesign/server";
+import {
+  type Account,
+  type CodeAnswer,
+  type GivenCode,
+  MAX_SERVERS,
+  type PlacesReport,
+  type RemotePlace,
+} from "@opendesign/core";
+import {
+  type createInvitationClient,
+  type lookAtServer,
+  remoteAddress,
+  type RemoteAddress,
+} from "@opendesign/server";
 import type { Credentials } from "./credentials.ts";
+import { createInvitations } from "./invitations.ts";
 import type { PlacesStore } from "./places-store.ts";
 import type { RemoteLink, RemoteLinkOptions } from "./remote-link.ts";
 import type { ServerLink, ServerLinkOptions } from "./server-link.ts";
@@ -16,6 +29,7 @@ export type PlacesOptions = {
   store: PlacesStore;
   credentials: Credentials;
   look: typeof lookAtServer;
+  invitation: typeof createInvitationClient;
   /**
    * Where the window starts: a project of a server elsewhere, or why the one asked for is none;
    * `null` for this machine, on the server `join` names or one of its own.
@@ -54,7 +68,10 @@ export type Places = {
   goTo(at: RemotePlace | null): Promise<boolean>;
   /** Looks at a server now, for the window too when it is on it. */
   tryNow(origin: string): Promise<void>;
-  signIn(token: string): void;
+  /** Signs in where the window is, with a code or a token. */
+  signIn(typed: string): void;
+  /** Says what a one-time code is for, or with `use`, signs in with it and keeps its server. */
+  code(given: GivenCode, use: boolean): Promise<CodeAnswer>;
   /** Goes back to this machine, and forgets who the person is there. */
   signOut(): Promise<void>;
   /** Forgets a server, the window back on this machine first when it is there. */
@@ -81,6 +98,23 @@ export function createPlaces(options: PlacesOptions): Places {
       if (current.at?.origin === origin) current.remote?.tryNow();
     },
   });
+
+  const invitations = createInvitations({
+    credentials,
+    client: options.invitation,
+    isListed: (origin) => store.servers.some((server) => server.origin === origin),
+    full: () =>
+      store.servers.length < MAX_SERVERS
+        ? null
+        : `This app keeps ${MAX_SERVERS} servers at most: remove one first.`,
+    onEntered(origin, account) {
+      servers.signedIn(origin, account);
+      // It may be waiting there for just that.
+      if (current.at?.origin === origin) current.remote?.tryNow();
+    },
+  });
+  /** Something is about to be kept: whether the system can is worth asking it. */
+  let keeping = false;
 
   function placeOf(where: RemoteAddress | string | null, first: boolean): Place {
     /** Said to the window while it is there. */
@@ -109,6 +143,13 @@ export function createPlaces(options: PlacesOptions): Places {
         address,
         headers,
         tokens,
+        enter: (code) =>
+          invitations.use({
+            origin: isNone ? "" : address.origin,
+            code,
+            clientId: "",
+            clientSecret: "",
+          }),
         ask: here((asked) => options.ask(isNone ? address : address.place, asked)),
         onAccount: here(({ account, project, writes }: SignedIn) => {
           if (!isNone) servers.signedIn(address.origin, account);
@@ -175,7 +216,7 @@ export function createPlaces(options: PlacesOptions): Places {
         ends: link.now?.owned === true,
         leaving,
         // Asking the system may ask the person: not before there is something to keep.
-        keeps: list.length === 0 || credentials.kept,
+        keeps: list.length === 0 && !keeping ? null : credentials.kept,
         servers: list,
       };
     },
@@ -185,7 +226,14 @@ export function createPlaces(options: PlacesOptions): Places {
       if (current.at?.origin === origin) current.remote?.tryNow();
       await servers.tryNow(origin);
     },
-    signIn: (token) => void current.remote?.signIn(token),
+    signIn: (typed) => void current.remote?.signIn(typed),
+    code(given, use) {
+      if (!keeping) {
+        keeping = true;
+        onChange();
+      }
+      return use ? invitations.use(given) : invitations.look(given);
+    },
     async signOut() {
       const { at } = current;
       if (at === null || !(await goTo(null))) return;

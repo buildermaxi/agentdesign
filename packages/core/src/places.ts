@@ -1,3 +1,4 @@
+import { CODE_LENGTH, type InvitationView, readCode, readInvitationView } from "./invitation.ts";
 import { exactKeys, isFields, readList } from "./message-fields.ts";
 
 /**
@@ -48,8 +49,11 @@ export type PlacesReport = {
   ends: boolean;
   /** The window is going to another place. */
   leaving: boolean;
-  /** What the person gives is kept for the next start: the system has a safe place for it. */
-  keeps: boolean;
+  /**
+   * What lets the person in is kept for the next start: the system has a safe place for it. `null`:
+   * it was not asked yet, as there is nothing to keep.
+   */
+  keeps: boolean | null;
   servers: ServerEntry[];
 };
 
@@ -59,7 +63,7 @@ const MAX_PROJECTS = 10_000;
 /** The longest address of a server, and the longest value sent for what is in front of it. */
 const MAX_ORIGIN_LENGTH = 512;
 const MAX_PORT = 65_535;
-export const MAX_ACCESS_LENGTH = 1024;
+const MAX_ACCESS_LENGTH = 1024;
 
 /** Whether `value` is the origin of a server elsewhere: in clear, one of this machine alone. */
 export const isServerOrigin = (value: unknown): value is string =>
@@ -134,9 +138,8 @@ export function readPlacesReport(value: unknown): PlacesReport | undefined {
   const away = value.away === null ? null : readAway(value.away);
   const servers = readList(value.servers, MAX_SERVERS, readServerEntry);
   if (here === undefined || away === undefined || servers === undefined) return undefined;
-  if (typeof ends !== "boolean" || typeof leaving !== "boolean" || typeof keeps !== "boolean") {
-    return undefined;
-  }
+  if (typeof ends !== "boolean" || typeof leaving !== "boolean") return undefined;
+  if (keeps !== null && typeof keeps !== "boolean") return undefined;
   return { here, away, ends, leaving, keeps, servers };
 }
 
@@ -154,6 +157,54 @@ function readAway(value: unknown): PlacesReport["away"] | undefined {
   const { answers, message } = value;
   return typeof answers === "boolean" && typeof message === "string"
     ? { answers, message }
+    : undefined;
+}
+
+/**
+ * A one-time code for the server at `origin`, and what to show the Cloudflare Access in front of it:
+ * two empty texts for what is kept already, if anything is.
+ */
+export type GivenCode = { origin: string; code: string; clientId: string; clientSecret: string };
+
+/** Whether `value` is sent for what is in front of a server. */
+export const isAccessText = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= MAX_ACCESS_LENGTH;
+
+/** `undefined` when it is not one: nothing of it is said, as all of it is secret. */
+export function readGivenCode(value: Record<string, unknown>): GivenCode | undefined {
+  const { origin, code, clientId, clientSecret } = value;
+  // As `readCode` gives it: no more, and no less.
+  if (typeof code !== "string" || code.length !== CODE_LENGTH || readCode(code) !== code) {
+    return undefined;
+  }
+  return isServerOrigin(origin) && isAccessText(clientId) && isAccessText(clientSecret)
+    ? { origin, code, clientId, clientSecret }
+    : undefined;
+}
+
+/** What came of a code. */
+export type CodeAnswer =
+  /** It is good, for this: it was not used. */
+  | { is: "good"; invitation: InvitationView }
+  /** It was used: this app is signed in there, and the server is in the list. */
+  | { is: "in" }
+  /** `of`: what the person has to look at again. */
+  | { is: "refused"; of: CodePart; message: string };
+export type CodePart = "address" | "code" | "access";
+
+export function readCodeAnswer(value: unknown): CodeAnswer | undefined {
+  if (!isFields(value)) return undefined;
+  const { is, of, message } = value;
+  if (is === "in") return exactKeys(value, ["is"]) === undefined ? { is } : undefined;
+  if (is === "good") {
+    const invitation = readInvitationView(value.invitation);
+    return invitation && exactKeys(value, ["is", "invitation"]) === undefined
+      ? { is, invitation }
+      : undefined;
+  }
+  if (is !== "refused" || exactKeys(value, ["is", "of", "message"]) !== undefined) return undefined;
+  return (of === "address" || of === "code" || of === "access") && typeof message === "string"
+    ? { is, of, message }
     : undefined;
 }
 

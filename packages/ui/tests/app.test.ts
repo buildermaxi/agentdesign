@@ -178,7 +178,7 @@ describe("renderer", () => {
     expect(notice()).toBe(null);
   });
 
-  test("asks for the token of a server elsewhere, then says who signed in and to what", async () => {
+  test("asks for the code of a server elsewhere, then says who signed in and to what", async () => {
     const r = renderer();
     const ask = { place: "design.example.com", message: null, busy: false };
     r.deliver({ type: "sign-in", ask });
@@ -186,11 +186,42 @@ describe("renderer", () => {
     const gate = () => r.container.querySelector(".od-gate");
     expect(gate()?.textContent).toContain("design.example.com");
     const field = gate()!.querySelector<HTMLInputElement>("input")!;
-    expect(field.type).toBe("password");
-    field.value = "od_person_abc";
+    expect(field.getAttribute("aria-label")).toBe("Code");
     const view = r.container.ownerDocument.defaultView as unknown as { Event: typeof Event };
-    field.dispatchEvent(new view.Event("input", { bubbles: true }));
+    const type = (text: string) => {
+      field.value = text;
+      field.dispatchEvent(new view.Event("input", { bubbles: true }));
+      return settle();
+    };
+    const origin = "https://design.example.com";
+    const here = { origin, project: "5a0b", name: "Shop" };
+    r.deliver({
+      type: "places",
+      report: { here, away: null, ends: false, leaving: false, keeps: true, servers: [] },
+    });
+    // It says what the code is for, once it is whole, and of the last one typed alone.
+    await type("4hn8-0vc5");
+    expect(r.sent.at(-1)?.type).not.toBe("server-code");
+    await type("4hn8-0vc5-rj2d");
+    const looked = r.sent.at(-1);
+    expect(looked).toMatchObject({ type: "server-code", use: false, origin, code: "4HN80VC5RJ2D" });
+    if (looked?.type !== "server-code") throw new Error("nothing was asked");
+    const invitation = {
+      name: "Ann",
+      project: { id: "5a0b", name: "Shop", writes: true },
+      expiresAt: "2026-12-29T12:05:00.000Z",
+    };
+    const good = { type: "server-code", answer: { is: "good", invitation } } as const;
+    r.deliver({ ...good, ask: looked.ask - 1 });
     await settle();
+    expect(gate()?.textContent).not.toContain("as Ann");
+    r.deliver({ ...good, ask: looked.ask });
+    await settle();
+    expect(gate()?.textContent).toContain("in as Ann, to edit Shop.");
+    // A token does too, for a server from before the codes: it is not to be read on the screen.
+    await type("od_person_abc");
+    expect(field.type).toBe("password");
+    expect(gate()?.textContent).not.toContain("as Ann");
     gate()!.querySelector("button")!.click();
     expect(r.sent.at(-1)).toEqual({ type: "sign-in", token: "od_person_abc" });
     r.deliver({ type: "sign-in", ask: { ...ask, message: "It is not one." } });

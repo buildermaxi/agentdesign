@@ -34,7 +34,7 @@ export type Servers = {
   watch(on: boolean): void;
   /** Looks at one now, because the person asks. */
   tryNow(origin: string): Promise<void>;
-  /** The window signed in there. */
+  /** The person signed in there: a new one is added to the list. */
   signedIn(origin: string, account: Account): void;
   /**
    * What to show Cloudflare Access; two empty texts forget it. Gives why it is refused: it is tried
@@ -157,22 +157,16 @@ export function createServers(options: ServersOptions): Servers {
         if (one.accesses !== accesses) return undefined;
         return gone ? null : `The service token is still on the disk. ${CANNOT_WRITE}`;
       }
-      // One line each: a second would be another header.
-      const plain = !/[\r\n]/.test(id + secret);
-      const read = readHeaders(`CF-Access-Client-Id: ${id}\nCF-Access-Client-Secret: ${secret}`);
-      if (!read.ok || !plain || id === "" || secret === "") {
-        return "The client ID and the client secret are each one line of plain characters.";
-      }
-      const tried = await look(origin, { token: access.token, headers: () => read.headers });
+      const headers = readAccess(id, secret);
+      if (typeof headers === "string") return headers;
+      const tried = await look(origin, { token: access.token, headers: () => headers });
       if (!isKept(origin)) return "This server is no longer in the list.";
       if (one.accesses !== accesses) return undefined;
-      if (!tried.ok && tried.reason === "elsewhere") {
-        return "Cloudflare Access did not let this app in with them. Check that the service token is allowed for this server, and has not ended.";
-      }
+      if (!tried.ok && tried.reason === "elsewhere") return ACCESS_REFUSED;
       if (!tried.ok && (tried.reason === "nothing" || tried.reason === "other")) {
         return tried.message;
       }
-      access.keepHeaders(read.headers);
+      access.keepHeaders(headers);
       options.onAccess(origin);
       await lookBusy(origin);
       // Another one was given meanwhile: its answer is the one waited for.
@@ -194,6 +188,20 @@ export function createServers(options: ServersOptions): Servers {
     },
   };
 }
+
+/** The headers Cloudflare Access reads a service token from, or why what was typed is none. */
+export function readAccess(id: string, secret: string): Readonly<Record<string, string>> | string {
+  // One line each: a second would be another header.
+  const plain = id !== "" && secret !== "" && !/[\r\n]/.test(id + secret);
+  const read = readHeaders(`CF-Access-Client-Id: ${id}\nCF-Access-Client-Secret: ${secret}`);
+  return read.ok && plain
+    ? read.headers
+    : "The client ID and the client secret are each one line of plain characters.";
+}
+
+/** What to do about a service token that did not pass. */
+export const ACCESS_REFUSED =
+  "Cloudflare Access did not let this app in with them. Check that the service token is allowed for this server, and has not ended.";
 
 function stateOf({
   reason,

@@ -1,5 +1,12 @@
 import { expect, test } from "bun:test";
-import type { AppSettings, BridgeApi, MainMessage, RendererMessage } from "@opendesign/core";
+import {
+  type AppSettings,
+  type BridgeApi,
+  type CodeAnswer,
+  invitationLink,
+  type MainMessage,
+  type RendererMessage,
+} from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
 import { page, settle } from "./helpers.ts";
 import { placesOf, SHOP } from "./places.ts";
@@ -214,7 +221,8 @@ test("each problem of a server says what to do about it", async () => {
   expect(s.text()).toContain("Cloudflare Access did not let this app in.");
   expect(s.button("Edit the access to design.example.com")).toBeDefined();
   await show({ is: "signed-out" });
-  expect(s.text()).toContain("Your access ended.");
+  expect(s.text()).toContain("Your access ended. Sign in with a new code to go on.");
+  expect(s.q(".od-place-project")).toBeNull();
   await show({ is: "refused", message: "The server cannot be used: update it." });
   expect(s.text()).toContain("The server cannot be used: update it.");
   await show({ is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" }, { projects: [] });
@@ -328,4 +336,158 @@ test("a dialog of Settings goes with them, and its answer comes too late", async
   const before = shown();
   await s.deliver({ type: "server-access", origin: SERVER, refused: null });
   expect(shown()).toBe(before);
+});
+
+const CODE = "4HN80VC5RJ2D";
+const SHOWN = "4HN8-0VC5-RJ2D";
+const LINK = invitationLink(SERVER, "5a0b", CODE);
+const GOOD: CodeAnswer = {
+  is: "good",
+  invitation: { name: "Ann", project: SHOP.projects[0]!, expiresAt: "2026-12-29T12:05:00.000Z" },
+};
+
+/** The Servers of the Settings, with the dialog the button named `opens` shows. */
+async function codeDialog(report: Parameters<typeof placesOf>[0], opens: string) {
+  const s = await servers(report);
+  s.button(opens).click();
+  await settle();
+  const field = (name: string) =>
+    [...s.dialog()!.querySelectorAll("label")]
+      .find((each) => each.textContent?.startsWith(name))
+      ?.querySelector("input");
+  const leave = async (name: string) => {
+    field(name)!.dispatchEvent(new s.window.Event("change", { bubbles: true }) as unknown as Event);
+    await settle();
+  };
+  /** The codes sent: each says whether it was to be used. */
+  const codes = () => s.asked().flatMap((each) => (each.type === "server-code" ? [each] : []));
+  const answer = (given: CodeAnswer, ask = codes().at(-1)!.ask) =>
+    s.deliver({ type: "server-code", ask, answer: given });
+  const problems = () =>
+    [...s.dialog()!.querySelectorAll('[role="alert"]')].map((one) => one.textContent).join("");
+  const focused = () => s.container.ownerDocument.activeElement;
+  return { ...s, field, leave, codes, answer, problems, focused };
+}
+
+test("the link given has the address and the code: it says what it is for, then adds the server", async () => {
+  const s = await codeDialog({ keeps: null }, "Add server");
+  expect(s.dialog()?.textContent).toContain("Add a server");
+  expect(s.focused()).toBe(s.field("Address")!);
+  await s.type("Address", ` ${LINK}\n`);
+  expect(s.field("Address")!.value).toBe(`${SERVER}/projects/5a0b`);
+  expect(s.field("Code")!.value).toBe(SHOWN);
+  const access = { clientId: "", clientSecret: "" };
+  expect(s.codes()).toEqual([
+    {
+      type: "server-code",
+      ask: expect.any(Number),
+      use: false,
+      origin: SERVER,
+      code: CODE,
+      ...access,
+    },
+  ]);
+  await s.answer(GOOD);
+  expect(s.dialog()?.textContent).toContain("Signs this computer in as Ann, to edit Shop.");
+  s.inDialog("Add server").click();
+  await settle();
+  expect(s.codes().at(-1)).toMatchObject({ use: true, origin: SERVER, code: CODE });
+  expect(s.inDialog("Adding…").hasAttribute("disabled")).toBe(true);
+  await s.answer({ is: "in" });
+  expect(s.dialog()).toBeNull();
+  expect(s.focused()).toBe(s.q(".od-settings"));
+  expect(s.container.innerHTML).not.toContain(SHOWN);
+  await s.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
+  s.button("Add server").click();
+  await settle();
+  expect([s.field("Address")!.value, s.field("Code")!.value]).toEqual(["", ""]);
+});
+
+test("a code is never sent to an address still being typed", async () => {
+  const s = await codeDialog({}, "Add server");
+  await s.type("Code", SHOWN);
+  for (const typed of ["design.example.co", "design.example.com"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await s.type("Address", typed);
+  }
+  expect(s.codes()).toEqual([]);
+  await s.leave("Address");
+  expect(s.codes()).toMatchObject([{ use: false, origin: SERVER }]);
+  // Typed over since: what is answered of the other is not of this one.
+  const { ask } = s.codes()[0]!;
+  await s.type("Code", "4HN8");
+  await s.answer(GOOD, ask);
+  expect(s.dialog()?.textContent).not.toContain("as Ann");
+});
+
+test("what cannot be read is said under its field once sent, and goes with a correction", async () => {
+  const s = await codeDialog({}, "Add server");
+  expect(s.inDialog("Add server").hasAttribute("disabled")).toBe(true);
+  await s.type("Address", "http://design.example.com");
+  await s.type("Code", SHOWN);
+  expect(s.problems()).toBe("");
+  s.inDialog("Add server").click();
+  await settle();
+  expect(s.problems()).toContain("in clear");
+  expect(s.q("[data-problem]")?.getAttribute("data-part")).toBe("address");
+  expect(s.focused()).toBe(s.field("Address")!);
+  await s.type("Address", SERVER);
+  expect(s.problems()).toBe("");
+  await s.type("Code", "4HN8");
+  s.inDialog("Add server").click();
+  await settle();
+  expect(s.q("[data-problem]")?.getAttribute("data-part")).toBe("code");
+  expect(s.focused()).toBe(s.field("Code")!);
+  expect(s.codes().filter(({ use }) => use)).toEqual([]);
+});
+
+test("a code refused leaves what was typed; what is in front of the server asks for its own", async () => {
+  const s = await codeDialog({}, "Add server");
+  await s.type("Address", SERVER);
+  await s.type("Code", SHOWN);
+  s.inDialog("Add server").click();
+  await s.answer({ is: "refused", of: "code", message: "This code was used already." });
+  expect(s.problems()).toBe("This code was used already.");
+  expect([s.field("Address")!.value, s.focused()]).toEqual([SERVER, s.field("Code")!]);
+  expect(s.field("Client ID")).toBeUndefined();
+  s.inDialog("Add server").click();
+  await s.answer({ is: "refused", of: "access", message: "It wants a service token." });
+  expect(s.problems()).toBe("It wants a service token.");
+  expect(s.focused()).toBe(s.field("Client ID")!);
+  await s.type("Client ID", "id");
+  // Half of it says nothing of the code.
+  const before = s.codes().length;
+  await s.leave("Client ID");
+  expect(s.codes()).toHaveLength(before);
+  // Two fields filled together, as by a keeper of passwords.
+  await Promise.all([s.type("Client ID", "id-2"), s.type("Client secret", "s3cret")]);
+  s.inDialog("Add server").click();
+  await settle();
+  expect(s.codes().at(-1)).toMatchObject({ use: true, clientId: "id-2", clientSecret: "s3cret" });
+});
+
+test("an access that ended is had again with a code of that server", async () => {
+  const s = await codeDialog(
+    { servers: [{ ...SHOP, state: { is: "signed-out" } }], keeps: false },
+    "Sign in to design.example.com",
+  );
+  expect(s.field("Address")).toBeUndefined();
+  expect(s.dialog()?.textContent).toContain("no safe place to keep your access");
+  await s.type("Code", LINK.replace("design.", "other."));
+  s.inDialog("Sign in").click();
+  await settle();
+  expect(s.problems()).toContain("another server");
+  expect(s.codes()).toEqual([]);
+  await s.type("Code", LINK);
+  s.inDialog("Sign in").click();
+  await settle();
+  expect(s.codes().at(-1)).toMatchObject({ use: true, origin: SERVER, code: CODE });
+  // There is no address to correct here.
+  await s.answer({ is: "refused", of: "address", message: "It does not answer." });
+  expect([s.problems(), s.focused()]).toEqual(["It does not answer.", s.field("Code")!]);
+  // Left while it is used, it goes on: only what is shown is gone.
+  s.inDialog("Sign in").click();
+  await s.escape(s.dialog()!);
+  await s.answer({ is: "in" });
+  expect(s.dialog()).toBeNull();
 });
