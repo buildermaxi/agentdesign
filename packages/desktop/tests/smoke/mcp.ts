@@ -2,6 +2,7 @@
 // tool sequence as the MCP's end-to-end test, then what the window, the file and Edit → Undo show.
 
 import {
+  BUILD_VERSION,
   createDocument,
   getPages,
   MERGE_WINDOW_MS,
@@ -20,7 +21,6 @@ import { request } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { COPY_MCP_URL_ITEM } from "../../src/app.ts";
-import { APP_VERSION } from "../../src/version.ts";
 import type { RunningApp } from "../driver.ts";
 import {
   assert,
@@ -488,7 +488,7 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
           },
           "document info",
         );
-        assertEqual(info.appVersion, APP_VERSION, "the app's version, not Electron's");
+        assertEqual(info.appVersion, BUILD_VERSION, "the app's version, not Electron's");
         const made = serializeDocument(await openedDocument(running));
 
         assertEqual(output(await call("open_file", { path: other })), { path: other }, "open");

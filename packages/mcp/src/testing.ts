@@ -7,6 +7,7 @@ export {
   buildWalletCard,
   type Call,
   connectAgent,
+  connectAgentByStdio,
   connectAgentOver,
   type ToolResult,
   type WalletCard,

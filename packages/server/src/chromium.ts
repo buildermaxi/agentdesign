@@ -1,5 +1,10 @@
 import { assetHash, FONT_STYLESHEET_PATH } from "@opendesign/core";
-import type { CaptureFailure, Renderer, RenderPage } from "@opendesign/mcp";
+import {
+  type CaptureFailure,
+  type Renderer,
+  type RenderPage,
+  VISUAL_CHECKS,
+} from "@opendesign/mcp";
 import {
   type Browser,
   type BrowserContext,
@@ -26,11 +31,18 @@ import {
   RenderError,
 } from "./page.ts";
 
-/** What installs the browser, named by the failure of a capture without it: in a clone, or installed. */
-const installAdvice = () =>
-  process.env.AGENTDESIGN_HOME === undefined
-    ? "ask the user to run `bun run install-browser` in agentdesign's folder"
-    : "ask the user to run `agentdesign setup-browser` on the server";
+/**
+ * What makes the browser start, for the `why` it does not: installed, one command does all of it. In a
+ * clone, one installs the browser, and `docs/self-hosting.md` has what the system must give.
+ */
+function repairOf(why: string): string {
+  if (process.env.AGENTDESIGN_HOME !== undefined)
+    return "`agentdesign setup-browser` on the server";
+  return why === NOT_INSTALLED
+    ? "`bun run install-browser` in agentdesign's folder"
+    : "what `docs/self-hosting.md` says of the browser, in agentdesign's folder";
+}
+const NOT_INSTALLED = "Chromium is not installed";
 
 /** The origin of the render page: a name that never resolves, answered here and nowhere else. */
 const RENDER_ORIGIN = "https://render.invalid";
@@ -55,6 +67,9 @@ export const MAX_RENDER_BYTES = 256 * 1024 * 1024;
  */
 const PLAYWRIGHT_ARGS_LEFT_OUT = ["--hide-scrollbars", "--font-render-hinting=none"];
 const RENDER_ARGS = ["--font-render-hinting=slight"];
+
+/** How long a browser may take to start when only that is asked. */
+const CHECK_MS = 60_000;
 
 /** How long a browser asked to end may take before it is killed. */
 const CLOSE_GRACE_MS = 2_000;
@@ -404,11 +419,19 @@ async function servePage(
 
 /**
  * Why the browser does not start on this machine, or `undefined` when it does: asked by who sets a
- * server up, before an agent finds out.
+ * server up, before an agent finds out. `inServer`: the signals that end the process are the server's.
  */
-export async function checkChromium(): Promise<string | undefined> {
+export async function checkChromium({ inServer = false } = {}): Promise<string | undefined> {
+  const own = !inServer;
   try {
-    const browser = await chromium.launch({ headless: true, chromiumSandbox: true });
+    const browser = await chromium.launch({
+      headless: true,
+      chromiumSandbox: true,
+      timeout: CHECK_MS,
+      handleSIGINT: own,
+      handleSIGTERM: own,
+      handleSIGHUP: own,
+    });
     await browser.close();
     return undefined;
   } catch (error) {
@@ -442,11 +465,36 @@ function kill({ browser, pid }: Running): void {
 
 /** Why Chromium did not start: most often, it was never installed. */
 function launchFailure(error: unknown): CaptureFailure {
-  const message = errorMessage(error);
+  const why = whyNoChromium(errorMessage(error));
   return captureFailure(
     "render-failed",
-    /executable doesn't exist/i.test(message)
-      ? `Chromium is not installed: ${installAdvice()}, then call again.`
-      : `Chromium did not start: ${message}`,
+    `${why}: ask the user to run ${repairOf(why)}, then call again. Until then none of these runs: ` +
+      `${VISUAL_CHECKS.join(", ")}. Designs still open, change and save.`,
   );
+}
+
+/** What Playwright's `message` comes down to, its log and the paths of the machine left out. */
+function whyNoChromium(message: string): string {
+  if (/executable doesn't exist/i.test(message)) return NOT_INSTALLED;
+  const [, library] = /error while loading shared libraries: ([\w.+-]+)/.exec(message) ?? [];
+  if (library !== undefined) return `Chromium did not start, as the system has no ${library}`;
+  if (/missing dependencies/i.test(message)) {
+    return "Chromium did not start, as the system lacks libraries it needs";
+  }
+  if (/no usable sandbox/i.test(message)) {
+    return "Chromium did not start, as the system does not let it make its sandbox";
+  }
+  console.error(`Chromium did not start: ${message}`);
+  return "Chromium did not start, which the log of the server explains";
+}
+
+/**
+ * Says whether what looks at a design can run, apart from what opens and saves it, which needs no
+ * browser. `problem`: what `checkChromium` found.
+ */
+export function visualChecksText(problem: string | undefined): string {
+  const checks = `Visual checks (${VISUAL_CHECKS.join(", ")})`;
+  if (problem === undefined) return `${checks}: ready.`;
+  const why = whyNoChromium(problem);
+  return `${checks}: NOT ready. ${why}: run ${repairOf(why)}. Designs open and save without them.`;
 }
