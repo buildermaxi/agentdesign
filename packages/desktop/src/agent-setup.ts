@@ -26,8 +26,8 @@ export type AgentSetups = {
   begin(client: AgentClient): void;
   /** The lists are asked now. What it gives takes the answer; `null`: there is none. */
   ask(): (activity: AgentsActivity | null, work: AgentWork | null) => void;
-  /** The read of call `read` is the one, or with `null`, nothing is followed any more. */
-  end(read: number | null): void;
+  /** `agent`, which read the design, is the one, or with `null`, nothing is followed any more. */
+  end(agent: string | null): void;
   /** What to show. */
   report(): AgentSetup | null;
 };
@@ -52,6 +52,7 @@ type Setup = {
   /** The server `before` is of: a new one counts its calls from 1. */
   environment: string | null;
   tells: boolean;
+  /** The last read of the design by each agent, the first to come first: a new read moves none. */
   reads: AgentRead[];
   missed: SetupMiss | null;
   /** Its end, as it was then. */
@@ -86,9 +87,12 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
     const since = <T extends { call: number }>(all: readonly T[]) =>
       all.filter(({ call }) => call > before.call);
     const reads = (work ?? []).map((each) => ({ of: each.document, reads: since(each.reads) }));
-    of.reads = reads
-      .flatMap((each) => (each.of === design?.document ? each.reads : []))
-      .toSorted((a, b) => b.call - a.call);
+    const now = reads.flatMap((each) => (each.of === design?.document ? each.reads : []));
+    const known = of.reads.map(({ agent }) => agent);
+    of.reads = [
+      ...known.flatMap((agent) => now.find((each) => each.agent === agent) ?? []),
+      ...now.filter(({ agent }) => !known.includes(agent)).toSorted((a, b) => a.call - b.call),
+    ];
 
     const isNew = (agent: string) => !before.agents.has(agent);
     const own = of.place.remote
@@ -151,10 +155,10 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
         hear(asked, activity, work);
       };
     },
-    end(read) {
-      if (read === null) setup = null;
+    end(agent) {
+      if (agent === null) setup = null;
       if (setup === null || setup.done !== null) return;
-      const found = setup.reads.find(({ call }) => call === read);
+      const found = setup.reads.find((read) => read.agent === agent);
       if (found !== undefined) finish(setup, found);
     },
     report() {
@@ -162,7 +166,7 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
       const { client, tells, reads, missed, done } = setup;
       const { project } = setup.place;
       if (done !== null) return { client, project, tells, candidates: [], missed: null, ...done };
-      const candidates = reads.slice(0, MAX_SETUP_CANDIDATES);
+      const candidates = reads.slice(-MAX_SETUP_CANDIDATES);
       return { client, project, design: designOf(setup), tells, read: null, candidates, missed };
     },
   };

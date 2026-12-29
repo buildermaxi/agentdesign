@@ -20,8 +20,8 @@ import { Icon } from "./icon.tsx";
 export type SetupActions = {
   /** Copies what to ask the agent of `client` first. */
   copy(client: AgentClient): void;
-  /** The read of call `read` is that of this agent; `null`: it is followed no more. */
-  end(read: number | null): void;
+  /** `agent`, which read the design, is the one connected; `null`: it is followed no more. */
+  end(agent: string | null): void;
 };
 
 /** The last text copied, or that could not be. */
@@ -43,9 +43,9 @@ export function SetupCard(props: {
   const { client, project, design, read } = setup;
   const card = useRef<HTMLElement>(null);
   /** What was pressed goes with what it ended: the keys stay in the dialog or the panel around it. */
-  const end = (call: number | null) => {
+  const end = (agent: string | null) => {
     card.current?.closest<HTMLElement>(".od-agents, .od-dialog")?.focus();
-    actions.end(call);
+    actions.end(agent);
   };
   return (
     <section
@@ -96,7 +96,7 @@ function Waiting(props: {
   setup: AgentSetup;
   copied: CopiedText | null;
   actions: SetupActions;
-  end(read: number): void;
+  end(agent: string): void;
 }) {
   const { setup, copied, actions, end } = props;
   const { client, design, candidates, missed, tells } = setup;
@@ -113,7 +113,7 @@ function Waiting(props: {
           </p>
           <ul class="od-setup-reads" aria-label="Agents that read it">
             {candidates.map((each) => (
-              <CandidateRow key={each.call} read={each} pick={() => end(each.call)} />
+              <CandidateRow key={each.agent} read={each} pick={() => end(each.agent)} />
             ))}
           </ul>
         </>

@@ -430,7 +430,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       case "copy-snippet":
         return void copySnippet(message.client, message.form, page.channel);
       case "agent-setup":
-        setups.end(message.read);
+        setups.end(message.agent);
         return sendAgents(shownPage());
       case "agents-client":
         agentsClient = message.client;

@@ -115,7 +115,7 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
   with `preview` says whose work it would take back, and a checkpoint only says since when. For one task: `undo_comment_changes`,
   or the comment's thread, which then offers to reopen a comment still resolved and writes nothing by itself.
 - **A first read is a call that read this design and succeeded** (`reads` in the list): a reading tool, of the document itself. A
-  list of files, a refused call, a write, a transaction's copy and a selection of nothing are none.
+  list of files, a refused call, a write, a transaction's copy and an empty answer (no selection, no match) are none.
 - **Who is being connected is known by the window alone** (`desktop/src/agent-setup.ts`), from the copy of a snippet, in memory. A name
   proves nothing: one read ends it by itself only on this machine, by the name of the client picked, unheard before the copy. Otherwise the person says
   whose read it is. Nothing of it moves the canvas, is sent, or is kept.

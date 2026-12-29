@@ -589,11 +589,11 @@ describe("what an agent read (#32)", () => {
     const [claude, codex] = [await agent("claude"), await agent("codex")];
     await claude("get_tree");
     await claude("get_node", { nodeIds: [title] });
-    await codex("get_tokens");
-    expect(read()).toEqual(["codex get_tokens", "claude get_node"]);
+    await codex("get_tree");
+    expect(read()).toEqual(["codex get_tree", "claude get_node"]);
     const [last, before] = work().reads;
     expect(last!.call).toBeGreaterThan(before!.call);
-    expect(activity.calls().find(({ id }) => id === last!.call)?.tool).toBe("get_tokens");
+    expect(activity.calls().find(({ id }) => id === last!.call)?.tool).toBe("get_tree");
   });
 
   test("is no discovery, no refused call, no write, no wait and no selection of nothing", async () => {
@@ -614,6 +614,23 @@ describe("what an agent read (#32)", () => {
     expect(read()).toEqual([]);
   });
 
+  test("is no search, comments or tokens that are none", async () => {
+    await opened();
+    const [claude, codex] = [await agent("claude"), await agent("codex")];
+    const { comments } = (await codex("get_comments")) as { comments: { id: string }[] };
+    for (const { id: commentId } of comments) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, as an agent would
+      await codex("resolve_comment", { commentId });
+    }
+    const answer = await claude("get_comments", { unresolvedOnly: true });
+    expect(answer).toMatchObject({ comments: [] });
+    expect(await claude("find_nodes", { name: "nowhere" })).toMatchObject({ matches: [] });
+    expect(await claude("get_tokens")).toMatchObject({ tokens: [] });
+    expect(read()).toEqual(["codex get_comments"]);
+    await claude("find_nodes", { type: "Text" });
+    expect(read()).toEqual(["claude find_nodes", "codex get_comments"]);
+  });
+
   test("is none of what only its transaction has", async () => {
     await opened();
     const claude = await agent("claude");
@@ -630,7 +647,7 @@ describe("what an agent read (#32)", () => {
     const claude = await agent("claude");
     expect(await claude("get_tokens")).toMatchObject({ error: { reason: "file-required" } });
     expect(activity.work([one, two]).flatMap(({ reads }) => reads)).toEqual([]);
-    await claude("get_tokens", { file: "/two" });
+    await claude("get_tree", { file: "/two" });
     expect(activity.work([one, two])).toMatchObject([
       { document: two.documentId, reads: [{ agent: "claude" }] },
     ]);

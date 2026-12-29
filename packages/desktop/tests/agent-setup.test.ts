@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import type { AgentCall, AgentRead, AgentsActivity, AgentWork } from "@opendesign/core";
+import {
+  type AgentCall,
+  type AgentRead,
+  type AgentsActivity,
+  type AgentWork,
+  MAX_SETUP_CANDIDATES,
+} from "@opendesign/core";
 import { createAgentSetups } from "../src/agent-setup.ts";
 
 const TIME = "2026-12-29T10:00:00.000Z";
@@ -139,10 +145,10 @@ describe("the first read of a client being connected", () => {
     const call = s.call("claude-code", { read: "d-card" });
     s.tell();
     expect(s.all.report()).toMatchObject({ read: null, candidates: [{ call }] });
-    // A call that is none of them ends nothing.
-    s.all.end(call + 1);
+    // One that read nothing of it ends nothing.
+    s.all.end("codex");
     expect(s.all.active).toBe(true);
-    s.all.end(call);
+    s.all.end("claude-code");
     expect(s.all.report()).toMatchObject({ read: { call }, candidates: [] });
   });
 
@@ -156,6 +162,29 @@ describe("the first read of a client being connected", () => {
       s.tell();
       expect(s.all.report()).toMatchObject({ read: null, candidates: [{ agent }] });
     }
+  });
+
+  test("whoever reads again keeps its place, and is still the one that is said", () => {
+    const s = begun("other");
+    s.call("one", { read: "d-card" });
+    s.tell();
+    s.call("two", { read: "d-card" });
+    s.tell();
+    const call = s.call("one", { read: "d-card" });
+    s.tell();
+    expect(s.all.report()?.candidates.map(({ agent }) => agent)).toEqual(["one", "two"]);
+    s.all.end("one");
+    expect(s.all.report()).toMatchObject({ read: { call, agent: "one" } });
+  });
+
+  test("past the most that show, the last to come are offered", () => {
+    const s = begun("other");
+    const names = Array.from({ length: MAX_SETUP_CANDIDATES + 1 }, (_, at) => `agent ${at}`);
+    for (const name of names) {
+      s.call(name, { read: "d-card" });
+      s.tell();
+    }
+    expect(s.all.report()?.candidates.map(({ agent }) => agent)).toEqual(names.slice(1));
   });
 
   test("what the others at work do meanwhile is not told as the new one's", () => {
@@ -178,7 +207,7 @@ describe("the first read of a client being connected", () => {
     const call = s.call("claude-code", { read: "d-card" });
     s.tell();
     expect(s.all.report()).toMatchObject({ read: null, candidates: [{ call }] });
-    s.all.end(call);
+    s.all.end("claude-code");
     expect(s.all.report()).toMatchObject({
       project: "Shop, on design.example.com",
       read: { call },

@@ -920,7 +920,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     bridge.send({ type: "copy-snippet", client, form });
   const setupActions: SetupActions = {
     copy: (client) => copyText(client, "request"),
-    end: (read) => bridge.send({ type: "agent-setup", read }),
+    end: (agent) => bridge.send({ type: "agent-setup", agent }),
   };
 
   function showConnect(): void {

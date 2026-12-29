@@ -71,7 +71,7 @@ import {
   readAgentsStatus,
   type SetupText,
 } from "./agents.ts";
-import { type AgentClient, isAgentClient } from "./agent-fields.ts";
+import { type AgentClient, isAgentClient, isName as isAgentName } from "./agent-fields.ts";
 import {
   type CodeAnswer,
   type GivenCode,
@@ -353,7 +353,7 @@ export type RendererMessage =
    * Ends the connection of a client that the panel follows (#32): the read of call `read` is that of the
    * agent it is about, as the person says, or with `null`, it is followed no more.
    */
-  | { type: "agent-setup"; read: number | null }
+  | { type: "agent-setup"; agent: string | null }
   /** The human picked the client whose snippets the Agents panel shows: the next report has it. */
   | { type: "agents-client"; client: AgentClient }
   /**
@@ -882,11 +882,11 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       return valid({ type: "tab-move", id: fields.id, index: fields.index });
     }
     case "agent-setup": {
-      const shape = exactKeys(fields, ["type", "read"]);
+      const shape = exactKeys(fields, ["type", "agent"]);
       if (shape !== undefined) return shape;
-      const { read } = fields;
-      if (read !== null && !isId(read)) return invalid("agent-setup: `read` is not a call.");
-      return valid({ type: "agent-setup", read });
+      const { agent } = fields;
+      if (agent !== null && !isAgentName(agent)) return invalid("agent-setup: not an agent.");
+      return valid({ type: "agent-setup", agent });
     }
     case "agents-client": {
       const shape = exactKeys(fields, ["type", "client"]);

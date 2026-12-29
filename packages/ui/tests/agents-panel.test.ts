@@ -356,7 +356,7 @@ describe("an agent being connected (#32)", () => {
     const skip = buttonIn(cardIn(a.root()), "Skip");
     skip!.focus();
     await click(skip);
-    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", read: null }]);
+    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", agent: null }]);
     await a.show({});
     expect(cardIn(a.root())).toBeNull();
     expect(a.container.ownerDocument.activeElement).toBe(a.root());
@@ -393,7 +393,17 @@ describe("an agent being connected (#32)", () => {
       "codex-mcp-client",
     ]);
     await click(rows[1]?.querySelector("button"));
-    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", read: 5 }]);
+    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", agent: "codex-mcp-client" }]);
+  });
+
+  test("one that reads again leaves its button where it is, the keys on it", async () => {
+    const a = agents();
+    await a.show({ setup: { ...SETUP, candidates: [read()] } });
+    const yes = a.root()?.querySelector<HTMLElement>(".od-setup-reads button");
+    yes!.focus();
+    await a.show({ setup: { ...SETUP, candidates: [read({ call: 8 })] } });
+    expect(a.container.ownerDocument.activeElement).toBe(yes!);
+    expect(yes!.isConnected).toBe(true);
   });
 
   test("its first read shows the agent, the project, the file and the time, and moves nothing", async () => {
@@ -412,7 +422,7 @@ describe("an agent being connected (#32)", () => {
     expect(a.container.querySelector(".od-document")?.outerHTML).toBe(before!);
     expect(a.sent).toHaveLength(sent);
     await click(buttonIn(card, "Dismiss"));
-    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", read: null }]);
+    expect(a.sentOf("agent-setup")).toEqual([{ type: "agent-setup", agent: null }]);
   });
 
   test("for a server elsewhere, the dialog says where the token comes from, and has none", async () => {
