@@ -335,6 +335,82 @@ test("artboards whose width only a render tells do not overlap, however they com
   expect(await server.stop()).toBe(0);
 });
 
+test("the size styles tell of an artboard is the one Chrome gives it, and the rest is measured", async () => {
+  const server = await start();
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+  const { pageId } = await call("create_file", { name: "sizes" });
+  await call("set_token", { name: "--w", type: "dimension", value: "30rem" });
+  const told = [
+    "width: 390px; height: 844px",
+    "width: var(--w); height: 10em; font-size: 20px",
+    "width: 100.3px; height: 50px; padding: 7px 11px",
+    "width: 100px; height: 50px; padding: 7px 60px; box-sizing: border-box",
+    "width: 100px; height: 50px; border: 3px solid red",
+    "width: 100px; height: 50px; border-left-width: 9px",
+    "width: 100px; height: 50px; border-left-style: solid",
+    "width: 100px; height: 50px; max-width: 80px; min-height: 70px; padding: 5px",
+    "width: 100px; height: 50px; display: inline-flex; aspect-ratio: 1",
+    "width: 100px; height: 50px; display: grid; position: absolute; margin: 10px",
+  ];
+  const tags = ["div", "p", "section", "article", "header", "footer", "main", "nav", "aside"];
+  const { diagnostics } = await call("insert_html", {
+    parent: pageId,
+    html:
+      told.map((style) => `<div style="${style}">Some words</div>`).join("") +
+      tags.map((tag) => `<${tag} style="width: 90px; height: 40px"><b>x</b></${tag}>`).join(""),
+  });
+  expect(diagnostics).toEqual([]);
+  type Board = { id: string; width: number | null; height: number | null; measured?: string[] };
+  const boardsOf = async (args: Record<string, unknown>) =>
+    ((await call("get_tree", args)) as { node: { children: Board[] } }).node.children.map(
+      ({ id, width, height }) => ({ id, width, height }),
+    );
+  const read = await boardsOf({ nodeId: pageId });
+  expect(read).toHaveLength(told.length + tags.length);
+  expect(read.filter(({ width, height }) => width === null || height === null)).toEqual([]);
+  expect(read).toEqual(await boardsOf({ nodeId: pageId, measure: true }));
+
+  // A ratio lets the content widen one placed absolutely, whatever its `width`: only a render tells.
+  const ratio = (await call("create_page", { name: "Ratio" }))["pageId"];
+  await call("insert_html", {
+    parent: ratio,
+    html: ["absolute", "relative"]
+      .map(
+        (position) =>
+          `<div style="position: ${position}; aspect-ratio: 1; width: 90px; height: 90px">` +
+          `<div style="width: 200px; height: 9px"></div></div>`,
+      )
+      .join(""),
+  });
+  const shown = await boardsOf({ nodeId: ratio, measure: true });
+  expect(shown.map(({ width }) => width)).toEqual([200, 90]);
+  for (const [i, { width, height }] of (await boardsOf({ nodeId: ratio })).entries()) {
+    expect([shown[i]?.width, null]).toContain(width);
+    expect([shown[i]?.height, null]).toContain(height);
+  }
+
+  // Left to its content: get_document_info renders it, as get_tree does when asked.
+  const other = (await call("create_page", { name: "Content" }))["pageId"];
+  await call("insert_html", {
+    parent: other,
+    html: `<div style="width: 200px"><div style="margin: 30px; height: 60px; border: 1px solid red"></div></div>`,
+  });
+  const { document } = (await call("get_document_info")) as {
+    document: { pages: { artboards: Board[] }[] };
+  };
+  expect(document.pages.at(-1)?.artboards).toMatchObject([
+    // The margins of the child are its artboard's: none adds to its height.
+    { width: 200, height: 62, measured: ["height"] },
+  ]);
+  const { node } = (await call("get_tree", { nodeId: other, depth: 2, measure: true })) as {
+    node: { children: { height: number; children: { box: unknown }[] }[] };
+  };
+  expect(node.children[0]?.height).toBe(62);
+  expect(node.children[0]?.children[0]?.box).toEqual({ x: 30, y: 0, width: 140, height: 62 });
+  expect(await server.stop()).toBe(0);
+});
+
 test("an image the library does not hold is missing, and lint says so", async () => {
   const server = await start();
   const call = async (tool: string, args?: Record<string, unknown>) =>

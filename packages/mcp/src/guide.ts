@@ -27,6 +27,7 @@ import {
   URL_PROPERTY,
   WORKING_MARK_TTL_MS,
 } from "@opendesign/core";
+import { INFO_NAME_LIMIT, MAX_INFO_ENTRIES } from "./document-info.ts";
 import { FONT_WAIT_MS } from "./fonts.ts";
 import { codeTopic } from "./guide-code.ts";
 import { devicesTopic } from "./guide-devices.ts";
@@ -178,8 +179,19 @@ function supportedCss(): string[] {
 
 const WORKFLOW = [
   "## How to work",
-  "1. **Read before you write.** get_tree lists pages and artboards with their IDs; get_tree on " +
-    "an ID goes deeper. find_nodes searches by name, text, type, tag, style or token. A color in " +
+  "1. **Read before you write.** get_document_info first, for a design you do not know: its " +
+    "`pages` and their `artboards` (`x` and `y` on the canvas, `width`, `height`), the `fonts` its " +
+    "styles mean and its `tokens`. A size left to the content is rendered to be known, and named " +
+    "in `measured`; it is `null` with `display: none`, or when that fails, and `diagnostics` " +
+    "says why. A font is " +
+    "`installed`, `cached` (downloaded by the app) or `missing`, one still downloading too; " +
+    "`null`, the app cannot tell. It lists at most " +
+    `${MAX_INFO_ENTRIES} pages, artboards in all, fonts and modes, beside their counts: ` +
+    "`cut` on a page, `pagesCut`, `fontsCut` and `modesCut` say that some are left out, and " +
+    `\`nameCut\` that a name is over ${INFO_NAME_LIMIT} characters. get_tree lists every page ` +
+    "with all its artboards, their place and size too (`null` for one left to the content: it " +
+    "renders nothing); on an ID, it goes deeper, and with `measure` it renders what it reads and " +
+    "gives each node's `box`. find_nodes searches by name, text, type, tag, style or token. A color in " +
     "its `value` is found however it is written (`#6b655d`, `rgb(107, 101, 93)`), alone or in a " +
     "shadow or a gradient, and through a token as it is in `mode`: `via` then names it " +
     "(`var(--ink)`). `location` says where each match is (`Page › Artboard › Parent`), `path` " +
