@@ -1379,6 +1379,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       working: signal(editor.working()),
       selectedText: signal(null),
     };
+    keepHeld(created, held);
     open = created;
     const target = created;
     // Another design: there is no way back from this one to that.
@@ -1497,6 +1498,12 @@ export function startRenderer(options: RendererOptions): Renderer {
     const notes = open.notes.settle();
     settleHuman(open);
     return notes === null ? refused : [...refused, notes];
+  }
+
+  /** The notes say it to their field: they are typed in until they are sent, unlike a gesture. */
+  function keepHeld(current: Open, held: boolean): void {
+    current.held = held;
+    current.notes.held.value = held;
   }
 
   function settleHuman(current: Open): void {
@@ -1834,7 +1841,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         showStatus(null);
       }
       // The document it was shown from may be another object by now: nothing more is written there.
-      if (open !== null) open.held = true;
+      if (open !== null) keepHeld(open, true);
       closeDocument();
       present(target, held);
       actions.changed();
@@ -1864,11 +1871,11 @@ export function startRenderer(options: RendererOptions): Renderer {
     settle,
     hold() {
       const refused = settle();
-      if (open !== null) open.held = true;
+      if (open !== null) keepHeld(open, true);
       return refused;
     },
     release() {
-      if (open !== null) open.held = false;
+      if (open !== null) keepHeld(open, false);
     },
     history: undoOrRedo,
     viewState: () => open?.editor.viewState(),

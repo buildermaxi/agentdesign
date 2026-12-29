@@ -27,9 +27,14 @@ export type NotesDraft = {
   useTheirs(): void;
   /** As `Draft.settle`. */
   settle(): string | null;
+  /** The document is held (`Renderer.hold`): nothing more is to be typed. */
+  readonly held: Signal<boolean>;
   /** What would be lost if the document stopped being shown. */
   pending(): PendingField[];
 };
+
+/** How many times notes were typed in on this page. */
+let revision = 0;
 
 export function createNotesDraft(
   notes: ReadonlySignal<string>,
@@ -39,6 +44,7 @@ export function createNotesDraft(
   /** The notes when the typing began. */
   const base = signal("");
   const message = signal<string | null>(null);
+  const held = signal(false);
   const conflict = computed(() => text.value !== null && notes.value !== base.value);
   // The same words on both sides: there is nothing left to write.
   effect(() => {
@@ -72,7 +78,9 @@ export function createNotesDraft(
     text,
     conflict,
     message,
+    held,
     type(next) {
+      revision++;
       if (text.peek() === null) base.value = notes.peek();
       text.value = next;
       message.value = null;
@@ -95,7 +103,7 @@ export function createNotesDraft(
     },
     pending() {
       const own = text.peek();
-      return own === null ? [] : [{ label: "project notes", text: own, target: "" }];
+      return own === null ? [] : [{ label: "project notes", text: own, target: "", revision }];
     },
   };
 }

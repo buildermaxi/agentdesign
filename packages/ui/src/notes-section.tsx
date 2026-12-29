@@ -24,7 +24,7 @@ export function NotesSection({ host }: { host: PanelHost }) {
 function Notes({ host }: { host: PanelHost }) {
   const writable = useContext(Writable);
   const notes = host.store.notes.value;
-  const { text, conflict, message, type, commit, keepMine, useTheirs } = host.notes;
+  const { text, conflict, message, held, type, commit, keepMine, useTheirs } = host.notes;
   const shown = text.value ?? notes;
   const field = useRef<HTMLTextAreaElement>(null);
   // By hand: writing the value it has already would move the caret.
@@ -48,7 +48,7 @@ function Notes({ host }: { host: PanelHost }) {
         aria-label="Project notes"
         aria-describedby="od-notes-hint"
         aria-invalid={shown.length > MAX_NOTES_LENGTH || undefined}
-        readOnly={!writable}
+        readOnly={!writable || held.value}
         placeholder="Who it is for, its tone, what to avoid…"
         onInput={(event) => type(event.currentTarget.value)}
         onBlur={commit}

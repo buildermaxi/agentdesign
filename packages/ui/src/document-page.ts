@@ -202,8 +202,16 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
   /** Ends what the person is doing, and answers once the server has all of it, or will not. */
   async function settle(id: number): Promise<void> {
     const refused = renderer.hold();
+    const before = new Set(renderer.pendingFields().map((field) => JSON.stringify(field)));
     await answered();
     const lost = [...refused];
+    // Typed while the server answered: no hold has sent it.
+    const pending = renderer.pendingFields();
+    const late = pending.filter((field) => !before.has(JSON.stringify(field)));
+    if (late.length > 0) {
+      const labels = late.map(({ label }) => label).join(", ");
+      lost.push(`what you just typed is not in the document yet (${labels})`);
+    }
     if (following !== null) {
       const { shared } = following;
       if (following.sharing.fields.length > 0) lost.push("you have unsaved field edits");
@@ -215,15 +223,16 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
     }
     const last = following?.shared.lastUnsent ?? null;
     const field = following?.sharing.fields.at(-1);
+    const revision = pending.find((one) => one.revision !== undefined)?.revision;
+    const typed = [
+      ...(field === undefined ? [] : [`field ${field.id}`]),
+      ...(revision === undefined ? [] : [`typed ${revision}`]),
+    ];
     bridge.send({
       type: "settled",
       id,
       lost: lost.length === 0 ? null : lost.join("; "),
-      last: field
-        ? `${pageName} ${last ?? 0} field ${field.id}`
-        : last === null
-          ? null
-          : `${pageName} ${last}`,
+      last: last === null && typed.length === 0 ? null : [pageName, last ?? 0, ...typed].join(" "),
     });
   }
 
