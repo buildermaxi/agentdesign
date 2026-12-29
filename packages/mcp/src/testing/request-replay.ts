@@ -294,7 +294,15 @@ async function notSaved({ call, file, path }: Play, patient = false): Promise<st
         JSON.stringify(sorted(styles)) ===
         JSON.stringify(sorted(onDisk.nodes[nodeIds[i]!]?.styles ?? {})),
     );
-    return same === true ? { problem: null } : null;
+    // A reply and a resolution are saved apart from the styles, by a host that answers first.
+    const { comments } = (await call("get_comments", { file })) as {
+      comments: { id: string; resolved: boolean; replies: unknown[] }[];
+    };
+    const told = comments.every(({ id, resolved, replies }) => {
+      const one = onDisk.comments[id];
+      return one?.resolved === resolved && Object.keys(one.replies).length === replies.length;
+    });
+    return same === true && told ? { problem: null } : null;
   });
   return said === null ? problem : said.problem;
 }

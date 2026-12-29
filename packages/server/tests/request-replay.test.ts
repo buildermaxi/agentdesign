@@ -15,6 +15,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startAppHost } from "../src/app-host.ts";
+import { writeDesignFile } from "../src/asset-usage.ts";
 import { serve } from "../src/serve.ts";
 import { NO_RENDERS, output, startRemote } from "./remote-fixtures.ts";
 import { until } from "./sync-sockets.ts";
@@ -83,6 +84,13 @@ test("the app's server: each failing case is caught, each control passes", async
         closed() {},
         report() {},
       },
+      {
+        // A slow disk: what is read right after an answer is not there yet.
+        writeFile: async (...write) => {
+          await Bun.sleep(150);
+          return writeDesignFile(...write);
+        },
+      },
     );
     try {
       const url = `${host.origin}/mcp`;
@@ -148,7 +156,10 @@ test("the server of another machine: the same, and what the agent does once its 
       },
     });
     expect(problems(results)).toEqual([]);
-    expect(caught(results)).toEqual({ ...CAUGHT, permission: "Tool commit_transaction not found" });
+    expect(caught(results)).toEqual({
+      ...CAUGHT,
+      permission: expect.stringMatching(/^read-only: /),
+    });
     expect(results).toHaveLength(10);
   } finally {
     await remote.close();
