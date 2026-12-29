@@ -505,8 +505,15 @@ describe("an app that goes away while it answers (#263)", () => {
  * request on to `app`. `cut` has it answer that status once the app made the call.
  */
 function gateway(status: number | null) {
-  const state: { status: number | null; app: string; cut: number | null; calls: number } = {
+  const state: {
+    status: number | null;
+    said: string;
+    app: string;
+    cut: number | null;
+    calls: number;
+  } = {
     status,
+    said: "No.",
     app: "",
     cut: null,
     calls: 0,
@@ -515,7 +522,7 @@ function gateway(status: number | null) {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
-      if (state.status !== null) return new Response("No.", { status: state.status });
+      if (state.status !== null) return new Response(state.said, { status: state.status });
       const body = await request.text();
       if (body.includes('"tools/call"')) state.calls += 1;
       const headers = new Headers(request.headers);
@@ -566,7 +573,7 @@ describe("a bridge to a server behind a proxy (#20)", () => {
     expect(guide).toContain(SERVER_INSTRUCTIONS);
   });
 
-  test.each([502, 504, 524])(
+  test.each([500, 502, 503, 504, 524])(
     "a write whose answer it replaced with %d is unknown, and not sent again",
     async (cut) => {
       const { host, session } = memoryFixture();
@@ -582,6 +589,40 @@ describe("a bridge to a server behind a proxy (#20)", () => {
       expect(Object.values(session.document.pages).map((page) => page.name)).toEqual(["Once"]);
     },
   );
+});
+
+test("a call the server itself says it did not make, as it stops, is refused and not unknown", async () => {
+  const { url, state } = gateway(null);
+  state.app = (await serve({ documents: singleDocument(memoryFixture().host) })).url;
+  const agent = await bridged(url, "stdio-agent", "modern");
+  state.status = 503;
+  state.said = JSON.stringify({
+    jsonrpc: "2.0",
+    error: { code: -32000, message: "The server is stopping." },
+    id: null,
+  });
+  const refused = toolError(await agent.call("create_page", { name: "P" }));
+  expect(refused).toMatchObject({ kind: "host", reason: "request-refused" });
+});
+
+const withSecrets = (url: string) => `${url.replace("://", "://ann:s3cret@")}?key=t0ken#fr4gment`;
+
+test("what the agent is told of the address has none of its secrets", async () => {
+  const secrets = /ann|s3cret|t0ken|fr4gment/;
+  const down = await bridged(
+    withSecrets(`http://127.0.0.1:${await freePort()}/mcp`),
+    "stdio-agent",
+    "modern",
+  );
+  const refusing = await bridged(withSecrets(gateway(404).url), "stdio-agent", "modern");
+  for (const { client, call } of [down, refusing]) {
+    expect(client.getInstructions()).toContain("/mcp");
+    expect(client.getInstructions()).not.toMatch(secrets);
+    // oxlint-disable-next-line no-await-in-loop -- one session after the other
+    const error = toolError(await call("create_page", { name: "P" }));
+    expect(error.message).toContain("/mcp");
+    expect(error.message).not.toMatch(secrets);
+  }
 });
 
 test("a bridge to another machine says whose server to start, not an app of this one", () => {

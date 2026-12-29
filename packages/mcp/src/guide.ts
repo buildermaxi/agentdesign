@@ -340,8 +340,13 @@ const workflow = (connection: Connection) => [
     "call undo_my_changes: it leaves the user's and other agents' changes alone, and undoes " +
     "nothing if one of theirs came after one of yours on the same thing. Of nodes one inside the " +
     "other, its answer names only the outermost, and a count of all: an artboard `removed` took " +
-    "what it held with it. You are your client's " +
-    "name: clients sharing a name, or sending none, count as one author. To take back only the " +
+    "what it held with it. " +
+    (connection.caller === undefined
+      ? "You are your client's name: clients sharing a name, or sending none, count as one author. "
+      : `You are \`${connection.caller}\`, whatever your client calls itself: every client that ` +
+        "connects with this access counts as one author, and undoes or rolls back the others' work " +
+        "as its own. ") +
+    "To take back only the " +
     "last part, call checkpoint before each step you may regret (a new direction, a restyle), " +
     "then undo_my_changes with `to`, its `checkpointId`: your changes after it are undone, those " +
     "before it stay. What an earlier undo_my_changes took back stays undone. A checkpoint is " +
@@ -355,7 +360,7 @@ const workflow = (connection: Connection) => [
     "and screenshot, then commit_transaction (refused if the document changed meanwhile: read " +
     "again and start over) or rollback_transaction. The user sees nothing until the commit; " +
     "to be watched while you work, write without one. A transaction is bound to the document it " +
-    "began on, one at a time there per client name, and is rolled back after " +
+    `began on, one at a time there per ${connection.caller === undefined ? "client name" : "access"}, and is rolled back after ` +
     `${TRANSACTION_IDLE_MS / 60_000} minutes without a call naming it, or when that document ` +
     "closes. undo_my_changes is refused until then, as is checkpoint: commit or roll back first.",
   files(connection),

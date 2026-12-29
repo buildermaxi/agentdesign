@@ -2559,7 +2559,7 @@
           "refused": {
             "kind": "transaction",
             "reason": "transaction-open",
-            "message": "A transaction is already open on this document under your client name (0 changes staged): commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name may own it."
+            "message": "A transaction is already open on this document under your name (0 changes staged): commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name, or the same access, may own it."
           }
         },
         {
@@ -2573,7 +2573,7 @@
           "refused": {
             "kind": "transaction",
             "reason": "transaction-open",
-            "message": "A transaction is open on this document under your client name: set_text was not run. Pass its `transactionId` to write into it, or commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name may own it."
+            "message": "A transaction is open on this document under your name: set_text was not run. Pass its `transactionId` to write into it, or commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name, or the same access, may own it."
           }
         },
         {
@@ -2583,7 +2583,7 @@
           "refused": {
             "kind": "transaction",
             "reason": "transaction-open",
-            "message": "A transaction is open on this document under your client name: undo_my_changes was not run. Commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name may own it."
+            "message": "A transaction is open on this document under your name: undo_my_changes was not run. Commit or roll it back first. If it is yours and you lost its ID, rollback_transaction without an ID drops it. Another client with the same name, or the same access, may own it."
           }
         },
         {
@@ -2866,7 +2866,7 @@
           "refused": {
             "kind": "transaction",
             "reason": "no-transaction",
-            "message": "No transaction is open under your client name: nothing to roll back."
+            "message": "No transaction is open under your name: nothing to roll back."
           }
         },
         {

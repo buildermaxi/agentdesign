@@ -25,6 +25,10 @@ export type Place =
   | { kind: "folder"; path: string }
   | { kind: "project"; id: string; name: string };
 
+/** Whose name a caller's writes, marks and claims are under, in the words of a tool or the guide. */
+export const ownName = ({ caller }: Connection) =>
+  caller === undefined ? "your client's name" : "the name of your access";
+
 const NEEDS: readonly ToolNeed[] = [
   "document",
   "assets",

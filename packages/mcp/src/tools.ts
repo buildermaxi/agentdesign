@@ -98,7 +98,7 @@ import {
   type Transactions,
   type TransactionView,
 } from "./transactions.ts";
-import { type Connection, missingService } from "./connection.ts";
+import { type Connection, missingService, ownName } from "./connection.ts";
 import { buildGuide, GUIDE_TOPIC_NAMES, type GuideTopic, guideTopics } from "./guide.ts";
 import {
   type FontDiagnostic,
@@ -760,13 +760,13 @@ function transactionOpenRefusal(tool: string, staged: boolean): Outcome {
       kind: "transaction",
       reason: "transaction-open",
       message:
-        `A transaction is open on this document under your client name: ${tool} was not run. ` +
+        `A transaction is open on this document under your name: ${tool} was not run. ` +
         (staged
           ? "Pass its `transactionId` to write into it, or commit or roll it back first. "
           : "Commit or roll it back first. ") +
         "If it is yours and " +
         "you lost its ID, rollback_transaction without an ID drops it. Another client with the " +
-        "same name may own it.",
+        "same name, or the same access, may own it.",
     },
   };
 }
@@ -2261,9 +2261,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "create_file",
     needs: ["app"],
     annotations: writes(false, false),
-    description:
+    description: ({ place }) =>
       "Creates a design file with one page and opens it in a tab: at `path`, its missing folders " +
-      "created, or in the user's projects folder. Never replaces a file (`already-exists`). " +
+      `created, or in the ${place?.kind === "folder" ? "folder served" : "user's projects folder"}. ` +
+      "Never replaces a file (`already-exists`). " +
       "Returns `path`, to pass as `file` to the calls about it, and `pageId`.",
     inputSchema: z
       .strictObject({
@@ -2300,8 +2301,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "list_files",
     needs: ["app"],
     annotations: READ_ONLY,
-    description:
-      "Lists the user's design files, as their Home shows them, the latest changed first: " +
+    description: ({ references, place }) =>
+      (references
+        ? "Lists the designs of this project"
+        : place?.kind === "folder"
+          ? "Lists the design files of the folder served"
+          : "Lists the user's design files, as their Home shows them") +
+      ", the latest changed first: " +
       "`path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` " +
       "(no longer on disk). To work in the file the user names, pass part of its name as " +
       "`query`, then open_file its `path`. `total` counts every match; `nextCursor` is " +
@@ -2387,9 +2393,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "start_working_on_nodes",
     transaction: "live",
     annotations: writes(false, true),
-    description:
+    description: (connection) =>
       "Shows the user, on the canvas, which artboards you work on: those holding " +
-      "`nodeIds`, marked with your client's name. Replaces your marks before. They last " +
+      `\`nodeIds\`, marked with ${ownName(connection)}. ` +
+      "Replaces your marks before. They last " +
       `until finish_working_on_nodes, or ${WORKING_MARK_TTL_MS / 60_000} minutes without a ` +
       "write from you.",
     inputSchema: z.strictObject({
@@ -2429,10 +2436,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     // A second call right after finds nothing left to undo. An undo may bring back a style naming
     // a Google Fonts family the app lacks: the window then downloads it.
     annotations: writes(true, true, true),
-    description:
+    description: (connection) =>
       `Undoes every change of yours still in the history (its last ${HISTORY_LIMIT} ` +
-      "entries), in one undo step, and no one else's. Clients with the same name, " +
-      `or with none (\`${FALLBACK_AGENT_ID}\`), count as one. Returns ` +
+      "entries), in one undo step, and no one else's. " +
+      (connection.caller === undefined
+        ? `Clients with the same name, or with none (\`${FALLBACK_AGENT_ID}\`), count as one. `
+        : "Clients with the same access count as one. ") +
+      "Returns " +
       "`entries`, how many were undone, `changes`, what that touched (outermost nodes only), " +
       "`changeCount`, how many in all, and `olderDropped`: true if, without `to`, older changes " +
       "of yours stay. If someone else has since changed the same things, nothing is undone: error " +
@@ -2573,10 +2583,11 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     routing: "named",
     annotations: writes(true, true),
-    description:
+    description: (connection) =>
       "Drops the transaction and ends it: the document is as if it never began. Without " +
-      "`transactionId`, drops the one open under your client's name: only for one of yours " +
-      "whose ID you lost, as a client with the same name may own it. Returns `transactionId`, " +
+      `\`transactionId\`, drops the one open under ${ownName(connection)}: only for one of yours ` +
+      `whose ID you lost, as a client with the same ${connection.caller === undefined ? "name" : "access"} may own it. ` +
+      "Returns `transactionId`, " +
       "the one dropped.",
     inputSchema: z.strictObject({
       transactionId: id("The transaction's ID.").optional(),
@@ -2667,8 +2678,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "claim_comment",
     transaction: "live",
     annotations: writes(false, true),
-    description:
-      "Takes a comment before you work on it: the user sees your client's name on its pin. " +
+    description: (connection) =>
+      `Takes a comment before you work on it: the user sees ${ownName(connection)} on its pin. ` +
       `It lasts until it is resolved, release_comment, or ${WORKING_MARK_TTL_MS / 60_000} ` +
       "minutes without a write from you (claim again to keep it). Refused if another agent " +
       "has it: `already-claimed`, with `claimedBy`.",
@@ -3421,6 +3432,31 @@ function refusal(error: ToolError, unknownIds: string[] | undefined): Outcome {
 }
 
 /**
+ * The refusal of a call that a caller who may now only read could make when it could write: with a
+ * `transactionId`, or for a topic of the guide on writing. The schema would refuse it as a mistake.
+ */
+function formerCall(name: unknown, args: unknown, connection: Connection): Outcome | undefined {
+  const tool = TOOLS.find((each) => each.name === name);
+  if (tool === undefined || connection.writes || typeof args !== "object" || args === null) {
+    return undefined;
+  }
+  const { transactionId, topic } = args as Record<string, unknown>;
+  const topics = guideTopics(connection);
+  const former = GUIDE_TOPIC_NAMES.find((each) => each === topic && !topics.has(each));
+  const why =
+    transactionId !== undefined && tool.transaction === "staged"
+      ? "`transactionId` is for those who may write. Without it, the design is read as it is."
+      : tool.name === "get_guide" && former !== undefined
+        ? `\`${former}\` is on writing.`
+        : undefined;
+  if (why === undefined) return undefined;
+  return hostError({
+    reason: "read-only",
+    message: `${tool.name} was not run: your access to this project is to read it, and ${why} ${ASK_ACCESS}`,
+  });
+}
+
+/**
  * The refusal of tool `name` for a connection it is not served to, to a client that calls it all the
  * same: from the list of when it could, or of another host. `undefined` for a tool it has, and for a
  * name that is no tool.
@@ -3452,7 +3488,8 @@ export function registerTools(
 ): void {
   for (const tool of TOOLS) tool.register(server, services, connection, options);
   server.server.use("tools/call", async (request, ctx, next) => {
-    const refused = notServed(request.params?.name, connection);
+    const { name, arguments: args } = request.params ?? {};
+    const refused = notServed(name, connection) ?? formerCall(name, args, connection);
     return refused === undefined ? await next(request, ctx) : toResult(refused);
   });
 }

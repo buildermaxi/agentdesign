@@ -327,10 +327,10 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
       kind: "transaction",
       reason: "transaction-open",
       message:
-        `A transaction is already open on this document under your client name (${writes} change` +
+        `A transaction is already open on this document under your name (${writes} change` +
         `${writes === 1 ? "" : "s"} staged): commit or roll it back first. If it is yours and ` +
         "you lost its ID, rollback_transaction without an ID drops it. Another client with the " +
-        "same name may own it.",
+        "same name, or the same access, may own it.",
     };
   }
 
@@ -574,7 +574,7 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
             kind: "transaction",
             reason: "several-transactions",
             message:
-              "Transactions are open under your client name on several documents: nothing was " +
+              "Transactions are open under your name on several documents: nothing was " +
               `rolled back. Pass \`transactionId\`, or \`file\`, one of: ${files.join(", ")}.`,
             files,
           };
@@ -584,7 +584,7 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
             ok: false,
             kind: "transaction",
             reason: "no-transaction",
-            message: "No transaction is open under your client name: nothing to roll back.",
+            message: "No transaction is open under your name: nothing to roll back.",
           };
         }
         if (mine.committing) return committingFailure();
@@ -667,8 +667,7 @@ const DOCUMENT_CHANGED = "The document was closed while this call ran: nothing w
 const ENDING_TEXT: Readonly<Record<TransactionEnding, string>> = {
   committed: "was committed",
   "rolled-back": "was rolled back",
-  "rolled-back-by-name":
-    "was rolled back by a rollback_transaction without an ID, under your client name",
+  "rolled-back-by-name": "was rolled back by a rollback_transaction without an ID, under your name",
   "timed-out": `ended after ${TRANSACTION_IDLE_MS / 60_000} minutes without a call naming it, and was rolled back`,
   "document-closed": "ended because its document was closed",
   "app-quitting": "ended because the app quit",

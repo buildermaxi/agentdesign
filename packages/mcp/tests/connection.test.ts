@@ -175,7 +175,6 @@ describe("a caller who may only read", () => {
     expect(guide).not.toContain("## Supported CSS");
     const { prompts } = await client.listPrompts();
     expect(prompts.map((prompt) => prompt.name)).toEqual(["design-review"]);
-    expectSchemaRefusal(await call("get_guide", { topic: "import" }));
   });
 
   test("is refused a tool of its former list with why and what to do, and nothing is written", async () => {
@@ -195,6 +194,37 @@ describe("a caller who may only read", () => {
     const { client } = await connectAs("remoteReader");
     await expect(client.getPrompt({ name: "port-a-screen" })).rejects.toThrow("to read it");
     await expect(client.getPrompt({ name: "nope" })).rejects.toThrow("nope");
+  });
+});
+
+describe("a caller the host verified", () => {
+  test("is told that its access makes its writes its own, never the name its client gives", async () => {
+    const connected = await connectAs("remoteWriter");
+    const texts = await guidanceOf(connected);
+    const wrong = texts.filter(([, text]) =>
+      /client(?:'s|s with the same| with the same) name|per client name|sharing a name/.test(text),
+    );
+    expect(wrong.map(([where]) => where)).toEqual([]);
+    const { guide } = output<{ guide: string }>(await connected.call("get_guide"));
+    expect(guide).toContain("every client that connects with this access counts as one author");
+  });
+});
+
+describe("an argument of when the caller could write", () => {
+  test("is refused as the access that ended, not as a mistake", async () => {
+    const { call } = await connectAs("remoteReader");
+    for (const [tool, args] of [
+      ["get_tree", { transactionId: "t-1" }],
+      ["get_guide", { topic: "import" }],
+      ["get_guide", { topic: "css" }],
+    ] as const) {
+      // oxlint-disable-next-line no-await-in-loop -- one call after the other
+      const error = toolError(await call(tool, args));
+      expect(error).toMatchObject({ kind: "host", reason: "read-only" });
+      expect(error.message).toContain("get_guide `access`");
+    }
+    expectSchemaRefusal(await call("get_guide", { topic: "colors" }));
+    expectSchemaRefusal(await call("get_tree", { nope: 1 }));
   });
 });
 

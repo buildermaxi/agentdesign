@@ -24,6 +24,21 @@ test("the reference has every tool, topic and prompt as they are served", async 
   }
 });
 
+/** The line of `tool` in the table. */
+const row = (tool: string) =>
+  referenceParts()
+    .tools?.split("\n")
+    .find((line) => line.startsWith(`| \`${tool}\` |`)) ?? "";
+
+test("a tool described otherwise to some connections has what each is told", () => {
+  expect(row("get_guide")).toContain(
+    "**Remote, read:** Returns `guide`, Markdown for agents: how to inspect",
+  );
+  expect(row("create_file")).toContain("**Remote, write:**");
+  expect(row("list_files")).toContain("**Remote:**");
+  expect(row("create_page")).not.toContain("**");
+});
+
 test("a page with no place for a part is refused, not left without it", () => {
   expect(() => withReference("# Tools\n")).toThrow("No place");
 });

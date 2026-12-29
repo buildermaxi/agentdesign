@@ -29,12 +29,28 @@ function descriptionFor(tool: ToolDefinition, connection: Connection): string {
     },
   };
   // Only described: nothing here is called.
-  tool.register(server as unknown as McpServer, {} as ToolServices, connection);
+  const services = connection.references ? { references: {} } : {};
+  tool.register(server as unknown as McpServer, services as ToolServices, connection);
   return description;
 }
 
 /** The first sentence, which says what a tool does: the rest is for who calls it. */
 const summary = (description: string) => /^.*?[^.]\.(?= |$)/s.exec(description)?.[0] ?? description;
+
+/** The same for every connection that has the tool, each other wording after whose it is. */
+function summaries(tool: ToolDefinition): string {
+  const usual = summary(descriptionFor(tool, FULL_CONNECTION));
+  const served = profiles.filter(({ connection }) => tool.servedTo(connection));
+  const others = Map.groupBy(served, ({ connection }) => summary(descriptionFor(tool, connection)));
+  others.delete(usual);
+  return [
+    usual,
+    ...[...others].map(([text, whose]) => {
+      const both = [remoteWriter, remoteReader].every((each) => whose.includes(each));
+      return `**${both ? "Remote" : whose.map(({ title }) => title).join("; ")}:** ${text}`;
+    }),
+  ].join("<br>");
+}
 
 const renders = ({ needs }: ToolDefinition) => needs.includes("renderer");
 const reads = ({ annotations }: ToolDefinition) => annotations.readOnlyHint;
@@ -48,7 +64,7 @@ function toolTables(): string {
   return groups
     .map(([title, holds]) => {
       const rows = TOOLS.filter(holds).map((tool) =>
-        [`\`${tool.name}\``, summary(descriptionFor(tool, FULL_CONNECTION))].concat(
+        [`\`${tool.name}\``, summaries(tool)].concat(
           profiles.map(({ connection }) => mark(tool.servedTo(connection))),
         ),
       );

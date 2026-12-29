@@ -34,7 +34,7 @@ export function accessTopic(connection: Connection): string[] {
     "1. **List the tools again** (`tools/list`), or ask the user to reconnect this server in your " +
       "client. A client that keeps the former list needs a new session.",
     "2. **A refused call was not made**, and is not made later by itself. With `access-ended`, " +
-      "`save-unknown`, `outcome-unknown` or no answer at all, part of it may have been: read the design " +
+      "`save-unknown`, `outcome-unknown`, an HTTP error of 500 or more, or no answer at all, part of it may have been: read the design " +
       "before you do it again.",
     "3. **Given the right to write again**, read the design first: others may have changed it. " +
       "get_guide with no topic has how to work with the access you have now.",

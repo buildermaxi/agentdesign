@@ -51,6 +51,21 @@ const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: "0.0.0
 
 const isHere = ({ hostname }: URL) => hostname === "127.0.0.1" || hostname === "localhost";
 
+/** `url` as the agent is told it: what it may hold of a secret is for the server alone. */
+const shown = ({ origin, pathname }: URL) => `${origin}${pathname}`;
+
+/** What `cause` says, which may quote the address. */
+function said(url: URL, cause: unknown): string {
+  const { href, username, password, search, hash } = url;
+  const login = username === "" ? "" : `${username}:${password}@`;
+  return [href, login, search, hash]
+    .filter((secret) => secret !== "")
+    .reduce(
+      (text, secret) => text.replaceAll(secret, secret === href ? shown(url) : ""),
+      asError(cause).message,
+    );
+}
+
 /** What has to run for `url` to answer. */
 const whatToStart = (url: URL) =>
   isHere(url)
@@ -63,7 +78,7 @@ const whatToStart = (url: URL) =>
  */
 export const notRunningInstructions = (url: URL) =>
   [
-    `When this session started, agentdesign did not answer at ${url.href}: it has no tools yet. This text is of that moment, and stays the same once agentdesign runs.`,
+    `When this session started, agentdesign did not answer at ${shown(url)}: it has no tools yet. This text is of that moment, and stays the same once agentdesign runs.`,
     `1. Ask the user to ${whatToStart(url)}.`,
     "2. List the tools again: your client is told once they are there.",
     "3. Call get_guide first: it has how to work here. With `access`, it has the instructions this text would have held.",
@@ -73,7 +88,7 @@ export const notRunningInstructions = (url: URL) =>
 /** The same when something answered at `url`, and refused: the access, not the start, is to fix. */
 const refusedInstructions = (url: URL, status: number | undefined) =>
   [
-    `When this session started, agentdesign at ${url.href} refused the connection (HTTP ${status}): it gave no tools. This text is of that moment.`,
+    `When this session started, agentdesign at ${shown(url)} refused the connection (HTTP ${status}): it gave no tools. This text is of that moment.`,
     `1. Tell the user. ${WHY_REFUSED[status ?? 0] ?? "The server's owner finds why in its log."}`,
     "2. Then list the tools again, and call get_guide first: it has how to work here, and with `access` what you may do.",
     "If there are still none, ask the user to restart this session.",
@@ -391,8 +406,8 @@ type Relayed<T> = { ok: true; value: T } | { ok: false; failure: RelayFailure };
 /**
  * Runs `request` on the app's client. A JSON-RPC error from the app is the agent's, rethrown
  * unchanged. An HTTP refusal (a status, such as 413 for a request too large) comes from an app
- * that runs: the connection stays. Any other failure, a proxy's own answer included, means the app cannot be reached, and the
- * next request connects again.
+ * that runs: the connection stays. Any other failure, an error of the server or of a proxy in its
+ * place included, is as an app that cannot be reached, and the next request connects again.
  */
 async function relay<T>(
   app: AppConnection,
@@ -423,21 +438,23 @@ async function relay<T>(
 const statusOf = (cause: unknown) => (cause instanceof SdkHttpError ? cause.status : undefined);
 
 /**
- * Whether a proxy answered in the place of a server it cannot reach, or that did not answer it in
- * time. Not 503: `agentdesign serve --remote` says it itself, of a call it did not make.
+ * Whether the request was refused before anything was done. An error of the server, or of a proxy in
+ * its place, does not say so: the call may have been made. Only the 503 of `agentdesign serve
+ * --remote` does, which it answers as it stops, in place of the call.
  */
-const isGatewayError = (cause: unknown) => {
-  const status = statusOf(cause) ?? 0;
-  return status === 502 || status === 504 || status >= 520;
-};
+function isRefusal(cause: unknown): cause is SdkHttpError {
+  const status = statusOf(cause);
+  if (status === undefined || status < 500) return status !== undefined;
+  return status === 503 && asError(cause).message.includes('"jsonrpc":"2.0"');
+}
 
 function relayFailure(url: URL, cause: unknown): RelayFailure {
-  if (cause instanceof SdkHttpError && !isGatewayError(cause)) {
+  if (isRefusal(cause)) {
     const why = WHY_REFUSED[cause.status ?? 0];
     return {
       reason: "request-refused",
       message:
-        `agentdesign at ${url.href} refused the request (HTTP ${cause.status}): ${cause.message}` +
+        `agentdesign at ${shown(url)} refused the request (HTTP ${cause.status}): ${said(url, cause)}` +
         (why === undefined ? "" : ` ${why} Do not send it again before that.`),
     };
   }
@@ -453,7 +470,7 @@ function callFailure(url: URL, failure: RelayFailure): RelayFailure {
   return {
     reason: "outcome-unknown",
     message:
-      `agentdesign at ${url.href} stopped answering while this call ran: what it asks may or may ` +
+      `agentdesign at ${shown(url)} stopped answering while this call ran: what it asks may or may ` +
       "not have been done. Do not make a change again before you know: once agentdesign runs, open " +
       "the file with open_file and read it.",
   };
@@ -472,8 +489,8 @@ function neverSent(error: unknown): boolean {
 
 function notRunningMessage(url: URL, cause: unknown): string {
   return (
-    `agentdesign is not running, or does not answer at ${url.href}: ${whatToStart(url)}, ` +
-    `then try again. (${asError(cause).message})`
+    `agentdesign is not running, or does not answer at ${shown(url)}: ${whatToStart(url)}, ` +
+    `then try again. (${said(url, cause)})`
   );
 }
 

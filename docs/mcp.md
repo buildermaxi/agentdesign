@@ -41,7 +41,7 @@ offers, not that a render will succeed.
 
 ## Tools
 
-The first sentence of each tool's description. Several designs may be open: each tool about one takes `file`.
+The first sentence of each tool's description, and that of the connections told otherwise. Several designs may be open: each tool about one takes `file`.
 
 <!-- generated: tools -->
 ### Read
@@ -51,14 +51,14 @@ The first sentence of each tool's description. Several designs may be open: each
 | `list_fonts` | Lists the families a `font-family` can use, each `{ family, faces }` (`400,700i`: regular, bold italic): `installed` (null with `installedError` if unreadable) and `cached`, downloaded from Google Fonts. | yes | – | – | – |
 | `get_tree` | Returns the tree, without styles: `pages`, each with its artboards, or `node`, the subtree of `nodeId`. | yes | yes | yes | yes |
 | `get_node` | Returns `node`, all of one node: `name`, `named`, `type`, `tag`, `styles`, a Text's `text` and styled `ranges` (`{ start, end, styles }`), an Image's `src`, an Svg's `markup`, `hidden`, `locked`, `parent`, `index` and the IDs of its `children`; or a page's `name`, `index` and artboards. | yes | yes | yes | yes |
-| `export_html` | Returns `html`: a node and everything inside it, with inline styles and layer names, which insert_html reads back identically. | yes | yes | yes | yes |
+| `export_html` | Returns `html`: a node and everything inside it, with inline styles and layer names, which insert_html reads back identically.<br>**Remote, read:** Returns `html`: a node and everything inside it, with inline styles and layer names. | yes | yes | yes | yes |
 | `get_jsx` | Returns `code`: a node as a React component with inline `style` objects, for a codebase; `css`, its tokens; `assets`, the `file` of each image `src`. | yes | yes | yes | yes |
 | `get_tailwind` | As get_jsx, with Tailwind CSS 4 classes; `unsupported` lists what no class can hold. | yes | yes | yes | yes |
 | `get_tokens` | Returns `modes`, the token modes (the first is the default), and `tokens`, each with `name`, `type`, `values` (per mode, as stored) and `value` (in the first mode); one that points to another token also has `aliases` and `resolved`, per mode. | yes | yes | yes | yes |
 | `find_nodes` | Lists, in document order, nodes that meet every criterion given. | yes | yes | yes | yes |
-| `get_guide` | Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and the list of its topics. | yes | yes | yes | yes |
+| `get_guide` | Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and the list of its topics.<br>**Remote, read:** Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its topics. | yes | yes | yes | yes |
 | `get_document_info` | Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`, else the only open file, else the active one (or null): `name`, `path`, `schema`, `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk). | yes | yes | yes | yes |
-| `list_files` | Lists the user's design files, as their Home shows them, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk). | yes | yes | yes | yes |
+| `list_files` | Lists the user's design files, as their Home shows them, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Folder:** Lists the design files of the folder served, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Remote:** Lists the designs of this project, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk). | yes | yes | yes | yes |
 | `get_selection` | Returns `nodes`, what the user has selected, in order, as get_tree entries, and its `file`: what they call "this". | yes | yes | yes | yes |
 | `list_checkpoints` | Returns `checkpoints`, yours, oldest first: `id`, `name`, `time`, `entries` (how many undo_my_changes would undo) and `expired: true` if it would refuse. | yes | yes | yes | – |
 | `get_transaction_diff` | Returns `diff`, what the transaction changes so far: `nodes` `added`, `removed`, `moved` (`from`, `to`) and `changed` (each property's value `before` and `after`), `pages`, `tokens` and `comments` the same way, and `modes`, or null when unchanged. | yes | yes | yes | – |
@@ -69,7 +69,7 @@ The first sentence of each tool's description. Several designs may be open: each
 
 | Tool | Does | App | Folder | Remote, write | Remote, read |
 | --- | --- | --- | --- | --- | --- |
-| `screenshot` | Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel): look at it after each set of writes. | yes | yes | yes | yes |
+| `screenshot` | Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel): look at it after each set of writes.<br>**Remote, read:** Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel). | yes | yes | yes | yes |
 | `get_computed_styles` | Measures nodes as Chrome lays them out. | yes | yes | yes | yes |
 | `lint` | Checks a node and everything inside it as Chrome renders it. | yes | yes | yes | yes |
 | `render_breakpoints` | Renders an artboard at several widths, without changing it. | yes | yes | yes | yes |
@@ -81,7 +81,7 @@ The first sentence of each tool's description. Several designs may be open: each
 | Tool | Does | App | Folder | Remote, write | Remote, read |
 | --- | --- | --- | --- | --- | --- |
 | `insert_html` | Inserts HTML as nodes under `parent` (a page: each top-level element is an artboard) at `index`, or in place of `replace`, deleted with its content (refused if the HTML yields no node). | yes | yes | yes | – |
-| `add_image` | Adds an image to the local library. | yes | – | yes | – |
+| `add_image` | Adds an image to the local library.<br>**Remote, write:** Adds an image to the project's library. | yes | – | yes | – |
 | `add_google_font` | Downloads a Google Fonts family into the app. | yes | – | – | – |
 | `set_styles` | Merges CSS into the styles of each of `nodeIds`: give `style` or `declarations`, or `updates` to style nodes differently. | yes | yes | yes | – |
 | `set_text` | Replaces the text of a Text node: give `text`, which keeps its styled ranges, or `html`, inline markup that replaces them, and returns `diagnostics`. | yes | yes | yes | – |
@@ -104,9 +104,9 @@ The first sentence of each tool's description. Several designs may be open: each
 | `rename_page` | Renames a page of the document. | yes | yes | yes | – |
 | `delete_page` | Deletes a page with everything on it, in one undo step. | yes | yes | yes | – |
 | `move_page` | Moves a page to `index` among the pages, counted without it. | yes | yes | yes | – |
-| `open_file` | Opens a design file in a tab and shows it to the user; the others stay open. | yes | yes | yes | yes |
-| `create_file` | Creates a design file with one page and opens it in a tab: at `path`, its missing folders created, or in the user's projects folder. | yes | yes | yes | – |
-| `start_working_on_nodes` | Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with your client's name. | yes | yes | yes | – |
+| `open_file` | Opens a design file in a tab and shows it to the user; the others stay open.<br>**Remote:** Opens a design of this project; the others stay open. | yes | yes | yes | yes |
+| `create_file` | Creates a design file with one page and opens it in a tab: at `path`, its missing folders created, or in the user's projects folder.<br>**Folder:** Creates a design file with one page and opens it in a tab: at `path`, its missing folders created, or in the folder served.<br>**Remote, write:** Creates a design with one page in this project, and opens it. | yes | yes | yes | – |
+| `start_working_on_nodes` | Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with your client's name.<br>**Remote, write:** Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with the name of your access. | yes | yes | yes | – |
 | `finish_working_on_nodes` | Removes the marks start_working_on_nodes set for you, in `file` or in every open file: call it when you are done. | yes | yes | yes | – |
 | `undo_my_changes` | Undoes every change of yours still in the history (its last 250 entries), in one undo step, and no one else's. | yes | yes | yes | – |
 | `undo_comment_changes` | undo_my_changes for one comment: undoes only your writes whose `forComment` is its ID. | yes | yes | yes | – |
@@ -114,7 +114,7 @@ The first sentence of each tool's description. Several designs may be open: each
 | `begin_transaction` | Opens a transaction: writes staged on a copy of the document, unseen by the user, that you check (get_transaction_diff, screenshot), then apply as one undo step (commit_transaction) or drop (rollback_transaction). | yes | yes | yes | – |
 | `commit_transaction` | Applies the transaction to the document as one undo step, and ends it. | yes | yes | yes | – |
 | `rollback_transaction` | Drops the transaction and ends it: the document is as if it never began. | yes | yes | yes | – |
-| `claim_comment` | Takes a comment before you work on it: the user sees your client's name on its pin. | yes | yes | yes | – |
+| `claim_comment` | Takes a comment before you work on it: the user sees your client's name on its pin.<br>**Remote, write:** Takes a comment before you work on it: the user sees the name of your access on its pin. | yes | yes | yes | – |
 | `release_comment` | Gives back a comment you claimed and will not resolve. | yes | yes | yes | – |
 | `reply_to_comment` | Adds your reply to a comment's thread, shown to the user on the canvas: say what you did, or ask what you need to know. | yes | yes | yes | – |
 | `resolve_comment` | Marks a comment resolved, which its pin shows on the canvas, or unresolved again. | yes | yes | yes | – |
@@ -158,7 +158,7 @@ access of that moment, never by what the client remembers.
 | It has no access to the project any more | HTTP 404, the same as for a project that does not exist | The server's owner gives it back; the same token works again |
 | Its token ended or was revoked | HTTP 401 | The server's owner gives another, for a new connection |
 | The app or the server was not running when a stdio session started | An empty list of tools, and instructions that say so | Start it, list the tools again, then `get_guide`: the instructions stay those of the start |
-| The answer to a write was lost | `outcome-unknown`, or no answer | Read the design first. agentdesign never sends a write again by itself |
+| The answer to a write was lost | `outcome-unknown`, an HTTP error of 500 or more, or no answer | Read the design first. agentdesign never sends a write again by itself |
 
 If the client still shows the former tools, or none:
 
