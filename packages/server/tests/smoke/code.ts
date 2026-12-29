@@ -357,7 +357,10 @@ const TEXT_OF = `(properties) =>
     const id = element.dataset.odId ?? element.parentElement.dataset.of;
     return [id, properties.map((property) => property + ": " + computed.getPropertyValue(property)
       // As far as four decimals of a size, times two, say.
-      .replace(/\\d+\\.\\d+(?=px)/g, (px) => Number(px).toFixed(2)))];
+      .replace(/\\d+\\.\\d+(?=px)/g, (px) => Number(px).toFixed(2))
+      // And a mix of colors as a color of 8 bits.
+      .replace(/color\\(srgb ([\\d. ]+)\\)/, (_, parts) =>
+        "rgb(" + parts.split(" ").map((part) => Math.round(part * 255)).join(", ") + ")"))];
   }))`;
 type Texts = Record<string, string[]>;
 async function texts(html: string): Promise<Texts> {
@@ -424,6 +427,9 @@ describe("a node exported from inside an artboard, in a box with its `inherited`
         `<button style="display: flex">${text}</button><button style="display: flex; font-size: 1.5em; color: blue">${text}</button>` +
         `<h2 style="display: flex">${text}</h2><div style="font-size: 80%">${text}<div style="font-size: smaller">${text}</div></div>` +
         `<div style="font-size: calc(2px + 1em)">${text}</div>` +
+        `<div style="font-size: clamp(0.9em, (1rem + 20%) * 2 / 3, max(1.1em, 10px))">${text}</div>` +
+        `<div style="color: color-mix(in srgb, currentcolor, blue)">${text}` +
+        `<div style="color: color-mix(in srgb, currentcolor 20%, currentcolor)">${text}</div></div>` +
         `<div style="font-weight: bolder; color: currentColor">${text}</div><div style="font-weight: lighter">${text}</div>` +
         `<p style="font-size: 0.5em; color: currentColor; font-weight: lighter">Own</p>` +
         `<button style="font-size: 0.5em; color: currentColor; font-weight: bolder">Own</button></div>`,

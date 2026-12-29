@@ -30,7 +30,7 @@ import {
   renderComponent,
   rewriteHtml,
 } from "./code.ts";
-import { cloneDocument, seededRandom, workspace } from "./helpers.ts";
+import { cloneDocument, growthRatio, seededRandom, workspace } from "./helpers.ts";
 
 type Exported = Extract<ExportCodeResult, { ok: true }>;
 
@@ -97,6 +97,35 @@ const headed = (styles: string) => `<h2 style="display: flex${styles}">${ICON}<s
 const inButton = (styles: string) =>
   `<div style="font-size: 20px; color: red; font-weight: 700; letter-spacing: 2px; white-space: nowrap">` +
   `<button style="display: flex${styles}">${ICON}<span>x</span></button></div>`;
+
+/** A text "x" in `depth` elements styled `each`, in one styled `first`. */
+const nested = (depth: number, first: string, each: string) =>
+  `<div style="${first}">${`<div style="${each}">`.repeat(depth)}<p>x</p>${"</div>".repeat(depth)}</div>`;
+
+/** `inherited` and `css` of the text "x", with these tokens, in each mode. */
+const inModes = (html: string, tokens: Record<string, [string, string, string]>) => {
+  const { w, ids } = design("<div></div>");
+  w.ok("addMode", { name: "dark" });
+  for (const [name, [type, light, dark]] of Object.entries(tokens)) {
+    w.ok("setToken", { name, type, value: light });
+    w.ok("setToken", { name, type, value: dark, mode: "dark" });
+  }
+  w.ok("insertHtml", { parent: ids[0], html });
+  const id = Object.keys(w.doc.nodes).find((each) => w.doc.nodes[each]?.type === "Text");
+  return ["default", "dark"].map((mode) => {
+    const { inherited, css } = done(exportJsx(w.doc, id as NodeId, { mode }));
+    return { inherited, css };
+  });
+};
+
+/** Reads an export whose lengths have so many digits. */
+const readDigits = (length: number) => {
+  const digits = "1".repeat(length);
+  inheritedBy(
+    `<div style="font-size: 10px"><p>x</p></div>`,
+    `font-size: 20px; letter-spacing: 0.${digits}px; word-spacing: 0.${digits}em`,
+  );
+};
 
 describe("exportJsx", () => {
   test("writes a component: elements, inline styles, text and icons", () => {
@@ -265,16 +294,105 @@ describe("exportJsx", () => {
 
   test.each([
     ["1.5em", "20px", "30px"],
-    ["150%", "2rem", "3rem"],
+    ["150%", "2rem", "48px"],
     ["larger", "20px", "24px"],
     ["1.5em", "large", "27px"],
-    ["1.5em", "calc(1px + 1rem)", "calc(calc(1px + 1rem) * 1.5)"],
-    ["calc(2px + 1em)", "20px", "calc(2px + 20px)"],
+    ["1.5em", "calc(1px + 1rem)", "25.5px"],
+    ["calc(2px + 1em)", "20px", "22px"],
+    ["calc((1em - 2px)*2/3 + 1px*pi)", "20px", "15.1416px"],
+    ["clamp(0.9em, 30px, max(1.1em, 110%))", "20px", "22px"],
+    ["min(1em, 1rem)", "20px", "16px"],
     ["12px", "20px", "12px"],
   ])("a font size of %s in %s is %s", (inner, outer, size) => {
     const html = `<div style="font-size: ${inner}"><p>x</p></div>`;
     expect(inheritedBy(html, `font-size: ${outer}`)).toEqual({ "font-size": size });
   });
+
+  describe("tokens around the node", () => {
+    const SIZE: [string, string, string] = ["dimension", "100%", "125%"];
+    const LENGTH: [string, string, string] = ["dimension", "20px", "30px"];
+    const COLOR: [string, string, string] = ["color", "#ff0000", "#00ff00"];
+
+    test.each<[string, string, Record<string, [string, string, string]>, Styles]>([
+      ["font-size: var(--a)", "", { "--a": SIZE }, { "font-size": "var(--a)" }],
+      [
+        "font-size: var(--a)",
+        "font-size: 1.5em",
+        { "--a": LENGTH },
+        { "font-size": "calc(var(--a) * 1.5)" },
+      ],
+      [
+        "font-size: var(--a)",
+        "font-size: 1.5em",
+        { "--a": SIZE },
+        { "font-size": "calc(var(--a) * 1.5)" },
+      ],
+      [
+        "color: var(--a)",
+        "color: color-mix(in srgb, currentcolor, var(--b))",
+        { "--a": COLOR, "--b": COLOR },
+        { color: "color-mix(in srgb,var(--a),var(--b))" },
+      ],
+      [
+        "font-size: var(--a); letter-spacing: 0.1em",
+        "font-size: 10px",
+        { "--a": LENGTH },
+        { "font-size": "10px", "letter-spacing": "calc(var(--a) * 0.1)" },
+      ],
+    ])("%s > %s keeps them: only `css` changes with the mode", (outer, inner, tokens, expected) => {
+      const [light, dark] = inModes(
+        `<div style="${outer}"><div style="${inner}"><p>x</p></div></div>`,
+        tokens,
+      );
+      expect(light?.inherited).toEqual(expected);
+      expect(dark?.inherited).toEqual(expected);
+      expect(light?.css).toContain("--a: ");
+      expect(dark?.css).not.toBe(light?.css as string);
+    });
+
+    test("one that counts from a size around it is worked out in the mode", () => {
+      const html = `<div style="font-size: 20px"><div style="font-size: var(--a)"><p>x</p></div></div>`;
+      expect(inModes(html, { "--a": SIZE }).map(({ inherited }) => inherited)).toEqual([
+        { "font-size": "20px" },
+        { "font-size": "25px" },
+      ]);
+    });
+
+    test("an `em` of a size in percent is worked out: elsewhere a percentage is of something else", () => {
+      const html = `<div style="font-size: var(--a); letter-spacing: 0.1em"><div style="font-size: 10px"><p>x</p></div></div>`;
+      expect(inModes(html, { "--a": SIZE }).map(({ inherited }) => inherited)).toEqual([
+        { "font-size": "10px", "letter-spacing": "1.6px" },
+        { "font-size": "10px", "letter-spacing": "2px" },
+      ]);
+    });
+  });
+
+  test("sizes and colors that count from one another stay short, however deep", () => {
+    const { w, ids } = design("<div></div>");
+    w.ok("setToken", { name: "--a", type: "dimension", value: "20px" });
+    w.ok("setToken", { name: "--b", type: "color", value: "red" });
+    for (const [first, each] of [
+      ["font-size: 20px", "font-size: clamp(0.9em, 1em, 1.1em)"],
+      ["font-size: var(--a)", "font-size: clamp(0.9em, 1em, 1.1em)"],
+      ["font-size: var(--a)", "font-size: 1.01em"],
+      ["color: red", "color: color-mix(in srgb, currentcolor, currentcolor)"],
+      ["color: var(--b)", "color: color-mix(in srgb, currentcolor, currentcolor)"],
+      ["color: var(--b)", "color: color-mix(in srgb, currentcolor, blue 1%)"],
+    ] as const) {
+      const [id] = w.ok<{ nodeIds: NodeId[] }>("insertHtml", {
+        parent: ids[0],
+        html: nested(60, first, each),
+      }).output.nodeIds as [NodeId];
+      let text = id;
+      while (w.doc.nodes[text]?.type !== "Text") text = getChildren(w.doc, text)[0] as NodeId;
+      const { inherited } = done(exportJsx(w.doc, text));
+      expect(JSON.stringify(inherited).length, `${first} > ${each}`).toBeLessThan(500);
+    }
+  });
+
+  test("a long number is read in a time that follows its length", () => {
+    expect(growthRatio(readDigits, 5_000, 40_000)).toBeLessThan(24);
+  }, 60_000);
 
   test("a length in `em` is that of the node that sets it", () => {
     expect(

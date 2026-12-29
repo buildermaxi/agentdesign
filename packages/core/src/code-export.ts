@@ -1,7 +1,9 @@
 import { assetHash } from "./asset-reference.ts";
+import { formatHex, parseColor } from "./color.ts";
 import { stylesCompactor } from "./css-compact.ts";
 import { resolveStyleValue, type Styles } from "./css-styles.ts";
 import type { Document, Node, NodeId, NodeTag, TextNode } from "./document.ts";
+import { fontSizePixels, PAGE_FONT_SIZE, replaceEms } from "./font-size.ts";
 import {
   documentInMode,
   type ExportHtmlOptions,
@@ -98,9 +100,9 @@ const INHERITED_BY_BUTTON: ReadonlySet<string> = new Set([
 /** Chrome's own text styles of a `button`, where they are not those of a page. */
 const BUTTON_TEXT: Readonly<Styles> = {
   "font-family": "Arial",
-  "font-size": "13.3333px",
   "text-align": "center",
 };
+const BUTTON_SIZE: FontSize = { css: "13.3333px", pixels: 13.3333 };
 
 /** How a kind of code writes the styles of an element. */
 type StyleWriter = {
@@ -270,7 +272,7 @@ function exportCode(
   }
 
   const { tag, styles: own } = doc.nodes[nodeId] as Node;
-  const relative = (property: string) => fromAround(doc, property, own[property]) !== undefined;
+  const relative = (property: string) => fromAround(doc, property, own[property]);
   // A line is drawn in the color and for the size of what is around the node.
   const lined = Object.hasOwn(inherited, "text-decoration-line");
   const taken = [...INHERITED_PROPERTIES, ...LINE_PROPERTIES].filter((property) => {
@@ -321,33 +323,33 @@ function placeOf(doc: Document, id: NodeId): { place: Place; inherited: Styles }
 function inheritedStyles(doc: Document, above: readonly Node[], node: Node): Styles {
   let inherited: Styles = {};
   /** The font size of the node that sets each property, for its lengths in `em`. */
-  const sizes = new Map<string, string | undefined>();
+  const sizes = new Map<string, FontSize | undefined>();
+  let size: FontSize | undefined;
   let line: Styles = {};
   let around: Styles | undefined;
   for (const { tag, styles } of above) {
     const own = { ...TAG_STYLES[tag], ...styles };
     // What the element's own size, color and weight may count from, a button's too.
-    const { "font-size": sizeAround, color: colorAround, "font-weight": weightAround } = inherited;
+    const { color: colorAround, "font-weight": weightAround } = inherited;
+    const sizeAround = size;
     if (stopsLine(tag, styles, around)) line = {};
     if (tag === "button") {
       const kept = Object.entries(inherited).filter(([name]) => INHERITED_BY_BUTTON.has(name));
       inherited = { ...Object.fromEntries(kept), ...BUTTON_TEXT };
+      size = BUTTON_SIZE;
     }
     const ownSize = own["font-size"];
-    if (ownSize !== undefined) {
-      const counted = fromAround(doc, "font-size", ownSize);
-      inherited["font-size"] = counted === undefined ? ownSize : fontSizeIn(counted, sizeAround);
-    }
-    const size = inherited["font-size"];
+    if (ownSize !== undefined) size = fontSizeIn(doc, ownSize, sizeAround);
+    if (size !== undefined) inherited["font-size"] = size.css;
     for (const property of INHERITED_PROPERTIES) {
       const value = own[property];
       if (value === undefined || property === "font-size") continue;
-      const counted = fromAround(doc, property, value);
-      if (counted === undefined) inherited[property] = value;
-      else if (property === "font-weight") {
-        const weight = resolveStyleValue(property, weightAround ?? "400", doc.tokens);
-        inherited[property] = weightIn(counted, weight);
-      } else inherited[property] = counted.replaceAll("currentcolor", colorAround ?? "black");
+      const counts = fromAround(doc, property, value);
+      inherited[property] = !counts
+        ? value
+        : property === "font-weight"
+          ? weightIn(doc, value, weightAround)
+          : colorIn(doc, value, colorAround);
       sizes.set(property, size);
     }
     const drawn = own["text-decoration-line"];
@@ -361,19 +363,21 @@ function inheritedStyles(doc: Document, above: readonly Node[], node: Node): Sty
         "text-decoration-line": [...lines].join(" "),
         "text-decoration-style": own["text-decoration-style"] ?? "solid",
         "text-decoration-color": color === "currentcolor" ? (inherited["color"] ?? "black") : color,
-        "text-decoration-thickness": emsIn(own["text-decoration-thickness"] ?? "auto", size),
+        "text-decoration-thickness": emsIn(
+          doc,
+          "text-decoration-thickness",
+          own["text-decoration-thickness"] ?? "auto",
+          size,
+        ),
       };
     }
     around = styles;
   }
 
-  for (const [property, size] of sizes) {
+  for (const [property, of] of sizes) {
     const value = inherited[property];
-    if (value === undefined || size === inherited["font-size"]) continue;
-    // A token's own value may be in `em` too.
-    const literal = resolveStyleValue(property, value, doc.tokens) ?? value;
-    const counted = emsIn(literal, size, property === "line-height");
-    if (counted !== literal) inherited[property] = counted;
+    if (value !== undefined && of?.css !== size?.css)
+      inherited[property] = emsIn(doc, property, value, of);
   }
   if (node.type === "Image" || node.type === "Svg") return inherited;
   if (stopsLine(node.tag, node.styles, around)) return inherited;
@@ -398,66 +402,92 @@ function stopsLine(tag: NodeTag, styles: Styles, around: Styles | undefined): bo
   return display.startsWith("inline-");
 }
 
-/** The values that count from what the parent has, of the properties where that is not a length's `em`. */
+/** The values that count from what the parent has, of the properties where one may. */
 const FROM_AROUND: Readonly<Record<string, RegExp>> = {
   "font-size": /\d(?:em\b|%)|^(?:larger|smaller)$/,
   "font-weight": /^(?:bolder|lighter)$/,
   color: /currentcolor/,
 };
+/** A length in `em`, and for a line height a percentage too, counts from the font size. */
+const EMS = /\dem\b/;
+const EMS_OR_PERCENTS = /\d(?:em\b|%)/;
 
-/** `value`, its tokens read, when it counts from what the parent has for `property`. */
-function fromAround(
-  doc: Document,
-  property: string,
-  value: string | undefined,
-): string | undefined {
+/** Whether `value` counts from what the parent has for `property`, by itself or by a token of its own. */
+function fromAround(doc: Document, property: string, value: string | undefined): boolean {
   const counts = FROM_AROUND[property];
-  if (counts === undefined || value === undefined) return undefined;
-  const literal = resolveStyleValue(property, value, doc.tokens) ?? value;
-  return counts.test(literal) ? literal : undefined;
+  return counts !== undefined && value !== undefined && counts.test(readTokens(doc, value, counts));
+}
+
+/** `value` with the tokens whose own value is one of `counts` written out, and the others kept. */
+function readTokens(doc: Document, value: string, counts: RegExp): string {
+  let read = value;
+  for (const name of tokenReferences(value)) {
+    const literal = resolveStyleValue("", `var(${name})`, doc.tokens);
+    if (literal !== undefined && counts.test(literal)) {
+      read = read.replaceAll(`var(${name})`, literal);
+    }
+  }
+  return read;
+}
+
+/** A font size as CSS and in pixels, in the mode shown. */
+type FontSize = { css: string; pixels: number };
+
+/** Past this, a value is worked out: those that count from one another would not end growing. */
+const MAX_WORKED = 200;
+const rounded = (value: number) => String(Number(value.toFixed(4)));
+
+/** The font size `value` gives in a parent of size `around`, which is the page's when `undefined`. */
+function fontSizeIn(doc: Document, value: string, around: FontSize | undefined): FontSize {
+  const outer = around?.pixels ?? PAGE_FONT_SIZE;
+  const literal = resolveStyleValue("font-size", value, doc.tokens) ?? value;
+  const pixels = fontSizePixels(literal, outer) ?? outer;
+  // On a page as around the artboard, a token says the same.
+  const kept = around === undefined && value.includes("var(");
+  if (kept || !fromAround(doc, "font-size", value)) return { css: value, pixels };
+  // One count of a size that has a token keeps it: more than one, and nested ones would double each time.
+  const [, count, unit] = /^([\d.]+)(em|%)$/.exec(value) ?? [];
+  if (around?.css.includes("var(") === true && count !== undefined) {
+    const css = `calc(${around.css} * ${rounded(Number(count) / (unit === "%" ? 100 : 1))})`;
+    if (css.length <= MAX_WORKED) return { css, pixels };
+  }
+  return { css: `${rounded(pixels)}px`, pixels };
+}
+
+/** `value` of `property` with its lengths in `em` worked out of `size`, for a node of another size. */
+function emsIn(doc: Document, property: string, value: string, size: FontSize | undefined): string {
+  const percents = property === "line-height";
+  const { css, pixels } = size ?? { css: "medium", pixels: PAGE_FONT_SIZE };
+  // A percentage or an `em` is of something else in another property.
+  const token = css.includes("var(") && !fromAround(doc, "font-size", css);
+  return replaceEms(readTokens(doc, value, percents ? EMS_OR_PERCENTS : EMS), percents, (count) =>
+    token ? `calc(${css} * ${rounded(count)})` : `${rounded(count * pixels)}px`,
+  );
+}
+
+/** Color `value`, which has `currentcolor` in it, where the text around is of color `around`. */
+function colorIn(doc: Document, value: string, around = "black"): string {
+  const read = readTokens(doc, value, FROM_AROUND["color"] as RegExp);
+  const [before = "", ...after] = read.split("currentcolor");
+  if (after.length === 1) {
+    const text = before + around + after[0];
+    if (text.length <= MAX_WORKED) return text;
+  }
+  const [mixed, outer] = [read, around].map(
+    (each) => resolveStyleValue("color", each, doc.tokens) ?? each,
+  ) as [string, string];
+  const color = parseColor(mixed.replaceAll("currentcolor", outer));
+  return color === null ? around : formatHex(color);
 }
 
 /** What `bolder` and `lighter` come to in a parent of weight `around`. */
-function weightIn(value: string, around = "400"): string {
-  const weight = around === "bold" ? 700 : around === "normal" ? 400 : Number(around);
-  if (value === "bolder")
+function weightIn(doc: Document, value: string, around = "400"): string {
+  const outer = resolveStyleValue("font-weight", around, doc.tokens) ?? around;
+  const weight = outer === "bold" ? 700 : outer === "normal" ? 400 : Number(outer);
+  if (value === "bolder") {
     return weight < 350 ? "400" : weight < 550 ? "700" : String(Math.max(weight, 900));
+  }
   return weight < 100 ? String(weight) : weight < 550 ? "100" : weight < 750 ? "400" : "700";
-}
-
-/** Chrome's sizes, for the names a font size may have. */
-const NAMED_SIZES: Readonly<Record<string, string>> = {
-  "xx-small": "9px",
-  "x-small": "10px",
-  small: "13px",
-  medium: "16px",
-  large: "18px",
-  "x-large": "24px",
-  "xx-large": "32px",
-  "xxx-large": "48px",
-};
-
-/** The font size `value` comes to in a parent of size `around`. */
-function fontSizeIn(value: string, around: string | undefined): string {
-  if (value === "larger") return times(around, 1.2);
-  if (value === "smaller") return times(around, 1 / 1.2);
-  return emsIn(value, around, true);
-}
-
-/** `value` with each length in `em`, and each percentage with `percents`, worked out of font size `size`. */
-function emsIn(value: string, size: string | undefined, percents = false): string {
-  return value.replaceAll(/(?<![\w.-])(-?\d*\.?\d+)(em\b|%)/g, (written, count, unit) => {
-    if (unit === "em") return times(size, Number(count));
-    return percents ? times(size, Number(count) / 100) : written;
-  });
-}
-
-/** `count` times a font size, which is the canvas's own when no node sets one. */
-function times(size = "medium", count: number): string {
-  const known = NAMED_SIZES[size] ?? size;
-  const [, number, unit] = /^(\d*\.?\d+)(px|rem)$/.exec(known) ?? [];
-  if (number === undefined) return `calc(${known} * ${Number(count.toFixed(4))})`;
-  return `${Number((Number(number) * count).toFixed(4))}${unit}`;
 }
 
 /**

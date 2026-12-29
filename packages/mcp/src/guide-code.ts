@@ -11,7 +11,8 @@ export function codeTopic(): string[] {
       "inline `style` object with string values, or Tailwind CSS 4 classes.",
     "- **`css`**: with `var` (the default of `tokens`), a `:root` rule with each token the code uses, and " +
       "those they point to, as they are in `mode`. Put it in a stylesheet of the page. For another mode, " +
-      "ask again with that `mode`: only `css` changes. With `resolved`, the values are in the code and " +
+      "ask again with that `mode`: `css` changes, and `inherited` where a token counts from what is " +
+      "around it (`font-size: 125%`). With `resolved`, the values are in the code and " +
       "there is no `css`.",
     `- **\`assets\`**: each image the code shows, as \`{ file, src }\`: \`image-9f86d081884c\` is the name ` +
       "in the code, always the same for an image, and `src` its `asset://` reference here. Put the " +
