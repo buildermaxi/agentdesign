@@ -10,6 +10,7 @@ import {
   redact,
   type Run,
   type RunReport,
+  whyNotOffline,
 } from "./smoke-report.ts";
 
 /** The report of a main run where each of `wanted` ran a check that passed. */
@@ -93,6 +94,30 @@ describe("the runs of Electron", () => {
       "remote-first (setup): No server.",
       "remote-again (setup): It did not run: one before it failed.",
       "main (exit): Every check passed, and it exited 3.",
+    ]);
+  });
+
+  test("start none on the font cache of a main run that did not fill it", () => {
+    const checks = [{ group: "css", check: "a wide page", error: "No." }];
+    expect(whyNotOffline([main()])).toBeUndefined();
+    // It went to its end all the same.
+    expect(
+      whyNotOffline([main({ exitCode: 1, report: report(MAIN_GROUPS, { checks }) })]),
+    ).toBeUndefined();
+    const why =
+      "It did not run: the main run, whose font cache it starts on, did not reach its end.";
+    for (const change of [
+      { exitCode: null, report: null },
+      { exitCode: 139, report: null },
+      { exitCode: 139, report: report(MAIN_GROUPS, { phase: "checks" }) },
+    ] satisfies Partial<Run>[]) {
+      expect(whyNotOffline([main(change)])).toBe(why);
+    }
+    const stopped = main({ exitCode: null, report: null, error: "No xvfb-run." });
+    const offline = { run: "offline", groups: ["offline"], exitCode: null, report: null };
+    expect(problems(stopped, { ...offline, seconds: 0, error: why })).toEqual([
+      "main (setup): No xvfb-run.",
+      `offline (setup): ${why}`,
     ]);
   });
 
