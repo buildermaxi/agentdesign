@@ -9,7 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
 import { assert, assertEqual, check, closeAll, waitFor } from "./harness.ts";
-import { click, key } from "./input.ts";
+import { click, enter, key } from "./input.ts";
 import { connect, copyClipboard, failure, output } from "./mcp.ts";
 import { AGENTS_ITEM, AGENTS_PANEL, CONNECT_DIALOG } from "./scripts.ts";
 
@@ -298,7 +298,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
           ["the view before", false, "Show change"],
         ] as const) {
           // oxlint-disable-next-line no-await-in-loop -- one after the other
-          await key(page, "Return");
+          await enter(page);
           // oxlint-disable-next-line no-await-in-loop -- as above
           await waitFor(`${asked} to show, the keys kept`, async () => {
             const [on, words] = await view();

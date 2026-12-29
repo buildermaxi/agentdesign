@@ -18,7 +18,7 @@ import {
   waitFor,
   writeDocument,
 } from "./harness.ts";
-import { click, key } from "./input.ts";
+import { click, enter, key } from "./input.ts";
 import { connect, output } from "./mcp.ts";
 import { NEXT_FRAMES, NODE_RECTS } from "./scripts.ts";
 
@@ -349,7 +349,7 @@ export async function commentChecks(running: RunningApp, folder: string): Promis
         const answered = await comment();
         assertEqual(answered?.resolved, true, "still resolved: nobody asked it again");
         // The offer has the keys.
-        await key(contents, "Return");
+        await enter(contents);
         await waitFor("the comment to be open again", async () =>
           (await comment())?.resolved === false ? true : undefined,
         );

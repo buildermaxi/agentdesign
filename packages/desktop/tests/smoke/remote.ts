@@ -23,7 +23,7 @@ import {
   typed,
   waitFor,
 } from "./harness.ts";
-import { click, key, sendEvents } from "./input.ts";
+import { click, enter, key } from "./input.ts";
 import { output } from "./mcp.ts";
 import { type Shop, startOnAdded, startOnLast, switchPlaces } from "./places.ts";
 import { NEXT_FRAMES, NODE_RECTS, SCENE_IMAGES, SNAPSHOT, STATUS } from "./scripts.ts";
@@ -162,13 +162,7 @@ async function signIn(page: WebContents, place: string, secret: string): Promise
   );
   await page.insertText(secret);
   await page.executeJavaScript(NEXT_FRAMES);
-  // The character too: it is what sends a form.
-  const enter = { keyCode: "Return" };
-  await sendEvents(page, [
-    { type: "keyDown", ...enter },
-    { type: "char", ...enter },
-    { type: "keyUp", ...enter },
-  ]);
+  await enter(page);
   await waitFor("the sign-in to go", async () =>
     (await gateOf(page)) === null ? true : undefined,
   );
