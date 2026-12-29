@@ -85,7 +85,7 @@ Make a user for it, then run this again as that user:
   printf 'Downloading agentdesign %s\n' "${version:-(latest)}"
   fetch "$from/SHA256SUMS" "$staging/SHA256SUMS" ||
     fail "nothing to install at $from: that version may not be published (see $releases).
-From source meanwhile: https://github.com/buildermaxi/agentdesign/blob/main/docs/self-hosting.md"
+From source instead: https://github.com/buildermaxi/agentdesign/blob/main/docs/self-hosting.md"
   fetch "$from/$archive" "$staging/$archive" || fail "could not download $from/$archive."
   expected="$(sed -n "s/^\([0-9a-f]\{64\}\) [ *]$archive\$/\1/p" "$staging/SHA256SUMS")"
   [ -n "$expected" ] || fail "the release says no checksum for $archive."
