@@ -149,6 +149,10 @@ export async function startMcpServer(
     if (mounted(req)) mount?.request(req, res);
     else void mcp.handle(req, res, undefined);
   });
+  // No limit to how long a connection stays idle: only the client ends it. Node closes one after 5 s,
+  // and a request sent at that moment is lost, which a client does not send again when it is a POST
+  // (`fetch` of Bun: ECONNRESET). The clients are programs of this machine, so none is left behind.
+  http.keepAliveTimeout = 0;
   if (mount !== undefined) {
     http.on("upgrade", (req, socket, head) => {
       // The client may go away at any moment, and nobody else listens yet.
