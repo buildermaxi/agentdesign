@@ -3,6 +3,7 @@ import {
   Client,
   type Implementation,
   ProtocolError,
+  SdkErrorCode,
   SdkHttpError,
   StreamableHTTPClientTransport,
 } from "@modelcontextprotocol/client";
@@ -13,7 +14,8 @@ import {
   serveStdio,
 } from "@modelcontextprotocol/server/stdio";
 import { BUILD_VERSION } from "@opendesign/core";
-import { DEFAULT_PORT, MCP_PATH } from "./endpoint.ts";
+import { DEFAULT_PORT, MCP_PATH, NOT_RUN } from "./endpoint.ts";
+import { redactedIn, redactor, shown } from "./redact.ts";
 import type { ToolError } from "./tools.ts";
 
 /** The app's endpoint unless the bridge is given another. */
@@ -52,19 +54,12 @@ const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: BUILD_
 
 const isHere = ({ hostname }: URL) => hostname === "127.0.0.1" || hostname === "localhost";
 
-/** `url` as the agent is told it: what it may hold of a secret is for the server alone. */
-const shown = ({ origin, pathname }: URL) => `${origin}${pathname}`;
-
 /** What `cause` says, which may quote the address. */
-function said(url: URL, cause: unknown): string {
-  const { href, username, password, search, hash } = url;
-  const login = username === "" ? "" : `${username}:${password}@`;
-  return [href, login, search, hash]
-    .filter((secret) => secret !== "")
-    .reduce(
-      (text, secret) => text.replaceAll(secret, secret === href ? shown(url) : ""),
-      asError(cause).message,
-    );
+const said = (url: URL, cause: unknown) => redactor(url)(asError(cause).message);
+
+function withoutSecrets(url: URL, { code, message, data }: ProtocolError): ProtocolError {
+  const redact = redactor(url);
+  return ProtocolError.fromError(code, redact(message), redactedIn(data, redact));
 }
 
 /** What has to run for `url` to answer. */
@@ -109,7 +104,10 @@ export type BridgeOptions = {
   headers?: Readonly<Record<string, string>>;
   /** Defaults to the process's stdin and stdout. */
   transport?: Transport;
-  /** Out-of-band failures, for a log: never written to the agent. */
+  /**
+   * Out-of-band failures, for a log: never written to the agent. One may quote the address with its
+   * secrets, which `redactor` takes out.
+   */
   onerror?: (error: Error) => void;
 };
 
@@ -414,8 +412,8 @@ type RelayFailure = {
 type Relayed<T> = { ok: true; value: T } | { ok: false; failure: RelayFailure };
 
 /**
- * Runs `request` on the app's client. A JSON-RPC error from the app is the agent's, rethrown
- * unchanged. An HTTP refusal (a status, such as 413 for a request too large) comes from an app
+ * Runs `request` on the app's client. A JSON-RPC error from the app is the agent's, rethrown as it
+ * is, but for the secrets of the address: it may be a proxy's. An HTTP refusal (a status, such as 413 for a request too large) comes from an app
  * that runs: the connection stays. Any other failure, an error of the server or of a proxy in its
  * place included, is as an app that cannot be reached, and the next request connects again.
  */
@@ -435,7 +433,8 @@ async function relay<T>(
     return { ok: true, value: await request(client, { signal, timeout: RELAY_TIMEOUT_MS }) };
   } catch (error) {
     // The agent cancelled: nothing reads the answer, and the app is not at fault.
-    if (error instanceof ProtocolError || signal.aborted) throw error;
+    if (signal.aborted) throw error;
+    if (error instanceof ProtocolError) throw withoutSecrets(url, error);
     const failure = relayFailure(url, error);
     if (failure.reason === "app-not-running") {
       app.reset(client);
@@ -449,13 +448,36 @@ const statusOf = (cause: unknown) => (cause instanceof SdkHttpError ? cause.stat
 
 /**
  * Whether the request was refused before anything was done. An error of the server, or of a proxy in
- * its place, does not say so: the call may have been made. Only the 503 of `agentdesign serve
- * --remote` does, which it answers as it stops, in place of the call.
+ * its place, does not say so: the call may have been made. Only a 503 with the mark of `agentdesign
+ * serve --remote` does (`NOT_RUN`), which it answers as it stops, in place of the call.
  */
 function isRefusal(cause: unknown): cause is SdkHttpError {
   const status = statusOf(cause);
   if (status === undefined || status < 500) return status !== undefined;
-  return status === 503 && asError(cause).message.includes('"jsonrpc":"2.0"');
+  // At the opening, there is no call to tell about: a server that stops is as one not up yet.
+  if ((cause as SdkHttpError).code === SdkErrorCode.EraNegotiationFailed) return false;
+  return status === 503 && isMarkedNotRun((cause as SdkHttpError).data.text);
+}
+
+/** Whether `body` is the server's own error, whole, with `NOT_RUN`. A server of 0.1.0 gives none. */
+function isMarkedNotRun(body: unknown): boolean {
+  if (typeof body !== "string") return false;
+  let answer: unknown;
+  try {
+    answer = JSON.parse(body);
+  } catch {
+    return false;
+  }
+  const { jsonrpc, id, error } = (answer ?? {}) as Record<string, unknown>;
+  const { code, message, data } = (error ?? {}) as Record<string, unknown>;
+  return (
+    jsonrpc === "2.0" &&
+    // Refused before it was read: it answers no request by its number.
+    id === null &&
+    typeof code === "number" &&
+    typeof message === "string" &&
+    ((data ?? {}) as Record<string, unknown>).reason === NOT_RUN
+  );
 }
 
 function relayFailure(url: URL, cause: unknown): RelayFailure {
