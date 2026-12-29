@@ -26,6 +26,7 @@ let listening: Set<string>;
 let running: boolean;
 let starts: boolean;
 let lingering: boolean;
+let enabled: boolean;
 /** systemd refuses to stop the server. */
 let stuck: boolean;
 /** What `sudo` was asked. */
@@ -39,6 +40,7 @@ beforeEach(async () => {
   [said, changed, served, listening] = ["", [], new Map(), new Set()];
   tailscale = { state: "Running", certificates: true, installed: true, allowed: true };
   [running, starts, lingering, stuck, asRoot] = [false, true, true, false, []];
+  enabled = false;
   system = {
     home: join(base, ".agentdesign"),
     release,
@@ -86,12 +88,18 @@ function answer(command: string, args: readonly string[]): Ran {
     served.set(port, { "/": { Proxy: args.at(-1) } });
     return ok();
   }
-  if (line === "systemctl --user is-active agentdesign.service") return running ? ok() : failed(3);
+  if (line === "systemctl --user is-active agentdesign.service") {
+    return running ? ok("active\n") : { ...failed(3), out: "inactive\n" };
+  }
+  if (line === "systemctl --user is-enabled agentdesign.service") {
+    return enabled ? ok("enabled\n") : { ...failed(1), out: "disabled\n" };
+  }
   if (line.startsWith("loginctl show-user")) return ok(`Linger=${lingering ? "yes" : "no"}\n`);
   if (line === "systemctl --user show-environment") return ok();
   if (command === "journalctl") return ok("why it did not start");
   changed.push(line);
   if (line === "systemctl --user restart agentdesign.service") running = true;
+  if (line === "systemctl --user enable agentdesign.service") enabled = true;
   if (line === "systemctl --user disable --now agentdesign.service") {
     if (stuck) return failed();
     running = false;
@@ -260,6 +268,170 @@ test("the visual checks are told apart from what opens and saves designs", async
   system.checkBrowser = () => Promise.resolve("no browser");
   // Neither works: the one is not said to by what is said of the other.
   expect((await run("status")).text.match(/Designs open and save/g)).toHaveLength(1);
+});
+
+type Report = {
+  version: string | null;
+  at: string;
+  result: string;
+  checks: { check: string; result: string; reason?: string; repair?: string }[];
+};
+/** `status --json`: the result of each check, and nothing that says which machine it is. */
+async function report() {
+  const { code, text } = await run("status", "--json");
+  const read = JSON.parse(text) as Report;
+  const told = JSON.stringify({ ...read, at: "" });
+  for (const own of [base, NAME, "example.com", "127.0.0.1", "7431"])
+    expect(told).not.toContain(own);
+  expect(told).not.toMatch(/\bann\b/);
+  for (const { result, reason, repair } of read.checks) {
+    expect([result, reason === undefined]).toEqual([result, result === "ok"]);
+    if (result === "failed") expect(repair).toBeString();
+  }
+  const results = Object.fromEntries(read.checks.map(({ check, result }) => [check, result]));
+  return { code, read, results };
+}
+const addressRepair = async () =>
+  (await report()).read.checks.find(({ check }) => check === "address")?.repair;
+const ALL_OK = {
+  service: "ok",
+  server: "ok",
+  address: "ok",
+  "starts-with-machine": "ok",
+  saves: "ok",
+  "visual-checks": "ok",
+};
+
+test("`status --json` gives each result, when, and nothing of the machine", async () => {
+  const before = await report();
+  expect([before.code, before.read.result]).toEqual([1, "failed"]);
+  expect(before.results).toEqual({
+    service: "failed",
+    server: "skipped",
+    address: "skipped",
+    "starts-with-machine": "skipped",
+    saves: "skipped",
+    "visual-checks": "skipped",
+  });
+  await run("up");
+  const start = Date.now();
+  const { code, read, results } = await report();
+  expect([code, read.result, read.version]).toEqual([0, "ok", "0.1.0"]);
+  expect(Date.parse(read.at)).toBeGreaterThanOrEqual(start);
+  expect(results).toEqual(ALL_OK);
+
+  await fs.rm(join(base, "designs"), { recursive: true });
+  system.checkBrowser = () => Promise.resolve(`Executable doesn't exist at ${base}/browsers`);
+  const broken = await report();
+  expect([broken.code, broken.read.result]).toEqual([1, "failed"]);
+  expect(broken.results).toEqual({ ...ALL_OK, saves: "failed", "visual-checks": "failed" });
+  expect((await run("status", "--jsn")).code).toBe(2);
+});
+
+test("what was not looked at, or not seen, is not said to have failed", async () => {
+  await run("up", "--url", "https://design.example.com");
+  // Nothing past the server is known while it does not answer.
+  running = false;
+  let looked = 0;
+  system.reaches = () => (looked++, Promise.resolve("no"));
+  const down = await report();
+  expect(down.code).toBe(1);
+  expect(down.results).toEqual({
+    ...ALL_OK,
+    service: "failed",
+    server: "failed",
+    address: "skipped",
+    saves: "skipped",
+    "visual-checks": "skipped",
+  });
+  expect(looked).toBe(0);
+  const { text } = await run("status");
+  expect(text).toMatch(/NO {2}Server .*\n.*agentdesign up/);
+  expect(text).toMatch(/-- {2}Address .*\n.*the server does not answer/);
+  expect(text.match(/NO {2}/g)).toHaveLength(2);
+
+  // What fails by itself is said all the same.
+  system.checkBrowser = () => Promise.resolve("no browser");
+  expect((await report()).results["visual-checks"]).toBe("failed");
+  system.checkBrowser = () => Promise.resolve(undefined);
+
+  running = true;
+  expect((await report()).results).toEqual({ ...ALL_OK, address: "failed" });
+  system.reaches = () => Promise.resolve("guarded");
+  const guarded = await report();
+  expect([guarded.code, guarded.read.result]).toEqual([0, "unknown"]);
+  expect(guarded.results).toEqual({ ...ALL_OK, address: "unknown" });
+  expect((await run("status")).text).toMatch(/\?\? {2}Address .*\n.*asks who comes first/);
+
+  system.reaches = () => Promise.resolve("yes");
+  const { run: ask } = system;
+  system.run = (command, args) =>
+    command === "loginctl" ? Promise.resolve(failed(127)) : ask(command, args);
+  const silent = await report();
+  expect([silent.code, silent.read.result]).toEqual([0, "unknown"]);
+  expect(silent.results).toEqual({ ...ALL_OK, "starts-with-machine": "unknown" });
+  // Of one with no session, it says on its other output that it does not linger.
+  const err = "Failed to get user: User ID 1000 is not logged in or lingering\n";
+  system.run = (command, args) =>
+    command === "loginctl" ? Promise.resolve({ code: 1, out: "", err }) : ask(command, args);
+  const { code, read, results } = await report();
+  expect([code, results]).toEqual([1, { ...ALL_OK, "starts-with-machine": "failed" }]);
+  expect(read.checks.find(({ check }) => check === "starts-with-machine")?.repair).toBe(
+    "`sudo loginctl enable-linger $USER`",
+  );
+});
+
+test("an address of the tailnet that does not answer has one repair, for what is wrong", async () => {
+  await run("up");
+  system.reaches = () => Promise.resolve("no");
+  expect(await addressRepair()).toContain("agentdesign up");
+  const { run: ask } = system;
+  system.run = (command, args) =>
+    command === "tailscale" ? Promise.resolve(failed(gone ? 127 : 1)) : ask(command, args);
+  let gone = false;
+  expect(await addressRepair()).toBe("`sudo tailscale up`");
+  expect((await run("status")).text).toContain("`sudo tailscale up`");
+  gone = true;
+  expect(await addressRepair()).toStartWith("Install Tailscale");
+  expect((await run("status")).text).toContain("Tailscale is not installed");
+});
+
+test("something that answers in the place of the service is not the service", async () => {
+  await run("up");
+  running = false;
+  system.serves = () => Promise.resolve(true);
+  system.reaches = () => Promise.resolve("yes");
+  const stopped = await report();
+  expect(stopped.code).toBe(1);
+  expect(stopped.results).toEqual({ ...ALL_OK, service: "failed" });
+  expect((await run("status")).text).toMatch(/NO {2}Service .*\n.*agentdesign up/);
+
+  // It runs now, and would not after the machine starts again.
+  [running, enabled] = [true, false];
+  const { code, results, read } = await report();
+  expect([code, results]).toEqual([1, { ...ALL_OK, "starts-with-machine": "failed" }]);
+  expect(read.checks.find(({ check }) => check === "starts-with-machine")?.repair).toBe(
+    "`agentdesign up`",
+  );
+
+  const { run: ask } = system;
+  system.run = (command, args) =>
+    command === "systemctl" ? Promise.resolve(failed()) : ask(command, args);
+  const silent = await report();
+  expect([silent.code, silent.read.result]).toEqual([0, "unknown"]);
+  expect(silent.results).toEqual({
+    ...ALL_OK,
+    service: "unknown",
+    "starts-with-machine": "unknown",
+  });
+});
+
+test("a version that lost its number still says how it is", async () => {
+  await run("up");
+  await fs.rm(join(system.release, "VERSION"));
+  const { code, read, results } = await report();
+  expect([code, read.version, results]).toEqual([0, null, ALL_OK]);
+  expect((await run("status")).text).toContain("agentdesign, of a version that is not known");
 });
 
 test("not as root", async () => {
