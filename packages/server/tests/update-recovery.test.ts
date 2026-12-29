@@ -334,3 +334,36 @@ test("only what is newer is told, not what is damaged, and nothing is written to
   newTables();
   expect(await newerData(data)).toEqual([join(data, "access.sqlite")]);
 });
+
+test("the accesses of an older version are left as they are when only looked at", async () => {
+  await answer("systemctl", ["--user", "stop"]);
+  const tables = () => {
+    const db = new DatabaseSync(join(data, "access.sqlite"));
+    const found = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table'").all();
+    db.close();
+    return found.map(({ name }) => name);
+  };
+  const db = new DatabaseSync(join(data, "access.sqlite"));
+  db.exec("DROP TABLE invitations");
+  db.close();
+  const before = tables();
+  expect(await newerData(data)).toEqual([]);
+  expect(tables()).toEqual(before);
+});
+
+test.skipIf(process.getuid?.() === 0).each(["designs/deep/list.opendesign", "designs/deep"])(
+  "an update that fails and leaves %s unreadable is not gone back on: what is in it is not known",
+  async (name) => {
+    const path = join(base, name);
+    ups.set("0.2.0", async () => {
+      await newFormat("designs/deep/list");
+      await fs.chmod(path, 0);
+      return false;
+    });
+    const { text } = await run("0.1.0", "update", "0.2.0");
+    await fs.chmod(path, 0o700);
+    expect(text).toContain(path);
+    expect(text).toContain("The server is stopped");
+    expect([server, await current()]).toEqual([undefined, "0.2.0"]);
+  },
+);

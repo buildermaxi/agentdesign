@@ -169,14 +169,17 @@ What was not committed in an agent's transaction, and the undo history, end with
 ## Back up
 
 Keep `~/.agentdesign/data` (accesses and images) and the folder of **every** project together, with the server stopped.
-`agentdesign access list` has the folders under "Projects": add to the `tar` line each that is not in `~/designs`, here `shop`.
+`agentdesign access list` has the folders under "Projects".
 
 ```sh
 export XDG_RUNTIME_DIR=/run/user/$(id -u)   # which a shell opened with `su` lacks
 systemctl --user stop agentdesign &&
-  (umask 077 && tar -czf ~/agentdesign-backup.tar.gz -C ~ .agentdesign/data designs shop)
+  (umask 077 && tar -czf ~/agentdesign-backup.tar.gz -C ~ .agentdesign/data designs)
 systemctl --user start agentdesign
 ```
+
+This one has `~/designs` only. Each project that is elsewhere goes at the end of the `tar` line: with `~/shop`,
+`.agentdesign/data designs shop`.
 
 The archive has no token, only their hashes, but all your designs: keep it as private as them.
 
@@ -194,11 +197,11 @@ So look at them before the server starts. All of this is as the user of the serv
    agentdesign access list > ~/access-now.txt
    ```
 
-2. Put aside what is there, then the backup in its place. Name the same folders as when you made it:
+2. Put aside what is there, then the backup in its place. Name the same folders as when you made it: with `~/shop`, `~/designs ~/shop`.
 
    ```sh
    mkdir ~/before-restore &&
-     mv ~/.agentdesign/data ~/designs ~/shop ~/before-restore/ &&
+     mv ~/.agentdesign/data ~/designs ~/before-restore/ &&
      tar -xzf ~/agentdesign-backup.tar.gz -C ~
    ```
 

@@ -154,7 +154,7 @@ export const RETRY_MS = 10 * 60_000;
 /** How long a code no one used is still said to have expired, or to be revoked. */
 const FORGET_MS = 30 * DAY_MS;
 
-const ACCESS_FILE = "access.sqlite";
+export const ACCESS_FILE = "access.sqlite";
 /** The version of the tables below, as the file says it. */
 const TABLES_VERSION = 1;
 const TABLES = `
@@ -603,16 +603,28 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
 }
 
 /**
- * The store of the data folder `folder` when a newer agentdesign made its tables, which this one refuses
- * to open; `null` when there is none, and `undefined` when this one opens it. Only read.
+ * What the store of the data folder `folder` says to one that may not be of its version: whether a newer
+ * agentdesign made its tables, or else where the projects are. `undefined` when there is none. It asks and
+ * changes nothing, where `openAccessStore` adds the tables that lack. The connection is not `readOnly`: SQLite
+ * may then refuse a file in WAL mode that no one has open.
  */
-export function accessIsNewer(folder: string): string | null | undefined {
+export function lookAtAccess(
+  folder: string,
+): { file: string; newer: boolean; folders: string[] } | undefined {
   const file = join(folder, ACCESS_FILE);
-  if (!fs.existsSync(file)) return null;
-  const db = new DatabaseSync(file, { readOnly: true });
+  if (!fs.existsSync(file)) return undefined;
+  const db = new DatabaseSync(file);
   try {
+    db.exec("PRAGMA busy_timeout = 5000");
     const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
-    return version > TABLES_VERSION ? file : undefined;
+    // At 0 its tables are not made yet. Those of a newer one may be others.
+    const known = version > 0 && version <= TABLES_VERSION;
+    const rows = known ? db.prepare("SELECT folder FROM projects").all() : [];
+    return {
+      file,
+      newer: version > TABLES_VERSION,
+      folders: rows.map((row) => row.folder as string),
+    };
   } finally {
     db.close();
   }

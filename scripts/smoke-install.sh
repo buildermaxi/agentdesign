@@ -141,7 +141,9 @@ all_is_well() {
 all_is_well
 
 step "A backup, as the guide has it"
-block 'tar -czf' >"$work/backup"
+# With the other project in its place, as the guide says for one out of ~/designs.
+block 'tar -czf' | sed 's/data designs)/data designs shop)/' >"$work/backup"
+grep -q 'designs shop)' "$work/backup" || die "the backup of the guide has no place for another project"
 cat "$work/backup"
 bash -eu "$work/backup"
 curl -fsS --retry 10 --retry-connrefused --retry-delay 1 "$url" >/dev/null
@@ -174,7 +176,8 @@ if curl -s "$url" >/dev/null; then die "it still answers"; fi
 
 step "The backup is put back, as the guide has it, and what was revoked since is revoked again first"
 block 'to=$(agentdesign --version)' | sed -e 's/to=\$(.*/to=0.0.2/' -e '/access-now/d' >"$work/restore"
-block 'mkdir ~/before-restore' >>"$work/restore"
+block 'mkdir ~/before-restore' | sed 's|~/designs |~/designs ~/shop |' >>"$work/restore"
+grep -q '~/designs ~/shop ' "$work/restore" || die "the restore of the guide has no place for another project"
 echo 'set +e' >>"$work/restore"
 block 'diff ~/access-now.txt' >>"$work/restore"
 cat "$work/restore"

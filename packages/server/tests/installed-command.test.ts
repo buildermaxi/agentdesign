@@ -257,6 +257,9 @@ test("the visual checks are told apart from what opens and saves designs", async
   const unsaved = await run("status");
   expect(unsaved.code).toBe(1);
   expect(unsaved.text).toMatch(/NO {2}Designs open and save\n.*designs.*\n {2}ok {2}Visual checks/);
+  system.checkBrowser = () => Promise.resolve("no browser");
+  // Neither works: the one is not said to by what is said of the other.
+  expect((await run("status")).text.match(/Designs open and save/g)).toHaveLength(1);
 });
 
 test("not as root", async () => {

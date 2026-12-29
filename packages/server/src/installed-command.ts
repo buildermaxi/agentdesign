@@ -232,7 +232,7 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
   say(`\nagentdesign runs at ${url}`);
   if (left !== undefined) say(left);
   if (reached !== "yes") say(notReached(setup, reached));
-  if (!sees) say(BLIND);
+  if (!sees) say(`Designs open and save, but the visual checks ${BLIND}`);
   const place = httpsPort === null ? "any device" : "any device of your tailnet";
   const first = setup.welcomed ? undefined : firstInvitation(system, project, url);
   if (first === undefined) {
@@ -333,9 +333,9 @@ async function firstProject(system: InstalledSystem, asked: string | undefined):
   }
 }
 
-/** What `up` and `status` say when the browser does not start. */
+/** What the visual checks need, when the browser does not start. */
 const BLIND =
-  `Designs open and save, but the visual checks do not run (${VISUAL_CHECKS.join(", ")}): ` +
+  `do not run (${VISUAL_CHECKS.join(", ")}): ` +
   "`agentdesign setup-browser` installs what they need, and asks for your password.";
 
 /** The browser of the visual checks, and whether it starts. Without it all the rest works. */
@@ -438,7 +438,7 @@ async function status(system: InstalledSystem): Promise<boolean> {
       `\`sudo loginctl enable-linger ${system.user.name}\`.`,
     ],
     ["Designs open and save", unsaved === undefined, unsaved ?? ""],
-    ["Visual checks", (await system.checkBrowser()) === undefined, BLIND],
+    ["Visual checks", (await system.checkBrowser()) === undefined, `They ${BLIND}`],
   ];
   for (const [what, well, advice] of checks)
     say(`  ${well ? "ok" : "NO"}  ${what}${well ? "" : `\n      ${advice}`}`);
@@ -643,7 +643,7 @@ async function goBack(
   const former = basename(release);
   // systemd starts it again and again, and it may write each time: not while its files are looked at.
   const { code } = await run("systemctl", ["--user", "stop", UNIT]);
-  const newer = await newerData(dataOf(system)).catch((error: unknown) => [errorMessage(error)]);
+  const newer = await newerData(dataOf(system));
   const lost = newer.filter((path) => !known.has(path));
   if (lost.length > 0) {
     const own = join(release, "agentdesign");

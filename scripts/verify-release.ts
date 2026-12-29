@@ -106,12 +106,14 @@ async function checkLatest(
   if (version.includes("-")) {
     const what = "`latest` does not lead to this prerelease";
     if (mine === undefined) return { what, ok: null, detail: `${SUMS} is not there.` };
+    const got = await download(`${at}/${SUMS}`, options, true);
     // With no stable version yet, it leads nowhere.
-    const led = await same(SUMS);
+    if (got === GONE) return { what, ok: true, detail: "It leads nowhere yet." };
+    // No answer is not an answer: it may lead to this one.
+    if (typeof got === "string") return { what, ok: null, detail: `${got} Run this again.` };
+    if (sha256(got) !== sha256(mine)) return { what, ok: true, detail: "It leads elsewhere." };
     const detail = `Take it out: \`gh release edit v${version} --prerelease --latest=false\`.`;
-    return led === true
-      ? { what, ok: false, detail }
-      : { what, ok: true, detail: "It leads elsewhere, or nowhere yet." };
+    return { what, ok: false, detail };
   }
   const what = "`latest`, which the README installs, leads to this version";
   if (mine === undefined || !files.has(INSTALLER)) {
@@ -131,10 +133,17 @@ async function checkLatest(
   return { what, ok: false, detail: `${why} ${repair}` };
 }
 
-/** The file at `url`, asked for with no credential, or why it is not there after so many tries. */
+/** What `download` gives for a file that may not be there, and is not. */
+const GONE = "gone";
+
+/**
+ * The file at `url`, asked for with no credential, or why it is not there after so many tries. `mayLack`: that
+ * there is none is an answer, `GONE`, and not asked again.
+ */
 async function download(
   url: string,
   { attempts, waitMs }: Pick<VerifyOptions, "attempts" | "waitMs">,
+  mayLack = false,
 ): Promise<Uint8Array | string> {
   let why = "";
   for (let left = attempts; left > 0; left--) {
@@ -143,6 +152,7 @@ async function download(
       const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_MS) });
       // oxlint-disable-next-line no-await-in-loop -- read as it comes
       if (response.ok) return await response.bytes();
+      if (mayLack && response.status === 404) return GONE;
       why = `${url} answered ${response.status}`;
       // Published a moment ago, a file may not be there yet. Any other refusal stays one.
       if (response.status !== 404 && response.status !== 429 && response.status < 500) break;

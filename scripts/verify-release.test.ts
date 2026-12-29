@@ -147,6 +147,12 @@ test("a prerelease is not what `latest` gives, with a stable version there or no
   expect((await verify("0.3.0-rc.1")).failed).toEqual([]);
   await publish("0.3.0-rc.1");
   expect(told((await verify("0.3.0-rc.1")).failed)).toContain("--latest=false");
+  // An answer that says nothing is asked again, and is no pass when it stays so.
+  const path = "/latest/download/SHA256SUMS";
+  first.set(path, [503]);
+  expect(told((await verify("0.3.0-rc.1")).failed)).toContain("--latest=false");
+  first.set(path, [503, 503]);
+  expect(told((await verify("0.3.0-rc.1")).left)).toContain("answered 503");
 });
 
 test("an archive that is damaged is not looked into", async () => {
