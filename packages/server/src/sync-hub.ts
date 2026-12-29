@@ -702,13 +702,13 @@ export function createSyncHub(options: SyncHubOptions): SyncHub {
   };
 }
 
-/** A step in the history that had nowhere to go. */
 /** What to update when a view and this server cannot work together. */
 const older = (viewIsOlder: boolean) =>
   viewIsOlder
     ? "the view is the older of the two: reload the page, or update the app."
     : "the server is the older of the two: update it.";
 
+/** A step in the history that had nowhere to go. */
 const isAtEnd = (outcome: SyncOutcomeFailure) =>
   outcome.reason === "nothing-to-undo" || outcome.reason === "nothing-to-redo";
 

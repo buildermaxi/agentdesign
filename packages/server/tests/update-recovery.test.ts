@@ -31,7 +31,7 @@ let serving: string | undefined;
 /** What a version does in place of its `up`: `false`, and it does not start. */
 let ups: Map<string, () => Promise<boolean> | boolean>;
 /** What a version says it cannot read, in place of what this one would. */
-let unread: Map<string, string>;
+let unread: Map<string, string | (() => Promise<string>)>;
 let seeded: Awaited<ReturnType<typeof seed>>;
 
 const DESIGNS = ["designs/card", "designs/deep/list", "elsewhere/bank/card"];
@@ -140,7 +140,7 @@ async function answer(command: string, args: readonly string[]): Promise<Ran> {
     const instead = args[0] === "up" ? ups.get(version) : undefined;
     if (instead !== undefined && !(await instead())) return said(1);
     const told = args[0] === "check-data" ? unread.get(version) : undefined;
-    if (told !== undefined) return said(0, told);
+    if (told !== undefined) return said(0, typeof told === "string" ? told : await told());
     const { code, text } = await run(version, ...args);
     return said(code, text);
   }
@@ -219,6 +219,48 @@ function newTables(): boolean {
   db.close();
   return false;
 }
+const replaced = (text: string, from: string, to: string) => {
+  if (text.split(from).length !== 2) throw new Error(`Not there once: ${from}`);
+  return text.replace(from, to);
+};
+/** This code as a version to come, that changes the tables of an older one each time it opens them. */
+async function nextVersion() {
+  const entry = join(import.meta.dir, "../src/newer-data.ts");
+  const built = await Bun.build({
+    entrypoints: [entry, join(import.meta.dir, "../src/access-store.ts")],
+    outdir: join(base, "next"),
+    target: "node",
+    plugins: [
+      {
+        name: "next",
+        setup(build) {
+          build.onLoad({ filter: /[\\/]access-store\.ts$/ }, async ({ path }) => {
+            const next = replaced(
+              await Bun.file(path).text(),
+              "const TABLES_VERSION = 1;",
+              "const TABLES_VERSION = 2;",
+            );
+            const migrates = 'if (version() === 1) db.exec("PRAGMA user_version = 2");\n';
+            const refuses = "if (version() !== TABLES_VERSION) {";
+            return { loader: "ts", contents: replaced(next, refuses, migrates + refuses) };
+          });
+        },
+      },
+    ],
+  });
+  if (!built.success) throw new AggregateError(built.logs);
+  const load = (name: string) => import(join(base, "next", `${name}.js`));
+  return {
+    newerData: (await load("newer-data")).newerData as typeof newerData,
+    openAccessStore: (await load("access-store")).openAccessStore as typeof openAccessStore,
+  };
+}
+const tablesVersion = () => {
+  const db = new DatabaseSync(join(data, "access.sqlite"));
+  const version = db.prepare("PRAGMA user_version").get()?.user_version;
+  db.close();
+  return version;
+};
 /** Writes a design in a format to come. */
 async function newFormat(name: string): Promise<boolean> {
   const design = JSON.parse(await fs.readFile(fileOf(name), "utf8")) as object;
@@ -309,6 +351,35 @@ test("an older backup is put back offline, and what was revoked since is revoked
   expect((await reads(seeded.shop, seeded.active.token)).comments).toContain("the right photo?");
   expect(await status(seeded.later.token)).toBe(401);
   expect(await status(seeded.revoked.token)).toBe(401);
+});
+
+test("a newer version that changes the tables it opens leaves alone those of a backup put back", async () => {
+  const next = await nextVersion();
+  const asked: unknown[] = [];
+  unread.set("0.2.0", async () => {
+    const newer = await next.newerData(data);
+    asked.push(tablesVersion());
+    return JSON.stringify({ newer });
+  });
+  await answer("systemctl", ["--user", "stop"]);
+  const backup = join(base, "backup");
+  await fs.cp(data, backup, { recursive: true });
+  await answer("systemctl", ["--user", "restart"]);
+  ups.set("0.2.0", () => {
+    next.openAccessStore(data).close();
+    return false;
+  });
+  expect((await run("0.1.0", "update", "0.2.0")).text).toContain("The server is stopped");
+  expect(tablesVersion()).toBe(2);
+
+  await fs.rm(data, { recursive: true });
+  await fs.cp(backup, data, { recursive: true });
+  // `current` still leads to 0.2.0, which is asked first what it does not read.
+  expect(await run("0.1.0", "update", "0.1.0")).toMatchObject({ code: 0 });
+  // Before the update, and before the way back: neither time was it changed by being asked.
+  expect(asked).toEqual([1, 1]);
+  expect([serving, tablesVersion()]).toEqual(["0.1.0", 1]);
+  await allIsWell();
 });
 
 test("a version that says it cannot read what is there is not gone back to", async () => {

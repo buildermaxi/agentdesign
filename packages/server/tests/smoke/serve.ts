@@ -13,7 +13,7 @@ import {
 import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createChromiumRenderer } from "../../src/chromium.ts";
 import { FONT_INDEX_FILE, FONT_INDEX_VERSION } from "../../src/font-cache.ts";
 import { visualArguments } from "../installed-build.ts";
@@ -187,6 +187,47 @@ test("without its browser, each visual check says what to run, and the design go
   output(await server.agent.call("rename_page", { pageId, name: "Still works" }));
   expect(await server.stop()).toBe(0);
 });
+
+function isAlive(pid: number): boolean {
+  try {
+    return process.kill(pid, 0);
+  } catch {
+    return false;
+  }
+}
+
+test("a browser that never answers the check of the start does not hold the end", async () => {
+  const env = { PLAYWRIGHT_BROWSERS_PATH: join(folder, "browsers") };
+  // Where it is looked for there, which only a refusal says.
+  const chromium = JSON.stringify(join(import.meta.dir, "../../src/chromium.ts"));
+  const asked = Bun.spawn(
+    [
+      process.execPath,
+      "-e",
+      `console.log(await (await import(${chromium})).checkChromium({ inServer: true }))`,
+    ],
+    { env: { ...process.env, ...env }, stdout: "pipe" },
+  );
+  const path = /doesn't exist at (.+)/.exec(await new Response(asked.stdout).text())![1]!.trim();
+  const started = join(folder, "started");
+  await fs.mkdir(dirname(path), { recursive: true });
+  await fs.writeFile(path, `#!/bin/sh\necho $$ > '${started}'\nexec sleep 300\n`, { mode: 0o755 });
+  const server = await start(env);
+  let pid = "";
+  while (!pid.endsWith("\n")) {
+    // oxlint-disable-next-line no-await-in-loop -- until the browser is there
+    pid = await fs.readFile(started, "utf8").catch(() => "");
+    // oxlint-disable-next-line no-await-in-loop -- the wait between two looks
+    await Bun.sleep(20);
+  }
+  // The check itself gives up after a minute.
+  expect(await Promise.race([server.stop(), Bun.sleep(30_000).then(() => "still there")])).toBe(0);
+  // Killed with it: gone once the system has cleared it, or this test ends at its limit.
+  while (isAlive(Number(pid))) {
+    // oxlint-disable-next-line no-await-in-loop -- the wait between two looks
+    await Bun.sleep(20);
+  }
+}, 120_000);
 
 const FIXTURES = join(import.meta.dir, "../../..");
 

@@ -126,14 +126,19 @@ else {
       console.error(`Open ${service.pageUrl} in a browser to see the designs.`);
     }
     // Asked once it serves, which waits for no browser: a design opens and saves with none.
-    void checkChromium({ inServer: true }).then((problem) =>
-      console.error(visualChecksText(problem)),
-    );
-    // Nothing keeps the process running once it is closed. Kept for a second signal: Ctrl+C under
-    // `bun run` sends several, and none may cut a write short.
-    for (const signal of ["SIGINT", "SIGTERM"] as const) {
-      process.on(signal, () => void service.close());
-    }
+    let checking = true;
+    void checkChromium({ inServer: true }).then((problem) => {
+      checking = false;
+      console.error(visualChecksText(problem));
+    });
+    // Nothing keeps the process running once it is closed, but a browser that does not answer that check:
+    // it ends with the process. Kept for a second signal: Ctrl+C under `bun run` sends several, and none
+    // may cut a write short.
+    const close = () =>
+      service.close().then(() => {
+        if (checking) process.exit();
+      });
+    for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => void close());
   } else {
     console.error(withoutCodes(`agentdesign serve: ${service.message}`));
     process.exitCode = 1;
