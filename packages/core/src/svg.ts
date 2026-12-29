@@ -449,7 +449,8 @@ export function splitSvg(markup: string): { attributes: string; content: string 
 export function svgTitle(markup: string): string | undefined {
   if (!markup.includes("<title")) return undefined;
   let depth = 0;
-  for (const tag of markup.matchAll(/<(\/?)([^\s>]+)[^>]*>/g)) {
+  // A name ends at a space or at the tag's end, so no text is read twice, closed or not.
+  for (const tag of markup.matchAll(/<(\/?)([^\s<>]+)(?:\s[^<>]*)?>/g)) {
     if (tag[1] === "/") {
       depth--;
       continue;
@@ -498,6 +499,29 @@ export function scopeSvgIds(tree: SvgElement, prefix: string): SvgElement {
     }
   }
   return root;
+}
+
+/** The ID in a local `url()`, quoted or not. */
+const LOCAL_URL_ID = /url\(\s*(?:"#([^"]+)"|'#([^']+)'|#([^\s"'()]+))\s*\)/gi;
+
+/** The IDs `tree` gives its elements, and those its `href`s and `url()`s refer to. */
+export function svgIds(tree: SvgElement): { defined: Set<string>; used: Set<string> } {
+  const defined = new Set<string>();
+  const used = new Set<string>();
+  const stack = [tree];
+  for (let element = stack.pop(); element !== undefined; element = stack.pop()) {
+    for (const [name, value] of element.attributes) {
+      if (name === "id") defined.add(value);
+      else if (name === "href") used.add(value.slice(1));
+      else {
+        for (const [, double, single, bare] of value.matchAll(LOCAL_URL_ID)) {
+          used.add((double ?? single ?? bare) as string);
+        }
+      }
+    }
+    for (const child of element.children) stack.push(child);
+  }
+  return { defined, used };
 }
 
 function isKeptElement(element: Element): boolean {

@@ -112,6 +112,20 @@
     "readOnly": true
   },
   {
+    "name": "get_jsx",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
+    "name": "get_tailwind",
+    "needs": ["document"],
+    "routing": "document",
+    "transaction": "staged",
+    "readOnly": true
+  },
+  {
     "name": "get_computed_styles",
     "needs": ["document", "renderer"],
     "routing": "document",
