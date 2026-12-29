@@ -20,6 +20,7 @@ describe("what the command line asks for", () => {
       "remote-first remote-first",
       "remote-again remote-again",
       "remote-last remote-last",
+      "remote-added remote-added",
     ]);
     expect(parts("--only=css", "--only=joined")).toEqual([
       "main css",

@@ -157,7 +157,12 @@ async function onRemote(): Promise<void> {
     const run = (which: string) =>
       electron(`remote-${which}`, [`--remote=${which}`, ...place, `--folder=${folder}`]);
     // Each starts from what the one before left.
-    void ((await run("first")) || (await run("again")) || (await run("last")));
+    void (
+      (await run("first")) ||
+      (await run("again")) ||
+      (await run("last")) ||
+      (await run("added"))
+    );
   } finally {
     await proxy.close();
     await rm(folder, { recursive: true, force: true });
