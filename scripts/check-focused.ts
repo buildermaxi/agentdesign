@@ -267,20 +267,22 @@ export async function checkFocused(sources: Sources): Promise<Problem[]> {
 /** The files of `sources` that name `bun:test`, or import one that does by its path. */
 function reaching(sources: Sources): Set<string> {
   const imports = Object.entries(sources).map(([name, text]) => {
-    const paths = [...text.matchAll(/["'](\.\.?\/[^"'\n]+)["']/g)].map(([, path]) =>
-      withoutExtension(posix.join(posix.dirname(name), path!)),
+    const paths = [...text.matchAll(/["'](\.\.?(?:\/[^"'\n]*)?)["']/g)].map(([, path]) =>
+      importable(posix.join(posix.dirname(name), path!)),
     );
     return { name, paths };
   });
   const reached = new Set(Object.keys(sources).filter((name) => sources[name]!.includes(MODULE)));
   // A set gives what is added while it is read.
   for (const from of reached) {
-    const file = withoutExtension(from);
+    const file = importable(from);
     for (const { name, paths } of imports) if (paths.includes(file)) reached.add(name);
   }
   return reached;
 }
-const withoutExtension = (file: string) => file.replace(/\.[cm]?[jt]sx?$/, "");
+/** What the paths to a file have in common: no extension, and the folder alone for its index. */
+const importable = (file: string) =>
+  posix.join(file.replace(/\.[cm]?[jt]sx?$/, "").replace(/(^|\/)index$/, "$1"), ".");
 
 /**
  * The files of `sources` that register tests, `except` those not asked about: one that only gives them to
