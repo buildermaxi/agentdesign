@@ -103,6 +103,24 @@ test("an agent is told and served what the folder's profile says", async () => {
   expect((await call("get_guide", { topic: "access" })).guide).toContain(designs);
 });
 
+test("an outside image is refused without a step this server does not have", async () => {
+  const { pageId } = await call("create_file", { name: "card" });
+  const size = { width: 90, height: 90 };
+  const { nodeId } = await call("create_artboard", { pageId, name: "B", ...size });
+  for (const html of [
+    '<img src="https://example.com/a.png">',
+    '<p style="background-image: url(https://example.com/a.png)">Sale</p>',
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one write after the other
+    const { diagnostics } = (await call("insert_html", { parent: nodeId, html })) as {
+      diagnostics: { message: string }[];
+    };
+    expect(diagnostics).toHaveLength(1);
+    expect(diagnostics[0]?.message).toContain("only an image of the library");
+    expect(diagnostics[0]?.message).not.toMatch(/outside image|first|add_image/);
+  }
+});
+
 describe("the folder served", () => {
   test("a path outside it is neither read, created nor listed, whatever leads there", async () => {
     const theirs = join(outside, "theirs.opendesign");

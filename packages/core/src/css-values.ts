@@ -599,7 +599,7 @@ function checkDeclaration(property: string, value: string): DeclarationResult {
       return fail(
         "unsupported-value",
         `\`url(${url})\`: only an image of the library is accepted, \`url(asset://…)\` with ` +
-          "its SHA-256 in lowercase. Add an outside image to the library first.",
+          "its SHA-256 in lowercase.",
       );
     }
   }

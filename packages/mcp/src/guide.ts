@@ -498,11 +498,14 @@ const READING_LOOP = [
     "the worst first. Say what you could not check.",
 ];
 
-const WHAT_TO_LOOK_FOR = [
+/** What a loop goes through: to put right, or for a caller who may only read, to report. */
+const whatToLookFor = ({ writes }: Connection) => [
   "## What to look for",
   "- **Spacing**: gaps from one scale (4, 8, 12, 16, 24, 32…), the same between the same things, " +
-    "and smaller inside a group than between groups. Set them with `gap` and `padding` on the " +
-    "container rather than margins on each child.",
+    "and smaller inside a group than between groups. " +
+    (writes
+      ? "Set them with `gap` and `padding` on the container rather than margins on each child."
+      : "They hold best as `gap` and `padding` on the container, not as margins on each child."),
   "- **Hierarchy**: one thing is read first. Three or four text sizes are enough for a screen: " +
     "size, weight and color say what matters, and two neighbors that differ do so clearly.",
   `- **Contrast**: lint asks ${MIN_CONTRAST}:1 of text, ${MIN_CONTRAST_LARGE}:1 of large text. ` +
@@ -512,15 +515,20 @@ const WHAT_TO_LOOK_FOR = [
   "- **Text**: nothing cut, no word alone on a last line, and real content rather than filler. " +
     "Try the longest name or amount the screen must hold.",
   "- **Consistency**: the same radius, icon stroke and button height everywhere. Repeated items " +
-    "are clones of one, so they cannot differ by accident.",
+    (writes ? "are clones of one, so they cannot differ by accident." : "look the same."),
   `- **Targets**: what is tapped is at least ${MIN_TAP_TARGET_PX} × ${MIN_TAP_TARGET_PX} px. lint ` +
-    "checks `button` and `a` elements: use them for what is tapped.",
+    (writes
+      ? "checks `button` and `a` elements: use them for what is tapped."
+      : "checks `button` and `a` elements: report what is tapped and is neither."),
   "- **Artboard fit**: nothing is cut at the bottom, and no empty band is left under the content. " +
-    "When a page is as tall as its content, do not guess a height: set `height: fit-content` on " +
-    "the artboard, with the device's height as `min-height`. The same holds for cards and " +
-    "sections: leave their height out unless it must be fixed.",
+    (writes
+      ? "When a page is as tall as its content, do not guess a height: set `height: fit-content` on " +
+        "the artboard, with the device's height as `min-height`. The same holds for cards and " +
+        "sections: leave their height out unless it must be fixed."
+      : "For a page as tall as its content, suggest `height: fit-content` on the artboard, with the " +
+        "device's height as `min-height`, and no height on cards and sections."),
   "",
-  "## Before you say it is done",
+  writes ? "## Before you say it is done" : "## Before you report",
   `- **Other widths**: render_breakpoints draws the artboard at ${DEFAULT_BREAKPOINTS.join(", ")} px ` +
     "by default, with lint's findings at each, and changes nothing. A `contentHeight` over " +
     "`height` is content that does not fit. Skip it for a screen of one device.",
@@ -528,7 +536,9 @@ const WHAT_TO_LOOK_FOR = [
     "holds in light may fail in dark.",
   "- **Structure**: get_accessibility_tree gives the headings, buttons and names assistive " +
     "technology reads. A title is an `h1` to `h6`, a button a `button`, not a styled `div`.",
-  "- Tell the user what you checked, and what you left as it is and why.",
+  writes
+    ? "- Tell the user what you checked, and what you left as it is and why."
+    : "- Tell the user what you checked, and what you could not.",
 ];
 
 const WORKFLOW_TITLE = "# Working in agentdesign";
@@ -540,7 +550,11 @@ const TOPIC_TEXT: Record<GuideTopic, (connection: Connection) => string[]> = {
       ? [WORKFLOW_TITLE, "", ...workflow(connection)]
       : ["# Inspecting a design in agentdesign", "", ...readingWorkflow(connection)],
   css: supportedCss,
-  review: ({ writes }) => [...(writes ? REVIEW_LOOP : READING_LOOP), "", ...WHAT_TO_LOOK_FOR],
+  review: (connection) => [
+    ...(connection.writes ? REVIEW_LOOP : READING_LOOP),
+    "",
+    ...whatToLookFor(connection),
+  ],
   lint: lintTopic,
   devices: devicesTopic,
   import: importTopic,

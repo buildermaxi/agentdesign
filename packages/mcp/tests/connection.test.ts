@@ -177,6 +177,21 @@ describe("a caller who may only read", () => {
     expect(prompts.map((prompt) => prompt.name)).toEqual(["design-review"]);
   });
 
+  test("is told in `review` what to report, never to change it", () => {
+    const review = buildGuide("review", PROFILES.remoteReader.connection);
+    for (const words of [
+      "Set them with",
+      "do not guess a height",
+      "what you left",
+      "is done",
+      "use them for",
+    ]) {
+      expect(review).not.toContain(words);
+      expect(buildGuide("review")).toContain(words);
+    }
+    expect(review).toContain("suggest `height: fit-content`");
+  });
+
   test("is refused a tool of its former list with why and what to do, and nothing is written", async () => {
     const { session, call } = await connectAs("remoteReader");
     const before = canonical(session);
