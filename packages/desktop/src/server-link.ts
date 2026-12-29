@@ -46,6 +46,8 @@ export type ServerLink = {
    * fails, it goes on.
    */
   quit(discard: readonly Discarded[]): Promise<QuitOutcome>;
+  /** The window left for good, whatever `quit` said: nothing of it runs on, or is waited for. */
+  drop(): void;
 };
 
 /** The server's process. */
@@ -115,6 +117,7 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
   let next = Promise.withResolvers<Reached | null>();
   let reachedOnce = false;
   let channel: AppChannel | null = null;
+  let kill = noop;
   /** The window goes: a server that ends now is not missed. */
   let ending = false;
   let stopListening = noop;
@@ -208,14 +211,18 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
 
   /** `off`: why agents do not reach it, when that is known before it starts. */
   async function startOwn(off: string | null = null): Promise<void> {
+    // The window left while the person was asked, or another server was.
+    if (ending) return;
     const child = options.spawn();
     const own = createAppChannel(child.port, native);
     channel = own;
+    kill = () => child.kill();
     let started = false;
     child.onExit(() => {
       own.ended("The process of its server ended.");
       if (channel !== own) return;
       channel = null;
+      kill = noop;
       if (ending || !started) return;
       gone();
       restart(off);
@@ -303,6 +310,7 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
       clearTimeout(retry);
       if (channel === null) {
         stopListening();
+        next.resolve(null);
         return { ok: true };
       }
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -313,7 +321,10 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
       const outcome = await Promise.race([channel.quit(discard), late]);
       clearTimeout(timer);
       if (outcome.ok) {
+        // It ends by itself, its work done.
+        kill = noop;
         stopListening();
+        next.resolve(null);
         return outcome;
       }
       ending = false;
@@ -323,6 +334,16 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
         restart(null);
       }
       return outcome;
+    },
+    drop() {
+      ending = true;
+      clearTimeout(retry);
+      stopListening();
+      kill();
+      now = null;
+      next.resolve(null);
+      next = Promise.withResolvers();
+      next.resolve(null);
     },
   };
 }

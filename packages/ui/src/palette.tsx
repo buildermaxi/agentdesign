@@ -8,7 +8,10 @@ import {
   shortcutLabel,
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
+import { ArrowUpDown, CornerDownLeft, Search } from "lucide-preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { ACTION_ICONS } from "./action-icons.ts";
+import { Icon } from "./icon.tsx";
 
 /**
  * Marks the overlay's root: a press there is no press outside the text or the comment being
@@ -126,25 +129,29 @@ export function Palette(props: PaletteProps) {
           if (event.target !== input.current) event.preventDefault();
         }}
       >
-        <input
-          ref={input}
-          class="od-palette-input"
-          type="text"
-          role="combobox"
-          aria-expanded="true"
-          aria-controls={listId}
-          aria-activedescendant={current >= 0 ? `${listId}-${current}` : undefined}
-          aria-label={palette ? "Search actions" : "Search shortcuts"}
-          placeholder={palette ? "Run an action…" : "Search shortcuts…"}
-          spellcheck={false}
-          autocomplete="off"
-          value={query}
-          onInput={(event) => {
-            setQuery(event.currentTarget.value);
-            setActive(0);
-          }}
-          onKeyDown={onKeyDown}
-        />
+        <div class="od-palette-head">
+          <Icon of={Search} size={19} />
+          <input
+            ref={input}
+            class="od-palette-input"
+            type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={current >= 0 ? `${listId}-${current}` : undefined}
+            aria-label={palette ? "Search actions" : "Search shortcuts"}
+            placeholder={palette ? "Search commands…" : "Search shortcuts…"}
+            spellcheck={false}
+            autocomplete="off"
+            value={query}
+            onInput={(event) => {
+              setQuery(event.currentTarget.value);
+              setActive(0);
+            }}
+            onKeyDown={onKeyDown}
+          />
+          <span class="od-palette-hint">Esc</span>
+        </div>
         <ul ref={list} id={listId} class="od-palette-list" role="listbox" aria-label={label}>
           {rows.map((action, index) => {
             const heading = palette ? null : sectionOf(action);
@@ -169,8 +176,10 @@ export function Palette(props: PaletteProps) {
                 }}
                 onClick={() => choose(index)}
               >
+                {palette ? (
+                  <Icon of={ACTION_ICONS[action.id as RunnableActionId]} size={17} />
+                ) : null}
                 <span class="od-palette-title">{action.title}</span>
-                {palette ? <span class="od-palette-section">{sectionOf(action)}</span> : null}
                 <span class="od-palette-keys">
                   {(palette ? shortcuts.slice(0, 1) : shortcuts).map((keys) => (
                     <kbd key={keys}>{keys}</kbd>
@@ -181,6 +190,16 @@ export function Palette(props: PaletteProps) {
           })}
         </ul>
         {rows.length === 0 ? <p class="od-palette-none">No action matches.</p> : null}
+        {palette ? (
+          <footer class="od-palette-foot" aria-hidden="true">
+            <span>
+              <Icon of={ArrowUpDown} /> Navigate
+            </span>
+            <span>
+              <Icon of={CornerDownLeft} /> Run command
+            </span>
+          </footer>
+        ) : null}
       </div>
     </div>
   );

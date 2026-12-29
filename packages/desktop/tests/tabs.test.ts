@@ -537,3 +537,95 @@ describe("quitting", () => {
     expect(h.quits).toHaveLength(1);
   });
 });
+
+describe("leaving a server for another", () => {
+  test("every page settles, the server ends, the tabs go, and the next one opens files", async () => {
+    const h = harness();
+    await h.opened(A, B);
+    expect(await h.tabs.leaveAll()).toBe(true);
+    expect(h.quits).toEqual([[]]);
+    expect(h.pages.map(({ held, destroyed }) => [held, destroyed])).toEqual([
+      [true, true],
+      [true, true],
+    ]);
+    // Home at once: no tab shows on the way.
+    expect(h.shown.slice(2)).toEqual([null]);
+    expect(h.bar()).toEqual([]);
+    await h.opened(C);
+    expect(h.bar()).toEqual([C]);
+    expect(await h.tabs.prepareToQuit()).toBe(true);
+    expect(h.quits).toHaveLength(2);
+  });
+
+  test("a change no disk took keeps the window there, its tabs as they were", async () => {
+    const h = harness();
+    await h.opened(A, B);
+    h.server.quit = {
+      ok: false,
+      unsaved: [{ document: `${A}#1`, path: A, change: 3, message: "disk full" }],
+    };
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.bar()).toEqual([A, B]);
+    expect(h.tabs.active?.path).toBe(A);
+    expect(h.page(A).messages[0]).toContain("Could not save a.opendesign: disk full");
+    expect(h.pages.map(({ held, destroyed }) => [held, destroyed])).toEqual([
+      [false, false],
+      [false, false],
+    ]);
+    await h.opened(C);
+  });
+
+  test("what the server left was asked to open, or opened for an agent, gets no tab", async () => {
+    const h = harness();
+    const gate = Promise.withResolvers<void>();
+    h.server.gate = gate.promise;
+    const opening = h.tabs.open(A);
+    const leaving = h.tabs.leaveAll();
+    // Asked meanwhile: the place is about to be another.
+    expect(await h.tabs.open(B)).toBe(false);
+    const shown = h.tabs.show({ id: "c", path: C });
+    gate.resolve();
+    expect(await leaving).toBe(true);
+    expect(await opening).toBe(false);
+    await shown;
+    expect(h.bar()).toEqual([]);
+  });
+
+  test("a quit asked meanwhile comes after, and ends the next server too", async () => {
+    const h = harness();
+    await h.opened(A);
+    const [left, quit] = await Promise.all([h.tabs.leaveAll(), h.tabs.prepareToQuit()]);
+    expect([left, quit]).toEqual([true, true]);
+    expect(h.quits).toHaveLength(2);
+    expect(await h.tabs.leaveAll()).toBe(false);
+  });
+
+  test("discards only what its own warning named, not what a close was told", async () => {
+    const h = harness();
+    await h.opened(A);
+    const failure = { change: 3, message: "disk full" };
+    h.unsaved.set(A, failure);
+    h.server.quit = { ok: false, unsaved: [{ document: `${A}#1`, path: A, ...failure }] };
+    expect(await h.tabs.close(h.idOf(A))).toBe(false);
+    // The person goes elsewhere: they were told nothing of what that loses.
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.quits).toEqual([[]]);
+    // Nor does that warning end the app.
+    expect(await h.tabs.prepareToQuit()).toBe(false);
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.quits).toEqual([[], [], []]);
+    expect(h.bar()).toEqual([A]);
+    await h.tabs.leaveAll();
+    expect(h.quits.at(-1)).toContainEqual({ document: `${A}#1`, change: 3 });
+  });
+
+  test("what a page alone has is told again to who goes elsewhere", async () => {
+    const h = harness();
+    await h.opened(A);
+    Object.assign(h.page(A), { lost: "It is refused.", last: "x" });
+    expect(await h.tabs.close(h.idOf(A))).toBe(false);
+    expect(await h.tabs.leaveAll()).toBe(false);
+    expect(h.bar()).toEqual([A]);
+    expect(await h.tabs.leaveAll()).toBe(true);
+  });
+});

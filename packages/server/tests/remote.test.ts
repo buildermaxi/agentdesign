@@ -1216,12 +1216,12 @@ describe("images and fonts", () => {
     const bob = remote.token("person", "Bob", { shop: "read" });
     const at = readRemoteAddress(`${remote.url}/projects/${shop}`);
     if (typeof at === "string") throw new Error(at);
-    const client = createRemoteClient(at, () => bob.token);
+    const client = createRemoteClient(at, { token: () => bob.token, headers: () => ({}) });
     const why = () => client.act("new", {}).catch((error: Error) => error.message);
     expect(await why()).toBe("Your access to this project is to read it.");
     // One it has not got is no refusal.
     const ann = remote.token("person", "Ann", { shop: "write" });
-    const writer = createRemoteClient(at, () => ann.token);
+    const writer = createRemoteClient(at, { token: () => ann.token, headers: () => ({}) });
     expect(await writer.act("trash", { paths: [] })).toBeNull();
     remote.store.grant(bob.principal, shop, null);
     expect(await why()).toContain("no access to it");

@@ -48,6 +48,7 @@ const NATIVE: ReadonlySet<string> = new Set([
   "delete-unused-images",
   "empty-image-library",
   "agents",
+  "settings",
   // A page has no way yet to add an image to the library of its server.
   "place-image",
 ]);

@@ -131,14 +131,14 @@ export function fittingTokens(property: string, tokens: Readonly<Tokens>): reado
   return names;
 }
 
-/** The panel's sections, in the order they show for a frame or nodes of several types. */
+/** The panel's sections, in the order they show. */
 export const SECTIONS = [
   "node",
-  "layout",
   "size",
-  "appearance",
+  "layout",
   "typography",
   "image",
+  "appearance",
   "transform",
   "effects",
 ] as const;
@@ -249,18 +249,9 @@ export function sectionApplies(section: SectionId, nodes: readonly SelectedNode[
   }
 }
 
-/**
- * The sections shown for `nodes`, in order: what a type is selected for comes right after the node
- * (a text's typography, an image's fit).
- */
+/** The sections shown for `nodes`, in order. */
 export function shownSections(nodes: readonly SelectedNode[]): SectionId[] {
-  const only = (type: Node["type"]) => nodes.every((node) => node.type === type);
-  const first: SectionId | null = only("Text") ? "typography" : only("Image") ? "image" : null;
-  const order =
-    first === null
-      ? SECTIONS
-      : (["node", first, ...SECTIONS.filter((one) => one !== "node" && one !== first)] as const);
-  return order.filter((section) => sectionApplies(section, nodes));
+  return SECTIONS.filter((section) => sectionApplies(section, nodes));
 }
 
 /**

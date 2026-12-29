@@ -85,9 +85,18 @@ import { propertyChecks } from "./properties.ts";
 import { imageChecks } from "./images.ts";
 import { libraryChecks } from "./library.ts";
 import { hostTraceChecks } from "./host-trace.ts";
-import { leaveRemote, leftBehind, prepareRemote, returnToRemote, TEST_VAULT } from "./remote.ts";
+import {
+  leaveRemote,
+  leftBehind,
+  prepareRemote,
+  returnToRemote,
+  startAgain,
+  startRemote,
+  TEST_VAULT,
+} from "./remote.ts";
 import { joinedChecks, serverChecks } from "./server.ts";
 import { homeAfterMissingFile, homeChecks } from "./home.ts";
+import { settingsChecks } from "./settings.ts";
 import { fontChecks, offlineFontChecks, writeFontDocument } from "./fonts.ts";
 import { connect, isPortFree, mcpChecks, output } from "./mcp.ts";
 import { renderChecks } from "./render.ts";
@@ -1089,6 +1098,7 @@ async function run(): Promise<void> {
     await group("css", () => cssChecks(running, folder, SCREENS, { measureAlone, writeDocument }));
     await group("lint", () => lintChecks(running, folder, SCREENS, PHOTO));
     await group("home", () => homeChecks(running, folder, home.projectsDir, trashDir));
+    await group("settings", () => settingsChecks(running, folder));
     await group("appearance", () => appearanceChecks(running, folder));
     await group("browser", () =>
       browserChecks(running, folder, { distDir: DIST, assetsDir, fontsDir }, PHOTO),
@@ -1206,7 +1216,10 @@ async function runJoined(port: number, folder: string): Promise<void> {
   }
 }
 
-/** The app on a project of a server elsewhere: `which` is `first` or `again` (`remote.ts`). */
+/**
+ * The app on a project of a server elsewhere: `which` is `first`, `again` or `last`, which gives the
+ * app no address (`remote.ts`).
+ */
 async function runRemote(which: string, port: number, folder: string): Promise<void> {
   // Synchronous until `startApp`, as in the main run.
   const own = join(folder, "own");
@@ -1219,13 +1232,15 @@ async function runRemote(which: string, port: number, folder: string): Promise<v
     door: argument("door") ?? null,
     headers: argument("headers") ?? null,
   };
-  const left = which === "again" ? leftBehind(folder) : null;
+  const left = which === "first" ? null : leftBehind(folder);
   const project = left?.project ?? prepareRemote(place);
   const running = await startApp({
     distDir: DIST,
     file: null,
-    join: `${origin}/projects/${project}`,
-    joinHeaders: place.headers,
+    ...(which === "last"
+      ? {}
+      : { join: `${origin}/projects/${project}`, joinHeaders: place.headers }),
+    mcpPort: 0,
     vault: TEST_VAULT,
     dataDir: join(folder, "app"),
     assetsDir: join(own, "assets"),
@@ -1235,7 +1250,9 @@ async function runRemote(which: string, port: number, folder: string): Promise<v
   keepInFront(running);
   await (left === null
     ? leaveRemote(running, place, project, own)
-    : returnToRemote(running, place, left, own));
+    : which === "last"
+      ? startAgain(running, await startRemote(place), place, left, own)
+      : returnToRemote(running, place, left, own));
 }
 
 /**

@@ -53,11 +53,20 @@ function agents() {
     e.sent.filter(
       (message): message is Extract<RendererMessage, { type: T }> => message.type === type,
     );
-  const copyButtons = () => [
-    ...area.querySelectorAll<HTMLButtonElement>(".od-agents-snippet button"),
-  ];
-  const snippets = () =>
-    [...area.querySelectorAll(".od-agents-snippet pre")].map((pre) => pre.textContent);
+  /** The dialog that connects one more, over all of the page. */
+  const dialog = () => e.container.querySelector<HTMLElement>('[role="dialog"]');
+  const connect = async () => {
+    const buttons = [...area.querySelectorAll<HTMLButtonElement>(".od-agents-foot button")];
+    await click(buttons.find((button) => button.textContent === "Connect an agent"));
+  };
+  const snippet = () => dialog()?.querySelector(".od-connect-snippet pre")?.textContent;
+  const copyButton = () =>
+    dialog()?.querySelector<HTMLButtonElement>(".od-connect-snippet button") ?? null;
+  /** Shows the snippet of the other way to connect. */
+  const pickForm = async (form: string) => {
+    await click(dialog()?.querySelector<HTMLElement>('[aria-label="How it connects"]'));
+    await click(e.container.querySelector<HTMLElement>(`.od-popup [data-value="${form}"]`));
+  };
   const rows = (label: string) => [
     ...area.querySelectorAll<HTMLElement>(`[aria-label="${label}"] > li`),
   ];
@@ -71,7 +80,21 @@ function agents() {
       }) as unknown as Event,
     );
   const item = () => e.container.querySelector<HTMLButtonElement>(".od-agents-item");
-  return { ...e, area, root, show, sentOf, copyButtons, snippets, rows, press, item };
+  return {
+    ...e,
+    area,
+    root,
+    show,
+    sentOf,
+    dialog,
+    connect,
+    snippet,
+    copyButton,
+    pickForm,
+    rows,
+    press,
+    item,
+  };
 }
 
 describe("the top bar's Agents item", () => {
@@ -121,53 +144,78 @@ describe("the Agents panel", () => {
     expect(a.root()).toBeNull();
   });
 
-  test("gives each client both snippets, from the address it is told", async () => {
+  test("connects each client in both ways, from the address it is told", async () => {
     const a = agents();
     await a.show({});
-    const segments = () => [...a.area.querySelectorAll<HTMLButtonElement>(".od-segment")];
+    await a.connect();
+    const segments = () => [...a.dialog()!.querySelectorAll<HTMLButtonElement>(".od-segment")];
     expect(segments()).toHaveLength(AGENT_CLIENTS.length);
+    const at = { url: URL_ON, bridge: BRIDGE };
+    /* oxlint-disable no-await-in-loop -- one client after the other */
     for (const [index, client] of AGENT_CLIENTS.entries()) {
-      // oxlint-disable-next-line no-await-in-loop -- one client after the other
       await click(segments()[index]);
-      // oxlint-disable-next-line no-await-in-loop -- one client after the other
       await a.show({ client });
-      const at = { url: URL_ON, bridge: BRIDGE };
-      expect(a.snippets()).toEqual([
-        connectSnippet(client, "http", at),
-        connectSnippet(client, "stdio", at),
-      ]);
+      expect(a.snippet()).toBe(connectSnippet(client, "http", at));
+      await a.pickForm("stdio");
+      expect(a.snippet()).toBe(connectSnippet(client, "stdio", at));
+      await a.pickForm("http");
     }
+    /* oxlint-enable no-await-in-loop */
     // The first shows already. The main process keeps the pick: each report says it.
     expect(a.sentOf("agents-client").map(({ client }) => client)).toEqual(AGENT_CLIENTS.slice(1));
-    // Another address: the snippets follow.
+    // Another address: the snippet follows.
     await a.show({ client: "other", server: { state: "on", url: "http://127.0.0.1:9/mcp" } });
-    expect(a.snippets()[0]).toBe("http://127.0.0.1:9/mcp");
+    expect(a.snippet()).toBe("http://127.0.0.1:9/mcp");
   });
 
   test("Copy names the snippet to the main process, and says what came of it for a moment", async () => {
     const a = agents();
     await a.show({});
-    expect(a.copyButtons().map((button) => button.textContent)).toEqual(["Copy", "Copy"]);
-    await click(a.copyButtons()[1]);
+    await a.connect();
+    await a.pickForm("stdio");
+    expect(a.copyButton()?.textContent).toBe("Copy");
+    await click(a.copyButton());
     expect(a.sentOf("copy-snippet")).toEqual([
       { type: "copy-snippet", client: "claude-code", form: "stdio" },
     ]);
     a.deliver({ type: "snippet-copied", client: "claude-code", form: "stdio", ok: true });
     await settle();
-    expect(a.copyButtons().map((button) => button.textContent)).toEqual(["Copy", "Copied"]);
+    expect(a.copyButton()?.textContent).toBe("Copied");
+    // It is said of that snippet alone.
+    await a.pickForm("http");
+    expect(a.copyButton()?.textContent).toBe("Copy");
     a.advance(COPIED_MS);
+    await a.pickForm("stdio");
+    expect(a.copyButton()?.textContent).toBe("Copy");
+    a.deliver({ type: "snippet-copied", client: "claude-code", form: "stdio", ok: false });
     await settle();
-    expect(a.copyButtons().map((button) => button.textContent)).toEqual(["Copy", "Copy"]);
-    a.deliver({ type: "snippet-copied", client: "claude-code", form: "http", ok: false });
-    await settle();
-    expect(a.copyButtons()[0]?.textContent).toBe("Not copied");
+    expect(a.copyButton()?.textContent).toBe("Not copied");
+  });
+
+  test("the dialog that connects one closes with Done or Escape, and the panel stays", async () => {
+    const a = agents();
+    await a.show({});
+    for (const close of [
+      () => a.press(a.dialog()!, "Escape"),
+      () => a.dialog()!.querySelector<HTMLElement>("[data-autofocus]")!.click(),
+    ]) {
+      // oxlint-disable-next-line no-await-in-loop -- one way after the other
+      await a.connect();
+      expect(a.dialog()?.contains(a.container.ownerDocument.activeElement)).toBe(true);
+      close();
+      // oxlint-disable-next-line no-await-in-loop -- one way after the other
+      await settle();
+      expect(a.dialog()).toBeNull();
+      expect(a.root()).not.toBeNull();
+    }
+    expect(a.sentOf("run-action")).toEqual([]);
   });
 
   test("with the port taken, it says why and what to do, and gives no snippet", async () => {
     const a = agents();
     await a.show({ server: OFF });
     expect(a.root()?.textContent).toContain(OFF.message);
-    expect(a.snippets()).toEqual([]);
+    expect(a.root()?.textContent).not.toContain("Connect an agent");
     expect(a.root()?.textContent).toContain("No agent can connect while the server is off.");
   });
 
@@ -180,15 +228,16 @@ describe("the Agents panel", () => {
       agents: [
         { name: "claude-code", lastCall, document: wallet, working: [wallet, card] },
         { name: "codex", lastCall, document: null, working: [] },
+        { name: "cursor", lastCall, document: wallet, working: [] },
       ],
     });
-    const [claude, codex] = a.rows("Connected agents");
+    const [claude, codex, idle] = a.rows("Connected agents");
     expect(claude?.textContent).toContain("claude-code");
     expect(claude?.textContent).toContain("5 min ago");
-    expect(claude?.textContent).toContain("Last in Wallet");
-    expect(claude?.textContent).toContain("Working on Wallet, Card");
+    expect(claude?.textContent).toContain("Editing Wallet, Card");
+    expect(idle?.textContent).toContain("Last in Wallet");
     expect(codex?.textContent).not.toContain("Last in");
-    expect(codex?.textContent).not.toContain("Working on");
+    expect(codex?.textContent).not.toContain("Editing");
   });
 
   test("lists the calls: how long they took, why they failed, those that run", async () => {
@@ -203,10 +252,11 @@ describe("the Agents panel", () => {
     });
     const rows = a.rows("Tool calls, the newest first");
     expect(rows.map((row) => row.dataset.state)).toEqual(["running", "failed", "failed", "ok"]);
-    expect(rows[0]?.textContent).toContain("running…");
+    expect(rows[0]?.textContent).toContain("Running");
+    expect(rows[1]?.textContent).toContain("Failed · 12 ms");
     expect(rows[1]?.textContent).toContain("Tool  not found");
     expect(rows[2]?.textContent).toContain("unknown-node No node x.");
-    expect(rows[3]?.textContent).toContain("ok · 12 ms");
+    expect(rows[3]?.textContent).toContain("12 ms");
   });
 
   test("gets the keys when the human opens it, and not when it follows a tab", async () => {
@@ -222,13 +272,13 @@ describe("the Agents panel", () => {
     await a.show({}, true);
     let reached = 0;
     a.window.addEventListener("keydown", () => reached++);
-    a.press(a.copyButtons()[0]!, "Delete");
-    a.press(a.copyButtons()[0]!, "Enter");
+    a.press(a.root()!.querySelector("button")!, "Delete");
+    a.press(a.root()!.querySelector("button")!, "Enter");
     expect(reached).toBe(0);
     // The window's shortcuts do.
-    a.press(a.copyButtons()[0]!, "k", { ctrlKey: true });
+    a.press(a.root()!.querySelector("button")!, "k", { ctrlKey: true });
     expect(reached).toBe(1);
-    a.press(a.copyButtons()[0]!, "Escape");
+    a.press(a.root()!.querySelector("button")!, "Escape");
     expect(reached).toBe(1);
     expect(a.sentOf("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
   });

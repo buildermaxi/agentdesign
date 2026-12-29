@@ -256,8 +256,16 @@ function wordsOf(body: string): string | null {
   return typeof error?.message === "string" ? error.message : null;
 }
 
-/** What a server elsewhere, or what is in front of it, answers in place of its identity. */
-function whyRefused(address: string, status: number, body: string): NotThere {
+/**
+ * What a server elsewhere, or what is in front of it, answers in place of what it was asked.
+ * `wanted`: what should be at `address`.
+ */
+export function whyRefused(
+  address: string,
+  status: number,
+  body: string,
+  wanted = "a project of an agentdesign server",
+): NotThere {
   const said = wordsOf(body);
   const refused = (reason: NotThere["reason"], message: string): NotThere => ({
     ok: false,
@@ -275,7 +283,7 @@ function whyRefused(address: string, status: number, body: string): NotThere {
   if (status >= 500 || status === 408 || status === 429) {
     return refused("nothing", `${address} does not answer: ${said ?? `HTTP ${status}.`}`);
   }
-  return other(`${address} is not a project of an agentdesign server.`);
+  return other(`${address} is not ${wanted}.`);
 }
 
 const other = (message: string): NotThere => ({ ok: false, reason: "other", message });

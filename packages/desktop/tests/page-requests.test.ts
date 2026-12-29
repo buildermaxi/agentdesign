@@ -51,14 +51,15 @@ function harness(
     },
   } as unknown as HostClient;
   const reached = reaches ? ({ client, owned: !joined } as Reached) : null;
-  const requests = createPageRequests({
+  const link = {
     // One that was joined is waited for once it went.
-    link: {
-      reach: async () => (reaches || !joined ? reached : new Promise(() => undefined)),
-      now: reached,
-      joined,
-      remote,
-    },
+    reach: async () => (reaches || !joined ? reached : new Promise<null>(() => undefined)),
+    now: reached,
+    joined,
+    remote,
+  };
+  const requests = createPageRequests({
+    link: () => link,
     pickImageFile: async () => server.picked,
     chooseFolder: async () => server.picked,
     reveal: (path) => void revealed.push(path),
@@ -264,3 +265,102 @@ async function until(done: () => boolean): Promise<void> {
     await Bun.sleep(5);
   }
 }
+
+/** Two servers, the window on the first: `go` takes it to the second. */
+function places(first: Partial<HostClient>, reaches: Promise<unknown> | null = null) {
+  const asked: string[] = [];
+  const home: MainMessage[] = [];
+  const page: MainMessage[] = [];
+  const reports: string[] = [];
+  const make = (name: string, own: object, reach: Promise<unknown> | null) => {
+    const client = {
+      act: async (action: string) => void asked.push(`${name} ${action}`),
+      async list(list: string) {
+        asked.push(`${name} ${list}`);
+        return list === "files" ? { ...FILES, folder: name } : null;
+      },
+      async addImage() {
+        asked.push(`${name} image`);
+        return { ok: true, src: `asset://${name}`, width: 1, height: 1 };
+      },
+      ...own,
+    };
+    const reached = { client, owned: false } as unknown as Reached;
+    return {
+      reach: () => (reach ?? Promise.resolve(reached)) as Promise<Reached | null>,
+      now: reached,
+      joined: true,
+      remote: true,
+    };
+  };
+  const [one, two] = [make("one", first, reaches), make("two", {}, null)];
+  let link = one;
+  const requests = createPageRequests({
+    link: () => link,
+    pickImageFile: async () => null,
+    chooseFolder: async () => null,
+    reveal: () => undefined,
+    openPath: () => undefined,
+    home: (message) => void home.push(message),
+    report: (message) => void reports.push(message),
+  });
+  const ask = (message: RendererMessage) =>
+    requests.receive(message, (answer) => void page.push(answer));
+  const go = () => {
+    link = two;
+    requests.forget();
+  };
+  return { requests, asked, home, page, reports, ask, go };
+}
+
+describe("a window that goes to another place", () => {
+  test("sends the images left of a paste to neither place", async () => {
+    const first = Promise.withResolvers<unknown>();
+    const h = places({ addImage: () => first.promise as never });
+    const source = `data:image/png;base64,${btoa("png")}`;
+    h.ask({ type: "resolve-images", id: 1, sources: [source, source] });
+    await Bun.sleep(5);
+    h.go();
+    first.resolve({ ok: true, src: "asset://1", width: 1, height: 1 });
+    await Bun.sleep(5);
+    expect(h.asked).toEqual([]);
+    expect(h.page).toEqual([
+      {
+        type: "images-resolved",
+        id: 1,
+        results: [
+          { ok: true, src: "asset://1" },
+          { ok: false, message: "The window went to another place." },
+        ],
+      },
+    ]);
+  });
+
+  test("shows the next Home and Library whatever the former server was asked", async () => {
+    const h = places({}, new Promise(() => undefined));
+    h.requests.listHome();
+    h.ask({ type: "projects-trash", paths: ["/d/a.opendesign"] });
+    h.ask({ type: "library-read" });
+    await Bun.sleep(1);
+    h.go();
+    h.requests.listHome();
+    h.ask({ type: "library-read" });
+    await Bun.sleep(5);
+    expect(h.home).toMatchObject([{ type: "projects", report: { folder: "two" } }]);
+    // What was asked of the former goes to no other.
+    expect(h.asked).toEqual(["two files", "two library"]);
+  });
+
+  test("hears no failure of the former server, nor what was waiting for it", async () => {
+    const former = Promise.withResolvers<unknown>();
+    const h = places({}, former.promise);
+    h.requests.listHome();
+    h.ask({ type: "projects-trash", paths: ["/d/a.opendesign"] });
+    h.ask({ type: "library-read" });
+    await Bun.sleep(1);
+    h.go();
+    former.resolve(null);
+    await Bun.sleep(5);
+    expect([h.asked, h.home, h.reports]).toEqual([[], [], []]);
+  });
+});

@@ -213,6 +213,15 @@ export const ACTIONS = [
     menu: { menu: "File", group: 3 },
   },
   {
+    id: "settings",
+    title: "Settings",
+    kind: "main",
+    scope: "global",
+    shortcuts: all(mod(",")),
+    // On a Mac, it goes in the app menu (`menu.ts`).
+    menu: { menu: "File", group: 4 },
+  },
+  {
     id: "quit",
     title: "Quit",
     kind: "role",
@@ -220,7 +229,7 @@ export const ACTIONS = [
     scope: "global",
     shortcuts: all(mod("Q")),
     // On a Mac, Quit is in the app menu Electron builds.
-    menu: { menu: "File", group: 4, platforms: ["other"] },
+    menu: { menu: "File", group: 5, platforms: ["other"] },
   },
   // Edit
   {

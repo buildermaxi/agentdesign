@@ -1,5 +1,11 @@
 /** @jsxImportSource preact */
-import type { TabEntry, TabsReport } from "@opendesign/core";
+import {
+  actionById,
+  type Platform,
+  shortcutLabel,
+  type TabEntry,
+  type TabsReport,
+} from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
 import { File, LayoutGrid, Plus, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
@@ -14,6 +20,8 @@ import { RenameField } from "./rename-field.tsx";
 export type TabBarProps = {
   /** `null` until the main process said: Home alone. */
   report: ReadonlySignal<TabsReport | null>;
+  /** Settings are in the place of what every tab shows: none is the one shown. */
+  covered?: ReadonlySignal<boolean>;
   /** The bar is the window's title bar (a Mac): it moves the window where nothing is. */
   isMac: boolean;
   activate(id: number | null): void;
@@ -33,7 +41,7 @@ export type TabBarProps = {
 };
 
 /** The side of the icon before a tab's name, in pixels. */
-const TAB_ICON_PX = 14;
+const TAB_ICON_PX = 16;
 /** How far the pointer goes before a press on a tab is a drag, in pixels. */
 const DRAG_PX = 4;
 
@@ -56,7 +64,9 @@ export function withMoved(tabs: readonly TabEntry[], id: number, index: number):
 export function TabBar(props: TabBarProps) {
   const report = props.report.value;
   const tabs = report?.tabs ?? [];
+  const covered = props.covered?.value === true;
   const active = report?.active ?? null;
+  const home = active === null && !covered;
   const editing = props.editing.value;
   const list = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
@@ -122,8 +132,8 @@ export function TabBar(props: TabBarProps) {
       <button
         type="button"
         class="od-tab od-tab-home"
-        data-active={active === null}
-        aria-current={active === null ? "page" : undefined}
+        data-active={home}
+        aria-current={home ? "page" : undefined}
         onClick={() => props.activate(null)}
       >
         <Icon of={LayoutGrid} size={TAB_ICON_PX} />
@@ -220,6 +230,26 @@ export function TabBar(props: TabBarProps) {
       )}
       {props.end === undefined ? null : <div class="od-tabs-end">{props.end}</div>}
     </div>
+  );
+}
+
+/** Opens the command palette, as its shortcut does, which it shows. */
+export function PaletteItem(props: { platform: Platform; open(): void }) {
+  const { title, shortcuts } = actionById("command-palette");
+  const [keys] = shortcuts[props.platform];
+  return (
+    <button
+      type="button"
+      class="od-bar-item"
+      aria-label={title}
+      title={title}
+      // The page keeps its focus: an action chosen runs where the person was.
+      onPointerDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={props.open}
+    >
+      {keys === undefined ? null : shortcutLabel(keys, props.platform)}
+    </button>
   );
 }
 

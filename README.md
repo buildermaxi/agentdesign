@@ -136,7 +136,7 @@ bun run serve --remote ~/agentdesign-data --url https://design.example.com
 
 The agent connects to `https://design.example.com/projects/<project ID>/mcp` with the header
 `Authorization: Bearer <token>`. A person (`person add`) opens the same address without `/mcp`, in a browser or in the app
-(`bun run dev -- --join=<that address>`), and signs in with a token of their own.
+(`bun run dev -- --join=<that address>`, then Settings, Servers), and signs in with a token of their own.
 `bun run access ~/agentdesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.
 [docs/remote-access.md](docs/remote-access.md) does all of this with one command; [docs/self-hosting.md](docs/self-hosting.md) does it
 by hand, from a clone, and has backups and the move of a project; [docs/server.md](docs/server.md#the-remote-server) says what is checked.

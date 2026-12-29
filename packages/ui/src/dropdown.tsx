@@ -59,7 +59,7 @@ export function Dropdown(props: {
               ? (props.placeholder ?? "")
               : (known?.label ?? value)}
         </span>
-        <Icon of={ChevronDown} size={12} />
+        <Icon of={ChevronDown} size={14} />
       </button>
       {open ? (
         <Popup anchor={button} onClose={() => setOpen(false)}>

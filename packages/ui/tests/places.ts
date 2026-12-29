@@ -1,0 +1,30 @@
+import type { PlacesReport, ServerEntry } from "@opendesign/core";
+
+/** A server the person was given two projects on. */
+export const SHOP: ServerEntry = {
+  origin: "https://design.example.com",
+  projects: [
+    { id: "5a0b", name: "Shop", writes: true },
+    { id: "7c1d", name: "Bank", writes: false },
+  ],
+  state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
+  busy: false,
+  access: false,
+};
+
+/** The window on this machine, or in the project `here` of `SHOP`. */
+export function placesOf({
+  here = null,
+  ...rest
+}: Partial<Omit<PlacesReport, "here">> & { here?: string | null } = {}): PlacesReport {
+  const project = SHOP.projects.find(({ id }) => id === here);
+  return {
+    here: project ? { origin: SHOP.origin, project: project.id, name: project.name } : null,
+    away: null,
+    ends: false,
+    leaving: false,
+    keeps: true,
+    servers: [],
+    ...rest,
+  };
+}
