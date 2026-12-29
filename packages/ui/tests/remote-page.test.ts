@@ -443,6 +443,20 @@ test("a session that ended is asked about no more: what is said in the form stay
   expect(v.links).toHaveLength(1);
 });
 
+test("signed in again without the project, its designs ask once more: the server says why not", async () => {
+  const v = visit(`${PAGE}#${encodeURIComponent(DESIGN)}`, { signedIn: ANN });
+  await settle();
+  v.links[0]!.become({ state: "live" });
+  v.links[0]!.become({ state: "connecting", stuck: "link" });
+  v.server.session = null;
+  v.clock.advance(QUIET_LINK_MS);
+  await settle();
+  v.server.tokens[TOKEN] = { ...ANN, projects: [BANK] };
+  await v.signIn(TOKEN);
+  expect(v.gate()).toBeNull();
+  expect(v.links[0]!.asked).toEqual(["pause", "retry"]);
+});
+
 test("Home reads nothing more once the session ended, until someone signs in", async () => {
   const v = visit(PAGE, { signedIn: ANN });
   await settle();

@@ -260,7 +260,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     if (shown !== null) {
       // One whose project was taken back keeps what is on the page, which says so.
       gate.hide();
-      if (given !== undefined && (back || paused || shown.refused)) {
+      if (paused || (given !== undefined && (back || shown.refused))) {
         paused = false;
         shown.renew();
       }
