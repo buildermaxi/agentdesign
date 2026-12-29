@@ -23,6 +23,7 @@ import {
   typed,
   waitFor,
 } from "./harness.ts";
+import { firstReadElsewhere } from "./agents.ts";
 import { click, enter, key } from "./input.ts";
 import { output } from "./mcp.ts";
 import { type Shop, startOnAdded, startOnLast, switchPlaces } from "./places.ts";
@@ -313,6 +314,13 @@ export async function leaveRemote(
     );
     await nothingHere(running, own);
   });
+
+  await check("an agent's first read is one made after the copy, and the person says whose", () =>
+    firstReadElsewhere(running, {
+      project: `Shop, on ${hostOf(place)}`,
+      read: async () => void (await call("get_tree", { file: path })),
+    }),
+  );
 
   await check("a browser signs in too, edits and comments, and the window takes over", async () => {
     await page.loadURL(`${place.origin}/projects/${project}#${encodeURIComponent(path)}`);

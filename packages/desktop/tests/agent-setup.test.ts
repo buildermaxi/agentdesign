@@ -4,6 +4,7 @@ import {
   type AgentRead,
   type AgentsActivity,
   type AgentWork,
+  MAX_AGENT_CALLS,
   MAX_SETUP_CANDIDATES,
 } from "@opendesign/core";
 import { createAgentSetups } from "../src/agent-setup.ts";
@@ -20,6 +21,8 @@ function setups() {
     front: 1 as number | null,
     environment: "one" as string | null,
     place: { project: "This computer", remote: false },
+    /** How the server says what it was called for, asked at a copy. */
+    answer: async (): Promise<AgentsActivity | null> => activity(),
   };
   const calls: AgentCall[] = [];
   const reads = new Map<string, AgentRead[]>();
@@ -33,13 +36,15 @@ function setups() {
     environment: () => at.environment,
     place: () => at.place,
     now: () => ++clock,
+    activity: () => at.answer(),
+    answerMs: 20,
   });
   const activity = (): AgentsActivity => ({
     agents: [...new Set(calls.map(({ agent }) => agent))].map((name) => {
       const { time } = calls.findLast((each) => each.agent === name)!;
       return { name, lastCall: time, document: null, working: [] };
     }),
-    calls: calls.toReversed(),
+    calls: calls.slice(-MAX_AGENT_CALLS).toReversed(),
   });
   const work = (): AgentWork =>
     [...reads].map(([document, own]) => ({
@@ -82,10 +87,12 @@ function setups() {
 /** The snippet of `client` was copied, and what the server had then is known. */
 function begun(client: Parameters<ReturnType<typeof setups>["all"]["begin"]>[0] = "claude-code") {
   const s = setups();
-  s.all.begin(client);
+  void s.all.begin(client);
   s.tell();
   return s;
 }
+
+const SHOP = { project: "Shop, on design.example.com", remote: true };
 
 describe("the first read of a client being connected", () => {
   test("of the design in front at the copy ends it: who, where, which and when", () => {
@@ -137,7 +144,7 @@ describe("the first read of a client being connected", () => {
     s.call("claude-code", { read: "d-card" });
     // Asked before the copy, answered after it.
     const late = s.all.ask();
-    s.all.begin("claude-code");
+    void s.all.begin("claude-code");
     late(s.activity(), s.work());
     s.tell();
     expect(s.all.report()).toMatchObject({ read: null, candidates: [], missed: null });
@@ -146,7 +153,7 @@ describe("the first read of a client being connected", () => {
   test("by one that called before under that name is for the person to say", () => {
     const s = setups();
     s.call("claude-code", { read: "d-card" });
-    s.all.begin("claude-code");
+    void s.all.begin("claude-code");
     s.tell();
     const call = s.call("claude-code", { read: "d-card" });
     s.tell();
@@ -193,10 +200,21 @@ describe("the first read of a client being connected", () => {
     expect(s.all.report()?.candidates.map(({ agent }) => agent)).toEqual(names.slice(1));
   });
 
+  test("one that no longer shows comes back as it reads again, and the others keep their order", () => {
+    const s = begun("other");
+    const names = Array.from({ length: MAX_SETUP_CANDIDATES + 1 }, (_, at) => `agent ${at}`);
+    for (const name of [...names, "agent 3", "agent 0"]) {
+      s.call(name, { read: "d-card" });
+      s.tell();
+    }
+    const offered = s.all.report()?.candidates.map(({ agent }) => agent);
+    expect(offered).toEqual([...names.slice(2), "agent 0"]);
+  });
+
   test("what the others at work do meanwhile is not told as the new one's", () => {
     const s = setups();
     s.call("codex-mcp-client");
-    s.all.begin("claude-code");
+    void s.all.begin("claude-code");
     s.tell();
     s.call("codex-mcp-client", { failure: "No such node." });
     s.call("codex-mcp-client", { read: "d-home" });
@@ -204,10 +222,10 @@ describe("the first read of a client being connected", () => {
     expect(s.all.report()?.missed).toBeNull();
   });
 
-  test("on a server elsewhere, a name is that of an access: the person says it", () => {
+  test("on a server elsewhere, a name is that of an access: the person says it", async () => {
     const s = setups();
-    s.at.place = { project: "Shop, on design.example.com", remote: true };
-    s.all.begin("claude-code");
+    s.at.place = SHOP;
+    await s.all.begin("claude-code");
     s.tell();
     // Whatever it is: an access may be called as a client is.
     const call = s.call("claude-code", { read: "d-card" });
@@ -225,7 +243,7 @@ describe("while it waits", () => {
   test("over Home, the design is the first one shown after, and stays that one", () => {
     const s = setups();
     s.at.front = null;
-    s.all.begin("claude-code");
+    void s.all.begin("claude-code");
     s.tell();
     s.call("claude-code", { read: "d-home" });
     s.tell();
@@ -275,29 +293,58 @@ describe("while it waits", () => {
     expect(s.all.report()).toMatchObject({ design: { name: "Home" }, read: null, candidates: [] });
   });
 
-  test("a read made before the server first answered counts, on this machine and elsewhere", () => {
+  test("a read made before the server first answered counts", () => {
     const here = setups();
     here.call("codex-mcp-client", { read: "d-card" });
-    here.all.begin("claude-code");
+    void here.all.begin("claude-code");
     here.call("claude-code", { read: "d-card" });
     here.tell();
     expect(here.all.report()).toMatchObject({ read: { agent: "claude-code" } });
+  });
 
-    const away = setups();
-    away.at.place = { project: "Shop, on design.example.com", remote: true };
-    away.call("codex", { read: "d-card" });
-    // The panel was open: what it had says what came before, whatever the clock of the server.
-    away.tell();
-    away.all.begin("claude-code");
-    away.call("claude", { read: "d-card" });
-    away.tell();
-    expect(away.all.report()?.candidates.map(({ agent }) => agent)).toEqual(["claude"]);
+  test("a client heard of before the copy is asked about, its calls past the list's end or not", () => {
+    const s = setups();
+    s.call("claude-code");
+    s.tell();
+    for (let i = 0; i < MAX_AGENT_CALLS; i++) s.call("codex-mcp-client");
+    s.tell();
+    void s.all.begin("claude-code");
+    s.call("claude-code", { read: "d-card" });
+    s.tell();
+    expect(s.all.report()).toMatchObject({ read: null, candidates: [{ agent: "claude-code" }] });
+    // The same when the panel heard of nothing before: the list begins too late to say it is new.
+    const late = setups();
+    late.call("claude-code");
+    for (let i = 0; i < MAX_AGENT_CALLS; i++) late.call("codex-mcp-client");
+    void late.all.begin("claude-code");
+    late.call("claude-code", { read: "d-card" });
+    late.tell();
+    expect(late.all.report()).toMatchObject({ read: null, candidates: [{}] });
+    // One that is new is still known as such after as many calls.
+    const s2 = setups();
+    for (let i = 0; i < 2 * MAX_AGENT_CALLS; i++) s2.call("codex-mcp-client");
+    s2.tell();
+    void s2.all.begin("claude-code");
+    s2.call("claude-code", { read: "d-card" });
+    s2.tell();
+    expect(s2.all.report()).toMatchObject({ read: { agent: "claude-code" } });
+  });
+
+  test("a client heard of before its server started again is asked about", () => {
+    const s = setups();
+    s.call("claude-code");
+    s.tell();
+    s.restart("two");
+    void s.all.begin("claude-code");
+    s.call("claude-code", { read: "d-card" });
+    s.tell();
+    expect(s.all.report()).toMatchObject({ read: null, candidates: [{ agent: "claude-code" }] });
   });
 
   test("a server that starts again counts its calls from 1, and names the design anew", () => {
     const s = setups();
     for (let i = 0; i < 9; i++) s.call("codex-mcp-client");
-    s.all.begin("claude-code");
+    void s.all.begin("claude-code");
     s.tell();
     const late = s.all.ask();
     const [activity, work] = [s.activity(), s.work()];
@@ -312,7 +359,7 @@ describe("while it waits", () => {
 
   test("a server that did not answer leaves it as it is; one that tells no read says so", () => {
     const s = setups();
-    s.all.begin("claude-code");
+    void s.all.begin("claude-code");
     s.all.ask()(null, null);
     expect(s.all.report()).toMatchObject({ tells: true });
     s.all.ask()(s.activity(), null);
@@ -327,8 +374,112 @@ describe("while it waits", () => {
     s.call("claude-code", { read: "d-card" });
     late(s.activity(), s.work());
     expect(s.all.report()).toBeNull();
-    s.all.begin("codex");
+    void s.all.begin("codex");
     s.tell();
     expect(s.all.report()).toMatchObject({ client: "codex", read: null, candidates: [] });
+  });
+});
+
+function away() {
+  const s = setups();
+  s.at.place = SHOP;
+  const offered = () => s.all.report()?.candidates.map(({ agent }) => agent);
+  return { ...s, offered };
+}
+
+describe("on a server elsewhere, whose clock is its own", () => {
+  test("a read made before the copy, not told yet, is not offered; the next one is", async () => {
+    const s = away();
+    s.tell();
+    // The panel has not heard of it as the snippet is copied.
+    s.call("claude", { read: "d-card" });
+    await s.all.begin("claude-code");
+    s.tell();
+    expect(s.offered()).toEqual([]);
+    s.all.end("claude");
+    expect(s.all.active).toBe(true);
+    s.call("claude", { read: "d-card" });
+    s.tell();
+    expect(s.offered()).toEqual(["claude"]);
+  });
+
+  test("the first read made once it is copied counts, before any other answer", async () => {
+    const s = away();
+    await s.all.begin("claude-code");
+    s.call("claude", { read: "d-card" });
+    s.tell();
+    expect(s.offered()).toEqual(["claude"]);
+  });
+
+  test("with no answer at the copy, what the first one after has is not offered", async () => {
+    for (const answer of [async () => null, () => new Promise<null>(() => undefined)]) {
+      const s = away();
+      s.at.answer = answer;
+      s.call("claude", { read: "d-card" });
+      // oxlint-disable-next-line no-await-in-loop -- one case after the other
+      await s.all.begin("claude-code");
+      expect(s.all.active).toBe(true);
+      s.tell();
+      expect(s.offered()).toEqual([]);
+      s.call("claude", { read: "d-card" });
+      s.tell();
+      expect(s.offered()).toEqual(["claude"]);
+    }
+  });
+
+  test("once the design closed, a read of the next one from before is not offered", async () => {
+    const s = away();
+    await s.all.begin("claude-code");
+    // The list of calls was asked before the read, that of the work after it.
+    const [tell, before] = [s.all.ask(), s.activity()];
+    s.call("claude", { read: "d-home" });
+    tell(before, s.work());
+    expect(s.all.report()?.missed).toMatchObject({ kind: "elsewhere", agent: "claude" });
+    const asked = s.all.ask();
+    s.at.tabs.shift();
+    s.at.front = 2;
+    s.all.follow();
+    // Asked before it closed, it may lack what was read then: it says nothing of where to start.
+    asked(before, s.work());
+    expect(s.offered()).toEqual([]);
+    s.tell();
+    expect(s.offered()).toEqual([]);
+    s.call("claude", { read: "d-home" });
+    s.tell();
+    expect(s.offered()).toEqual(["claude"]);
+  });
+
+  test("a server that starts again as it is asked counts from 1", async () => {
+    const s = away();
+    for (let i = 0; i < 9; i++) s.call("codex", { read: "d-card" });
+    s.at.answer = async () => {
+      const told = s.activity();
+      s.restart("two");
+      return told;
+    };
+    await s.all.begin("claude-code");
+    s.tell();
+    s.call("claude", { read: "d-card" });
+    s.tell();
+    expect(s.offered()).toEqual(["claude"]);
+  });
+
+  test("the last copied is the one followed, and none once the window left", async () => {
+    const s = away();
+    let answer: (() => void) | undefined;
+    s.at.answer = () => new Promise((resolve) => (answer = () => resolve(s.activity())));
+    const first = s.all.begin("claude-code");
+    const late = answer;
+    s.at.answer = async () => s.activity();
+    await s.all.begin("codex");
+    late?.();
+    await first;
+    expect(s.all.report()?.client).toBe("codex");
+    s.at.answer = () => new Promise((resolve) => (answer = () => resolve(s.activity())));
+    const third = s.all.begin("cursor");
+    s.all.end(null);
+    answer?.();
+    await third;
+    expect(s.all.report()).toBeNull();
   });
 });

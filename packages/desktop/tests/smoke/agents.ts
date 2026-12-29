@@ -39,6 +39,9 @@ const marked = (panel: Panel) => panel.agents.some((row) => row.includes("Editin
 const reviewed = (test: (group: Panel["review"][number]) => boolean) => (panel: Panel) =>
   panel.review.some((group) => group.label === "smoke-http, Reviewed" && test(group));
 
+/** Whether the person is asked whose read of the design it is. */
+const asks = ({ setup }: Panel) => setup?.text.includes("Yes, it is") === true;
+
 const readItem = async (running: RunningApp) =>
   (await running.window.webContents.executeJavaScript(AGENTS_ITEM)) as Item | null;
 
@@ -421,6 +424,42 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
 
 /** With the port taken: the bar says so, the panel says why and gives nothing to copy. */
 /** `why`: what the app says of its port. */
+/**
+ * Connects an agent to the server elsewhere that the window is on; `read` has it read the design in
+ * front. What it read as the snippet is copied is of before, and what it reads after is for the person to say.
+ */
+export async function firstReadElsewhere(
+  running: RunningApp,
+  { project, read }: { project: string; read(): Promise<void> },
+): Promise<void> {
+  await clickItem(running);
+  await openConnect(running);
+  const previous = await copyClipboard();
+  try {
+    const { copy, text } = await dialogShows(running, "the snippet");
+    assert(text.includes("AGENTDESIGN_TOKEN"), "no variable for the token", text);
+    await read();
+    await click(running.page, copy);
+    await dialogShows(running, "Copied", ({ button }) => button === "Copied");
+  } finally {
+    if (previous.length === 0) clipboard.clear();
+    else await clipboard.write(previous);
+  }
+  await key(running.page, "Escape");
+  await dialogGone(running);
+  const waiting = await panelShows(running, "the wait", ({ setup }) => setup?.state === "waiting");
+  assert(!asks(waiting), "a read of before the copy is offered", waiting.setup);
+  await read();
+  await panelShows(running, "whose read it is, asked", asks);
+  const button = `(({ x, y, width, height }) => [x + width / 2, y + height / 2])(
+    document.querySelector(".od-setup-reads button").getBoundingClientRect())`;
+  await click(running.page, (await running.page.executeJavaScript(button)) as Point);
+  const { setup } = await panelShows(running, "the end", (panel) => panel.setup?.state === "done");
+  assert(setup?.text.includes(project) === true, "the end does not say the project", setup);
+  await clickItem(running);
+  await panelGone(running);
+}
+
 export async function agentsOffChecks(running: RunningApp, why: string): Promise<void> {
   await check("with the port taken, the bar says so and the Agents panel explains it", async () => {
     const item = await waitFor(

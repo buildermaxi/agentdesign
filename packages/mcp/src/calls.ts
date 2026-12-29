@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { MAX_WORK_NODES } from "@opendesign/core";
+import { DEFAULT_MODE, MAX_WORK_NODES } from "@opendesign/core";
 import { type CallCheck, checkOf } from "./checks.ts";
 import { ID_ARGUMENTS, type OpenDocument } from "./documents.ts";
 import type { HostWitness } from "./host.ts";
@@ -110,9 +110,16 @@ const FOUND: ReadonlyMap<unknown, string> = new Map([
   ["get_notes", "notes"],
 ]);
 
+/** Whether `get_tokens` answered with more than the one mode a new design has. */
+function hasOwnModes(answer: unknown): boolean {
+  const modes = (answer as { modes?: unknown } | undefined)?.modes;
+  return Array.isArray(modes) && modes.some((mode) => mode !== DEFAULT_MODE);
+}
+
 /** Whether a call of `tool` answered with something of a design. */
 function readsDesign(tool: unknown, result: Record<string, unknown>): boolean {
   if (result.isError === true || !isReadTool(tool)) return false;
+  if (tool === "get_tokens" && hasOwnModes(result.structuredContent)) return true;
   const field = FOUND.get(tool);
   if (field === undefined) return true;
   const found = (result.structuredContent as Record<string, unknown> | undefined)?.[field];

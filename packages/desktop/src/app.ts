@@ -1112,6 +1112,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       return { project, remote };
     },
     now: () => Date.now(),
+    activity: () => requests.agents(),
   });
   let agentsTimer: ReturnType<typeof setTimeout> | undefined;
   /** The absolute path of the stdio bridge (`scripts/build.ts`). */
@@ -1218,9 +1219,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     } catch (error) {
       console.error("Could not copy the snippet:", error);
     }
+    const isFollowed = ok && form !== "request";
+    if (isFollowed) await setups.begin(client);
     channel.send({ type: "snippet-copied", client, form, ok });
-    if (!ok || form === "request") return;
-    setups.begin(client);
+    if (!isFollowed) return;
     sendAgents(shownPage());
     reportAgentsSoon();
   }

@@ -639,6 +639,10 @@ describe("what an agent read (#32)", () => {
     expect(await claude("get_tokens")).toMatchObject({ tokens: [] });
     expect(await claude("get_notes")).toMatchObject({ notes: "" });
     expect(read()).toEqual(["codex get_comments"]);
+    // A mode of one's own is something of the design, with no token yet.
+    await claude("add_mode", { name: "dark" });
+    await claude("get_tokens");
+    expect(read()).toEqual(["claude get_tokens", "codex get_comments"]);
     await claude("find_nodes", { type: "Text" });
     expect(read()).toEqual(["claude find_nodes", "codex get_comments"]);
   });

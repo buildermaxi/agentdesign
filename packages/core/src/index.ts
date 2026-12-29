@@ -91,6 +91,7 @@ export {
 } from "./css-lists.ts";
 export {
   type AliasReference,
+  DEFAULT_MODE,
   firstMode,
   resolveToken,
   type ResolveTokenResult,
