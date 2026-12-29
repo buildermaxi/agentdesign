@@ -152,6 +152,7 @@ export {
   type ToolError,
   type ToolNeed,
   TOOLS,
+  VISUAL_CHECKS,
   type ToolServices,
   type VerifiedCaller,
 } from "./tools.ts";

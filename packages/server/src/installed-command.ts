@@ -1,5 +1,5 @@
 import { AGENT_TOKEN, connectSnippet, withoutCodes } from "@opendesign/core";
-import { DEFAULT_PORT } from "@opendesign/mcp";
+import { DEFAULT_PORT, VISUAL_CHECKS } from "@opendesign/mcp";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
@@ -26,6 +26,7 @@ import {
   writeUnit,
 } from "./installed-setup.ts";
 import type { InstalledSystem, Reached } from "./installed-system.ts";
+import { newerData } from "./newer-data.ts";
 import { catalogueProject, checkProjectFolder } from "./project-folder.ts";
 import { readPublicUrl } from "./public-url.ts";
 import { closeRoutes, findRoute, openRoute } from "./tailscale.ts";
@@ -41,7 +42,8 @@ const USAGE = `Usage: agentdesign <command>
                     your tailnet, through Tailscale. With it: the address of your own proxy.
                     --folder is where the first designs go (default ~/designs).
                     --tailscale goes back from --url to Tailscale.
-  status            Whether it runs, where, and what is missing.
+  status            Whether it runs, where, whether it can save, whether visual checks can run, and
+                    what repairs each.
   invite <name> [--read] [--project <project>] [--expires <5m, 24h, 3d>] [--days <days>]
                     A link and a code that sign in one device of a person, once, within 5 minutes or
                     --expires. The device stays signed in for --days (default ${DEFAULT_CREDENTIAL_DAYS}). Again for
@@ -49,14 +51,20 @@ const USAGE = `Usage: agentdesign <command>
   invite <name> --agent [--read] [--project <project>] [--days <days>]
                     A token for an agent, and how to use it. Again, a new token.
   access <command>  Projects, people, agents, devices and tokens, one by one (\`agentdesign access --help\`).
-  setup-browser     Installs what the browser of the screenshots needs. Asks for your password.
+  setup-browser     Installs what the visual checks need: ${VISUAL_CHECKS.slice(0, 3).join(", ")},
+                    ${VISUAL_CHECKS.slice(3).join(", ")}. Asks for your password.
+                    Without it, designs still open, change and save.
   update [<version>]
-                    Installs the latest release, or that one, and restarts the server.
+                    Installs the latest release, or that one, and restarts the server. One that does
+                    not start is left for the one before, unless that one cannot read what it wrote.
   uninstall         Removes the server and this command. Your designs and accesses stay.
   serve <folder>    The server for the programs of this machine alone, in this terminal.
   mcp               The bridge of an agent that only speaks stdio.
 
 ${GUIDE}`;
+
+/** Asks a version which files of the data there is are of a newer one, that it cannot read. */
+const CHECK_DATA = "check-data";
 
 /** How long a server may take to answer once started. */
 const START_MS = 20_000;
@@ -103,6 +111,11 @@ export async function installedCommand(
         return 0;
       case "update":
         await update(system, options(rest, {}, 1).positionals[0]);
+        return 0;
+      case CHECK_DATA:
+        // For the `update` of another version: not a command of a person.
+        options(rest, {}, 0);
+        system.say(JSON.stringify({ newer: await newerData(dataOf(system)) }));
         return 0;
       case "uninstall":
         options(rest, {}, 0);
@@ -166,7 +179,7 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
   const { url, httpsPort } = await addressOf(system, values, before, port);
 
   const project = await firstProject(system, values.folder);
-  await installBrowser(system);
+  const sees = await installBrowser(system);
 
   const version = await versionOf(system);
   const known = before?.ports ?? [];
@@ -219,6 +232,7 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
   say(`\nagentdesign runs at ${url}`);
   if (left !== undefined) say(left);
   if (reached !== "yes") say(notReached(setup, reached));
+  if (!sees) say(BLIND);
   const place = httpsPort === null ? "any device" : "any device of your tailnet";
   const first = setup.welcomed ? undefined : firstInvitation(system, project, url);
   if (first === undefined) {
@@ -319,20 +333,20 @@ async function firstProject(system: InstalledSystem, asked: string | undefined):
   }
 }
 
-/** The browser of the screenshots. Without it all the rest works, so what fails is only said. */
-async function installBrowser(system: InstalledSystem): Promise<void> {
+/** What `up` and `status` say when the browser does not start. */
+const BLIND =
+  `Designs open and save, but the visual checks do not run (${VISUAL_CHECKS.join(", ")}): ` +
+  "`agentdesign setup-browser` installs what they need, and asks for your password.";
+
+/** The browser of the visual checks, and whether it starts. Without it all the rest works. */
+async function installBrowser(system: InstalledSystem): Promise<boolean> {
   const { run, release, say } = system;
-  if ((await system.checkBrowser()) === undefined) return;
-  say("Installing the browser that takes the screenshots");
+  if ((await system.checkBrowser()) === undefined) return true;
+  say("Installing the browser of the visual checks");
   const cli = join(release, "node_modules/playwright-core/cli.js");
   const args = [cli, "install", "--only-shell", "chromium"];
   const installed = await run(join(release, "node"), args, { show: true });
-  const missing = installed.code === 0 ? await system.checkBrowser() : "It was not downloaded.";
-  if (missing === undefined) return;
-  say(
-    "The browser does not start yet, so agents cannot take screenshots. Run `agentdesign setup-browser`, " +
-      "which installs what it needs and asks for your password.",
-  );
+  return installed.code === 0 && (await system.checkBrowser()) === undefined;
 }
 
 async function setupBrowser(system: InstalledSystem): Promise<void> {
@@ -364,7 +378,7 @@ async function setupBrowser(system: InstalledSystem): Promise<void> {
   }
   const missing = await system.checkBrowser();
   if (missing !== undefined) throw new Stop(`The browser still does not start: ${missing}`);
-  say("The browser starts: agents can take screenshots.");
+  say(`The browser starts: the visual checks run (${VISUAL_CHECKS.join(", ")}).`);
 }
 
 /** One for each user: their browsers are not in the same folder. */
@@ -410,6 +424,7 @@ async function status(system: InstalledSystem): Promise<boolean> {
   }
   const { url, port } = setup;
   const reached = await system.reaches(url, 5000);
+  const unsaved = await whyUnsaved(system);
   const checks: [string, boolean, string][] = [
     [
       `Server on 127.0.0.1:${port}`,
@@ -422,7 +437,8 @@ async function status(system: InstalledSystem): Promise<boolean> {
       await lingers(system),
       `\`sudo loginctl enable-linger ${system.user.name}\`.`,
     ],
-    ["Screenshots", (await system.checkBrowser()) === undefined, "`agentdesign setup-browser`."],
+    ["Designs open and save", unsaved === undefined, unsaved ?? ""],
+    ["Visual checks", (await system.checkBrowser()) === undefined, BLIND],
   ];
   for (const [what, well, advice] of checks)
     say(`  ${well ? "ok" : "NO"}  ${what}${well ? "" : `\n      ${advice}`}`);
@@ -432,6 +448,28 @@ async function status(system: InstalledSystem): Promise<boolean> {
     if (code !== 0) say("      Tailscale is not connected: `sudo tailscale up`.");
   }
   return checks.every(([, well]) => well);
+}
+
+/** Why the designs of a project cannot be written, or `undefined`. It is the server's user who asks. */
+async function whyUnsaved(system: InstalledSystem): Promise<string | undefined> {
+  let projects: Project[];
+  try {
+    projects = withStore(system, (store) => store.projects());
+  } catch (error) {
+    return errorMessage(error);
+  }
+  const { R_OK, W_OK, X_OK } = fs.constants;
+  const folders = [dataOf(system), ...projects.map(({ folder }) => folder)];
+  const refused = await Promise.all(
+    folders.map((folder) =>
+      fs.access(folder, R_OK | W_OK | X_OK).then(
+        () => [],
+        (error: unknown) => [errorMessage(error)],
+      ),
+    ),
+  );
+  const why = refused.flat();
+  return why.length === 0 ? undefined : `This user must be able to write there: ${why.join("; ")}`;
 }
 
 async function invite(system: InstalledSystem, args: readonly string[]): Promise<void> {
@@ -548,26 +586,34 @@ async function update(system: InstalledSystem, version: string | undefined): Pro
     throw new Stop(`\`${version}\` is not a version, such as 0.2.0.`, 2);
   }
   const versions = join(home, "versions");
+  const current = () => fs.realpath(join(home, "current")).catch(() => release);
+  const was = await current();
+  // What the version that ran did not read either is no reason to stay with it.
+  const known = new Set((await newerThan(system, was)) ?? []);
   if (version !== undefined && (await isVersion(join(versions, version)))) {
     await switchTo(home, version);
   } else {
     await download(system, version);
   }
-  const now = await fs.realpath(join(home, "current"));
+  const now = await current();
   const former = basename(release);
   if ((await readSetup(system)) !== undefined) {
+    const lost =
+      now === was ? [] : (await newerThan(system, now))?.filter((path) => !known.has(path));
+    if (lost === undefined || lost.length > 0) {
+      await switchTo(home, basename(was));
+      const why =
+        lost === undefined
+          ? `${basename(now)} does not say whether it reads the designs and accesses there are.`
+          : `${basename(now)} does not read what a newer version wrote:\n${listed(lost)}`;
+      throw new Stop(`${why}\nNothing changed: ${basename(was)} stays. ${GO_BACK}`);
+    }
     // The new version sets itself up: its browser and its service may differ.
     const start = async () =>
       (await run(join(home, "current/agentdesign"), ["up"], { show: true })).code === 0;
     if (!(await start())) {
       if (now === release) throw new Stop(`${former} did not start.`);
-      say(`${basename(now)} did not start. Going back to ${former}.`);
-      await switchTo(home, former);
-      throw new Stop(
-        (await start())
-          ? `${former} runs again. ${basename(now)} stays on the disk: \`agentdesign update ${basename(now)}\` tries it again.`
-          : `${former} did not start either: what it says is above.`,
-      );
+      await goBack(system, basename(now), known, start);
     }
   }
   const old = (await fs.readdir(versions))
@@ -580,6 +626,59 @@ async function update(system: InstalledSystem, version: string | undefined): Pro
     }),
   );
   if (now !== release) say(`${former} is kept, to go back: \`agentdesign update ${former}\`.`);
+}
+
+/**
+ * Goes back to the version that runs this from `failed`, which did not start, and always throws, to say how it
+ * went. What `failed` wrote meanwhile may be of a newer format: this version then does not run on it,
+ * where some designs would be missing, or all accesses. `known`: what it did not read before.
+ */
+async function goBack(
+  system: InstalledSystem,
+  failed: string,
+  known: ReadonlySet<string>,
+  start: () => Promise<boolean>,
+): Promise<never> {
+  const { home, release, run, say } = system;
+  const former = basename(release);
+  // systemd starts it again and again, and it may write each time: not while its files are looked at.
+  const { code } = await run("systemctl", ["--user", "stop", UNIT]);
+  const newer = await newerData(dataOf(system)).catch((error: unknown) => [errorMessage(error)]);
+  const lost = newer.filter((path) => !known.has(path));
+  if (lost.length > 0) {
+    const own = join(release, "agentdesign");
+    throw new Stop(
+      `${failed} did not start, and ${former} does not read what it wrote:\n${listed(lost)}\n` +
+        `${code === 0 ? "The server is stopped" : `Stop the server: \`systemctl --user stop ${UNIT}\``}, and ` +
+        `nothing was removed. When there is a version that repairs it: \`${own} update\`. ${GO_BACK} ` +
+        `Then: \`${own} update ${former}\`.`,
+    );
+  }
+  say(`${failed} did not start. Going back to ${former}.`);
+  await switchTo(home, former);
+  throw new Stop(
+    (await start())
+      ? `${former} runs again. ${failed} stays on the disk: \`agentdesign update ${failed}\` tries it again.`
+      : `${former} did not start either: what it says is above.`,
+  );
+}
+
+const GO_BACK = `To go back, put back the backup made before the update: ${GUIDE}#put-a-backup-back.`;
+const listed = (paths: readonly string[]) => paths.map((path) => `  ${path}`).join("\n");
+
+/** What `newerData` gives in the version at `path`, or `undefined` when it does not say. */
+async function newerThan(system: InstalledSystem, path: string): Promise<string[] | undefined> {
+  if (path === system.release) return newerData(dataOf(system));
+  const { code, out } = await system.run(join(path, "agentdesign"), [CHECK_DATA]);
+  if (code !== 0) return undefined;
+  try {
+    const { newer } = JSON.parse(out) as { newer?: unknown };
+    return Array.isArray(newer) && newer.every((each) => typeof each === "string")
+      ? newer
+      : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 const isVersion = (release: string) =>

@@ -602,6 +602,22 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
   };
 }
 
+/**
+ * The store of the data folder `folder` when a newer agentdesign made its tables, which this one refuses
+ * to open; `null` when there is none, and `undefined` when this one opens it. Only read.
+ */
+export function accessIsNewer(folder: string): string | null | undefined {
+  const file = join(folder, ACCESS_FILE);
+  if (!fs.existsSync(file)) return null;
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+    return version > TABLES_VERSION ? file : undefined;
+  } finally {
+    db.close();
+  }
+}
+
 /** Makes the tables of a new file, all or none, and refuses the file of a newer version. */
 function prepareTables(db: DatabaseSync, file: string): void {
   const version = () => db.prepare("PRAGMA user_version").get()?.user_version;

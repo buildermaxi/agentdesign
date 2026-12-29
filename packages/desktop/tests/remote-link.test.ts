@@ -259,7 +259,7 @@ test("one of another version, or no address of a project, is not used", async ()
   const old = link("ann");
   void old.start();
   await until(() => old.told.away.length > 0);
-  expect(old.told.away[0]?.message).toContain("update the older");
+  expect(old.told.away[0]?.message).toContain("this app is the older of the two: update it.");
   expect(old.now).toBeNull();
 
   const wrong = link("ann", { address: readRemoteAddress("https://design.example.com") });

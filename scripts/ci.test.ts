@@ -19,6 +19,18 @@ test("`check`, the one job `main` requires, needs every other but those left out
   expect(jobs.check?.if).toBe("always()");
 });
 
+type Workflow = { on: object; permissions: object; jobs: Record<string, { permissions?: object }> };
+test("what looks at a published release only reads, and is no check of a pull request", async () => {
+  const path = join(import.meta.dir, "../.github/workflows/verify-release.yml");
+  const text = await Bun.file(path).text();
+  const { on, permissions, jobs: all } = Bun.YAML.parse(text) as Workflow;
+  expect(Object.keys(on).toSorted()).toEqual(["workflow_dispatch", "workflow_run"]);
+  expect(permissions).toEqual({});
+  for (const job of Object.values(all)) expect(job.permissions).toEqual({ contents: "read" });
+  // Its token is given to no step: what is public must be so with none.
+  expect(text).not.toMatch(/secrets\.|github\.token|GH_TOKEN|GITHUB_TOKEN/);
+});
+
 const verdict = jobs.check?.steps.at(-1)?.run ?? "";
 test.skipIf(Bun.which("jq") === null).each([
   ["success", "success", 0],

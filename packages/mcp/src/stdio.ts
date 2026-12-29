@@ -12,6 +12,7 @@ import {
   StdioServerTransport,
   serveStdio,
 } from "@modelcontextprotocol/server/stdio";
+import { BUILD_VERSION } from "@opendesign/core";
 import { DEFAULT_PORT, MCP_PATH } from "./endpoint.ts";
 import type { ToolError } from "./tools.ts";
 
@@ -47,7 +48,7 @@ export const STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  * The bridge's own name: its `serverInfo` in the opening exchange, and its client's name toward the
  * app (overridden on every tool call by the agent's). Never an author.
  */
-const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: "0.0.0" };
+const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: BUILD_VERSION };
 
 /** The instructions of a bridge that opened while the app could not be reached. */
 export const NOT_RUNNING_INSTRUCTIONS =
@@ -102,7 +103,7 @@ async function createBridgeServer(
 ): Promise<Server> {
   const app = createAppConnection(url, headers, onerror);
   const opened = await app.connect().catch(() => undefined);
-  const instructions = opened === undefined ? NOT_RUNNING_INSTRUCTIONS : opened.getInstructions();
+  const instructions = opened === undefined ? NOT_RUNNING_INSTRUCTIONS : instructionsOf(opened);
   const server = new Server(BRIDGE_INFO, {
     capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
     ...(instructions === undefined ? {} : { instructions }),
@@ -210,6 +211,18 @@ async function createBridgeServer(
     void rollBackBegun(app, begun).finally(() => app.close());
   };
   return server;
+}
+
+/**
+ * The app's, and which build is which when the bridge is of another: its `serverInfo` is all an agent
+ * sees of the two. They may well work together.
+ */
+function instructionsOf(app: Client): string | undefined {
+  const own = app.getInstructions();
+  const version = app.getServerVersion()?.version;
+  if (version === undefined || version === BUILD_VERSION) return own;
+  const builds = `This bridge is agentdesign ${BUILD_VERSION}, and the server it relays to is ${version}.`;
+  return own === undefined ? builds : `${own}\n${builds}`;
 }
 
 /** Keeps `begun` up to date with a tool call relayed to the app and its result. */

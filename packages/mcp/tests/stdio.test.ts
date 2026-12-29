@@ -1,5 +1,6 @@
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { BUILD_VERSION } from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect as connectTo, createServer, type Socket } from "node:net";
@@ -66,9 +67,10 @@ async function freePort(): Promise<number> {
 
 /**
  * The SDK's client, connected over stdio to the bridge as a subprocess relaying to `url`. Counts
- * the `list_changed` notifications it gets, of the tools and of the prompts.
+ * the `list_changed` notifications it gets, of the tools and of the prompts. `build`: what makes it
+ * another build than this one.
  */
-async function bridged(url: string, name: string, era: Era) {
+async function bridged(url: string, name: string, era: Era, build: readonly string[] = []) {
   let listChanged = 0;
   let promptsChanged = 0;
   const client = new Client(
@@ -83,7 +85,7 @@ async function bridged(url: string, name: string, era: Era) {
   );
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [BRIDGE, "--url", url],
+    args: [...build, BRIDGE, "--url", url],
     stderr: "pipe",
   });
   // Drained so the bridge never blocks on a full pipe; what it logs is not under test here.
@@ -109,6 +111,22 @@ async function waitFor(condition: () => boolean, timeoutMs = 5000): Promise<void
 }
 
 describe.each(ERAS)("a %s client over stdio", (era) => {
+  test("is told the build of the bridge, and that of the server when it is another", async () => {
+    const direct = await connect(memoryFixture().host, { name: "http-agent" });
+    cleanup.push(() => direct.close());
+    expect(direct.client.getServerVersion()).toMatchObject({ version: BUILD_VERSION });
+    const same = await bridged(direct.server.url, "same", era);
+    expect(same.client.getServerVersion()).toMatchObject({ version: BUILD_VERSION });
+    const older = ["--define", 'AGENTDESIGN_BUILD="0.0.9"'];
+    const other = await bridged(direct.server.url, "other", era, older);
+    expect(other.client.getServerVersion()).toMatchObject({ version: "0.0.9" });
+    const said = other.client.getInstructions() ?? "";
+    expect(said.startsWith(SERVER_INSTRUCTIONS)).toBe(true);
+    expect(said).toContain(
+      `This bridge is agentdesign 0.0.9, and the server it relays to is ${BUILD_VERSION}.`,
+    );
+  });
+
   test("gets the app's tool list and instructions, and writes under its own name", async () => {
     const { host: inner } = memoryFixture();
     const { host, authors } = recordingHost(inner);

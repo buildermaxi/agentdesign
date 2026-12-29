@@ -6,6 +6,7 @@ import { withoutCodes } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
+import { checkChromium, visualChecksText } from "./chromium.ts";
 import { defaultAssetsFolder, defaultFontsFolder } from "./assets-folder.ts";
 import { serve } from "./serve.ts";
 import { serveRemote } from "./serve-remote.ts";
@@ -124,6 +125,10 @@ else {
     if (service.pageUrl !== null) {
       console.error(`Open ${service.pageUrl} in a browser to see the designs.`);
     }
+    // Asked once it serves, which waits for no browser: a design opens and saves with none.
+    void checkChromium({ inServer: true }).then((problem) =>
+      console.error(visualChecksText(problem)),
+    );
     // Nothing keeps the process running once it is closed. Kept for a second signal: Ctrl+C under
     // `bun run` sends several, and none may cut a write short.
     for (const signal of ["SIGINT", "SIGTERM"] as const) {

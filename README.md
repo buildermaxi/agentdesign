@@ -39,16 +39,13 @@ cd ~/Library/Application\ Support && mkdir -p agentdesign && cp -R Electron/{ass
 
 ## On a server, from your other devices
 
-On a Linux machine that is always on, as a normal user:
+On a Linux machine that is always on, the server runs from a clone, as a service of systemd:
+**[docs/self-hosting.md](docs/self-hosting.md)** has each step, from what the machine needs to the link that signs you in, at a
+private address through Tailscale or at one of your own domain.
 
-```bash
-curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"
-agentdesign up
-```
-
-`up` runs it in the background, gives it a private HTTPS address through Tailscale, and prints a link that signs you in.
-[docs/remote-access.md](docs/remote-access.md) has the rest: your own domain, more people and agents, updates.
+**Pending: an install with no clone.** It downloads a published version, and
+[there is none yet](https://github.com/buildermaxi/agentdesign/releases): until then its download answers 404.
+[docs/remote-access.md](docs/remote-access.md) is its guide.
 
 ## Connect an agent
 
@@ -105,7 +102,7 @@ An early version of the server that needs no window and no Electron. It serves t
 on this machine only:
 
 ```bash
-bun run install-browser                      # once: the headless Chromium that takes the screenshots
+bun run install-browser                      # once: the headless Chromium of the visual checks
 mkdir -p ~/designs && bun run serve ~/designs
 ```
 
@@ -117,6 +114,10 @@ before it is answered; one that cannot be saved fails and changes nothing, and t
 changes. Images come from the app's library, or from `--assets <folder>` (an empty folder, or a library), and
 downloaded fonts from the app's, or from `--fonts <folder>`. Ctrl+C stops it. Not there yet: adding images or fonts,
 and telling an agent of a missing font.
+
+A design opens, changes and saves with no browser. What looks at one needs it (`screenshot`, `lint`, `get_computed_styles`,
+`get_accessibility_tree`, `render_modes`, `render_breakpoints`): the server says as it starts whether these can run, and what to run
+if not.
 
 To watch and edit, open that address without `/mcp` (`http://127.0.0.1:7431/`) in a browser on the same machine: the
 designs of the folder, each in its tab, followed live as an agent works, with the canvas and the panels of the app. One
@@ -139,7 +140,7 @@ The agent connects to `https://design.example.com/projects/<project ID>/mcp` wit
 (`bun run dev -- --join=<that address>`, then Settings, Servers), and signs in with a code
 (`invite <person> Shop --url https://design.example.com`), or in the app with a token of their own.
 `bun run access ~/agentdesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.
-[docs/remote-access.md](docs/remote-access.md) does all of this with one command; [docs/self-hosting.md](docs/self-hosting.md) does it
+[docs/remote-access.md](docs/remote-access.md) does all of this with one command, once a version is published; [docs/self-hosting.md](docs/self-hosting.md) does it
 by hand, from a clone, and has backups and the move of a project; [docs/server.md](docs/server.md#the-remote-server) says what is checked.
 
 ### Tools

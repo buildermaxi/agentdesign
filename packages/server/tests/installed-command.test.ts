@@ -233,6 +233,32 @@ test("a server that does not start is said with its log, and no address leads to
   expect([...served]).toEqual([]);
 });
 
+test("the visual checks are told apart from what opens and saves designs", async () => {
+  system.checkBrowser = () => Promise.resolve("Executable doesn't exist at /somewhere");
+  const checks =
+    "screenshot, lint, get_computed_styles, get_accessibility_tree, render_modes, render_breakpoints";
+  const { code, text } = await run("up");
+  expect(code).toBe(0);
+  // After the address, where it is read.
+  expect(text.indexOf("Designs open and save, but")).toBeGreaterThan(text.indexOf("runs at"));
+  for (const each of [text, (await run("status")).text, (await run("help")).text]) {
+    expect(each).toContain("setup-browser");
+    for (const check of checks.split(", ")) expect(each).toContain(check);
+  }
+  const blind = await run("status");
+  expect(blind.code).toBe(1);
+  expect(blind.text).toMatch(
+    /ok {2}Server on .*\n.*\n.*\n {2}ok {2}Designs open and save\n {2}NO {2}Visual/,
+  );
+
+  system.checkBrowser = () => Promise.resolve(undefined);
+  expect((await run("status")).code).toBe(0);
+  await fs.rm(join(base, "designs"), { recursive: true });
+  const unsaved = await run("status");
+  expect(unsaved.code).toBe(1);
+  expect(unsaved.text).toMatch(/NO {2}Designs open and save\n.*designs.*\n {2}ok {2}Visual checks/);
+});
+
 test("not as root", async () => {
   system.user.root = true;
   const { code, text } = await run("up");
@@ -479,6 +505,7 @@ async function released(version: string, works: boolean): Promise<void> {
   await fs.writeFile(join(release, "VERSION"), `${version}\n`);
   const { run: real } = system;
   system.run = async (command, args, options) => {
+    if (args[0] === "check-data") return ok(JSON.stringify({ newer: [] }));
     if (command !== join(system.home, "current/agentdesign")) return real(command, args, options);
     const now = await fs.readlink(join(system.home, "current"));
     changed.push(`up of ${now}`);
@@ -511,7 +538,12 @@ test("`update` to a version that does not start goes back by itself", async () =
   expect(code).toBe(1);
   expect(text).toContain("0.1.0 runs again");
   expect(await current()).toBe("versions/0.1.0");
-  expect(changed.slice(-2)).toEqual(["up of versions/0.2.0", "up of versions/0.1.0"]);
+  // Stopped in between: what does not start is not left to try again as its files are looked at.
+  expect(changed.slice(-3)).toEqual([
+    "up of versions/0.2.0",
+    "systemctl --user stop agentdesign.service",
+    "up of versions/0.1.0",
+  ]);
 });
 
 test("a mistyped command or option is said", async () => {

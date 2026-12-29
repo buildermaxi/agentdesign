@@ -4,6 +4,7 @@
 // (`access.mjs`, Node). `--smoke` also builds the smoke test's Electron entry, `--perf` the perf
 // measurements' (`bun run perf`), `--latency` the page of a far host and the entry that drives it
 // (`bun run latency`). `--serve` builds what a machine with no app needs, and nothing else.
+// All that is built at once says the same version (`BUILD_VERSION`): the commit, unless it is a release.
 
 import { cp, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -140,7 +141,7 @@ export async function build(options: {
     ...(options.perf === true ? [PERF] : []),
     ...(options.latency === true ? LATENCY : []),
   ];
-  if (!(await bundleAll(bundles))) return false;
+  if (!(await bundleAll(bundles, await sourceBuild()))) return false;
   await Promise.all(["renderer", ...(options.latency === true ? ["latency"] : [])].map(copyPage));
   // Rendered from `icon.svg` beside it.
   await cp(join(desktop, "assets/icon.png"), join(DIST, "icon.png"));
@@ -165,19 +166,42 @@ async function copyPage(page: string): Promise<void> {
 /**
  * Builds what a machine with no app needs: `serve.mjs`, its page, `access.mjs`, `cli.mjs` and `mcp.mjs`.
  * `elsewhere`: to run on another machine, with `playwright-core` in a `node_modules` beside them. A
- * bundle that holds it looks for its files where they were on this one.
+ * bundle that holds it looks for its files where they were on this one. `version`: of a release.
  */
-export async function buildServe({ elsewhere = false } = {}): Promise<boolean> {
+export async function buildServe({
+  elsewhere = false,
+  version,
+}: { elsewhere?: boolean; version?: string } = {}): Promise<boolean> {
   const external = elsewhere ? ["playwright-core"] : [];
-  if (!(await bundleAll([SERVE, ACCESS, CLI, BRIDGE, RENDERER], external))) return false;
+  const bundles = [SERVE, ACCESS, CLI, BRIDGE, RENDERER];
+  if (!(await bundleAll(bundles, version ?? (await sourceBuild()), external))) return false;
   await copyPage("renderer");
   return true;
 }
 /** Builds `parity.mjs` alone, in the same way. */
-export const buildParity = () => bundleAll([PARITY]);
+export const buildParity = async () => bundleAll([PARITY], await sourceBuild());
+
+/** What git says of this clone, or nothing. */
+function git(...args: string[]): string {
+  const ran = Bun.spawnSync(["git", ...args], { cwd: root, stderr: "ignore" });
+  return ran.success ? ran.stdout.toString().trim() : "";
+}
+
+/**
+ * What a build of this clone is called: `0.1.0+source.<commit>`, and `.changed` when files that git
+ * follows differ from it. With no git, no commit.
+ */
+async function sourceBuild(): Promise<string> {
+  const { version } = (await Bun.file(join(desktop, "package.json")).json()) as { version: string };
+  const commit = Bun.which("git") === null ? "" : git("rev-parse", "--short=12", "HEAD");
+  if (commit === "") return `${version}+source`;
+  const changed = git("status", "--porcelain", "--untracked-files=no") === "" ? "" : ".changed";
+  return `${version}+source.${commit}${changed}`;
+}
 
 async function bundleAll(
   bundles: readonly Bundle[],
+  version: string,
   external: readonly string[] = [],
 ): Promise<boolean> {
   const results = await Promise.all(
@@ -190,6 +214,7 @@ async function bundleAll(
         format: bundle.format,
         external: ["electron", ...external],
         sourcemap: "linked",
+        define: { AGENTDESIGN_BUILD: JSON.stringify(version) },
       }),
     ),
   );

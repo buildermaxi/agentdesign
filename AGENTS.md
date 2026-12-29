@@ -61,6 +61,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run release <version> [--arch=x64]`: what `scripts/install.sh` installs on a server, into `out/release`; a tag `v<version>`
   publishes it (`release.yml`). `docs/remote-access.md` is its guide, `packages/server/src/installed-command.ts` its `agentdesign`
   command. `scripts/smoke-install.sh out/release` runs it all, on a machine to throw away: CI does.
+- `bun run verify-release <version> [--install]`: a published version as anyone gets it, read only. `verify-release.yml` runs it
+  after a release, on x64 and arm64: never a check of a pull request.
 - `bun run smoke:serve`: that server end to end, with a real MCP client and that Chromium, the page included. A gate when
   `packages/server`, `packages/ui` or `packages/mcp/evals` changes, and CI runs it.
 - `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a

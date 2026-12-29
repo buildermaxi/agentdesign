@@ -27,7 +27,7 @@
     "packages/server": {
       "entry": [
         "src/{main,app-main,access-main,cli-main}.ts",
-        "tests/{*.test,fixtures/{crashing-server,write-loop}}.ts",
+        "tests/{*.test,installed-build,fixtures/{crashing-server,write-loop}}.ts",
       ],
       "project": ["{src,tests}/**/*.ts"],
     },
