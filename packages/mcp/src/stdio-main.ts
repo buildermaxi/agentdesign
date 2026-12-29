@@ -30,13 +30,18 @@ function log(message: string): void {
   console.error(`agentdesign mcp: ${message}`);
 }
 
-/** Why the command line was not understood, never with an argument, which may be an address. */
+/** Why the command line was not understood, never with what it holds, which may be an address. */
 function whyNotRead(error: unknown): string {
-  if (!(error instanceof Error)) return String(error);
-  const { code } = error as { code?: unknown };
-  return code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL"
-    ? "An argument is not one of an option: the address goes after --url."
-    : error.message;
+  switch ((error as { code?: unknown } | null)?.code) {
+    case "ERR_PARSE_ARGS_UNKNOWN_OPTION":
+      return "An option is not one of these.";
+    case "ERR_PARSE_ARGS_INVALID_OPTION_VALUE":
+      return "An option has no value, or one it does not take.";
+    case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL":
+      return "An argument is not one of an option: the address goes after --url.";
+    default:
+      return "The command line could not be read.";
+  }
 }
 
 /** The endpoint to relay to, or `undefined` once the command line has been answered on stderr. */

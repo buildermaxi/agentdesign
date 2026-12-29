@@ -17,7 +17,11 @@ afterEach(async () => {
 });
 
 /** An answer of a proxy in place of the app's: before the call reaches the app, or once it was made. */
-type Answer = { when: "before" | "after"; status: number; body: string | ((asked: URL) => string) };
+type Answer = {
+  when: "before" | "after";
+  status: number;
+  body: string | ((asked: URL, id: unknown) => string);
+};
 
 /** An app behind a proxy, and an agent whose bridge is given `query` and `login` in its address. */
 async function behindProxy({ query = "", login = "" } = {}) {
@@ -31,14 +35,16 @@ async function behindProxy({ query = "", login = "" } = {}) {
     hostname: "127.0.0.1",
     async fetch(request) {
       const { answer } = state;
-      const said = () => {
-        const body =
-          typeof answer?.body === "string" ? answer.body : answer?.body(new URL(request.url));
-        return new Response(body, { status: answer?.status ?? 500 });
-      };
-      if (answer?.when === "before") return said();
       const { method } = request;
       const body = await request.text();
+      const said = () => {
+        const { id } = JSON.parse(body === "" ? "{}" : body) as { id?: unknown };
+        const text =
+          typeof answer?.body === "string" ? answer.body : answer?.body(new URL(request.url), id);
+        const headers = { "content-type": "application/json" };
+        return new Response(text, { status: answer?.status ?? 500, headers });
+      };
+      if (answer?.when === "before") return said();
       if (body.includes('"tools/call"')) state.calls += 1;
       const headers = new Headers(request.headers);
       headers.set("host", new URL(app.url).host);
@@ -90,6 +96,8 @@ describe("a 503 in place of an answer", () => {
     ["the words of a server of 0.1.0", STOPPING_0_1_0],
     ["another reason", rpcError({ code: -32000, message: "No.", data: { reason: "overloaded" } })],
     ["the mark in other words than the server's", `Upstream said: ${STOPPING}`],
+    ["the mark with no JSON-RPC error", JSON.stringify({ error: { data: { reason: NOT_RUN } } })],
+    ["the mark in answer to a request", STOPPING.replace('"id":null', '"id":1')],
     ["the mark outside of the error's data", rpcError({ code: -32000, message: NOT_RUN })],
   ])("after the write was made is unknown, never refused: %s", async (_, body) => {
     const { state, create, pages } = await behindProxy();
@@ -127,6 +135,12 @@ describe("a 503 in place of an answer", () => {
   });
 });
 
+const echoingError = (_: URL, id: unknown) =>
+  JSON.stringify({
+    jsonrpc: "2.0",
+    id,
+    error: { code: -32050, message: "No t0ken-1", data: { "t0ken-1": ["of t0ken-1", 7] } },
+  });
 const redacted = (address: string, text: string) => redactor(new URL(address))(text);
 const COMMON = "https://design.example.com/mcp?branch=main&v=2&on=true&port=503";
 
@@ -158,11 +172,25 @@ describe("a secret of the address", () => {
     expect(logged()).not.toMatch(secrets);
   });
 
+  test.each([400, 200])(
+    "in a JSON-RPC error of a proxy, given with %d, is taken out",
+    async (status) => {
+      const { state, create, client } = await behindProxy({ query: "?key=t0ken-1" });
+      state.answer = { when: "before", status, body: echoingError };
+      const error: unknown = await create("P").catch((thrown: unknown) => thrown);
+      expect(error).toMatchObject({ code: -32050, data: { "[hidden]": ["of [hidden]", 7] } });
+      expect(String(error)).toContain("No [hidden]");
+      const listed: unknown = await client.listTools().catch((thrown: unknown) => thrown);
+      expect(String(listed)).toContain("No [hidden]");
+    },
+  );
+
   test("is in no complaint about the command line", () => {
     for (const args of [
       ["--url", "htp://ann:s3cret@design.example.com/mcp?key=t0ken"],
       ["--url", "ann:s3cret@design.example.com/mcp?key=t0ken"],
       ["https://ann:s3cret@design.example.com/mcp?key=t0ken"],
+      ["--url https://ann:s3cret@design.example.com/mcp?key=t0ken"],
     ]) {
       const run = Bun.spawnSync([process.execPath, BRIDGE, ...args], { stdin: "ignore" });
       expect(run.exitCode).toBe(2);
@@ -179,6 +207,22 @@ describe("a secret of the address", () => {
     ["a space given as a plus", "?key=one+two", "no 'one two'", "no '[hidden]'"],
     ["a plus kept as it is", "?key=ab%2Fc+d", "no ab/c+d", "no [hidden]"],
     ["in JSON", "?key=a%22b%5Cc", String.raw`{"key":"a\"b\\c"}`, '{"key":"[hidden]"}'],
+    ["in JSON that escapes its slashes", "?key=ab%2Fcd", String.raw`"ab\/cd"`, '"[hidden]"'],
+    ["in JSON of code units", "?key=ab%26cé", String.raw`"ab\u0026c\u00E9"`, '"[hidden]"'],
+    ["in HTML", "?key=ab%26c'%22", "<p>ab&amp;c&#39;&quot;</p>", "<p>[hidden]</p>"],
+    ["partly encoded", "?key=ab%2Fc%3Dé", "ab%2Fc=%c3%A9", "[hidden]"],
+    [
+      "encoded twice",
+      "?key=ab%2Fcd%2B",
+      "/start?rd=x%253Fkey%253Dab%252Fcd%252B",
+      "/start?rd=x%253Fkey%253D[hidden]",
+    ],
+    [
+      "encoded twice, next to its name",
+      "?key=main",
+      "rd=x%253Fkey%253Dmain",
+      "rd=x%253Fkey%253D[hidden]",
+    ],
     ["with no name", "?t0ken-1", "no t0ken-1", "no [hidden]"],
     ["badly encoded", "?key=a%zzbcdef", "no a%zzbcdef", "no [hidden]"],
     ["within a longer word", "?key=0123456789ab", "no x0123456789abx", "no x[hidden]x"],
@@ -207,6 +251,17 @@ describe("a secret of the address", () => {
       '{"branch": "[hidden]", "v":[hidden]}',
     );
     expect(redacted(COMMON, "branch=mainly")).toBe("branch=mainly");
+  });
+
+  test("a long one is taken out too, and one too long to look for takes the text with it", () => {
+    const long = "aB3dEf9-".repeat(1000);
+    expect(redacted(`https://design.example.com/mcp?key=${long}`, `no ${long}, sorry`)).toBe(
+      "no [hidden], sorry",
+    );
+    const longest = "%26%2F".repeat(20_000);
+    expect(
+      redacted(`https://design.example.com/mcp?key=${longest}`, `no ${longest}, sorry`),
+    ).not.toContain("%26%2F");
   });
 
   test("what the address shows anyway is left, and the address stays whole", () => {
