@@ -16,7 +16,9 @@ import {
   assert,
   assertEqual,
   check,
+  execute,
   live,
+  menuAction,
   newFile,
   openedDocument,
   openFile,
@@ -118,7 +120,7 @@ async function assertFontUsed(running: RunningApp, agent: Agent): Promise<void> 
 }
 
 /** What the interface's font is called: in the stylesheet, and in its own file. */
-const INTERFACE = { family: "opendesign UI", file: "Inter Variable" };
+const INTERFACE = { family: "opendesign UI", file: "Geist" };
 
 /**
  * The editor's elements that hold a text or take one, by class, in another font than the
@@ -239,11 +241,17 @@ export async function fontChecks(
     await openedDocument(running);
     await assertInterfaceFont(running.window.webContents, ".od-tab-label");
     await assertInterfaceFont(contents, ".od-panel-heading");
+    // An artboard, selected: the canvas has a label to draw, that of its size the last.
+    await execute(running, "createPage", { name: "Interface" });
+    const pageId = getPages(await openedDocument(running))[0];
+    await execute(running, "createArtboard", { pageId, name: "Board", width: 200, height: 200 });
+    menuAction("select-all");
     const font = await waitFor("the labels of the canvas to have their font", async () => {
       const set = (await contents.executeJavaScript(
         `document.querySelector(".od-hud").getContext("2d").font`,
       )) as string;
-      return set.startsWith("11px") ? set : undefined;
+      // A canvas nothing was written on yet has a font of its own.
+      return set === "10px sans-serif" ? undefined : set;
     });
     assert(font.includes(INTERFACE.family), "the labels are in another font", font);
   });

@@ -39,6 +39,7 @@ import {
   STATUS,
   TOKEN_CHIPS,
   TOKEN_MENU,
+  UNFOLD_SECTIONS,
   WIDTH_FIELD,
 } from "./scripts.ts";
 
@@ -204,6 +205,7 @@ export async function propertyChecks(running: RunningApp, folder: string): Promi
     });
 
     await check("a scrub is one history entry and one save; Undo restores the value", async () => {
+      await contents.executeJavaScript(UNFOLD_SECTIONS);
       const label = await waitFor(
         "the opacity label",
         async () => ((await contents.executeJavaScript(OPACITY_SCRUB)) as Rect | null) ?? undefined,

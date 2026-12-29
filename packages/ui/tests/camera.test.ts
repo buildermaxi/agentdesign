@@ -5,6 +5,7 @@ import {
   clampZoom,
   containsRect,
   fitRect,
+  freeRect,
   interpolate,
   MAX_ZOOM,
   MIN_ZOOM,
@@ -71,7 +72,7 @@ describe("camera math", () => {
 
   test("a fit shows the rectangle whole, centered, with its padding, and respects a maximum", () => {
     const rect = { x: 80, y: 80, width: 1440, height: 900 };
-    const size = { width: 1280, height: 720 };
+    const size = { x: 0, y: 0, width: 1280, height: 720 };
     const fitted = fitRect(rect, size, { padding: { x: 40, y: 40 } });
     const shown = rectToScreen(fitted, rect);
     // Within the padding, up to floating point error.
@@ -92,8 +93,25 @@ describe("camera math", () => {
     expect(small.zoom).toBe(1);
     close(rectToScreen(small, { x: 0, y: 0, width: 100, height: 50 }).x, 590);
     // An empty rectangle and a tiny viewport do not divide by zero.
-    const degenerate = fitRect({ x: 5, y: 5, width: 0, height: 0 }, { width: 0, height: 0 });
+    const degenerate = fitRect(
+      { x: 5, y: 5, width: 0, height: 0 },
+      { x: 0, y: 0, width: 0, height: 0 },
+    );
     expect(Number.isFinite(degenerate.x) && Number.isFinite(degenerate.zoom)).toBe(true);
+  });
+
+  test("a fit in a part of the viewport is centered in that part", () => {
+    const rect = { x: 80, y: 80, width: 1440, height: 900 };
+    // Between a left panel of 246 px and a right one of 280, above the bars.
+    const area = freeRect(
+      { width: 1440, height: 848 },
+      { top: 0, right: 280, bottom: 90, left: 246 },
+    );
+    expect(area).toEqual({ x: 246, y: 0, width: 914, height: 758 });
+    const shown = rectToScreen(fitRect(rect, area, { padding: { x: 40, y: 40 } }), rect);
+    close(shown.x + shown.width / 2, 246 + 914 / 2);
+    close(shown.y + shown.height / 2, 758 / 2);
+    close(shown.x, 286);
   });
 
   test("the translation is rounded to the physical pixel, the zoom is not", () => {

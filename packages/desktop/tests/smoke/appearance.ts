@@ -34,8 +34,10 @@ const THROUGH: Record<string, Record<string, string | null>> = {
   moved: { "background-color": null, transform: "translateX(40px)" },
   turned: { "background-color": null, transform: "rotate(30deg)" },
 };
+/** The side of these artboards: the five fit between the panels. */
+const BOARD_PX = 70;
 /** Room between an artboard's top and where its name is drawn, in pixels. */
-const NAME_STRIP = { above: 20, height: 14 };
+const NAME_STRIP = { above: 30, height: 16 };
 
 /**
  * The editor's outermost elements with no value for a role of the palette, and the elements of the
@@ -62,9 +64,11 @@ const ROLES = `(() => {
   };
 })()`;
 
-const VIEWPORT_RECT = `(() => {
-  const box = document.querySelector(".od-viewport").getBoundingClientRect();
-  return [box.left, box.top, box.width, box.height];
+/** What the panels, and their shadows, leave of the canvas. */
+const CLEAR_RECT = `(() => {
+  const shadow = 24;
+  const box = document.querySelector(".od-canvas-free").getBoundingClientRect();
+  return [box.left + shadow, box.top, box.width - 2 * shadow, box.height];
 })()`;
 
 /** The computed color and background of the element a selector finds, or `null`. */
@@ -145,7 +149,7 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
         html:
           `<p>Plain text</p>` +
           `<div style="width: 120px; height: 60px; overflow: scroll; border: 2px solid">` +
-          `<div style="width: 300px; height: 200px">Scrolled</div></div>` +
+          `<div style="width: 200px; height: 200px">Scrolled</div></div>` +
           `<div style="color: #ff0000; background-color: rgba(0, 0, 255, 0.2)">Veil</div>` +
           `<img src="${MISSING_ASSET}" style="width: 40px; height: 30px">`,
       });
@@ -169,7 +173,7 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
         const rects = (await contents.executeJavaScript(NODE_RECTS)) as Record<string, Rect>;
         const names = Object.keys(boards);
         const areas = names.map((name) => rects[boards[name]!]!);
-        const view = (await contents.executeJavaScript(VIEWPORT_RECT)) as Rect;
+        const view = (await contents.executeJavaScript(CLEAR_RECT)) as Rect;
         for (const area of areas) {
           assert(area.every(Number.isInteger), "an artboard is off the pixel grid", areas);
           assert(
@@ -200,8 +204,8 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
         assertEqual(
           [light.panel, dark.panel],
           [
-            { color: "rgb(31, 31, 31)", background: "rgb(255, 255, 255)" },
-            { color: "rgb(235, 235, 235)", background: "rgb(42, 42, 42)" },
+            { color: "rgb(25, 33, 44)", background: "rgb(255, 255, 255)" },
+            { color: "rgb(243, 246, 250)", background: "rgb(36, 39, 44)" },
           ],
           "the panels",
         );
@@ -270,8 +274,8 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
       assertEqual(
         library,
         {
-          light: { color: "rgb(31, 31, 31)", background: "rgb(245, 245, 245)" },
-          dark: { color: "rgb(235, 235, 235)", background: "rgb(30, 30, 30)" },
+          light: { color: "rgb(25, 33, 44)", background: "rgb(250, 251, 253)" },
+          dark: { color: "rgb(243, 246, 250)", background: "rgb(30, 33, 37)" },
         },
         "the Library screen",
       );
@@ -289,12 +293,12 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
         home,
         {
           light: [
-            { color: "rgb(31, 31, 31)", background: "rgb(245, 245, 245)" },
-            { color: "rgb(31, 31, 31)", background: "rgb(236, 236, 236)" },
+            { color: "rgb(25, 33, 44)", background: "rgb(250, 251, 253)" },
+            { color: "rgb(25, 33, 44)", background: "rgb(250, 251, 253)" },
           ],
           dark: [
-            { color: "rgb(235, 235, 235)", background: "rgb(30, 30, 30)" },
-            { color: "rgb(235, 235, 235)", background: "rgb(24, 24, 24)" },
+            { color: "rgb(243, 246, 250)", background: "rgb(30, 33, 37)" },
+            { color: "rgb(243, 246, 250)", background: "rgb(30, 33, 37)" },
           ],
         },
         "Home and the tab bar",
@@ -317,7 +321,7 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
               })),
             });
           for (const [name, styles] of Object.entries(THROUGH)) {
-            const id = exec("createArtboard", { pageId, name, width: 90, height: 90 })
+            const id = exec("createArtboard", { pageId, name, width: BOARD_PX, height: BOARD_PX })
               .nodeId as NodeId;
             through[name] = id;
             style(id, styles);
@@ -331,7 +335,7 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
             tag: "div",
             name: "Placed",
           }).nodeId as NodeId;
-          style(placed, { position: "absolute", width: "90px", height: "90px" });
+          style(placed, { position: "absolute", width: `${BOARD_PX}px`, height: `${BOARD_PX}px` });
           exec("insertHtml", { parent: placed, html: "<p>Text</p>" });
           exec("moveNodes", { nodeIds: [placed], parent: pageId });
           through.placed = placed;
@@ -339,12 +343,12 @@ export async function appearanceChecks(running: RunningApp, folder: string): Pro
         assert(await openFile(running, file), "open was refused");
         await actualSize(running);
         const rects = (await contents.executeJavaScript(NODE_RECTS)) as Record<string, Rect>;
-        const view = (await contents.executeJavaScript(VIEWPORT_RECT)) as Rect;
+        const view = (await contents.executeJavaScript(CLEAR_RECT)) as Rect;
         const names = Object.keys(through);
         // Inside its edges, which fall between two pixels when it is turned.
         const areas = names.map((name): Rect => {
           const [x, y, width, height] = rects[through[name]!]!;
-          assert(width >= 90 && height >= 90, `${name} has no size`, rects);
+          assert(width >= BOARD_PX && height >= BOARD_PX, `${name} has no size`, rects);
           assert(x >= view[0] && x + width <= view[0] + view[2], `${name} is under a panel`, rects);
           return [
             Math.ceil(x) + 1,

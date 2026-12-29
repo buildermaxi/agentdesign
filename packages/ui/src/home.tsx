@@ -2,6 +2,7 @@
 import {
   actionById,
   checkProjectName,
+  type PlacesReport,
   type Platform,
   type ProjectEntry,
   type ProjectsReport,
@@ -11,8 +12,9 @@ import {
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
 import {
-  ArrowUpDown,
+  ArrowDownWideNarrow,
   Copy,
+  Ellipsis,
   ExternalLink,
   File,
   Folder,
@@ -24,10 +26,16 @@ import {
   Trash2,
 } from "lucide-preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { AgentMark } from "./agent-mark.tsx";
 import { Button, Select, TextInput } from "./controls.tsx";
 import { FloatingBarLine } from "./floating-bar.tsx";
+import { type HomePlaces, PlaceMenu, ServerAway } from "./home-place.tsx";
 import { Icon } from "./icon.tsx";
+import { MenuButton } from "./menu-button.tsx";
+import { folderLabel } from "./place-names.ts";
+import type { Option } from "./popup.tsx";
 import { type ClickPlace, SelectionBar } from "./selection-bar.tsx";
+import { timeAgo } from "./time-ago.ts";
 
 /**
  * The Home screen (#166): what the window shows with no document open, every
@@ -58,6 +66,8 @@ export type HomeViewProps = {
   open(path: string): void;
   /** Who signed in, and to which project; `null` where nobody does. */
   account: ReadonlySignal<PageAccount | null>;
+  /** Where the window is, in the app, and where it may go. */
+  places?: { report: ReadonlySignal<PlacesReport | null>; go: HomePlaces; hasOpen(): boolean };
   /** What acts on the files; `null` where the page only shows them (a browser, #266). */
   files: HomeFiles | null;
   /** The address of a thumbnail, by its hash. */
@@ -130,11 +140,27 @@ const SEARCH_SHORTCUT: Readonly<Record<Platform, { label: string; keys: string }
   other: searchShortcut("other"),
 };
 
-/** `path` from `~` when it is the folder `home` or in it. */
-export function shortPath(path: string, home: string): string {
-  if (path === home) return "~";
-  const rest = path.startsWith(home) ? path.slice(home.length) : "";
-  return /^[/\\]/.test(rest) ? `~${rest}` : path;
+/** What the "…" of a card does: what the selection bar does to that file alone. */
+type CardAction = "open" | "rename" | "duplicate" | "reveal" | "trash" | "forget";
+type CardOption = Option & { value: CardAction };
+
+function cardOptions(
+  project: ProjectEntry,
+  files: boolean,
+  reveal: string,
+  pending: boolean,
+): CardOption[] {
+  const open: CardOption = { value: "open", label: "Open", icon: ExternalLink };
+  if (!files) return project.missing ? [] : [open];
+  if (project.missing)
+    return [{ value: "forget", label: "Remove from list", icon: ListX, disabled: pending }];
+  return [
+    open,
+    { value: "rename", label: "Rename", icon: Pencil, disabled: pending },
+    { value: "duplicate", label: "Duplicate", icon: Copy, disabled: pending },
+    { value: "reveal", label: reveal, icon: Folder },
+    { value: "trash", label: "Move to Trash…", icon: Trash2, disabled: pending, starts: true },
+  ];
 }
 
 /** `projects` in the order `sort` says, those whose name holds `query` (case ignored). */
@@ -152,24 +178,6 @@ export function shownProjects(
       return newest(a.opened, b.opened) || newest(a.modified, b.modified) || byName(a, b);
     return newest(a.modified, b.modified) || byName(a, b);
   });
-}
-
-/** "just now", "5 min ago", "4 h ago", "yesterday", "9 days ago", then the date. */
-export function timeAgo(iso: string, now: number): string {
-  const seconds = Math.max(0, (now - Date.parse(iso)) / 1000);
-  if (seconds < 60) return "just now";
-  if (seconds < 3600) return `${Math.floor(seconds / 60)} min ago`;
-  if (seconds < 86_400) return `${Math.floor(seconds / 3600)} h ago`;
-  if (seconds < 30 * 86_400) {
-    const days = Math.round((startOfDay(now) - startOfDay(Date.parse(iso))) / 86_400_000);
-    return days <= 1 ? "yesterday" : `${days} days ago`;
-  }
-  return `on ${iso.slice(0, 10)}`;
-}
-
-/** The midnight that began the day of `time`, in the local time zone. */
-function startOfDay(time: number): number {
-  return new Date(time).setHours(0, 0, 0, 0);
 }
 
 const DESIGN_DROP = /\.opendesign(\.zip)?$/;
@@ -203,6 +211,8 @@ export function HomeView(props: HomeViewProps) {
   const single = chosenEntries.length === 1 ? chosenEntries[0] : undefined;
   const singlePresent = single !== undefined && !single.missing ? single : undefined;
   const platform = props.isMac ? "mac" : "other";
+  const places = props.places?.report.value ?? null;
+  const away = (places?.away ?? null) !== null;
   const reveal = props.isMac ? "Reveal in Finder" : "Show in Folder";
 
   // The bar or the confirmation left with the button that had the keys: they are Home's again.
@@ -239,6 +249,22 @@ export function HomeView(props: HomeViewProps) {
       setSelected(chosen.includes(path) ? chosen.filter((p) => p !== path) : [...chosen, path]);
     } else {
       setSelected([path]);
+    }
+  }
+
+  function act(entry: ProjectEntry, action: CardAction): void {
+    const { path } = entry;
+    if (action === "open") props.open(path);
+    if (files === null) return;
+    if (action === "rename") setRenaming(path);
+    else if (action === "duplicate") files.duplicate(path);
+    else if (action === "reveal") files.reveal(path);
+    else if (action === "forget") files.forget([path]);
+    else if (action === "trash") {
+      // The card it is about shows as selected, behind the question.
+      clicked.current = null;
+      setSelected([path]);
+      setConfirming([path]);
     }
   }
 
@@ -308,24 +334,39 @@ export function HomeView(props: HomeViewProps) {
       onDrop={onDrop}
     >
       <header class="od-home-header">
-        <h1 class="od-home-title">{account?.project ?? "Home"}</h1>
-        {projects.length === 0 ? null : (
-          <span class="od-home-files">{plural(projects.length, "file")}</span>
-        )}
+        <span class="od-home-logo">
+          <AgentMark size={32} />
+        </span>
+        <div class="od-home-heading">
+          <h1 class="od-home-title">{account?.project ?? places?.here?.name ?? "Projects"}</h1>
+          {places !== null && props.places !== undefined ? (
+            <div class="od-home-where">
+              <PlaceMenu
+                places={places}
+                report={report}
+                platform={platform}
+                go={props.places.go}
+                chooseFolder={() => files?.chooseFolder()}
+              />
+              {account === null ? null : (
+                <span class="od-home-account">Signed in as {account.name}</span>
+              )}
+            </div>
+          ) : account !== null ? (
+            <p class="od-home-place">
+              <span class="od-home-account">Signed in as {account.name}</span>
+            </p>
+          ) : report === null ? null : (
+            <FolderPlace folder={report.folder} home={report.home} />
+          )}
+        </div>
         {account === null ? null : (
           <div class="od-home-buttons">
-            <span class="od-home-account" title={`Signed in as ${account.name}`}>
-              {account.name}
-            </span>
             {account.showProjects === undefined ? null : (
-              <Button quiet onClick={account.showProjects}>
-                All projects
-              </Button>
+              <Button onClick={account.showProjects}>All projects</Button>
             )}
-            <Button quiet onClick={account.signOut}>
-              Sign out
-            </Button>
-            {account.newFile === undefined ? null : (
+            <Button onClick={account.signOut}>Sign out</Button>
+            {account.newFile === undefined || away ? null : (
               <Button variant="primary" icon={Plus} onClick={account.newFile}>
                 New file
               </Button>
@@ -334,8 +375,8 @@ export function HomeView(props: HomeViewProps) {
         )}
         {files === null ? null : (
           <div class="od-home-buttons">
-            <Button quiet icon={FolderOpen} onClick={files.openPicker}>
-              Open…
+            <Button icon={FolderOpen} onClick={files.openPicker}>
+              Open file
             </Button>
             <Button variant="primary" icon={Plus} onClick={files.newFile}>
               New file
@@ -343,55 +384,35 @@ export function HomeView(props: HomeViewProps) {
           </div>
         )}
       </header>
-      {report === null ? null : (
+      {projects.length === 0 || away ? null : (
         <div class="od-home-tools">
-          {projects.length === 0 ? null : (
-            <>
-              <TextInput
-                type="search"
-                class="od-home-search"
-                quiet
-                icon={Search}
-                hint={SEARCH_SHORTCUT[platform].label}
-                placeholder="Search files"
-                aria-label="Search files"
-                aria-keyshortcuts={SEARCH_SHORTCUT[platform].keys}
-                value={query}
-                onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
-              />
-              <Select
-                quiet
-                icon={ArrowUpDown}
-                aria-label="Sort by"
-                value={sort}
-                onChange={(event) =>
-                  setSort((event.currentTarget as HTMLSelectElement).value as HomeSort)
-                }
-              >
-                {sorts.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-            </>
-          )}
-          <p class="od-home-folder">
-            <Icon of={Folder} size={15} />
-            <span class="od-home-path" title={report.folder}>
-              {shortPath(report.folder, report.home)}
-            </span>
-            {files === null ? null : (
-              <button
-                type="button"
-                class="od-home-link"
-                title="Change the projects folder"
-                onClick={files.chooseFolder}
-              >
-                Change
-              </button>
-            )}
-          </p>
+          <TextInput
+            type="search"
+            class="od-home-search"
+            icon={Search}
+            hint={SEARCH_SHORTCUT[platform].label}
+            placeholder="Search files"
+            aria-label="Search files"
+            aria-keyshortcuts={SEARCH_SHORTCUT[platform].keys}
+            value={query}
+            onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
+          />
+          <span class="od-home-files">{plural(projects.length, "file")}</span>
+          <Select
+            quiet
+            icon={ArrowDownWideNarrow}
+            aria-label="Sort by"
+            value={sort}
+            onChange={(event) =>
+              setSort((event.currentTarget as HTMLSelectElement).value as HomeSort)
+            }
+          >
+            {sorts.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
         </div>
       )}
       {message === null ? null : (
@@ -399,7 +420,14 @@ export function HomeView(props: HomeViewProps) {
           {message}
         </p>
       )}
-      {report === null ? (
+      {away && places !== null && props.places !== undefined ? (
+        <ServerAway
+          places={places}
+          open={props.places.hasOpen()}
+          platform={platform}
+          go={props.places.go}
+        />
+      ) : report === null ? (
         <p class="od-home-note">Reading your projects…</p>
       ) : projects.length === 0 && files === null ? (
         <section class="od-home-first" aria-label="No designs yet">
@@ -420,7 +448,7 @@ export function HomeView(props: HomeViewProps) {
             <Button variant="primary" onClick={files.newFile}>
               New file
             </Button>
-            <Button onClick={files.openPicker}>Open…</Button>
+            <Button onClick={files.openPicker}>Open file</Button>
           </div>
           <p class="od-home-note">{CONNECT_AGENT}</p>
           <div class="od-home-buttons">
@@ -529,6 +557,8 @@ export function HomeView(props: HomeViewProps) {
                   renaming={renaming === project.path}
                   select={(event) => select(project.path, event)}
                   open={() => !project.missing && props.open(project.path)}
+                  options={cardOptions(project, files !== null, reveal, pending)}
+                  act={(action) => act(project, action)}
                   thumbnailUrl={props.thumbnailUrl}
                   timers={props.timers}
                   rename={(name) => {
@@ -547,6 +577,16 @@ export function HomeView(props: HomeViewProps) {
         </>
       )}
     </div>
+  );
+}
+
+/** The folder of the designs, under Home's title: a server's, in a browser. */
+function FolderPlace({ folder, home }: { folder: string; home: string }) {
+  return (
+    <p class="od-home-place" title={folder}>
+      <Icon of={Folder} size={16} />
+      <span class="od-home-path">{folderLabel(folder, home)}</span>
+    </p>
   );
 }
 
@@ -586,6 +626,10 @@ function ConfirmTrash(props: {
 /** How long after a thumbnail failed it is asked again; twice as long after each time more. */
 export const THUMBNAIL_AGAIN_MS = 10_000;
 
+/** Whether a thumbnail this much wider than high is near enough the card's shape to fill it: one of a
+ * phone's screen is shown whole. */
+const FILLS = (ratio: number) => ratio > 1.4 && ratio < 2.6;
+
 function Card(props: {
   project: ProjectEntry;
   now: number;
@@ -593,6 +637,8 @@ function Card(props: {
   renaming: boolean;
   select(event: MouseEvent): void;
   open(): void;
+  options: readonly Option[];
+  act(action: CardAction): void;
   rename(name: string): void;
   cancelRename(): void;
   thumbnailUrl(hash: string): string;
@@ -602,6 +648,7 @@ function Card(props: {
   /** The thumbnail that could not be had, as it is only rendered once asked, and how many times. */
   const [failed, setFailed] = useState({ hash: "", times: 0, waits: false });
   const thumbnail = failed.waits && project.thumbnail === failed.hash ? null : project.thumbnail;
+  const [fills, setFills] = useState(false);
   useEffect(() => {
     if (!failed.waits) return undefined;
     const timer = timers.setTimeout(
@@ -611,11 +658,11 @@ function Card(props: {
     return () => timers.clearTimeout(timer);
   }, [failed]);
   const details: string[] = [];
+  if (project.pages !== null) details.push(plural(project.pages, "page"));
+  else if (!project.missing) details.push("Not readable");
   if (project.missing) details.push("Missing: no longer on disk");
   else if (project.modified !== null)
     details.push(`Edited ${timeAgo(project.modified, props.now)}`);
-  if (project.pages !== null) details.push(plural(project.pages, "page"));
-  else if (!project.missing) details.push("Not readable");
   return (
     <li
       class="od-home-card"
@@ -655,6 +702,11 @@ function Card(props: {
                 waits: true,
               })
             }
+            onLoad={(event) => {
+              const { naturalWidth, naturalHeight } = event.currentTarget;
+              setFills(FILLS(naturalWidth / naturalHeight));
+            }}
+            data-fills={fills ? "" : undefined}
             alt=""
             loading="lazy"
             decoding="async"
@@ -670,6 +722,21 @@ function Card(props: {
         )}
         <span class="od-home-meta">{details.join(" · ")}</span>
       </div>
+      {props.options.length === 0 ? null : (
+        // Its presses are its own: they neither select the card nor open it.
+        <div
+          class="od-home-card-menu"
+          onClick={(event) => event.stopPropagation()}
+          onDblClick={(event) => event.stopPropagation()}
+        >
+          <MenuButton
+            label={`Actions for ${project.name}`}
+            icon={Ellipsis}
+            options={props.options}
+            onPick={(value) => props.act(value as CardAction)}
+          />
+        </div>
+      )}
     </li>
   );
 }

@@ -13,7 +13,7 @@ import type { MenuItemConstructorOptions } from "electron";
 import { menuActions, menuTemplate } from "../src/menu.ts";
 
 const actions: readonly ActionDefinition[] = ACTIONS;
-/** The one menu Electron builds itself: the Mac's app menu. */
+/** The one menu of Electron's own items, Settings among them: the Mac's app menu. */
 const EXEMPT_ROLES: ReadonlySet<string> = new Set(["appMenu"]);
 
 function build(platform: Platform) {
@@ -67,7 +67,7 @@ describe.each(["mac", "other"] as const)("the menu on %s", (platform) => {
   test("every action with a menu item on the platform has one, once", () => {
     const ids = items(build(platform).template).flatMap((item) => item.id ?? []);
     const expected = actions.filter((action) => menuShownOn(action, platform)).map((a) => a.id);
-    expect(ids).toEqual(expected);
+    expect(ids.toSorted()).toEqual(expected.toSorted());
     const runnable = expected.filter(
       (id) => actions.find((action) => action.id === id)?.kind !== "role",
     );
@@ -92,4 +92,20 @@ test("Quit is in the File menu except on a Mac, where the app menu has it", () =
   expect(ids("other")).toContain("quit");
   expect(ids("mac")).not.toContain("quit");
   expect(build("mac").template[0]?.role).toBe("appMenu");
+});
+
+/** The menu that has Settings on `platform`, once its item was tried. */
+function settingsMenu(platform: Platform) {
+  const { template, ran } = build(platform);
+  const menu = template.find((each) => items([each]).some((item) => item.id === "settings"));
+  const item = items(template).find((each) => each.id === "settings");
+  item?.click?.({} as never, undefined, {} as never);
+  expect(ran).toEqual(["settings"]);
+  expect(item?.accelerator).toBe("CmdOrCtrl+,");
+  return menu?.label ?? menu?.role;
+}
+
+test("Settings is in the app menu of a Mac, and in the File menu elsewhere", () => {
+  expect(settingsMenu("mac")).toBe("appMenu");
+  expect(settingsMenu("other")).toBe("File");
 });

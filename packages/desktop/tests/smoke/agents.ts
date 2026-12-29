@@ -11,7 +11,9 @@ import type { RunningApp } from "../driver.ts";
 import { assert, assertEqual, check, closeAll, waitFor } from "./harness.ts";
 import { click, key } from "./input.ts";
 import { connect, copyClipboard, failure, output } from "./mcp.ts";
-import { AGENTS_ITEM, AGENTS_PANEL } from "./scripts.ts";
+import { AGENTS_ITEM, AGENTS_PANEL, CONNECT_DIALOG } from "./scripts.ts";
+
+type Point = [number, number];
 
 type Item = {
   text: string;
@@ -23,14 +25,13 @@ type Item = {
 type Panel = {
   server: string;
   focused: boolean;
-  segments: { label: string; center: [number, number] }[];
-  snippets: { form: string; text: string; button: string; copy: [number, number] }[];
+  connect: Point | null;
   agents: string[];
   calls: { state: string; text: string }[];
 };
 
 /** Whether an agent has a working mark in `first`. */
-const marked = (panel: Panel) => panel.agents.some((row) => row.includes("Working on first"));
+const marked = (panel: Panel) => panel.agents.some((row) => row.includes("Editing first"));
 
 const readItem = async (running: RunningApp) =>
   (await running.window.webContents.executeJavaScript(AGENTS_ITEM)) as Item | null;
@@ -64,6 +65,54 @@ async function panelGone(running: RunningApp, page = running.page): Promise<void
   await waitFor("the Agents panel to close", async () =>
     (await readPanel(page)) === null ? true : undefined,
   );
+}
+
+/** The dialog that connects one more. */
+type Shown = {
+  clients: { label: string; picked: boolean; center: Point }[];
+  form: string;
+  text: string;
+  button: string;
+  copy: Point;
+  formList: Point;
+  forms: Record<string, Point>;
+};
+
+const readDialog = (running: RunningApp) =>
+  running.page.executeJavaScript(CONNECT_DIALOG) as Promise<Shown | null>;
+
+/** The dialog that connects an agent, once it is as `test` says. */
+async function dialogShows(
+  running: RunningApp,
+  what: string,
+  test: (dialog: Shown) => boolean = () => true,
+): Promise<Shown> {
+  return waitFor(what, async () => {
+    const dialog = await readDialog(running);
+    return dialog !== null && test(dialog) ? dialog : undefined;
+  });
+}
+
+async function dialogGone(running: RunningApp): Promise<void> {
+  await waitFor("the dialog to close", async () =>
+    (await readDialog(running)) === null ? true : undefined,
+  );
+}
+
+/** A real click on what opens it, in the Agents panel. */
+async function openConnect(running: RunningApp): Promise<void> {
+  const { connect: button } = await panelShows(running, "the panel");
+  assert(button !== null, "the panel has nothing to connect with");
+  await click(running.page, button);
+  await dialogShows(running, "the dialog");
+}
+
+/** Shows the snippet of `form`, picked in its list. */
+async function pickForm(running: RunningApp, form: string): Promise<Shown> {
+  await click(running.page, (await dialogShows(running, "the dialog")).formList);
+  const { forms } = await dialogShows(running, "the list", (d) => d.forms[form] !== undefined);
+  await click(running.page, forms[form] as Point);
+  return dialogShows(running, `the ${form} snippet`, (d) => d.form === form);
 }
 
 /** A real click on the bar's Agents item. */
@@ -103,20 +152,16 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
       assert((await readItem(running))?.open === true, "the item does not say it is open");
     });
 
-    await check("its snippets have the server's port, and Copy copies the one shown", async () => {
+    await check("each way to connect has the server's port, and Copy copies it", async () => {
       const { port } = new URL(server.url);
       assert(port !== "7431", "the smoke test's port is the default one");
-      const { snippets } = await panelShows(
-        running,
-        "the snippets",
-        (p) => p.snippets.length === 2,
-      );
-      for (const { text } of snippets) {
-        assert(text.includes(`127.0.0.1:${port}/mcp`), "a snippet with another address", text);
-      }
+      await openConnect(running);
       const previous = await copyClipboard();
       try {
-        for (const { form, text, copy } of snippets) {
+        for (const form of ["http", "stdio"] as const) {
+          // oxlint-disable-next-line no-await-in-loop -- one clipboard
+          const { text, copy } = await pickForm(running, form);
+          assert(text.includes(`127.0.0.1:${port}/mcp`), "a snippet with another address", text);
           // oxlint-disable-next-line no-await-in-loop -- one clipboard
           await clipboard.writeText("");
           // oxlint-disable-next-line no-await-in-loop -- one clipboard
@@ -126,9 +171,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
             (await clipboard.readText()) === text ? true : undefined,
           );
           // oxlint-disable-next-line no-await-in-loop -- one clipboard
-          await panelShows(running, "Copied", (p) =>
-            p.snippets.some((each) => each.form === form && each.button === "Copied"),
-          );
+          await dialogShows(running, "Copied", ({ button }) => button === "Copied");
         }
       } finally {
         if (previous.length === 0) clipboard.clear();
@@ -139,17 +182,16 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
     await check(
       "an agent over HTTP and one through the bridge are listed by name, with their last call",
       async () => {
-        const before = await panelShows(running, "the panel");
-        const other = before.segments.find(({ label }) => label === "Other");
-        assert(other !== undefined, "no client Other", before.segments);
+        const { clients } = await dialogShows(running, "the dialog");
+        const other = clients.find(({ label }) => label === "Other");
+        assert(other !== undefined, "no client Other", clients);
         await click(running.page, other.center);
-        const { snippets } = await panelShows(
-          running,
-          "the bare command",
-          (p) => p.snippets[1]?.text.startsWith("node ") === true,
-        );
         // Run as a person would paste it.
-        const command = snippets[1]?.text as string;
+        const { text: command } = await dialogShows(running, "the bare command", ({ text }) =>
+          text.startsWith("node "),
+        );
+        await key(running.page, "Escape");
+        await dialogGone(running);
         bridged = new Client(
           { name: "smoke-bridge", version: "1.0.0" },
           { versionNegotiation: { mode: "auto" } },
@@ -211,13 +253,15 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
     await check("one panel follows the tab shown, Home too; Escape closes it", async () => {
       const left = running.page;
       tabs.activate(null);
-      // The client picked stays.
-      await panelShows(
-        running,
-        "the panel on Home",
-        (p) => p.snippets[1]?.text.startsWith("node ") === true,
-      );
+      await panelShows(running, "the panel on Home");
       await panelGone(running, left);
+      // The client picked stays.
+      await openConnect(running);
+      await dialogShows(running, "the client picked before", ({ clients }) =>
+        clients.some(({ label, picked }) => label === "Other" && picked),
+      );
+      await key(running.page, "Escape");
+      await dialogGone(running);
       // Closed there with the keys in it: Home has them again.
       await clickItem(running);
       await panelGone(running);
@@ -269,7 +313,7 @@ export async function agentsOffChecks(running: RunningApp, why: string): Promise
     await clickItem(running);
     const panel = await panelShows(running, "the panel");
     assert(panel.server.includes(why), "the panel does not say why", panel);
-    assertEqual(panel.snippets, [], "snippets with no server");
+    assertEqual(panel.connect, null, "a way to connect with no server");
     await clickItem(running);
     await panelGone(running);
   });

@@ -6,6 +6,12 @@ import {
   type RendererActionId,
   RENDERER_ACTIONS,
 } from "./actions.ts";
+import {
+  type Appearance,
+  type AppSettings,
+  readAppearance,
+  readAppSettings,
+} from "./app-settings.ts";
 import { isAssetReference } from "./asset-reference.ts";
 import {
   type CachedFontFace,
@@ -61,6 +67,16 @@ import {
   readAgentsStatus,
   type SnippetForm,
 } from "./agents.ts";
+import {
+  isServerOrigin,
+  MAX_ACCESS_LENGTH,
+  type PlacesReport,
+  type PlaceText,
+  readPlacesReport,
+  readPlaceText,
+  readRemotePlace,
+  type RemotePlace,
+} from "./places.ts";
 import { MAX_TABS, readAgentNames, readTabsReport, type TabsReport } from "./tabs.ts";
 
 /**
@@ -181,8 +197,21 @@ export type MainMessage =
    * `message` saying why. `ask`: `null` once they did. Answered by `sign-in`s.
    */
   | { type: "sign-in"; ask: SignInAsked | null }
-  /** Who signed in, to which project, and whether they may change it. */
-  | { type: "account"; name: string; project: string; writes: boolean };
+  /** The Settings screen shows, in the place of the rest, or no longer does (`null`). */
+  | { type: "settings"; settings: AppSettings | null }
+  /**
+   * Who signed in, to which project, and whether they may change it. `null`: the window went back to
+   * this machine, where nobody does.
+   */
+  | { type: "account"; account: SignedInAs | null }
+  /** Where the window is, and the servers it may go to: sent when any of it changes. */
+  | { type: "places"; report: PlacesReport }
+  /** Answers a `server-access`: why it is not kept, or `null` once it is. */
+  | { type: "server-access"; origin: string; refused: string | null }
+  /** Answers a `place-copy`: whether the text is in the clipboard. */
+  | { type: "place-copied"; what: PlaceText; ok: boolean };
+
+export type SignedInAs = { name: string; project: string; writes: boolean };
 
 export type SignInAsked = {
   place: string;
@@ -243,6 +272,15 @@ export type RendererMessage =
   /** The human ran a main process action from the command palette. */
   | { type: "run-action"; action: MainActionId }
   /**
+   * The human pressed the top bar's command palette: it opens in the page below the bar, a
+   * document's, which only the main process reaches.
+   */
+  | { type: "open-palette" }
+  /** The human leaves the Settings screen for what the window showed before. */
+  | { type: "settings-close" }
+  /** The human picked how the app looks. */
+  | { type: "appearance"; appearance: Appearance }
+  /**
    * The actions that may run now, as the renderer sees them (a document open, a selection, no text
    * edited), sent when that changes: the menu enables its items from it.
    */
@@ -295,8 +333,23 @@ export type RendererMessage =
   | { type: "agents-client"; client: AgentClient }
   /** The token the person typed. It goes no further than the main process and the server. */
   | { type: "sign-in"; token: string }
-  /** Forget the token, and close the window. */
-  | { type: "sign-out" };
+  /** Go back to this machine, and forget the token. */
+  | { type: "sign-out" }
+  /** Go to a project of a server elsewhere, or to this machine with `null`. */
+  | { type: "place-open"; place: RemotePlace | null }
+  /** Copy a text of the Servers section: the main process writes it. Answered by `place-copied`. */
+  | { type: "place-copy"; what: PlaceText }
+  /** Open the guide to a server of one's own in the system's browser. */
+  | { type: "server-guide" }
+  /** Look at the server now: the person does not wait for the next look. */
+  | { type: "server-look"; origin: string }
+  /** Forget the server, and all that is kept for it. */
+  | { type: "server-remove"; origin: string }
+  /**
+   * What to show the Cloudflare Access in front of the server; two empty texts forget it. It goes no
+   * further than the main process and the server, and never comes back. Answered by `server-access`.
+   */
+  | { type: "server-access"; origin: string; clientId: string; clientSecret: string };
 
 /** The longest token taken: longer than any there is. */
 export const MAX_TOKEN_LENGTH = 1024;
@@ -310,6 +363,19 @@ function readSignInAsked(value: unknown): SignInAsked | undefined {
     return undefined;
   }
   return { place, message, busy };
+}
+
+const isAccess = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= MAX_ACCESS_LENGTH;
+
+function readSignedInAs(value: unknown): SignedInAs | undefined {
+  if (!isFields(value) || exactKeys(value, ["name", "project", "writes"]) !== undefined) {
+    return undefined;
+  }
+  const { name, project, writes } = value;
+  return typeof name === "string" && typeof project === "string" && typeof writes === "boolean"
+    ? { name, project, writes }
+    : undefined;
 }
 
 /** The narrow object the preload exposes to the renderer as `window.opendesign`. */
@@ -361,14 +427,46 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       if (ask === undefined) return invalid("sign-in: `ask` is not what is asked, nor null.");
       return valid({ type: "sign-in", ask });
     }
-    case "account": {
-      const shape = exactKeys(fields, ["type", "name", "project", "writes"]);
+    case "settings": {
+      const shape = exactKeys(fields, ["type", "settings"]);
       if (shape !== undefined) return shape;
-      const { name, project, writes } = fields;
-      if (typeof name !== "string" || typeof project !== "string" || typeof writes !== "boolean") {
-        return invalid("account: not a name, a project and whether it may be changed.");
+      const settings = fields.settings === null ? null : readAppSettings(fields.settings);
+      if (settings === undefined) return invalid("settings: `settings` is not settings, nor null.");
+      return valid({ type: "settings", settings });
+    }
+    case "account": {
+      const shape = exactKeys(fields, ["type", "account"]);
+      if (shape !== undefined) return shape;
+      const account = fields.account === null ? null : readSignedInAs(fields.account);
+      if (account === undefined) {
+        return invalid("account: not a name, a project and whether it may be changed, nor null.");
       }
-      return valid({ type: "account", name, project, writes });
+      return valid({ type: "account", account });
+    }
+    case "places": {
+      const shape = exactKeys(fields, ["type", "report"]);
+      if (shape !== undefined) return shape;
+      const report = readPlacesReport(fields.report);
+      if (report === undefined) return invalid("places: `report` is not a report of places.");
+      return valid({ type: "places", report });
+    }
+    case "server-access": {
+      const shape = exactKeys(fields, ["type", "origin", "refused"]);
+      if (shape !== undefined) return shape;
+      const { origin, refused } = fields;
+      if (!isServerOrigin(origin) || !isTextOrNull(refused)) {
+        return invalid("server-access: not a server and why it is refused.");
+      }
+      return valid({ type: "server-access", origin, refused });
+    }
+    case "place-copied": {
+      const shape = exactKeys(fields, ["type", "what", "ok"]);
+      if (shape !== undefined) return shape;
+      const what = readPlaceText(fields.what);
+      if (what === undefined || typeof fields.ok !== "boolean") {
+        return invalid("place-copied: not a text to copy and a boolean.");
+      }
+      return valid({ type: "place-copied", what, ok: fields.ok });
     }
     case "tabs": {
       const shape = exactKeys(fields, ["type", "report"]);
@@ -515,6 +613,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
   const fields = message.value;
   switch (fields.type) {
     case "ready":
+    case "settings-close":
     case "sign-out": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
@@ -612,6 +711,17 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
         return invalid(`run-action: unknown action ${describe(fields.action)}.`);
       }
       return valid({ type: "run-action", action });
+    }
+    case "open-palette": {
+      const shape = exactKeys(fields, ["type"]);
+      return shape ?? valid({ type: "open-palette" });
+    }
+    case "appearance": {
+      const shape = exactKeys(fields, ["type", "appearance"]);
+      if (shape !== undefined) return shape;
+      const appearance = readAppearance(fields.appearance);
+      if (appearance === undefined) return invalid("appearance: not system, light or dark.");
+      return valid({ type: "appearance", appearance });
     }
     case "availability": {
       const shape = exactKeys(fields, ["type", "available"]);
@@ -725,6 +835,41 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
         return invalid("sign-in: `token` is not a token.");
       }
       return valid({ type: "sign-in", token });
+    }
+    case "place-open": {
+      const shape = exactKeys(fields, ["type", "place"]);
+      if (shape !== undefined) return shape;
+      const place = fields.place === null ? null : readRemotePlace(fields.place);
+      if (place === undefined) return invalid("place-open: `place` is not a place, nor null.");
+      return valid({ type: "place-open", place });
+    }
+    case "place-copy": {
+      const shape = exactKeys(fields, ["type", "what"]);
+      if (shape !== undefined) return shape;
+      const what = readPlaceText(fields.what);
+      if (what === undefined) return invalid("place-copy: `what` is not a text to copy.");
+      return valid({ type: "place-copy", what });
+    }
+    case "server-guide": {
+      const shape = exactKeys(fields, ["type"]);
+      return shape ?? valid({ type: "server-guide" });
+    }
+    case "server-look":
+    case "server-remove": {
+      const shape = exactKeys(fields, ["type", "origin"]);
+      if (shape !== undefined) return shape;
+      if (!isServerOrigin(fields.origin)) return invalid(`${fields.type}: not a server.`);
+      return valid({ type: fields.type, origin: fields.origin });
+    }
+    case "server-access": {
+      const shape = exactKeys(fields, ["type", "origin", "clientId", "clientSecret"]);
+      if (shape !== undefined) return shape;
+      const { origin, clientId, clientSecret } = fields;
+      // Nothing of it is said: it is a secret.
+      if (!isServerOrigin(origin) || !isAccess(clientId) || !isAccess(clientSecret)) {
+        return invalid("server-access: not a server, a client ID and a client secret.");
+      }
+      return valid({ type: "server-access", origin, clientId, clientSecret });
     }
     case "copy-snippet": {
       const shape = exactKeys(fields, ["type", "client", "form"]);

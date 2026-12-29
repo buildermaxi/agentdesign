@@ -9,7 +9,10 @@ import {
   thumbnailPath,
 } from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
-import { CONNECT_AGENT, shortPath, shownProjects, timeAgo } from "../src/home.tsx";
+import { CONNECT_AGENT, shownProjects } from "../src/home.tsx";
+import { folderLabel } from "../src/place-names.ts";
+import { timeAgo } from "../src/time-ago.ts";
+import { placesOf, SHOP } from "./places.ts";
 import { page, settle } from "./helpers.ts";
 import { localHost } from "./local-host.ts";
 
@@ -64,6 +67,8 @@ function home(options: { dropped?: string } = {}) {
   const renderer = startRenderer({ bridge, container, now: () => NOW });
   const host = localHost(() => renderer, { now: () => NOW });
   const deliver = (message: MainMessage) => listener?.(message);
+  // As the main process does, once the page is there.
+  deliver({ type: "places", report: placesOf() });
   const root = () => container.querySelector<HTMLElement>(".od-home");
   const cards = () => [...container.querySelectorAll<HTMLElement>(".od-home-card")];
   const names = () => cards().map((card) => card.querySelector(".od-home-name")?.textContent);
@@ -91,6 +96,11 @@ function home(options: { dropped?: string } = {}) {
     );
     await settle();
   };
+  /** Opens the menu of the button named `label`, and picks the option `value`. */
+  const pick = async (label: string, value: string) => {
+    await click(container.querySelector<HTMLElement>(`.od-home [aria-label="${label}"]`)!);
+    await click(container.querySelector<HTMLElement>(`.od-option[data-value="${value}"]`)!);
+  };
   const key = async (target: HTMLElement, name: string) => {
     target.dispatchEvent(
       new window.KeyboardEvent("keydown", {
@@ -116,6 +126,7 @@ function home(options: { dropped?: string } = {}) {
     sentOf,
     report,
     click,
+    pick,
     key,
   };
 }
@@ -132,7 +143,7 @@ describe("the Home screen", () => {
     expect(h.container.querySelector(".od-home-files")?.textContent).toBe("4 files");
     expect(h.container.querySelector(".od-home-path")?.textContent).toBe("/Documents/agentdesign");
     const wallet = h.card("Wallet");
-    expect(wallet.textContent).toContain("Edited 9 days ago · 3 pages");
+    expect(wallet.textContent).toContain("3 pages · Edited 9 days ago");
     expect(wallet.querySelector("img")?.getAttribute("src")).toBe(thumbnailPath("a".repeat(64)));
     const gone = h.card("Gone");
     expect(gone.hasAttribute("data-missing")).toBe(true);
@@ -291,12 +302,12 @@ describe("the Home screen", () => {
     expect(h.button("Duplicate")?.disabled).toBe(false);
   });
 
-  test("New file, Open… and the projects folder go to the main process", async () => {
+  test("New file, Open file and the projects folder go to the main process", async () => {
     const h = home();
     await h.report();
     await h.click(h.button("New file")!);
-    await h.click(h.button("Open…")!);
-    await h.click(h.button("Change")!);
+    await h.click(h.button("Open file")!);
+    await h.pick("Place: /Documents/agentdesign", "folder");
     expect(h.sentOf("run-action")).toEqual([
       { type: "run-action", action: "new" },
       { type: "run-action", action: "open" },
@@ -311,15 +322,26 @@ describe("the Home screen", () => {
     expect(text).toContain("No designs yet");
     expect(text).toContain(CONNECT_AGENT);
     expect(h.button("New file")).toBeDefined();
-    expect(h.button("Open…")).toBeDefined();
+    expect(h.button("Open file")).toBeDefined();
     await h.click(h.button("Connect an agent…")!);
     expect(h.sentOf("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
-    // Open already, it stays.
-    h.deliver({
-      type: "agents-status",
-      status: { server: { state: "on", url: "http://x" }, open: true },
-    });
+    // The panel's report has what the dialog shows. Open already, it stays.
+    const report = {
+      server: { state: "on" as const, url: "http://x" },
+      bridge: "/b.mjs",
+      client: "codex" as const,
+      agents: [],
+      calls: [],
+    };
+    h.deliver({ type: "agents", report, focus: true });
+    await settle();
+    const dialog = () => h.container.querySelector('[role="dialog"]');
+    expect(dialog()?.textContent).toContain("codex mcp add");
+    h.container.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]')!.click();
+    await settle();
+    expect(dialog()).toBeNull();
     await h.click(h.button("Connect an agent…")!);
+    expect(dialog()).not.toBeNull();
     expect(h.sentOf("run-action")).toHaveLength(1);
   });
 
@@ -600,8 +622,50 @@ describe("Home's toolbar and cards (#194)", () => {
     await h.report({ ...REPORT, projects: [] });
     expect(h.container.querySelector(".od-home-search")).toBeNull();
     expect(h.container.querySelector(".od-home-files")).toBeNull();
-    await h.click(h.button("Change")!);
+    await h.pick("Place: /Documents/agentdesign", "folder");
     expect(h.sentOf("projects-folder")).toHaveLength(1);
+  });
+
+  test("the … of a card does what the selection bar does, to that file alone", async () => {
+    const h = home();
+    await h.report();
+    const menu = "Actions for Wallet";
+    const { path } = REPORT.projects[0]!;
+    await h.pick(menu, "open");
+    expect(h.sentOf("projects-open")).toEqual([{ type: "projects-open", path }]);
+    await h.pick(menu, "reveal");
+    expect(h.sentOf("projects-reveal")).toEqual([{ type: "projects-reveal", path }]);
+    // Neither the button nor what it opens selects the card.
+    expect(h.container.querySelector(".od-home-card[data-selected]")).toBeNull();
+    expect(h.container.querySelector(".od-selection-bar")).toBeNull();
+
+    await h.pick(menu, "rename");
+    const field = h.card("Wallet").querySelector("input")!;
+    expect(h.container.ownerDocument.activeElement).toBe(field);
+    await h.key(field, "Escape");
+
+    // The Trash asks first, about this file, which shows as selected.
+    await h.click(h.card("Ciel"));
+    await h.pick(menu, "trash");
+    expect(h.sentOf("projects-trash")).toEqual([]);
+    expect(h.card("Wallet").hasAttribute("data-selected")).toBe(true);
+    expect(h.card("Ciel").hasAttribute("data-selected")).toBe(false);
+    await h.click(h.button("Move 1 file to the Trash")!);
+    expect(h.sentOf("projects-trash")).toEqual([{ type: "projects-trash", paths: [path] }]);
+    await h.report(REPORT, "Moved.");
+
+    await h.pick(menu, "duplicate");
+    expect(h.sentOf("projects-duplicate")).toEqual([{ type: "projects-duplicate", path }]);
+    // One action at a time: the next ones wait for its answer.
+    await h.pick(menu, "duplicate");
+    expect(h.sentOf("projects-duplicate")).toHaveLength(1);
+    await h.report(REPORT, "Duplicated.");
+
+    await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "Escape");
+    await h.click(h.container.querySelector<HTMLElement>('[aria-label="Actions for Gone"]')!);
+    expect(
+      [...h.container.querySelectorAll(".od-option")].map((one) => one.textContent?.trim()),
+    ).toEqual(["Remove from list"]);
   });
 
   test("a card without a thumbnail says why, when it is known", async () => {
@@ -664,14 +728,14 @@ describe("helpers", () => {
   });
 
   test.each([
-    ["/Users/me/Documents/agentdesign", "/Users/me", "~/Documents/agentdesign"],
-    ["C:\\Users\\me\\Documents", "C:\\Users\\me", "~\\Documents"],
+    ["/Users/me/Documents/agentdesign", "/Users/me", "Documents / agentdesign"],
+    ["C:\\Users\\me\\Documents", "C:\\Users\\me", "Documents"],
     ["/Users/me", "/Users/me", "~"],
     // Another person's folder, and a home that is the disk's root.
     ["/Users/melanie/designs", "/Users/me", "/Users/melanie/designs"],
     ["/designs", "/", "/designs"],
-  ])("shortPath of %s at home in %s is %s", (path, from, short) => {
-    expect(shortPath(path, from)).toBe(short);
+  ])("folderLabel of %s at home in %s is %s", (path, from, short) => {
+    expect(folderLabel(path, from)).toBe(short);
   });
 
   test("shownProjects sorts names as people read them", () => {
@@ -681,5 +745,97 @@ describe("helpers", () => {
       "file 2",
       "File 10",
     ]);
+  });
+});
+
+const placeMenu = (h: ReturnType<typeof home>) =>
+  [...h.container.querySelectorAll<HTMLElement>(".od-option, .od-option-group")].map(
+    (each) => each.textContent,
+  );
+
+const placeLine = (h: ReturnType<typeof home>) =>
+  h.container.querySelector<HTMLElement>(".od-home-place")!;
+
+describe("the place of the window", () => {
+  const SERVER = "https://design.example.com";
+
+  test("its menu lists this machine and the projects of each server, and goes there", async () => {
+    const h = home();
+    await h.report();
+    h.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
+    await settle();
+    await h.click(placeLine(h));
+    expect(placeMenu(h)).toEqual([
+      "This computer",
+      "Change the projects folder…",
+      "design.example.com",
+      "Shop",
+      "BankView only",
+      "Server settings",
+    ]);
+    await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "End");
+    await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "Enter");
+    expect(h.sentOf("run-action").at(-1)).toEqual({ type: "run-action", action: "settings" });
+    // Nothing ends on this machine: it is not asked about.
+    await h.pick("Place: /Documents/agentdesign", `${SERVER}/projects/5a0b`);
+    expect(h.sentOf("place-open")).toEqual([
+      { type: "place-open", place: { origin: SERVER, project: "5a0b" } },
+    ]);
+  });
+
+  test("on a server, Home is its project's: nothing is left of the files of this machine", async () => {
+    const h = home();
+    await h.report();
+    await h.click(h.card("Wallet"));
+    h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
+    await settle();
+    expect(h.cards()).toEqual([]);
+    expect(h.root()?.textContent).toContain("Reading your projects…");
+    expect(h.container.querySelector("h1")?.textContent).toBe("Shop");
+    h.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: true } });
+    await h.report();
+    expect(h.root()?.textContent).toContain("Signed in as Ann");
+    expect(h.container.querySelector(".od-selection-bar")).toBeNull();
+    // No file of a server is moved or opened from this disk.
+    expect(h.button("Open file")).toBeUndefined();
+    await h.click(placeLine(h));
+    expect(placeMenu(h)).not.toContain("Change the projects folder…");
+    expect(
+      h.container.querySelector('.od-option[aria-selected="true"]')?.getAttribute("data-value"),
+    ).toBe(`${SERVER}/projects/5a0b`);
+    await h.click(h.container.querySelector<HTMLElement>('.od-option[data-value="this"]')!);
+    expect(h.sentOf("place-open")).toEqual([{ type: "place-open", place: null }]);
+
+    h.deliver({ type: "account", account: null });
+    h.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
+    await h.report();
+    expect(h.container.querySelector("h1")?.textContent).toBe("Projects");
+    expect(h.button("Open file")).toBeDefined();
+  });
+
+  test("a server that is away is said in place of the cards, with this machine to work on", async () => {
+    const h = home();
+    const away = { answers: false, message: "It does not answer. It is asked again." };
+    h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP], away }) });
+    await settle();
+    const text = () => h.root()?.textContent ?? "";
+    expect(text()).toContain("The server does not answer");
+    expect(text()).toContain("design.example.com is tried again automatically.");
+    expect(text()).not.toContain("Reading your projects…");
+    await h.click(h.button("Work on this computer")!);
+    expect(h.sentOf("place-open")).toEqual([{ type: "place-open", place: null }]);
+    h.deliver({
+      type: "places",
+      report: placesOf({
+        here: "5a0b",
+        servers: [SHOP],
+        away: { answers: true, message: "The server cannot be used: update it." },
+      }),
+    });
+    await settle();
+    expect(text()).toContain("The server cannot be used: update it.");
+    h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
+    await h.report();
+    expect(h.cards()).toHaveLength(4);
   });
 });

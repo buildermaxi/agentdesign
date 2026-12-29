@@ -1,22 +1,27 @@
 /** @jsxImportSource preact */
 import type { PageId } from "@opendesign/core";
-import { type ReadonlySignal, signal } from "@preact/signals";
-import { Check, PanelLeft, PanelRight, Plus, X } from "lucide-preact";
-import type { ComponentChildren } from "preact";
+import { type ReadonlySignal, type Signal, signal } from "@preact/signals";
+import { Check, ChevronRight, File, Images, PanelLeft, PanelRight, Plus, X } from "lucide-preact";
+import type { ComponentChildren, TargetedKeyboardEvent } from "preact";
 import { useMemo, useRef } from "preact/hooks";
 import { Icon } from "./icon.tsx";
 import { Layers, ROW_ICON_PX } from "./layers.tsx";
 import { Properties } from "./properties.tsx";
 import { RenameField } from "./rename-field.tsx";
 import {
+  canvasInsets,
   clampPanelWidth,
+  PANEL_MARGIN_PX,
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   type PanelHost,
   type PanelLayout,
+  type RightTab,
   type SidePanel,
 } from "./panel-host.ts";
-import { CanvasMessageArea, Toolbar, type ToolbarHost } from "./toolbar.tsx";
+import { StartCard, type StartHost } from "./start-card.tsx";
+import { TokensPanel } from "./tokens-panel.tsx";
+import { CanvasBars, type ToolbarHost } from "./toolbar.tsx";
 
 export type ShellProps = {
   layout: PanelLayout;
@@ -27,48 +32,119 @@ export type ShellProps = {
   /** The canvas's toolbar; none while no document is open. */
   toolbar: ToolbarHost;
   isMac?: boolean;
+  /** What an empty page offers beside the canvas's own actions; without it, it offers nothing. */
+  start?: Pick<StartHost, "connectAgent">;
 };
 
 /**
- * The window's shape: the pages and layers on the left, the canvas in the middle, the properties
- * on the right. Each side panel is resizable and collapsible; its state is the window's.
+ * The document's page: the canvas, as large as the page, and what floats over it. The pages and
+ * layers are on the left, the properties or the tokens on the right, the canvas's bars at the bottom
+ * of what is between. Each side panel is resizable and collapsible; its state is the window's.
  */
-export function Shell({ layout, host, canvas, toolbar, isMac = false }: ShellProps) {
+export function Shell({ layout, host, canvas, toolbar, isMac = false, start }: ShellProps) {
   const current = host.value;
   const left = { side: "left", panel: layout.left, label: "Layers" } as const;
   const right = { side: "right", panel: layout.right, label: "Properties" } as const;
+  const insets = canvasInsets(layout);
   return (
     <div class="od-shell">
+      <div class="od-canvas-area">
+        <Slot element={canvas} />
+        {current === null ? null : (
+          <div
+            class="od-canvas-free"
+            data-left={insets.left > 0 ? "" : undefined}
+            data-right={insets.right > 0 ? "" : undefined}
+            style={{ left: `${insets.left}px`, right: `${insets.right}px` }}
+          >
+            {start === undefined ? null : (
+              <StartCard key={current.key} host={{ ...start, ...toolbar }} panels={current} />
+            )}
+            <CanvasBars key={current.key} host={toolbar} />
+          </div>
+        )}
+      </div>
       <Side {...left}>
         {current === null ? null : (
           <div key={current.key} class="od-panel-stack">
             <Pages host={current} toggle={<PanelToggle {...left} />} />
             <Layers host={current} isMac={isMac} />
+            <button
+              type="button"
+              class="od-panel-foot"
+              onClick={() => toolbar.run("image-library")}
+            >
+              <Icon of={Images} size={ROW_ICON_PX} />
+              <span class="od-panel-foot-name">Image library</span>
+              <Icon of={ChevronRight} size={ROW_ICON_PX} />
+            </button>
           </div>
         )}
       </Side>
-      <div class="od-canvas-area">
-        <Slot element={canvas} />
-        {current === null ? null : (
-          <>
-            <CanvasMessageArea host={toolbar} />
-            <div class="od-toolbar-area">
-              <Toolbar key={current.key} host={toolbar} />
+      {layout.agents.value || layout.thread.value ? (
+        // The panel shown there instead is not this one's, but its width is.
+        <Splitter {...right} />
+      ) : (
+        <Side {...right}>
+          <RightTabs tab={layout.tab} toggle={<PanelToggle {...right} />} />
+          {current === null ? null : (
+            <div
+              key={current.key}
+              id={RIGHT_PANEL_ID}
+              class="od-panel-scroll"
+              role="tabpanel"
+              aria-label={RIGHT_TABS.find(({ tab }) => tab === layout.tab.value)?.title}
+            >
+              {layout.tab.value === "design" ? (
+                <Properties host={current} folded={layout.folded} />
+              ) : (
+                <TokensPanel host={current} folded={layout.folded} />
+              )}
             </div>
-          </>
-        )}
+          )}
+        </Side>
+      )}
+    </div>
+  );
+}
+
+const RIGHT_PANEL_ID = "od-right-panel";
+const RIGHT_TABS: readonly { tab: RightTab; title: string }[] = [
+  { tab: "design", title: "Design" },
+  { tab: "tokens", title: "Tokens" },
+];
+
+/** What the right panel shows: what is selected, or the tokens of the document. */
+function RightTabs({ tab, toggle }: { tab: Signal<RightTab>; toggle: ComponentChildren }) {
+  const pick = (event: TargetedKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    event.stopPropagation();
+    // There are two: either arrow goes to the other.
+    const next = tab.peek() === "design" ? "tokens" : "design";
+    tab.value = next;
+    event.currentTarget.querySelector<HTMLElement>(`[data-panel-tab="${next}"]`)?.focus();
+  };
+  return (
+    <div class="od-panel-heading od-panel-tabs">
+      <div class="od-panel-tablist" role="tablist" aria-label="Panel" onKeyDown={pick}>
+        {RIGHT_TABS.map(({ tab: own, title }) => (
+          <button
+            key={own}
+            type="button"
+            class="od-panel-tab"
+            role="tab"
+            data-panel-tab={own}
+            aria-selected={tab.value === own}
+            aria-controls={RIGHT_PANEL_ID}
+            tabIndex={tab.value === own ? 0 : -1}
+            onClick={() => (tab.value = own)}
+          >
+            {title}
+          </button>
+        ))}
       </div>
-      <Side {...right}>
-        <div class="od-panel-heading od-panel-title">
-          Properties
-          <PanelToggle {...right} />
-        </div>
-        {current === null ? null : (
-          <div key={current.key} class="od-panel-scroll">
-            <Properties host={current} folded={layout.folded} />
-          </div>
-        )}
-      </Side>
+      {toggle}
     </div>
   );
 }
@@ -125,6 +201,7 @@ function Side(props: SideProps & { children: ComponentChildren }) {
     </aside>
   );
   const splitter = <Splitter side={side} panel={panel} label={label} />;
+  // In the order they are seen, which is the one Tab follows.
   return side === "left" ? (
     <>
       {body}
@@ -147,6 +224,8 @@ function Splitter(props: SideProps) {
   return (
     <div
       class="od-splitter"
+      data-side={side}
+      style={{ [side]: `${PANEL_MARGIN_PX + panel.width.value}px` }}
       role="separator"
       aria-orientation="vertical"
       aria-label={`Resize the ${props.label.toLowerCase()} panel`}
@@ -347,7 +426,8 @@ export function Pages({ host, toggle }: { host: PanelHost; toggle?: ComponentChi
                     }
                   }}
                 >
-                  {page.name}
+                  <Icon of={File} size={ROW_ICON_PX} />
+                  <span class="od-page-text">{page.name}</span>
                 </button>
                 {page.id === shown ? (
                   <span class="od-page-check">

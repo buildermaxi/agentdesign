@@ -69,8 +69,8 @@ agentdesign access revoke <ID>         # one device, one token, or a code
 agentdesign access remove Ann          # everything they have
 ```
 
-**The app** joins a project by its address too, but takes no code yet: `agentdesign access token Ann` gives a token to paste there.
-[Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
+**The app** joins a project by its link too, then lists the server in Settings, Servers. It takes no code yet:
+`agentdesign access token Ann` gives a token to paste there. [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
 
 ### When a code does not work
 

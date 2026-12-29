@@ -68,7 +68,7 @@ export function ActionMenu<Id extends ActionId>(props: {
         }}
       >
         {icon === undefined ? props.text : <Icon of={icon} />}
-        <Icon of={ChevronDown} size={12} />
+        <Icon of={ChevronDown} size={14} />
       </Button>
       {open ? (
         <Popup anchor={button} class="od-action-menu" onClose={close}>

@@ -102,7 +102,7 @@ describe("the shared icon", () => {
       (icon) =>
         (Number(icon.getAttribute("stroke-width")) * Number(icon.getAttribute("width"))) / 24,
     );
-    for (const weight of weights) expect(weight).toBeCloseTo(1.2);
+    for (const weight of weights) expect(weight).toBeCloseTo(1.4);
     for (const icon of icons) expect(icon.getAttribute("aria-hidden")).toBe("true");
     expect(container.textContent).toBe("");
   });
@@ -146,13 +146,14 @@ describe("the interface's font", () => {
     const [face, ...others] = css.match(/@font-face\s*\{[^}]*\}/g) ?? [];
     expect(others).toEqual([]);
     expect(face).toContain('font-family: "opendesign UI";');
-    // Under its own name, or from the computer, it would hide that a design's Inter is missing.
-    expect(css).not.toMatch(/\bInter\b|local\(/i);
+    // Under its own name, or from the computer, it would hide that a design's Geist is missing.
+    expect(css).not.toMatch(/\bGeist\b(?!-Variable\.woff2)|local\(/i);
     expect(css.match(/--od-font:[^;]*;/g)).toEqual([
       '--od-font: "opendesign UI", system-ui, sans-serif;',
     ]);
     const families = [...css.replace(face!, "").matchAll(/[;{\s]font(?:-family)?:\s*([^;]+);/g)]
       .map(([, value]) => value!.replace(/^(?:\d+ )?\d+px(?:\/[\d.]+)? /, ""))
+      .map((family) => family.replaceAll(/\s+/g, " "))
       .filter((family) => family !== "inherit" && family !== "ui-monospace, monospace");
     // The first is the page's own, which holds the scene: nothing of the editor shows in it.
     expect(families[0]).toBe("sans-serif");

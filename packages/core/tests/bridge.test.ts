@@ -63,6 +63,24 @@ const PROJECTS_REPORT = {
   ],
 };
 
+const SERVER = "https://design.example.com";
+const PLACES = {
+  here: { origin: SERVER, project: "5a0b", name: "Shop" },
+  away: null,
+  ends: false,
+  leaving: false,
+  keeps: true,
+  servers: [
+    {
+      origin: SERVER,
+      projects: [{ id: "5a0b", name: "Shop", writes: true }],
+      state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
+      busy: false,
+      access: true,
+    },
+  ],
+};
+
 describe("parseMainMessage", () => {
   test.each([
     { type: "document", path: "/a/b.opendesign" },
@@ -193,9 +211,30 @@ describe("parseMainMessage", () => {
     { type: "sign-in" },
     { type: "sign-in", ask: {} },
     { type: "sign-in", ask: { place: "design.example.com", message: 1, busy: false } },
-    { type: "account", name: "Ann", project: "Shop" },
-    { type: "account", name: "Ann", project: "Shop", writes: "yes" },
-    { type: "account", name: "Ann", project: "Shop", writes: true, token: "x" },
+    { type: "account" },
+    { type: "account", account: { name: "Ann", project: "Shop" } },
+    { type: "settings" },
+    { type: "settings", settings: {} },
+    { type: "settings", settings: { appearance: "sepia" } },
+    { type: "settings", settings: { appearance: "dark", token: "x" } },
+    { type: "account", account: { name: "Ann", project: "Shop", writes: "yes" } },
+    { type: "account", account: { name: "Ann", project: "Shop", writes: true, token: "x" } },
+    { type: "places" },
+    { type: "places", report: { ...PLACES, token: "x" } },
+    { type: "places", report: { ...PLACES, here: { origin: SERVER, project: "5a0b" } } },
+    { type: "places", report: { ...PLACES, away: { answers: "no", message: "" } } },
+    { type: "places", report: { ...PLACES, keeps: undefined } },
+    {
+      type: "places",
+      report: { ...PLACES, servers: [{ ...PLACES.servers[0], state: { is: "lost" } }] },
+    },
+    {
+      type: "places",
+      report: { ...PLACES, servers: [{ ...PLACES.servers[0], token: "x" }] },
+    },
+    { type: "server-access", origin: SERVER },
+    { type: "server-access", origin: SERVER, refused: null, clientSecret: "x" },
+    { type: "place-copied", what: "rm", ok: true },
     { type: "link-opened", link: 0 },
     { type: "link-text", link: 1 },
     { type: "link-text", link: 1, text: {} },
@@ -346,6 +385,19 @@ describe("parseRendererMessage", () => {
     { type: "projects-forget", paths: [] },
     { type: "sign-in", token: "od_person_abc" },
     { type: "sign-out" },
+    { type: "place-open", place: null },
+    { type: "place-open", place: { origin: SERVER, project: "5a0b" } },
+    { type: "place-open", place: { origin: "http://localhost:8080", project: "5a0b" } },
+    { type: "place-copy", what: "install" },
+    { type: "place-copy", what: { origin: SERVER } },
+    { type: "server-guide" },
+    { type: "server-look", origin: SERVER },
+    { type: "server-remove", origin: `${SERVER}:8443` },
+    { type: "server-access", origin: SERVER, clientId: "", clientSecret: "" },
+    { type: "open-palette" },
+    { type: "settings-close" },
+    { type: "appearance", appearance: "system" },
+    { type: "appearance", appearance: "dark" },
   ])("accepts %j", (message) => {
     expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
   });
@@ -358,6 +410,20 @@ describe("parseRendererMessage", () => {
     { type: "sign-in", token: "x".repeat(MAX_TOKEN_LENGTH + 1) },
     { type: "sign-in", token: "x", place: "https://a.example" },
     { type: "sign-out", token: "x" },
+    { type: "place-open" },
+    { type: "place-open", place: { origin: SERVER } },
+    { type: "place-open", place: { origin: SERVER, project: "../mcp" } },
+    // The credential would go in clear.
+    { type: "place-open", place: { origin: "http://design.example.com", project: "5a0b" } },
+    { type: "place-open", place: { origin: `${SERVER}/`, project: "5a0b" } },
+    { type: "place-open", place: { origin: "https://ann@design.example.com", project: "5a0b" } },
+    { type: "place-copy", what: "rm -rf ~" },
+    { type: "place-copy", what: { origin: "file:///etc/passwd" } },
+    { type: "server-guide", url: "https://a.example" },
+    { type: "server-look" },
+    { type: "server-remove", origin: "javascript:alert(1)" },
+    { type: "server-access", origin: SERVER, clientId: "id" },
+    { type: "server-access", origin: SERVER, clientId: "id", clientSecret: "x".repeat(1025) },
     { type: "save", generation: 1, revision: 1, text: "{}" },
     { type: "link-open" },
     { type: "link-open", link: 1, path: "/sync" },
@@ -413,6 +479,11 @@ describe("parseRendererMessage", () => {
     { type: "run-action", action: "eval" },
     { type: "run-action" },
     { type: "run-action", action: "new", extra: 1 },
+    { type: "open-palette", query: "x" },
+    { type: "settings-close", to: 1 },
+    { type: "appearance" },
+    { type: "appearance", appearance: "sepia" },
+    { type: "appearance", appearance: "dark", design: true },
     { type: "availability", available: ["nudge"] },
     { type: "availability", available: ["new", 1] },
     { type: "availability", available: Array.from({ length: 100 }, () => "new") },
@@ -459,7 +530,28 @@ function holes(length: number): unknown[] {
 test.each([
   { type: "sign-in", ask: null },
   { type: "sign-in", ask: { place: "design.example.com", message: null, busy: true } },
-  { type: "account", name: "Ann", project: "Shop", writes: false },
-])("accepts %j of a window on a server elsewhere", (message) => {
+  { type: "account", account: { name: "Ann", project: "Shop", writes: false } },
+  { type: "account", account: null },
+  { type: "places", report: PLACES },
+  {
+    type: "places",
+    report: {
+      ...PLACES,
+      here: null,
+      away: { answers: false, message: "It does not answer." },
+      servers: [
+        { is: "unknown" },
+        { is: "signed-out" },
+        { is: "away" },
+        { is: "stopped" },
+        { is: "refused", message: "It is too old." },
+      ].map((state) => Object.assign({}, PLACES.servers[0], { state })),
+    },
+  },
+  { type: "server-access", origin: SERVER, refused: "It did not pass." },
+  { type: "place-copied", what: { origin: SERVER }, ok: false },
+  { type: "settings", settings: { appearance: "light" } },
+  { type: "settings", settings: null },
+])("accepts %j of the window's own page", (message) => {
   expect<unknown>(parseMainMessage(message)).toEqual({ ok: true, value: message });
 });

@@ -1,16 +1,17 @@
-import { type Account, type HostList, projectPath } from "@opendesign/core";
+import type { Account, HostList } from "@opendesign/core";
 import {
   createRemoteClient,
   type HostIdentity,
   incompatibility,
   type NotThere,
+  type RemoteAccess,
   type RemoteAddress,
   type RemoteClient,
 } from "@opendesign/server";
 import type { Reached, ServerLink } from "./server-link.ts";
 
 /**
- * The project of a server elsewhere that a window was started on (#270). It is this one or none: a
+ * The project of a server elsewhere that a window works in. It is this one or none: a
  * server that does not answer, or no longer lets the person in, is waited for, and nothing asked
  * meanwhile goes anywhere else, least of all to a server of this machine.
  */
@@ -18,16 +19,15 @@ export type RemoteLinkOptions = {
   /** Why it cannot be one, when it cannot. */
   address: RemoteAddress | string;
   /** Sent with each request, for what is in front of the server. */
-  headers: Readonly<Record<string, string>>;
+  headers: RemoteAccess["headers"];
   tokens: TokenStore;
   /** Asks the person for their token, `null` once it is no longer asked. */
   ask(asked: { message: string | null; busy: boolean } | null): void;
   /** Who is signed in, once known. */
-  onAccount(account: { name: string; project: string; writes: boolean }): void;
+  onAccount(signedIn: { account: Account; project: string; writes: boolean }): void;
+  /** The server cannot be used, and why, or it can again (`null`). `answers`: something is there. */
+  onAway(away: { answers: boolean; message: string } | null): void;
   onReached(reached: Reached, again: boolean): void;
-  report(message: string): void;
-  withdraw(message: string): void;
-  onFailed(message: string): void;
   onChanged(list: HostList): void;
   /** Tests give shorter ones. */
   retryMs?: number;
@@ -37,14 +37,15 @@ export type RemoteLinkOptions = {
 export type TokenStore = {
   read(): string | null;
   keep(token: string): void;
-  forget(): void;
+  /** False when it is still on the disk. */
+  forget(): boolean;
 };
 
 export type RemoteLink = ServerLink & {
   /** The person typed `token`. */
   signIn(token: string): Promise<void>;
-  /** Forgets the token kept: the window goes on until it closes. */
-  forget(): void;
+  /** Looks at the server now, with what is kept for it: the person changed that, or cannot wait. */
+  tryNow(): void;
 };
 
 /** Between two looks at a server that does not answer: longer each time, up to the most. */
@@ -92,13 +93,14 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   let said: string | null = null;
 
   const client: RemoteClient | null =
-    typeof address === "string" ? null : createRemoteClient(address, () => token, headers);
+    typeof address === "string"
+      ? null
+      : createRemoteClient(address, { token: () => token, headers });
 
-  function say(message: string | null): void {
+  function say(message: string | null, answers = false): void {
     if (message === said) return;
-    if (said !== null) options.withdraw(said);
     said = message;
-    if (message !== null) options.report(message);
+    options.onAway(message === null ? null : { answers, message });
   }
 
   function ask(message: string | null, busy = false): void {
@@ -114,9 +116,9 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     say(null);
     if (asking) options.ask(null);
     asking = false;
-    const given = account.projects.find(({ id }) => server.address.endsWith(projectPath(id)));
-    const writes = given?.writes === true;
-    options.onAccount({ name: account.name, project: identity.folder, writes });
+    const own = typeof address === "string" ? null : address.project;
+    const writes = account.projects.find(({ id }) => id === own)?.writes === true;
+    options.onAccount({ account, project: identity.folder, writes });
     const reached: Reached = {
       client: server,
       owned: false,
@@ -149,7 +151,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     if (found.is === "there") {
       const why = whyNot(found);
       if (why === null) return up(server, found);
-      say(why);
+      say(why, true);
     } else if (found.is === "nobody") {
       tokens.forget();
       token = null;
@@ -158,7 +160,8 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       // It may be given back: it is looked at again, and another token may be typed.
       ask(`${found.message} The owner of the server gives the access.`);
     } else {
-      say(`${found.message} ${found.reason === "nothing" ? "It is asked again." : BEHIND}`);
+      const away = found.reason === "nothing";
+      say(`${found.message} ${away ? "It is asked again." : BEHIND}`, !away);
     }
     again(server, Math.min(retryMs * 2 ** failures, MAX_RETRY_MS));
     failures = Math.min(failures + 1, 10);
@@ -185,7 +188,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     async start() {
       if (client === null) {
         first.resolve(null);
-        return options.onFailed(address as string);
+        return say(address as string, true);
       }
       token = tokens.read();
       if (token === null) return ask(null);
@@ -218,7 +221,12 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       tokens.keep(typed);
       up(client, found);
     },
-    forget: () => tokens.forget(),
+    tryNow() {
+      if (client === null || now !== null || ending) return;
+      token = tokens.read() ?? token;
+      failures = 0;
+      if (token !== null) again(client, 0);
+    },
     shown: () => undefined,
     installedFonts: () => undefined,
     async quit() {
@@ -228,9 +236,9 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       first.resolve(null);
       return { ok: true };
     },
+    drop: () => undefined,
   };
 }
 
 /** What to do about what is in front of the server. */
-const BEHIND =
-  "For Cloudflare Access, start the app with `--join-headers=<file>`: docs/self-hosting.md says how.";
+const BEHIND = "Behind Cloudflare Access, give this app a service token: Settings, Servers.";

@@ -5,10 +5,12 @@ import {
   createHostClient,
   type HostClient,
   type HostClientOptions,
+  type NotThere,
   parsed,
   read,
+  whyRefused,
 } from "./host-client.ts";
-import type { AddedImage } from "./host-protocol.ts";
+import { type AddedImage, incompatibility } from "./host-protocol.ts";
 
 /** One project of a server elsewhere (`serve-remote.ts`). */
 export type RemoteAddress = {
@@ -16,6 +18,8 @@ export type RemoteAddress = {
   origin: string;
   /** Its host, as a person knows it. */
   place: string;
+  /** The project's ID. */
+  project: string;
   /** What its addresses begin with: `https://design.example.com/projects/<id>`. */
   base: string;
 };
@@ -39,8 +43,16 @@ export function readRemoteAddress(link: string): RemoteAddress | string {
   if (url.protocol !== "https:" && !(url.protocol === "http:" && here)) {
     return `${given} is not an https address: your token would be sent in clear.`;
   }
-  return { origin: url.origin, place: url.host, base: url.origin + projectPath(id) };
+  return remoteAddress(url.origin, id);
 }
+
+/** The project `id` of the server at `origin`, as they were kept. */
+export const remoteAddress = (origin: string, id: string): RemoteAddress => ({
+  origin,
+  place: new URL(origin).host,
+  project: id,
+  base: origin + projectPath(id),
+});
 
 /** Those a request has of its own, or that say who asks: the token is the only credential. */
 const RESERVED =
@@ -75,20 +87,68 @@ export type RemoteClient = HostClient & {
   account(): Promise<Account | null>;
 };
 
-/** Asks the server at `address` for a person, with their `token`, as it is then. */
+/** What each request to a server elsewhere says of who asks, as it is then. */
+export type RemoteAccess = {
+  token(): string | null;
+  /** For what is in front of the server. */
+  headers(): Readonly<Record<string, string>>;
+};
+
+const farAs = ({ token, headers }: RemoteAccess): HostClientOptions => ({
+  far: {
+    headers() {
+      const now = token();
+      return now === null ? headers() : { ...headers(), authorization: `Bearer ${now}` };
+    },
+  },
+});
+
+/** Who `access` is on the server at `origin`, and the projects they were given there. */
+export async function lookAtServer(
+  origin: string,
+  access: RemoteAccess,
+): Promise<{ ok: true; account: Account } | NotThere> {
+  let status: number;
+  let body: string;
+  try {
+    const res = await asking(origin, farAs(access))(SESSION_PATH);
+    body = (await read(res, MAX_ACCOUNT_BYTES)).toString("utf8");
+    status = res.statusCode ?? 500;
+  } catch {
+    return { ok: false, reason: "nothing", message: `${origin} does not answer.` };
+  }
+  const account = status === 200 ? readAccount(parsed(body)) : undefined;
+  if (account !== undefined) {
+    return (await tooOther(origin, access, account)) ?? { ok: true, account };
+  }
+  return whyRefused(origin, status, body, "an agentdesign server for other machines");
+}
+const MAX_ACCOUNT_BYTES = 4 * 1024 * 1024;
+
+/** Why this app cannot use a server that knows the person: each of its projects says its version. */
+async function tooOther(
+  origin: string,
+  access: RemoteAccess,
+  { projects }: Account,
+): Promise<NotThere | null> {
+  const [first] = projects;
+  if (first === undefined) return null;
+  const there = await createHostClient(
+    remoteAddress(origin, first.id).base,
+    farAs(access),
+  ).identity();
+  const why = there.ok ? incompatibility(there.identity) : undefined;
+  return why === undefined
+    ? null
+    : { ok: false, reason: "other", message: `The server cannot be used: ${why}` };
+}
+
+/** Asks the server at `address` for a person. */
 export function createRemoteClient(
   { origin, base }: RemoteAddress,
-  token: () => string | null,
-  headers: Readonly<Record<string, string>> = {},
+  access: RemoteAccess,
 ): RemoteClient {
-  const options: HostClientOptions = {
-    far: {
-      headers() {
-        const now = token();
-        return now === null ? headers : { ...headers, authorization: `Bearer ${now}` };
-      },
-    },
-  };
+  const options = farAs(access);
   const ask = asking(base, options);
   const askSession = asking(origin, options);
   return {

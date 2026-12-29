@@ -39,9 +39,10 @@ const BAR = `(() => {
   if (bar === null) return null;
   return {
     bar: box(bar),
-    canvas: box(document.querySelector(".od-viewport")),
+    // What the panels leave of it.
+    canvas: box(document.querySelector(".od-canvas-free")),
     pressed: [...bar.querySelectorAll('[aria-pressed="true"]')].map((one) => one.ariaLabel),
-    zoom: [...bar.querySelectorAll("button")].at(-1).textContent,
+    zoom: document.querySelector(".od-toolbar-zoom button").textContent,
     // Two lines, or a bar wider than its buttons, would show here.
     overflow: bar.scrollWidth > bar.clientWidth || bar.scrollHeight > bar.clientHeight,
   };
@@ -76,6 +77,14 @@ const MENU = (id: string) => `(() => {
 const MESSAGE = `(() => {
   const box = document.querySelector(".od-message-box");
   return box === null ? null : box.textContent;
+})()`;
+
+/** The middle of the message's Close button; `null` with no message. */
+const CLOSE_MESSAGE = `(() => {
+  const close = document.querySelector('.od-message-box [aria-label="Close"]');
+  if (close === null) return null;
+  const { x, y, width, height } = close.getBoundingClientRect();
+  return [x + width / 2, y + height / 2];
 })()`;
 
 /** Where the message ends, down the window. */
@@ -152,7 +161,7 @@ export async function toolChecks(running: RunningApp, folder: string, photo: str
     const shown = await bar();
     const [x, y, width, height] = shown.bar;
     const [left, top, across, down] = shown.canvas;
-    assertEqual([height, top + down - (y + height)], [40, 16], "its height, and from the bottom");
+    assertEqual([height, top + down - (y + height)], [56, 34], "its height, and from the bottom");
     assert(Math.abs(x + width / 2 - (left + across / 2)) <= 1, "it is not centered", shown);
     assert(!shown.overflow, "its buttons do not fit", shown);
     assertEqual(shown.zoom, `${Math.round(zoom * 100)}%`, "the zoom shown");
@@ -207,6 +216,51 @@ export async function toolChecks(running: RunningApp, folder: string, photo: str
       await barAt(full);
     },
   );
+
+  await check("the bars on several lines cover neither what Fit shows nor a message", async () => {
+    const two = ids.Two as string;
+    const tall = { nodeIds: [two], declarations: [{ property: "height", value: "4000px" }] };
+    await execute(running, "setStyles", tall);
+    const previous = await copyClipboard();
+    const around = running.window.getContentSize()[0]! - (await bar()).canvas[2];
+    try {
+      await restoringSize(running, async (_, height) => {
+        for (const across of [480, 275, 175]) {
+          /* oxlint-disable no-await-in-loop -- one size of the window at a time */
+          await resizeContent(running, around + across, height);
+          await waitFor(`the canvas ${across} px wide`, async () =>
+            (await bar()).canvas[2] === across ? true : undefined,
+          );
+          menuAction("zoom-to-fit");
+          await waitFor(`the tall artboard just above the bars at ${across}`, async () => {
+            const [, y, , long] = await rectOf(two);
+            const clear = (await bar()).bar[1] - (y + long);
+            return clear >= 4 && clear <= 12 ? true : undefined;
+          });
+          await clipboard.write([new ClipboardItem({ "text/plain": "Only words" })]);
+          contents.paste();
+          const close = await waitFor(
+            "the message",
+            async () =>
+              ((await contents.executeJavaScript(CLOSE_MESSAGE)) as number[] | null) ?? undefined,
+          );
+          await click(contents, close);
+          await waitFor(`the message closed at ${across}`, async () =>
+            (await contents.executeJavaScript(MESSAGE)) === null ? true : undefined,
+          );
+          assertEqual((await bar()).pressed, ["Move Tool"], "the tool, which was not pressed");
+          /* oxlint-enable no-await-in-loop */
+        }
+      });
+    } finally {
+      if (previous.length === 0) clipboard.clear();
+      else await clipboard.write(previous);
+    }
+    await undo();
+    await drawn(running);
+    menuAction("zoom-to-fit");
+    await waitForCamera(running, "fitted again", closer);
+  });
 
   await check("F draws a frame in the artboard it starts in, with the size drawn", async () => {
     menuAction("zoom-to-100");

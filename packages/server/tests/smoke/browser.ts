@@ -296,18 +296,17 @@ test("the interface is in the font the page brings, and its labels on the canvas
   await layer(page, "Hello").last().waitFor();
   const labels = () => page.evaluate<[string, string, boolean][]>("window.labels");
   await until(async () => (await labels()).length > 0);
-  for (const [text, font, loaded] of await labels()) {
-    expect([text, loaded]).toEqual(["card board", true]);
-    expect(font).toStartWith('11px "opendesign UI"');
+  const shown = await labels();
+  expect(shown.map(([text]) => text)).toContain("card board");
+  for (const [text, font, loaded] of shown) {
+    expect([text, loaded]).toEqual([text, true]);
+    expect(font).toMatch(/^(600 )?13px "opendesign UI"/);
   }
   await press(page, "Hello");
   await page.getByLabel("Font", { exact: true }).waitFor();
   for (const selector of [".od-tab-label", ".od-layer-row", ".od-label"]) {
     // oxlint-disable-next-line no-await-in-loop -- one after the other
-    expect([selector, ...(await drawnWith(page, selector))]).toEqual([
-      selector,
-      ["Inter Variable", true],
-    ]);
+    expect([selector, ...(await drawnWith(page, selector))]).toEqual([selector, ["Geist", true]]);
   }
   // Preloaded, and used from there.
   expect(asked).toBe(1);

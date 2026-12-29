@@ -247,6 +247,6 @@ describe("review of #159", () => {
       Number(
         new RegExp(`\\n${selector.replace(".", "\\.")} \\{[^}]*z-index: (\\d+)`).exec(css)?.[1],
       );
-    expect(zIndex(".od-library-area")).toBeLessThan(zIndex(".od-palette-backdrop"));
+    expect(zIndex(".od-library-area")).toBeLessThan(zIndex(".od-dialog-area"));
   });
 });

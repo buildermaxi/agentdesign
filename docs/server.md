@@ -71,8 +71,14 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 ## The app and its server
 - **The window joins or starts.** It asks before it joins an `agentdesign serve` found on the MCP's port. Otherwise it starts
   its own server, which agents cannot reach when the port is taken. It never joins another window's, which ends with it.
-- **A window on a project elsewhere** (`--join`, `remote-link.ts`) has that one or none: nothing meant for it may go to a
+- **A window on a project elsewhere** (`remote-link.ts`) has that one or none: nothing meant for it may go to a
   server of this machine, and no path of this machine is sent to it.
+- **The window's place changes without a restart** (`places.ts`): a credential the system cannot keep is in memory alone.
+  Every tab is let go of first, and a file that cannot be saved stops it. What a former link still says is ignored, so
+  each action takes the link once and keeps it to its end.
+- **A server's token and headers go to its own origin only.** The page sends a secret once and never gets it back, and
+  neither is in a log or a message. `--join`, then a file on the command line, come before the last place, and are not
+  written as it.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.
 - **The app's server cannot draw or reach the desktop**: it asks the window's process over a private channel
   (`app-channel.ts`) for captures, thumbnails, the Trash, a tab to show. A joined server asks nothing of the window.

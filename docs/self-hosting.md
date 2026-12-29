@@ -178,7 +178,7 @@ systemctl restart cloudflared
 **A browser** opens the link of `access invite`, with the code filled in, or `https://design.example.com`, where it is typed.
 It then lists the person's projects. A project has its own address, `https://design.example.com/projects/<project ID>`, to keep or send. The session is a cookie that lasts as long as the device was given, or 7 days at most for who typed a token.
 
-**The app** joins one project by that address:
+**The app** joins a project by that address, the first time:
 
 ```sh
 bun run dev -- --join=https://design.example.com/projects/<project ID>
@@ -186,8 +186,14 @@ bun run dev -- --join=https://design.example.com/projects/<project ID> --join-he
 ```
 
 It asks for a token, as it takes no code yet: `access token Ann --days 90` gives one. It keeps it with the system's keeper of secrets; where there is none, it asks again at each
-start. The window has that project alone. When the server does not answer, it waits and says so: it never starts a server
-of its own, and nothing is written on this machine. One person edits in one view at a time: "Edit here" takes over from another.
+start. From then on the server is in Settings, Servers, with its other projects: open one there or from the menu of Home,
+and come back to this computer the same way. The app starts again where it was left, but `--join` is for that start alone.
+"…" beside the server has the service token of Cloudflare Access, kept like the token and sent to that server only, and
+removes the server with all this app keeps of it.
+
+The window has one project at a time, or this computer. When the server does not answer, it waits and says so: it never
+starts a server of its own meanwhile, and nothing is written on this machine. One person edits in one view at a time:
+"Edit here" takes over from another.
 
 **An agent** has the MCP of one project, `https://design.example.com/projects/<project ID>/mcp`, with its own token:
 
@@ -331,7 +337,7 @@ it finds them when it starts, and downloads the Google fonts again on its own.
 |---|---|
 | 403, "invalid Host header" | the proxy changed the `Host`, or `--url` is not exactly the address used, its port included |
 | The page asks to sign in in another tab | the session of Cloudflare Access ended: it is not agentdesign's. The page goes on once you are in |
-| The app says something else answers there | Cloudflare Access, with no `--join-headers`, or with a service token that ended |
+| The app says something else answers there | Cloudflare Access, with no service token, or with one that ended: Settings, Servers, "…", Cloudflare Access |
 | "Chromium did not start" | the browser is not installed under `PLAYWRIGHT_BROWSERS_PATH`, a library is missing, or user namespaces are restricted |
 | A font is said to be missing | only the fonts of the machine and of the project's `fonts` folder show: import them as above |
 | 429 | too much at once: it says when to try again |

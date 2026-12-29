@@ -208,7 +208,7 @@ describe("the shortcut list", () => {
     expect(p.input()).not.toBe(null);
     p.menu("command-palette");
     await settle();
-    expect(p.input()?.placeholder).toBe("Run an action…");
+    expect(p.input()?.placeholder).toBe("Search commands…");
   });
 });
 
@@ -246,6 +246,7 @@ describe("availability", () => {
     expect(p.availability()).toEqual([
       "new",
       "open",
+      "settings",
       // The tabs, from Home too (#167).
       "next-tab",
       "previous-tab",

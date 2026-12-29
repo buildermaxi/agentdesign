@@ -43,6 +43,9 @@ import {
   contains,
   FIT_PADDING_PX,
   fitRect,
+  containsRect,
+  freeRect,
+  type Insets,
   IDENTITY,
   MAX_ZOOM,
   panBy,
@@ -65,6 +68,7 @@ import {
   type CommentLayer,
   type CommentWork,
   createCommentLayer,
+  type ThreadPlace,
   type UndoCommentRun,
 } from "./comments.ts";
 import { estimateBox, FILTERS_OFF_ZOOM, lodLevel, planCulling, REST_MS } from "./culling.ts";
@@ -328,6 +332,10 @@ export type EditorOptions = {
    * (a caret, or no text edited).
    */
   onTextSelection?: (selection: SelectedText | null) => void;
+  /** Where a comment's thread opens, beside the canvas. */
+  thread?: ThreadPlace;
+  /** Milliseconds, for the times of the comments. */
+  now?: () => number;
   /** Called after the tool changed (`Editor.tool`). */
   onTool?: (tool: CanvasTool) => void;
   /** Called after the zoom changed (`Editor.zoom`). */
@@ -341,6 +349,11 @@ export type EditorOptions = {
   readOnly?: boolean;
   /** Where the scene loads its images from; the app's schemes by default. */
   resources?: ResourceUrls;
+  /**
+   * What floats over the edges of the canvas now (the side panels, the bars): a fit, a zoom from a
+   * key and what is shown to the person use the space between. Nothing by default.
+   */
+  insets?: () => Insets;
   /** What to show first: `Editor.viewState` of an editor of this document, now gone. */
   view?: ViewState;
   /** Nodes on the shown page from which culling is on: `CULLING_MIN_NODES` by default. */
@@ -390,6 +403,11 @@ export const OPEN_MAX_ZOOM = 1;
 export const CLICK_TOLERANCE_PX = 3;
 /** How long the caret of the text being edited stays shown, then hidden, while nothing is typed. */
 export const CARET_BLINK_MS = 530;
+/** The distance between two dots of the canvas (`.od-dots`), in pixels of the screen. */
+const DOTS_PX = 20;
+/** How far `offset` is past the last dot before it. */
+const pastDot = (offset: number) => ((offset % DOTS_PX) + DOTS_PX) % DOTS_PX;
+const NO_INSETS: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
 /** A wheel line, in pixels. */
 const LINE_PX = 16;
 
@@ -697,6 +715,9 @@ export function createEditor(
   canvas.className = "od-hud";
   canvas.setAttribute("aria-hidden", "true");
   viewport.append(canvas);
+  const dots = dom.createElement("div");
+  dots.className = "od-dots";
+  viewport.prepend(dots);
   const hud = hudContext(canvas);
   let hudScale = 0;
   /** Read again once the system's appearance changes, with no input: the HUD is then drawn again. */
@@ -708,13 +729,15 @@ export function createEditor(
     requestFrame();
   };
   darkAppearance?.addEventListener("change", onAppearance);
-  // Over the HUD: its pins and popover take the pointer.
+  // Over the HUD: its pins take the pointer.
   const comments: CommentLayer = createCommentLayer(viewport, doc, {
     runCommand: (name, input) => options.runCommand(name, input),
     claimedBy: options.claimedBy,
     work: options.commentWork,
     undoWork: options.undoComment,
     readOnly,
+    place: options.thread,
+    now: options.now,
   });
   comments.refresh(page);
 
@@ -754,6 +777,7 @@ export function createEditor(
     showPageCamera();
     cull(size);
     if (revealing !== null) reveal(size);
+    placeDots();
     placeText();
     scene.placePlates(boxes.get());
     comments.place(camera.current(), boxes.get());
@@ -767,6 +791,13 @@ export function createEditor(
     // At every frame: the layout or the camera may have changed under a still pointer.
     if (drag === null) updateHoverHandles(pointer);
     draw(size);
+  }
+
+  /** The dots go with the page as it pans; on a zoom they keep their size and their distance. */
+  function placeDots(): void {
+    const { x, y } = camera.current();
+    const next = `translate(${pastDot(x)}px, ${pastDot(y)}px)`;
+    if (dots.style.transform !== next) dots.style.transform = next;
   }
 
   function draw(size: Size): void {
@@ -800,7 +831,7 @@ export function createEditor(
       size,
       devicePixelRatio: view?.devicePixelRatio ?? 1,
       artboards,
-      working: workingView(measured),
+      working: Array.from(workingArtboards(), ([id, agents]) => ({ id, agents })),
       hover: hover === null || selected.has(hover) ? null : (measured.get(hover) ?? null),
       selection: selectionRects,
       selectionBounds: unionRect(selectionRects),
@@ -862,26 +893,25 @@ export function createEditor(
     return shown;
   }
 
-  /** The artboards of the shown page some agent works on, each with the agents' names. */
-  function workingView(measured: ReadonlyMap<NodeId, Rect>) {
-    return Array.from(workingArtboards()).flatMap(([id, agents]) => {
-      const box = doc.relations[id]?.parent === page ? measured.get(id) : undefined;
-      return box === undefined || doc.nodes[id]?.hidden === true ? [] : [{ box, agents }];
-    });
-  }
-
   function viewportSize(): Size {
     return { width: viewport.clientWidth, height: viewport.clientHeight };
   }
 
+  /** The part of the canvas that nothing floats over. */
+  function freeArea(size = viewportSize()): Rect {
+    return freeRect(size, options.insets?.() ?? NO_INSETS);
+  }
+
   /**
-   * The view that shows every node of the page, or 100% at the origin for an empty page. A culled
-   * artboard never measured counts where it should be (`estimateBox`).
+   * The view that shows every node of the page, or 100% for an empty page, its origin at the start of
+   * the free space, where the first artboard goes. A culled artboard never measured counts where it should be (`estimateBox`).
    */
   function fitView(maxZoom: number, size = viewportSize()): Camera {
     const known = boxes.get();
     const all = unionRect([...known.values(), ...unmeasured().map(estimated)]);
-    return all === null ? IDENTITY : fitRect(all, size, { maxZoom });
+    const area = freeArea(size);
+    if (all !== null) return fitRect(all, area, { maxZoom });
+    return area.x === 0 ? IDENTITY : { x: area.x + FIT_PADDING_PX.x, y: area.y, zoom: 1 };
   }
 
   /** The artboards of a culled page that were never measured, or went stale unmounted. */
@@ -1006,23 +1036,15 @@ export function createEditor(
     const measured = boxes.get();
     const bounds = unionRect(ids.flatMap((id) => measured.get(id) ?? []));
     if (bounds === null) return;
-    const shown = rectToScreen(exact, bounds);
-    if (
-      ifHidden &&
-      shown.x >= 0 &&
-      shown.y >= 0 &&
-      shown.x + shown.width <= size.width &&
-      shown.y + shown.height <= size.height
-    ) {
-      return;
-    }
+    const area = freeArea(size);
+    if (ifHidden && containsRect(area, rectToScreen(exact, bounds))) return;
     const room = {
-      width: size.width - 2 * FIT_PADDING_PX.x,
-      height: size.height - 2 * FIT_PADDING_PX.y,
+      width: area.width - 2 * FIT_PADDING_PX.x,
+      height: area.height - 2 * FIT_PADDING_PX.y,
     };
     const fits =
       bounds.width * exact.zoom <= room.width && bounds.height * exact.zoom <= room.height;
-    moveCamera(fitRect(bounds, size, fits ? { maxZoom: exact.zoom } : {}), COMMAND_ZOOM_MS);
+    moveCamera(fitRect(bounds, area, fits ? { maxZoom: exact.zoom } : {}), COMMAND_ZOOM_MS);
   }
 
   /**
@@ -2085,7 +2107,7 @@ export function createEditor(
 
   /**
    * A press anywhere else in the window than the canvas leaves the text editor too, and so does one
-   * on a comment pin or popover: they are over the canvas, and keep their presses from it.
+   * on a comment pin or in its thread: they keep their presses from the canvas.
    */
   function onOutsidePress(event: PointerEvent): void {
     if (text === null) return;
@@ -2963,8 +2985,8 @@ export function createEditor(
   }
 
   function center(): Point {
-    const size = viewportSize();
-    return { x: size.width / 2, y: size.height / 2 };
+    const area = freeArea();
+    return { x: area.x + area.width / 2, y: area.y + area.height / 2 };
   }
 
   function run(action: CanvasActionId): boolean {
@@ -2991,7 +3013,7 @@ export function createEditor(
         const measured = boxes.get();
         const bounds = unionRect(selection.flatMap((id) => measured.get(id) ?? []));
         moveCamera(
-          bounds === null ? fitView(MAX_ZOOM) : fitRect(bounds, viewportSize()),
+          bounds === null ? fitView(MAX_ZOOM) : fitRect(bounds, freeArea()),
           COMMAND_ZOOM_MS,
         );
         return true;
@@ -3157,7 +3179,7 @@ export function createEditor(
     working: workingArtboards,
     stateChanged() {
       comments.stateChanged();
-      // The popover may have grown past the viewport's edge.
+      // The HUD says who works on an artboard.
       requestFrame();
       options.onWorking?.();
     },

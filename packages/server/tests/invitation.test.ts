@@ -312,7 +312,12 @@ test("a client of before the codes signs in as it did, and spends none", async (
     `${remote.url}/projects/${remote.projects.shop}#code=${formatCode(code)}`,
   );
   if (typeof address === "string") throw new Error(address);
-  expect(await createRemoteClient(address, () => formatCode(code)).account()).toBeNull();
+  expect(
+    await createRemoteClient(address, {
+      token: () => formatCode(code),
+      headers: () => ({}),
+    }).account(),
+  ).toBeNull();
   expect((await app(code).look()).ok).toBe(true);
 });
 
