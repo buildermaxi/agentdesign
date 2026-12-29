@@ -209,6 +209,7 @@ export async function fontChecks(
       assertEqual(own.state, "granted", "the window's permission");
       assert(typeof own.faces === "number", "the window could not list the fonts", own);
       // It lists them once for every document: their pages need no permission.
+      assert(await newFile(running, join(folder, "permissions.opendesign")), "create failed");
       const tab = (await contents.executeJavaScript(LOCAL_FONTS)) as Record<string, unknown>;
       assertEqual(tab.state, "denied", "a document's permission");
       const listed = await running.link.now?.client.act("font-families", {});

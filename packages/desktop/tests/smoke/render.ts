@@ -38,6 +38,7 @@ import {
   waitFor,
   waitForCamera,
 } from "./harness.ts";
+import { writeGeometry } from "./geometry.ts";
 import { connect, output } from "./mcp.ts";
 import { ESCAPE_ATTEMPTS, SCENE_BOXES, SCENE_IMAGES } from "./scripts.ts";
 
@@ -582,9 +583,9 @@ export async function renderChecks(
     await check(
       "get_computed_styles: every box of the geometry fixture is the one the canvas reads",
       async () => {
-        // Written by the main checks' geometry test: percentages, flex items, absolute nodes,
-        // wrapping text, overflows, clipping, sized images whose file is missing.
-        assert(await openFile(running, join(folder, "geometry.opendesign")), "open was refused");
+        const path = join(folder, "render-boxes.opendesign");
+        await writeGeometry(path);
+        assert(await openFile(running, path), "open was refused");
         const doc = await openedDocument(running);
         // Boxes are read through the camera: at 100%, they are the layout's.
         await actualSize(running);
