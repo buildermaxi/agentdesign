@@ -69,12 +69,13 @@ export type SyncTransport = {
 };
 
 /**
- * `connecting`: with no link, or reading the document: what is shown is the last known. `live`: every
+ * `connecting`: with no link, or reading the document: what is shown is the last known. `stuck`: where
+ * the last try stopped, once one did: no link to the host, or one, and no text through it. `live`: every
  * change comes as it is made. `closed`: the document was closed on the host, or the client was.
  * `failed`: the host refused for good, or what it says makes no sense: trying again is useless.
  */
 export type SyncStatus =
-  | { state: "connecting" }
+  | { state: "connecting"; stuck?: "link" | "text" }
   | { state: "live" }
   | { state: "closed" }
   | { state: "failed"; reason: SyncRefusalReason; message: string };
@@ -128,6 +129,13 @@ export type SyncClient = {
   release(n: number): void;
   /** Makes this view the document's editor: at the next link, when there is none. */
   takeOver(): void;
+  /**
+   * Makes the link again now, whatever the one there is seems to be: the machine slept, or has a
+   * network again. What was sent is asked again, and made once. Ends a `pause`.
+   */
+  retry(): void;
+  /** Leaves the link until `retry`: the host lets nobody in for now, and asking again is no use. */
+  pause(): void;
   /** Keeps `operation`, which was not asked and will not be, as a draft. */
   setAside(n: number, operation: SyncWork, refusal: SyncOutcomeFailure): void;
   /** Forgets a draft. */
@@ -206,6 +214,7 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   /** The link of now. `welcomed`: the host answered, and messages may be sent. */
   let link: { socket: SyncSocket | null; welcomed: boolean } | null = null;
   let failures = 0;
+  let paused = false;
   let retry: unknown = null;
   let silence: unknown = null;
   let gap: unknown = null;
@@ -227,7 +236,9 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   const over = () => status.state === "closed" || status.state === "failed";
 
   function become(next: SyncStatus): void {
-    if (status.state === next.state) return;
+    const same = status.state === next.state;
+    if (same && !(isConnecting(status) && isConnecting(next) && status.stuck !== next.stuck))
+      return;
     status = next;
     options.onStatus?.(next);
   }
@@ -287,7 +298,7 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   /** Something came: the link is alive. */
   function heard(): void {
     silence = stopTimer(silence);
-    silence = timers.setTimeout(relink, SILENCE_MS);
+    silence = timers.setTimeout(() => relink(), SILENCE_MS);
   }
 
   function unlink(): void {
@@ -300,12 +311,13 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     left?.socket?.close();
   }
 
-  /** Ends the link and makes another, later at each failure in a row. */
-  function relink(): void {
+  /** Ends the link and makes another, later at each failure in a row. `stuck`: what failed. */
+  function relink(stuck: "link" | "text" = "link"): void {
     unlink();
     if (over()) return;
-    become({ state: "connecting" });
-    if (over()) return;
+    become({ state: "connecting", stuck });
+    // Who was told may have left, or asked for one now.
+    if (over() || paused || link !== null || retry !== null) return;
     retry = timers.setTimeout(connect, Math.min(RETRY_MS * 2 ** failures, MAX_RETRY_MS));
     failures = Math.min(failures + 1, 10);
   }
@@ -339,7 +351,8 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
         if (!own.welcomed) welcome(own, message);
         return;
       case "refused":
-        if (message.reason === "unavailable") relink();
+        // It was reached: only the document is not to be had, for now.
+        if (message.reason === "unavailable") relink("text");
         else end({ state: "failed", reason: message.reason, message: message.message });
         return;
       case "closed":
@@ -443,9 +456,10 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     early.clear();
     gap = stopTimer(gap);
     latest = revision;
-    become({ state: "connecting" });
+    // Still where the last try stopped, until the text is there.
+    if (status.state !== "connecting") become({ state: "connecting" });
     const timer = timers.setTimeout(() => {
-      if (link === own && scope === asked) relink();
+      if (link === own && scope === asked) relink("text");
     }, SNAPSHOT_TIMEOUT_MS);
     const read = async () => {
       const answer = await transport.get(snapshotPath(asked)).catch(() => null);
@@ -454,9 +468,9 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
       if (link !== own || scope !== asked) return;
       const snapshot = answer?.status === 200 ? parseSyncSnapshot(readJson(answer.body)) : null;
       // Refused as the document moved on, or no answer: asked again from the start.
-      if (snapshot === null) return relink();
+      if (snapshot === null) return relink("text");
       if (!snapshot.ok || !sameOpening({ ...snapshot.value, view: asked.view }, asked)) {
-        return relink();
+        return relink("text");
       }
       const opened = openDocument(snapshot.value.text);
       if (!opened.ok) {
@@ -505,7 +519,7 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     }
     settleAnswered();
     if (seen >= latest) gap = stopTimer(gap);
-    else gap ??= timers.setTimeout(relink, GAP_MS);
+    else gap ??= timers.setTimeout(() => relink(), GAP_MS);
   }
 
   // The operations.
@@ -722,6 +736,19 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
       taking = true;
       if (link?.welcomed === true) send(link, { type: "take-over" });
     },
+    retry() {
+      if (over()) return;
+      paused = false;
+      failures = 0;
+      unlink();
+      if (status.state !== "connecting") become({ state: "connecting" });
+      if (!over() && link === null) connect();
+    },
+    pause() {
+      if (over()) return;
+      paused = true;
+      relink();
+    },
     setAside,
     discard(n) {
       drafts = drafts.filter((draft) => draft.n !== n);
@@ -743,6 +770,8 @@ const READ_AGAIN = {
   reason: "expired-generation",
   message: "The file was read again since this was made.",
 } as const;
+
+const isConnecting = (status: SyncStatus) => status.state === "connecting";
 
 const sameOpening = (a: SyncScope, b: SyncScope) =>
   a.environment === b.environment && a.document === b.document && a.generation === b.generation;
