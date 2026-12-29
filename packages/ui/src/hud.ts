@@ -178,7 +178,8 @@ export function drawHud(context: CanvasRenderingContext2D, view: HudView): NameL
       const taken = agents === undefined ? 0 : agentLabelWidth(context, agents, view.font) + 8;
       const above = taken > 0 && box.width - taken < MIN_NAME_PX;
       const room = Math.max(box.width - (above ? 0 : taken), 0);
-      labels.push({ id: artboard.id, rect: drawName(context, artboard, box, room, view) });
+      const rect = drawName(context, artboard, box, room, view);
+      if (rect !== null) labels.push({ id: artboard.id, rect });
       if (agents !== undefined) drawAgents(context, agents, box, above, view);
     }
   }
@@ -365,16 +366,20 @@ function pill(
 
 /**
  * An artboard's icon, name and size above its top left corner, in at most `room` pixels: the size
- * goes first when they do not fit. Gives where the name is.
+ * goes first when they do not fit. Gives where the name is, `null` out of the viewport. Text is slow
+ * to measure and a page can have hundreds of artboards, so none is where none would show.
  */
 function drawName(
   context: CanvasRenderingContext2D,
   artboard: HudView["artboards"][number],
   box: Rect,
   room: number,
-  { colors, font }: HudView,
-): Rect {
+  { colors, font, size: viewport }: HudView,
+): Rect | null {
   const top = box.y - NAME_GAP_PX - NAME_HEIGHT_PX;
+  if (box.x > viewport.width || box.x + room < 0) return null;
+  if (top > viewport.height || top + NAME_HEIGHT_PX < 0) return null;
+  if (room < NAME_ICON_PX) return { x: box.x, y: top, width: room, height: NAME_HEIGHT_PX };
   const baseline = top + NAME_BASELINE_PX;
   const { name, selected } = artboard;
   const size = `${formatLength(artboard.box.width)} × ${formatLength(artboard.box.height)}`;
