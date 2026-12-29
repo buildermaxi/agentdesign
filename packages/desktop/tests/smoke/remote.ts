@@ -223,6 +223,18 @@ async function press(page: WebContents, label: string): Promise<void> {
   );
 }
 
+/** Takes the design over, and waits for the server's answer: until then, `page` refuses to write. */
+async function editHere(page: WebContents): Promise<void> {
+  await press(page, "Edit here");
+  await waitFor("the design to be edited here", async () =>
+    (await page.executeJavaScript(
+      `![...document.querySelectorAll("button")].some((one) => one.textContent === "Edit here")`,
+    )) === true
+      ? true
+      : undefined,
+  );
+}
+
 async function renamePage(page: WebContents, name: string): Promise<void> {
   await waitFor("the page name field", async () =>
     (await page.executeJavaScript(`(() => {
@@ -327,7 +339,7 @@ export async function leaveRemote(
     await signIn(page, hostOf(place), token);
     await showing(page, "From an agent");
     // The window was first: it is the one that edits until the page asks.
-    await press(page, "Edit here");
+    await editHere(page);
     await renamePage(page, "From the web");
     await nameShown(running.page, "From the web");
 
@@ -355,7 +367,7 @@ export async function leaveRemote(
       (await pinsOf(running.page)).length === 1 ? true : undefined,
     );
 
-    await press(running.page, "Edit here");
+    await editHere(running.page);
     await drawn(running);
     menuAction("place-image");
     await waitFor("the image in the window", async () => {

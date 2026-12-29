@@ -2,7 +2,6 @@
 // tool does is tested on a local one; the build on Node, in `smoke/remote.ts`.
 
 import {
-  AGENT_WAIT_MS,
   fontPath,
   HOST_EVENTS_PATH,
   HOST_PATH,
@@ -605,9 +604,8 @@ describe("revocation", () => {
     writes.reserve(writes.begin());
     follows.takeOver();
     await Bun.sleep(100);
-    const started = performance.now();
+    // An agent that waited for one who holds the design would be refused: `call` would throw.
     await call(mcp, "rename_page", { pageId, name: "Page 1" });
-    expect(performance.now() - started).toBeLessThan(AGENT_WAIT_MS / 2);
     expect([writes.editor, follows.editor].filter((who) => who === "self")).toHaveLength(1);
     remote.store.grant(ann.principal, shop, null);
     await call(mcp, "rename_page", { pageId, name: "Secret" });

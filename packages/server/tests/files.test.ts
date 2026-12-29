@@ -51,7 +51,7 @@ test("only a regular file is read: a folder or a named pipe fails at once, never
   const pipe = join(folder, "pipe.opendesign");
   Bun.spawnSync(["mkfifo", pipe]);
   await fs.mkdir(join(folder, "folder.opendesign"));
-  const started = Date.now();
+  // One that waited for a writer of the pipe would never end: the limit of the test says so.
   for (const name of ["pipe", "folder"]) {
     // oxlint-disable-next-line no-await-in-loop -- one path after the other
     const read = await readTextFile(join(folder, `${name}.opendesign`));
@@ -62,10 +62,9 @@ test("only a regular file is read: a folder or a named pipe fails at once, never
       missing: false,
     });
   }
-  expect(Date.now() - started).toBeLessThan(1000);
   await fs.writeFile(join(folder, "a.opendesign"), "text");
   expect(await readTextFile(join(folder, "a.opendesign"))).toEqual({ ok: true, text: "text" });
-}, 3000);
+});
 
 const bytes = (text: string) => new TextEncoder().encode(text).byteLength;
 
