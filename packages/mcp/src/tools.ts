@@ -99,7 +99,8 @@ import {
   type Transactions,
   type TransactionView,
 } from "./transactions.ts";
-import { buildGuide, GUIDE_TOPIC_NAMES, type GuideTopic } from "./guide.ts";
+import { type Connection, missingService, ownName } from "./connection.ts";
+import { buildGuide, GUIDE_TOPIC_NAMES, type GuideTopic, guideTopics } from "./guide.ts";
 import {
   type FontDiagnostic,
   type FontFailure,
@@ -169,25 +170,6 @@ import { findElsewhere, recoveryHint } from "./unknown-ids.ts";
 
 /** The author of writes from a client that did not declare a name for the request. */
 export const FALLBACK_AGENT_ID = "unnamed-agent";
-
-/**
- * The text the server sends to every client at every connection: what an agent must know before it
- * reads any tool's description. Details belong in the tools' descriptions or in the guide (#176):
- * a test bounds its length.
- */
-export const SERVER_INSTRUCTIONS = [
-  "agentdesign edits a design document: pages hold artboards, which hold HTML-like nodes with inline styles. The user sees every change on their canvas.",
-  "Call get_guide once before your first write: how to work here, and the exact CSS subset. Its other topics: `review` (how to check a design), `lint` (what its rules check), `devices` (artboard sizes, status bar), `import` (porting HTML or JSX from another tool).",
-  'Read before you write: get_document_info gives pages, artboards, fonts and tokens, get_tree goes deeper, find_nodes searches, get_node gives styles. When the user says "this" or "the selection", call get_selection.',
-  `Write in small pieces: insert one section with insert_html, check it, then go on. Reuse what exists: <${CLONE_TAG} node="ID"></${CLONE_TAG}> in the HTML copies a subtree. Use tokens (get_tokens, set_tokens) as var(--name) for colors and sizes that repeat.`,
-  "Always read the `diagnostics` a write returns: what the document does not support is listed there, never silently dropped. Fix it or tell the user.",
-  "Check each section before the next: screenshot it and look at the image, then run lint, and fix what they show with small writes, never by starting over.",
-  "To explore several directions, copy an artboard with create_variants, change each copy, compare them in one screenshot, then delete the ones not kept with delete_nodes.",
-  "Several files may be open: pass `file`, the path open_file or create_file returned, to every call about a document. list_files finds the file the user names.",
-  "Before a set of writes, call start_working_on_nodes, so the user sees where you work, and finish_working_on_nodes when you are done.",
-  "The user can undo every write. undo_my_changes takes back yours and no one else's: all of them, or those after a checkpoint you set. begin_transaction prepares several writes, to apply as one step or drop.",
-  "The user asks for changes with comments pinned to nodes: get_comments reads them, claim_comment shows you work on one. wait_for_changes waits for the user, instead of polling.",
-].join("\n");
 
 /**
  * Why a call failed, past the SDK's schema check (which fails first, with its own message):
@@ -336,6 +318,7 @@ type ToolContext = {
   fonts: FontService | undefined;
   transactions: Transactions | undefined;
   references: FileReferences | undefined;
+  connection: Connection;
   author: Author;
   /** `VerifiedCaller.allowed`, for what does not go through `host`. */
   allowed: (() => boolean) | undefined;
@@ -389,7 +372,16 @@ export type ToolDefinition = {
   annotations: ToolAnnotations;
   transaction: TransactionMode;
   routing: Routing;
-  register(server: McpServer, services: ToolServices, options?: RegisterOptions): void;
+  /** Whether a caller who may only read is served it. */
+  forReaders: boolean;
+  /** Whether `connection` is served it: only then does `register` register it. */
+  servedTo(connection: Connection): boolean;
+  register(
+    server: McpServer,
+    services: ToolServices,
+    connection: Connection,
+    options?: RegisterOptions,
+  ): void;
 };
 
 export type RegisterOptions = {
@@ -398,8 +390,11 @@ export type RegisterOptions = {
   caller?: VerifiedCaller | undefined;
 };
 
+/** Words that depend on what the connection is served: they name no tool it is not (#20). */
+type Words = string | ((connection: Connection) => string);
+
 /** What a client reads of a tool, and the arguments it takes. */
-type ToolForm = { description: string; inputSchema: z.ZodObject };
+type ToolForm = { description: Words; inputSchema: z.ZodObject };
 
 /** One tool: its schema, its description and what it runs. Keeps the schema's argument type. */
 function defineTool<S extends z.ZodObject>(definition: {
@@ -421,14 +416,19 @@ function defineTool<S extends z.ZodObject>(definition: {
    * What the tool does, returns and refuses, in few words: every agent loads it at every session.
    * `descriptions.test.ts` holds the budget of all of them; details go to the guide (`see`).
    */
-  description: string;
+  description: Words;
   inputSchema: S;
   /**
    * What replaces both for a host with `references`. Its arguments are some of `inputSchema`'s: what
    * it leaves out is refused.
    */
   byReference?: ToolForm;
-  /** Whether a caller who may only read gets it all the same: it writes nothing in the design. */
+  /** `inputSchema`, with fewer values for some connections: what it leaves out is refused. */
+  narrowed?(connection: Connection): z.ZodObject;
+  /**
+   * Whether a caller who may only read gets it. Default: a tool that reads. True for one that writes
+   * nothing in the design; false for one that reads only what writes make.
+   */
   forReaders?: boolean;
   run(args: z.infer<S>, context: ToolContext): Promise<Outcome>;
 }): ToolDefinition {
@@ -436,43 +436,43 @@ function defineTool<S extends z.ZodObject>(definition: {
   const transaction = definition.transaction ?? (needs.includes("document") ? "staged" : "live");
   const routing = definition.routing ?? (needs.includes("document") ? "document" : "none");
   const { annotations } = definition;
+  const forReaders = definition.forReaders ?? annotations.readOnlyHint;
+  const servedTo = (connection: Connection) =>
+    (connection.writes || forReaders) && needs.every((need) => connection.services.has(need));
   return {
     name: definition.name,
     needs,
     annotations,
     transaction,
     routing,
-    register(server, services, { watcherOf, caller } = {}) {
-      const reads = annotations.readOnlyHint || definition.forReaders === true;
-      if (caller !== undefined && !caller.writes && !reads) return;
-      if (needs.includes("assets") && services.assets === undefined) return;
-      if (needs.includes("renderer") && services.renderer === undefined) return;
-      if (needs.includes("app") && services.app === undefined) return;
-      if (needs.includes("fonts") && services.fonts === undefined) return;
-      if (needs.includes("transactions") && services.transactions === undefined) return;
+    forReaders,
+    servedTo,
+    register(server, services, connection, { watcherOf, caller } = {}) {
+      if (!servedTo(connection)) return;
       const { documents, assets, renderer, app, fonts, transactions, references } = services;
       const form: ToolForm =
         (references === undefined ? undefined : definition.byReference) ?? definition;
       const images = assets ?? services.images;
-      if (needs.includes("images") && images === undefined) return;
-      const staged = transaction === "staged" && transactions !== undefined;
+      // A caller who may only read has no transaction to name.
+      const staged = transaction === "staged" && transactions !== undefined && connection.writes;
       // Every write that does work may say which comment it is for (#206); a block's is its commit's.
       const tagged =
         transaction === "staged" && !annotations.readOnlyHint && definition.work !== false;
       // Typed as any schema here: a generic `S` would defer the SDK's conditional argument type.
-      const inputSchema: StandardSchemaWithJSON = form.inputSchema.safeExtend({
-        ...(routing === "none" ? {} : { file: FILE_ARG }),
+      const own = definition.narrowed?.(connection) ?? form.inputSchema;
+      const inputSchema: StandardSchemaWithJSON = own.safeExtend({
+        ...(routing === "none"
+          ? {}
+          : { file: references === undefined ? FILE_ARG : REFERENCE_ARG }),
         ...(staged ? { transactionId: TRANSACTION_ID_ARG } : {}),
         ...(tagged ? { forComment: FOR_COMMENT_ARG } : {}),
       });
       server.registerTool<StandardSchemaWithJSON, StandardSchemaWithJSON>(
         definition.name,
-        { description: form.description, inputSchema, annotations },
+        { description: worded(form.description, connection), inputSchema, annotations },
         async (args, ctx) => {
           const accessEnded = () =>
-            caller?.allowed() === false
-              ? toResult(hostError(hostFailure("access-ended")))
-              : undefined;
+            caller?.allowed() === false ? toResult(hostError(ACCESS_ENDED)) : undefined;
           // Since it was let in: the rest of its request may have been long to come.
           const late = accessEnded();
           if (late !== undefined) return late;
@@ -549,6 +549,7 @@ function defineTool<S extends z.ZodObject>(definition: {
             fonts,
             transactions,
             references,
+            connection,
             author,
             allowed: caller?.allowed,
             witness,
@@ -579,6 +580,20 @@ function defineTool<S extends z.ZodObject>(definition: {
   };
 }
 
+const worded = (words: Words, connection: Connection) =>
+  typeof words === "string" ? words : words(connection);
+
+/** What follows a refusal that the caller's access explains. */
+const ASK_ACCESS =
+  "Do not call it again by yourself: get_guide `access` says what you may do now, and how to go on.";
+
+const ACCESS_ENDED: HostFailure = {
+  ...hostFailure("access-ended"),
+  message:
+    "Your access to this project ended or changed while this call ran, so its answer is withheld. " +
+    `What it wrote before that stays. ${ASK_ACCESS}`,
+};
+
 /** `host`, whose writes are made for comment `forComment` (#206), whatever a tool runs with it. */
 function hostFor(host: DocumentHost, forComment: string): DocumentHost {
   return {
@@ -607,7 +622,7 @@ function hostWhile(
     execute: async (name, input, author, options) =>
       caller.allowed()
         ? bound.execute(name, input, author, options)
-        : { ...hostFailure("access-ended"), message: "Your access ended: nothing was changed." },
+        : { ...ACCESS_ENDED, message: `Your access ended: nothing was changed. ${ASK_ACCESS}` },
   };
 }
 
@@ -718,6 +733,11 @@ const FILE_ARG = z
   .optional()
   .describe(`File path (${see("workflow")}).`);
 
+const REFERENCE_ARG = z
+  .string()
+  .optional()
+  .describe(`The design's \`opendesign://…\` (${see("workflow")}).`);
+
 const TRANSACTION_ID_ARG = z
   .string()
   .optional()
@@ -754,13 +774,13 @@ function transactionOpenRefusal(tool: string, staged: boolean): Outcome {
       kind: "transaction",
       reason: "transaction-open",
       message:
-        `A transaction is open on this document under your client name: ${tool} was not run. ` +
+        `A transaction is open on this document under your name: ${tool} was not run. ` +
         (staged
           ? "Pass its `transactionId` to write into it, or commit or roll it back first. "
           : "Commit or roll it back first. ") +
         "If it is yours and " +
         "you lost its ID, rollback_transaction without an ID drops it. Another client with the " +
-        "same name may own it.",
+        "same name, or the same access, may own it.",
     },
   };
 }
@@ -844,14 +864,15 @@ function undoOutcome(
 
 /**
  * Whose work an undo under `name` takes back, in words: a name is often shared, and a checkpoint
- * says since when, not whose. `verified`: the host gave the name, by the caller's token.
+ * says since when, not whose.
  */
-function undoScope(name: string, verified: boolean, since: boolean): string {
-  const who = verified
-    ? `every client whose token is of the same principal as yours (\`${name}\`)`
-    : name === FALLBACK_AGENT_ID
-      ? `every client that gave no name (\`${name}\`)`
-      : `every client that calls itself \`${name}\``;
+function undoScope(name: string, { caller }: Connection, since: boolean): string {
+  const who =
+    caller !== undefined
+      ? `every client that connects with the same access as you (\`${name}\`)`
+      : name === FALLBACK_AGENT_ID
+        ? `every client that gave no name (\`${name}\`)`
+        : `every client that calls itself \`${name}\``;
   return (
     `The work of ${who}, you or another${since ? ", since that checkpoint" : ""}.` +
     " For one task alone: undo_comment_changes."
@@ -1029,7 +1050,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "insert_html",
     // `replace` deletes a node; images are downloaded.
     annotations: writes(true, false, true),
-    description:
+    description: ({ services }) =>
       "Inserts HTML as nodes under `parent` (a page: each top-level element is an " +
       "artboard) at `index`, or in place of `replace`, deleted with its content " +
       "(refused if the HTML yields no node). Returns `nodeIds`, the top-level nodes, " +
@@ -1038,8 +1059,10 @@ export const TOOLS: readonly ToolDefinition[] = [
       `with \`replace\` \`deleted\` and \`deletedCount\`. ${CSS_RULE} ` +
       `\`<${CLONE_TAG} node="ID" style="…" data-od-name="…">7</${CLONE_TAG}>\` copies node ` +
       `ID with that style, name and text (\`<${CLONE_TEXT_TAG} name="…">\` per named text). ` +
-      "An `<img>` `src` is an `asset://<sha256>` (add_image), `https` or `data:` URL. An inline " +
-      "`<svg>` is one icon: draw with `currentColor`. Names, clones, images, icons: " +
+      (services.has("assets")
+        ? "An `<img>` `src` is an `asset://<sha256>` (add_image), `https` or `data:` URL. "
+        : "An `<img>` `src` is an `asset://<sha256>` a design has already: no image is added here. ") +
+      "An inline `<svg>` is one icon: draw with `currentColor`. Names, clones, images, icons: " +
       `${see("import")}. ${FONTS}`,
     inputSchema: z
       .strictObject({
@@ -1084,7 +1107,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         "Adds an image to the project's library. Returns `src` (`asset://<sha256>`, for an " +
         "`<img>` or a background `url()`), `width` and `height` in pixels, and `type`. PNG, " +
         "JPEG, WebP, AVIF or GIF; an SVG goes inline in insert_html instead. The server reads no " +
-        "file: it says at the connection where to upload one of your machine.",
+        `file: ${see("access")} says where to upload one of your machine.`,
       inputSchema: z.strictObject({ source: z.string().describe("An `https` or `data:` URL.") }),
     },
     run: async ({ source }, { assets }) => {
@@ -1184,11 +1207,14 @@ export const TOOLS: readonly ToolDefinition[] = [
     // Background images are downloaded. Not idempotent: of `updates` on the same nodes, or on a node
     // and what inherits from it, the first may read what the last one left.
     annotations: writes(true, false, true),
-    description:
+    description: ({ services }) =>
       "Merges CSS into the styles of each of `nodeIds`: give `style` or `declarations`, or " +
       "`updates` to style nodes differently. " +
-      `Properties not mentioned are kept. ${CSS_RULE} A background \`url()\` may be an ` +
-      "`asset://` image, or an `https` or `data:` URL, downloaded into the library. " +
+      `Properties not mentioned are kept. ${CSS_RULE} ` +
+      (services.has("assets")
+        ? "A background `url()` may be an " +
+          "`asset://` image, or an `https` or `data:` URL, downloaded into the library. "
+        : "A background `url()` is an `asset://` image a design has already. ") +
       `${FONTS}`,
     inputSchema: z
       .strictObject({
@@ -1463,10 +1489,11 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "screenshot",
     annotations: READ_ONLY,
     needs: ["document", "renderer"],
-    description:
+    description: (connection) =>
       "Renders a node as the canvas shows it, clipped from its artboard, and returns its " +
-      "image, with `width`, `height` and `scale` (image pixels per CSS pixel): look at it " +
-      "after each set of writes. With `nodeIds`, one image per node, in order, and " +
+      "image, with `width`, `height` and `scale` (image pixels per CSS pixel)" +
+      (connection.writes ? ": look at it after each set of writes. " : ". ") +
+      "With `nodeIds`, one image per node, in order, and " +
       "`screenshots`. render_modes shows every token " +
       `mode at once. ${CAPTURES}`,
     inputSchema: z
@@ -1549,9 +1576,10 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: "export_html",
     annotations: READ_ONLY,
-    description:
+    description: (connection) =>
       "Returns `html`: a node and everything inside it, with inline styles and layer " +
-      "names, which insert_html reads back identically. `tokens`: `var` keeps " +
+      `names${connection.writes ? ", which insert_html reads back identically" : ""}. ` +
+      "`tokens`: `var` keeps " +
       "`var(--name)`, `resolved` writes each token's value in `mode`.",
     inputSchema: exportInput,
     run: async ({ nodeId, tokens, mode }, { host }) => {
@@ -1659,7 +1687,10 @@ export const TOOLS: readonly ToolDefinition[] = [
         .describe("The least severity listed, default `info`. `filtered` counts the rest."),
       mode: modeArg,
     }),
-    run: async ({ nodeId, rules, minSeverity, mode }, { host, renderer, images, fonts }) => {
+    run: async (
+      { nodeId, rules, minSeverity, mode },
+      { host, renderer, images, fonts, connection },
+    ) => {
       const read = await host.read();
       if (!read.ok) return hostError(read);
       const unknown = unreadNodes(read.document, [{ id: nodeId }]);
@@ -1696,6 +1727,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         nodes: measured.nodes,
         scope,
         hasAsset: (hash: string) => held.has(hash),
+        addsImages: addsImages(connection),
         paint,
       };
       const findings = runLint(
@@ -1734,7 +1766,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       .refine(qualityHasFormat, { message: QUALITY_FORMAT }),
     run: async (
       { artboardId, widths = [...DEFAULT_BREAKPOINTS], screenshot = true, lint = true, ...sizing },
-      { host, renderer, images: library, fonts },
+      { host, renderer, images: library, fonts, connection },
     ) => {
       const read = await host.read();
       if (!read.ok) return hostError(read);
@@ -1780,7 +1812,13 @@ export const TOOLS: readonly ToolDefinition[] = [
           const painted = await paintArtboard(resized, artboardId, measured.nodes, scope, renderer);
           if (!painted.ok) return failed(painted);
           const paint = painted.paint;
-          const input = { nodes: measured.nodes, scope, hasAsset, paint };
+          const input = {
+            nodes: measured.nodes,
+            scope,
+            hasAsset,
+            addsImages: addsImages(connection),
+            paint,
+          };
           Object.assign(
             entry,
             listed(runLint(missing === undefined ? input : { ...input, missingFonts: missing })),
@@ -2137,17 +2175,35 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "get_guide",
     needs: [],
     annotations: READ_ONLY,
-    description:
-      "Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and " +
-      "the list of its topics. Read it once before your first write. With `topic`, that " +
-      "topic alone.",
+    description: (connection) =>
+      (connection.writes
+        ? "Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and " +
+          "the list of its topics. Read it once before your first write. "
+        : "Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its " +
+          "topics. Read it once first. ") +
+      "With `topic`, that topic alone." +
+      (connection.caller === undefined
+        ? ""
+        : " `access`: your project and what you may do now, at any time."),
     inputSchema: z.strictObject({
       topic: z
         .enum(GUIDE_TOPIC_NAMES)
         .optional()
         .describe("Default: `workflow`, `css` and what the others hold."),
     }),
-    run: async ({ topic }) => ({ ok: true, output: { guide: buildGuide(topic) } }),
+    narrowed: (connection) =>
+      z.strictObject({
+        topic: z
+          .enum([...guideTopics(connection).keys()])
+          .optional()
+          .describe(
+            `Default: \`workflow\`, ${connection.writes ? "`css` " : ""}and what the others hold.`,
+          ),
+      }),
+    run: async ({ topic }, { connection }) => ({
+      ok: true,
+      output: { guide: buildGuide(topic, connection) },
+    }),
   }),
   defineTool({
     name: "get_document_info",
@@ -2236,9 +2292,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "create_file",
     needs: ["app"],
     annotations: writes(false, false),
-    description:
+    description: ({ place }) =>
       "Creates a design file with one page and opens it in a tab: at `path`, its missing folders " +
-      "created, or in the user's projects folder. Never replaces a file (`already-exists`). " +
+      `created, or in the ${place?.kind === "folder" ? "folder served" : "user's projects folder"}. ` +
+      "Never replaces a file (`already-exists`). " +
       "Returns `path`, to pass as `file` to the calls about it, and `pageId`.",
     inputSchema: z
       .strictObject({
@@ -2275,8 +2332,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "list_files",
     needs: ["app"],
     annotations: READ_ONLY,
-    description:
-      "Lists the user's design files, as their Home shows them, the latest changed first: " +
+    description: ({ references, place }) =>
+      (references
+        ? "Lists the designs of this project"
+        : place?.kind === "folder"
+          ? "Lists the design files of the folder served"
+          : "Lists the user's design files, as their Home shows them") +
+      ", the latest changed first: " +
       "`path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` " +
       "(no longer on disk). To work in the file the user names, pass part of its name as " +
       "`query`, then open_file its `path`. `total` counts every match; `nextCursor` is " +
@@ -2362,9 +2424,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "start_working_on_nodes",
     transaction: "live",
     annotations: writes(false, true),
-    description:
+    description: (connection) =>
       "Shows the user, on the canvas, which artboards you work on: those holding " +
-      "`nodeIds`, marked with your client's name. Replaces your marks before. They last " +
+      `\`nodeIds\`, marked with ${ownName(connection)}. ` +
+      "Replaces your marks before. They last " +
       `until finish_working_on_nodes, or ${WORKING_MARK_TTL_MS / 60_000} minutes without a ` +
       "write from you.",
     inputSchema: z.strictObject({
@@ -2404,13 +2467,16 @@ export const TOOLS: readonly ToolDefinition[] = [
     // A second call right after finds nothing left to undo. An undo may bring back a style naming
     // a Google Fonts family the app lacks: the window then downloads it.
     annotations: writes(true, true, true),
-    description:
+    description: (connection) =>
       `Undoes every change of yours still in the history (its last ${HISTORY_LIMIT} ` +
-      "entries), in one undo step, and no one else's. Clients with the same name, " +
-      `or none (\`${FALLBACK_AGENT_ID}\`), are one: \`preview\` first. Returns \`entries\`, how ` +
-      "many, `changes`, what that touched (outermost nodes), `changeCount`, how many in all, and " +
-      "`olderDropped`: true if, without `to`, older ones stay. If someone else since changed the " +
-      "same things, nothing is undone: error `conflict`, with `conflicts`, what and `by` whom.",
+      "entries), in one undo step, and no one else's. " +
+      (connection.caller === undefined
+        ? `Clients with the same name, or none (\`${FALLBACK_AGENT_ID}\`), are one: `
+        : "Clients with the same access are one: ") +
+      "`preview` first. Returns `entries`, how many, `changes`, what that touched (outermost " +
+      "nodes), `changeCount`, how many in all, and `olderDropped`: true if, without `to`, older " +
+      "ones stay. If someone else since changed the same things, nothing is undone: error " +
+      "`conflict`, with `conflicts`, what and `by` whom.",
     inputSchema: z.strictObject({
       to: z
         .string()
@@ -2418,10 +2484,10 @@ export const TOOLS: readonly ToolDefinition[] = [
         .describe("A `checkpointId` of yours: undoes only what came after it."),
       preview: z.boolean().optional().describe("Only says what it would undo, and `whose`."),
     }),
-    run: async ({ to, preview = false }, { host, author, allowed }) => {
+    run: async ({ to, preview = false }, { host, author, connection }) => {
       const outcome = undoOutcome(await host.undoAuthor(author, to, preview));
       if (!preview || !outcome.ok) return outcome;
-      const whose = undoScope(agentName(author), allowed !== undefined, to !== undefined);
+      const whose = undoScope(agentName(author), connection, to !== undefined);
       return { ...outcome, output: { preview, whose, ...outcome.output } };
     },
   }),
@@ -2468,6 +2534,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "list_checkpoints",
     transaction: "live",
     annotations: READ_ONLY,
+    // Only a write sets one.
+    forReaders: false,
     description:
       "Returns `checkpoints`, yours, oldest first: `id`, `name`, `time`, `entries` (how many " +
       "undo_my_changes would undo) and `expired: true` if it would refuse.",
@@ -2512,6 +2580,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     // The transaction knows its document.
     routing: "none",
     annotations: READ_ONLY,
+    // Only one who writes begins one.
+    forReaders: false,
     description:
       "Returns `diff`, what the transaction changes so far: `nodes` `added`, `removed`, " +
       "`moved` (`from`, `to`) and `changed` (each property's value `before` and `after`), " +
@@ -2565,10 +2635,11 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     routing: "named",
     annotations: writes(true, true),
-    description:
+    description: (connection) =>
       "Drops the transaction and ends it: the document is as if it never began. Without " +
-      "`transactionId`, drops the one open under your client's name: only for one of yours " +
-      "whose ID you lost, as a client with the same name may own it. Returns `transactionId`, " +
+      `\`transactionId\`, drops the one open under ${ownName(connection)}: only for one of yours ` +
+      `whose ID you lost, as a client with the same ${connection.caller === undefined ? "name" : "access"} may own it. ` +
+      "Returns `transactionId`, " +
       "the one dropped.",
     inputSchema: z.strictObject({
       transactionId: id("The transaction's ID.").optional(),
@@ -2633,12 +2704,14 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: "get_comments",
     annotations: READ_ONLY,
-    description:
+    description: (connection) =>
       "Returns `comments`, those pinned to nodes on the canvas, oldest first, each with " +
       "`id`, `nodeId`, `nodeName`, `pageId`, `detached` (its node was deleted), `text`, " +
       "`author`, `time`, `resolved`, `replies` and, when an agent works on it, `claimedBy`. " +
-      "Before you work on one, claim_comment. Answer with reply_to_comment, and " +
-      `resolve_comment once the change asked for is made. The loop: ${see("workflow")}.`,
+      (connection.writes
+        ? "Before you work on one, claim_comment. Answer with reply_to_comment, and " +
+          `resolve_comment once the change asked for is made. The loop: ${see("workflow")}.`
+        : "You can only read them: answer the user yourself."),
     inputSchema: z.strictObject({
       unresolvedOnly: z.boolean().optional().describe("Default false: all of them."),
     }),
@@ -2657,8 +2730,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "claim_comment",
     transaction: "live",
     annotations: writes(false, true),
-    description:
-      "Takes a comment before you work on it: the user sees your client's name on its pin. " +
+    description: (connection) =>
+      `Takes a comment before you work on it: the user sees ${ownName(connection)} on its pin. ` +
       `It lasts until it is resolved, release_comment, or ${WORKING_MARK_TTL_MS / 60_000} ` +
       "minutes without a write from you (claim again to keep it). Refused if another agent " +
       "has it: `already-claimed`, with `claimedBy`.",
@@ -3202,6 +3275,9 @@ function listed(
   };
 }
 
+const addsImages = (connection: Connection) =>
+  connection.writes && connection.services.has("assets");
+
 /**
  * The rules of `rules` that this host cannot check: with no fonts service, whether a font is
  * missing. Said, or an answer with no finding would read as every font being there.
@@ -3408,13 +3484,64 @@ function refusal(error: ToolError, unknownIds: string[] | undefined): Outcome {
 }
 
 /**
- * Registers the tools of `TOOLS` on `server`, each reaching the app through `services`. A tool that
- * needs a service `services` lacks is left out, and one that writes for a caller who may only read.
+ * The refusal of a call that a caller who may now only read could make when it could write: with a
+ * `transactionId`, or for a topic of the guide on writing. The schema would refuse it as a mistake.
+ */
+function formerCall(name: unknown, args: unknown, connection: Connection): Outcome | undefined {
+  const tool = TOOLS.find((each) => each.name === name);
+  if (tool === undefined || connection.writes || typeof args !== "object" || args === null) {
+    return undefined;
+  }
+  const { transactionId, topic } = args as Record<string, unknown>;
+  const topics = guideTopics(connection);
+  const former = GUIDE_TOPIC_NAMES.find((each) => each === topic && !topics.has(each));
+  const why =
+    transactionId !== undefined && tool.transaction === "staged"
+      ? "`transactionId` is for those who may write. Without it, the design is read as it is."
+      : tool.name === "get_guide" && former !== undefined
+        ? `\`${former}\` is on writing.`
+        : undefined;
+  if (why === undefined) return undefined;
+  return hostError({
+    reason: "read-only",
+    message: `${tool.name} was not run: your access to this project is to read it, and ${why} ${ASK_ACCESS}`,
+  });
+}
+
+/**
+ * The refusal of tool `name` for a connection it is not served to, to a client that calls it all the
+ * same: from the list of when it could, or of another host. `undefined` for a tool it has, and for a
+ * name that is no tool.
+ */
+function notServed(name: unknown, connection: Connection): Outcome | undefined {
+  const tool = TOOLS.find((each) => each.name === name);
+  if (tool === undefined || tool.servedTo(connection)) return undefined;
+  const forbidden = !connection.writes && !tool.forReaders;
+  const lacking = tool.needs.find((need) => !connection.services.has(need));
+  const why =
+    forbidden || lacking === undefined
+      ? "your access to this project is to read it, and this tool is for those who may write."
+      : `this server does not offer it. ${missingService(lacking)}`;
+  return hostError({
+    reason: forbidden ? "read-only" : "not-served",
+    message: `${tool.name} was not run: ${why} ${ASK_ACCESS}`,
+  });
+}
+
+/**
+ * Registers the tools of `TOOLS` on `server`, each reaching the app through `services`. One that
+ * `connection` is not served is left out: a call to it is refused with why.
  */
 export function registerTools(
   server: McpServer,
   services: ToolServices,
+  connection: Connection,
   options: RegisterOptions = {},
 ): void {
-  for (const tool of TOOLS) tool.register(server, services, options);
+  for (const tool of TOOLS) tool.register(server, services, connection, options);
+  server.server.use("tools/call", async (request, ctx, next) => {
+    const { name, arguments: args } = request.params ?? {};
+    const refused = notServed(name, connection) ?? formerCall(name, args, connection);
+    return refused === undefined ? await next(request, ctx) : toResult(refused);
+  });
 }

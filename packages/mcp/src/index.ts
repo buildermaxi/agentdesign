@@ -48,10 +48,13 @@ export {
   GUIDE_SECTIONS,
   GUIDE_TOPIC_NAMES,
   GUIDE_TOPICS,
+  guideTopics,
   type GuideTopic,
 } from "./guide.ts";
 export { IMPORT_REWRITES, type ImportRewrite, rewriteHtml } from "./guide-import.ts";
 export type { CallAbout, CallObserver, CallOutcome, CallSubject, CallWatcher } from "./calls.ts";
+export { type Connection, connectionOf, FULL_CONNECTION, type Place } from "./connection.ts";
+export { SERVER_INSTRUCTIONS, serverInstructions } from "./instructions.ts";
 export { PROMPTS } from "./prompts.ts";
 export {
   createTransactions,
@@ -149,7 +152,6 @@ export {
 export {
   FALLBACK_AGENT_ID,
   type ImageDiagnostic,
-  SERVER_INSTRUCTIONS,
   type ToolAnnotations,
   type ToolDefinition,
   type TransactionMode,
@@ -237,4 +239,4 @@ export {
   type StartMcpServerOptions,
   type StartMcpServerResult,
 } from "./server.ts";
-export { APP_RETRY_MS, type BridgeOptions, NOT_RUNNING_INSTRUCTIONS } from "./stdio.ts";
+export { APP_RETRY_MS, type BridgeOptions, notRunningInstructions } from "./stdio.ts";

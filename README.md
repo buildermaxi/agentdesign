@@ -96,7 +96,8 @@ claude mcp add agentdesign -- bun run --cwd /path/to/agentdesign mcp
 
 Add `--url http://127.0.0.1:<port>/mcp` after `mcp` for an app on another port. The bridge can start
 before the app: until the app is open, it lists no tools and every call answers that agentdesign is
-not running; the agent is told when the tools appear. For a server elsewhere, `--headers <file>` gives the agent's token.
+not running. Once it is, the agent is told that the tools changed, and reads how to work with `get_guide`. If its list stays empty,
+restart its session. For a server elsewhere, `--headers <file>` gives the agent's token.
 `bun run build` also bundles it into `dist/mcp.mjs`, which runs on Node (`node dist/mcp.mjs`).
 
 ### Without the app
@@ -144,37 +145,42 @@ by hand, from a clone, and has backups and the move of a project; [docs/server.m
 
 ### Tools
 
-| Tool | Does |
-|---|---|
-| `get_guide` | How to work in agentdesign and the exact supported CSS, or one `topic`: `workflow`, `css`, `review`, `lint`, `devices`, `import`, `code` (needs no open document) |
-| `get_document_info` | The open files and the one you look at, a file's pages, artboards with their sizes, fonts, tokens and last save, and the app's version (needs no open document) |
-| `open_file`, `create_file` | Opens a `.opendesign` file, or creates one with an empty page (never over an existing file), in a tab of the window |
-| `get_tree` | Pages and artboards with their sizes, or one subtree, without styles; with `measure`, each node's rendered box |
-| `find_nodes` | Searches by name, text, type, tag, style property or value, token; under a node; with a limit |
-| `get_node` | One node or page, or several, with styles |
-| `get_tokens` | Every design token |
-| `export_html` | A node's HTML, which `insert_html` reads back identically |
-| `get_jsx`, `get_tailwind` | A node as a React component, styled inline or with Tailwind CSS 4 classes, with the tokens and images it uses |
-| `screenshot` | An image of an artboard, a node or a region of it, rendered away from the screen and sized for a model |
-| `get_computed_styles` | Nodes' boxes relative to their artboard, overflow, and computed styles, as Chrome lays them out |
-| `insert_html` | Inserts HTML under a node, or in place of one (`replace`); `<od-clone node="ID">` copies a subtree, with `style`, a name and a new text as overrides |
-| `set_styles` | Merges CSS declarations into nodes' inline styles |
-| `set_text` | Replaces a Text node's text |
-| `set_svg` | Replaces an icon's SVG markup |
-| `set_node_props` | Renames, hides or locks nodes |
-| `duplicate_nodes` | Copies nodes with everything inside them |
-| `move_nodes` | Moves nodes under another parent or among their siblings |
-| `delete_nodes` | Deletes nodes with everything inside them |
-| `create_page`, `rename_page`, `move_page`, `delete_page` | Pages |
-| `create_artboard` | A sized white frame at the end of a page |
-| `set_token`, `delete_token` | Design tokens |
-| `add_image` | Adds an image (URL, `data:` URL, local file) to the library (needs no open document) |
+[docs/mcp.md](docs/mcp.md) lists every tool, guide topic and prompt, and which of them each kind of connection gets: the app, a
+folder, a remote project to write in or only to read. It also says what to do when the access changes or the server was not
+running. An agent needs none of it: it is told how to work when it connects, and `get_guide` has the rest.
 
-Several files can be open, each in a tab. Every tool about a document takes `file`, its absolute path; without it, a
-call that could mean several open files is refused, so an agent never writes into the tab you happen to look at.
+**Pass on the `file` you were given.** Several designs can be open. `create_file`, `open_file` and `list_files` return a `path`,
+which every tool about a design takes as `file`. It still works after the person renames the design, or looks at another one:
 
-Every tool declares whether it is read-only, destructive or idempotent, so a client can ask for the right
-permission.
+```
+create_file      { "name": "Checkout" }
+              →  { "path": "/home/ann/designs/Checkout.opendesign", "pageId": "1-k3" }
+create_artboard  { "file": "/home/ann/designs/Checkout.opendesign", "pageId": "1-k3",
+                   "name": "Cart", "width": 390, "height": 844 }
+```
 
-Clients that show MCP prompts also get `design-review` (check the selected artboards and fix what is found) and
-`port-a-screen` (rebuild a screen exported as HTML or JSX by another tool).
+**Two designs open, and no `file`:** a call that could mean either is refused, never sent to the one you happen to look at. The
+answer has the choice, to call again with one of them:
+
+```
+get_tokens       {}
+              →  { "error": { "reason": "file-required",
+                              "files": ["/home/ann/designs/Checkout.opendesign", "/home/ann/designs/Home.opendesign"], … } }
+```
+
+**Nobody looks at the design:** there is then no selection to read, and `viewed` says so. The agent asks which node is meant, or finds
+it with `find_nodes`:
+
+```
+get_selection    { "file": "/home/ann/designs/Checkout.opendesign" }
+              →  { "nodes": [], "viewed": false, … }
+```
+
+**On a remote server**, a design has a reference in place of a path, used the same way. No path is taken, of either machine:
+
+```
+list_files       { "query": "checkout" }
+              →  { "files": [{ "path": "opendesign://3f…/9a…/Checkout.opendesign", "name": "Checkout", … }] }
+open_file        { "path": "opendesign://3f…/9a…/Checkout.opendesign" }
+get_tree         { "file": "opendesign://3f…/9a…/Checkout.opendesign" }
+```

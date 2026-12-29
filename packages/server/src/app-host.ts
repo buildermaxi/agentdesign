@@ -441,7 +441,12 @@ export async function startAppHost(
     host: routes,
   });
 
-  const { server, agents } = await listen(settings.port, { services, mount, onCall: observe });
+  const { server, agents } = await listen(settings.port, {
+    services,
+    mount,
+    onCall: observe,
+    place: { kind: "app" },
+  });
   return {
     origin: new URL(server.url).origin,
     agents,

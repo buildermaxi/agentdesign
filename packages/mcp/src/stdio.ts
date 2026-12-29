@@ -49,10 +49,57 @@ export const STDIO_MAX_MESSAGE_BYTES = 64 * 1024 * 1024;
  */
 const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: "0.0.0" };
 
-/** The instructions of a bridge that opened while the app could not be reached. */
-export const NOT_RUNNING_INSTRUCTIONS =
-  "agentdesign is not running, so its tools are not available yet. Ask the user to start the " +
-  "agentdesign app: its tools and instructions appear once it is open.";
+const isHere = ({ hostname }: URL) => hostname === "127.0.0.1" || hostname === "localhost";
+
+/** `url` as the agent is told it: what it may hold of a secret is for the server alone. */
+const shown = ({ origin, pathname }: URL) => `${origin}${pathname}`;
+
+/** What `cause` says, which may quote the address. */
+function said(url: URL, cause: unknown): string {
+  const { href, username, password, search, hash } = url;
+  const login = username === "" ? "" : `${username}:${password}@`;
+  return [href, login, search, hash]
+    .filter((secret) => secret !== "")
+    .reduce(
+      (text, secret) => text.replaceAll(secret, secret === href ? shown(url) : ""),
+      asError(cause).message,
+    );
+}
+
+/** What has to run for `url` to answer. */
+const whatToStart = (url: URL) =>
+  isHere(url)
+    ? "start the agentdesign app (or the `agentdesign serve` they use in its place)"
+    : `have the agentdesign server at ${url.origin} started, by its owner`;
+
+/**
+ * The instructions of a bridge that opened while nothing answered at `url`. An agent keeps them for
+ * its whole session, so they say that they are of its start, and where the current ones are (#20).
+ */
+export const notRunningInstructions = (url: URL) =>
+  [
+    `When this session started, agentdesign did not answer at ${shown(url)}: it has no tools yet. This text is of that moment, and stays the same once agentdesign runs.`,
+    `1. Ask the user to ${whatToStart(url)}.`,
+    "2. List the tools again: your client is told once they are there.",
+    "3. Call get_guide first: it has how to work here. With `access`, it has the instructions this text would have held.",
+    "If the list stays empty once agentdesign runs, ask the user to restart this session.",
+  ].join("\n");
+
+/** The same when something answered at `url`, and refused: the access, not the start, is to fix. */
+const refusedInstructions = (url: URL, status: number | undefined) =>
+  [
+    `When this session started, agentdesign at ${shown(url)} refused the connection (HTTP ${status}): it gave no tools. This text is of that moment.`,
+    `1. Tell the user. ${WHY_REFUSED[status ?? 0] ?? "The server's owner finds why in its log."}`,
+    "2. Then list the tools again, and call get_guide first: it has how to work here, and with `access` what you may do.",
+    "If there are still none, ask the user to restart this session.",
+  ].join("\n");
+
+/** What an agent can tell of a refusal of its access. Never which project there is, or is not. */
+const WHY_REFUSED: Readonly<Record<number, string>> = {
+  401: "Its token is missing, wrong or ended: the server's owner gives another, and the session is restarted with it.",
+  403: "What stands before the server, or the server itself, does not let this connection in.",
+  404: "There is no such project, or no access to it: the server's owner gives it, and the same token then works again.",
+};
 
 export type BridgeOptions = {
   /** The app's MCP endpoint. Defaults to `DEFAULT_MCP_URL`. */
@@ -72,7 +119,7 @@ export type BridgeOptions = {
  * `initialize`, or on the request's own envelope), so its writes are its own in the history.
  *
  * The bridge never needs the app to start or to stay up: while the app cannot be reached, the
- * opening exchange gets `NOT_RUNNING_INSTRUCTIONS`, `tools/list` and `prompts/list` an empty list (an
+ * opening exchange gets `notRunningInstructions`, `tools/list` and `prompts/list` an empty list (an
  * error there makes some agents show a broken server), `prompts/get` a JSON-RPC error
  * (`RELAY_FAILED_CODE`) and a tool call an error result (`host`, `app-not-running`), both saying to
  * start agentdesign. A call whose reply was lost (the app went away while it ran) gets
@@ -101,8 +148,15 @@ async function createBridgeServer(
   onerror: (error: Error) => void,
 ): Promise<Server> {
   const app = createAppConnection(url, headers, onerror);
-  const opened = await app.connect().catch(() => undefined);
-  const instructions = opened === undefined ? NOT_RUNNING_INSTRUCTIONS : opened.getInstructions();
+  const instructions = await app.connect().then(
+    (opened) => opened.getInstructions(),
+    (cause: unknown) => {
+      const { reason } = relayFailure(url, cause);
+      return reason === "request-refused"
+        ? refusedInstructions(url, statusOf(cause))
+        : notRunningInstructions(url);
+    },
+  );
   const server = new Server(BRIDGE_INFO, {
     capabilities: { tools: { listChanged: true }, prompts: { listChanged: true } },
     ...(instructions === undefined ? {} : { instructions }),
@@ -352,8 +406,8 @@ type Relayed<T> = { ok: true; value: T } | { ok: false; failure: RelayFailure };
 /**
  * Runs `request` on the app's client. A JSON-RPC error from the app is the agent's, rethrown
  * unchanged. An HTTP refusal (a status, such as 413 for a request too large) comes from an app
- * that runs: the connection stays. Any other failure means the app cannot be reached, and the
- * next request connects again.
+ * that runs: the connection stays. Any other failure, an error of the server or of a proxy in its
+ * place included, is as an app that cannot be reached, and the next request connects again.
  */
 async function relay<T>(
   app: AppConnection,
@@ -381,11 +435,27 @@ async function relay<T>(
   }
 }
 
+const statusOf = (cause: unknown) => (cause instanceof SdkHttpError ? cause.status : undefined);
+
+/**
+ * Whether the request was refused before anything was done. An error of the server, or of a proxy in
+ * its place, does not say so: the call may have been made. Only the 503 of `agentdesign serve
+ * --remote` does, which it answers as it stops, in place of the call.
+ */
+function isRefusal(cause: unknown): cause is SdkHttpError {
+  const status = statusOf(cause);
+  if (status === undefined || status < 500) return status !== undefined;
+  return status === 503 && asError(cause).message.includes('"jsonrpc":"2.0"');
+}
+
 function relayFailure(url: URL, cause: unknown): RelayFailure {
-  if (cause instanceof SdkHttpError) {
+  if (isRefusal(cause)) {
+    const why = WHY_REFUSED[cause.status ?? 0];
     return {
       reason: "request-refused",
-      message: `agentdesign at ${url.href} refused the request (HTTP ${cause.status}): ${cause.message}`,
+      message:
+        `agentdesign at ${shown(url)} refused the request (HTTP ${cause.status}): ${said(url, cause)}` +
+        (why === undefined ? "" : ` ${why} Do not send it again before that.`),
     };
   }
   return { reason: "app-not-running", message: notRunningMessage(url, cause) };
@@ -400,7 +470,7 @@ function callFailure(url: URL, failure: RelayFailure): RelayFailure {
   return {
     reason: "outcome-unknown",
     message:
-      `agentdesign at ${url.href} stopped answering while this call ran: what it asks may or may ` +
+      `agentdesign at ${shown(url)} stopped answering while this call ran: what it asks may or may ` +
       "not have been done. Do not make a change again before you know: once agentdesign runs, open " +
       "the file with open_file and read it.",
   };
@@ -419,8 +489,8 @@ function neverSent(error: unknown): boolean {
 
 function notRunningMessage(url: URL, cause: unknown): string {
   return (
-    `agentdesign is not running, or does not answer at ${url.href}: start the agentdesign app, ` +
-    `then try again. (${asError(cause).message})`
+    `agentdesign is not running, or does not answer at ${shown(url)}: ${whatToStart(url)}, ` +
+    `then try again. (${said(url, cause)})`
   );
 }
 

@@ -45,6 +45,7 @@ import {
   canonical,
   type Connection,
   connect,
+  everyService,
   expectSchemaRefusal,
   failingHost,
   fakeApp,
@@ -313,7 +314,7 @@ describe("insert_html", () => {
   });
 
   test("the description and the guide say how to place an image", async () => {
-    const { client } = await connectTo(memoryFixture().host);
+    const { client } = await connectTo(memoryFixture().host, everyService());
     const { tools } = await client.listTools();
     const description = tools.find((tool) => tool.name === "insert_html")?.description ?? "";
     expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);

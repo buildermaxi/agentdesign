@@ -383,7 +383,7 @@ describe("whose work undo_my_changes takes back", () => {
     const second = remote.store.issue(principal, 1);
     const { names, whose } = await left([token, second.token]);
     expect(names).toEqual([]);
-    expect(whose).toContain("every client whose token is of the same principal as yours");
+    expect(whose).toContain("every client that connects with the same access as you");
     expect(whose).toContain(`claude#${principal.slice(0, 12)}`);
     expect(whose).not.toContain(shop);
   });

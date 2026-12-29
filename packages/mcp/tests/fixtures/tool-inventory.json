@@ -4,413 +4,479 @@
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "add_image",
     "needs": ["assets"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "list_fonts",
     "needs": ["fonts"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "add_google_font",
     "needs": ["fonts"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "set_styles",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "set_text",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "set_text_styles",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "set_svg",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "move_nodes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "delete_nodes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "create_page",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "create_artboard",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "get_tree",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_node",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "screenshot",
     "needs": ["document", "renderer"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "export_html",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_jsx",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_tailwind",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_computed_styles",
     "needs": ["document", "renderer"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "lint",
     "needs": ["document", "renderer", "images"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "render_breakpoints",
     "needs": ["document", "renderer", "images"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "render_modes",
     "needs": ["document", "renderer"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_accessibility_tree",
     "needs": ["document", "renderer"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_tokens",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "set_token",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "set_tokens",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "delete_token",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "add_mode",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "rename_mode",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "delete_mode",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "move_mode",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "duplicate_nodes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "create_variants",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "set_node_props",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "rename_page",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "delete_page",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "move_page",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "find_nodes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
-  { "name": "get_guide", "needs": [], "routing": "none", "transaction": "live", "readOnly": true },
+  {
+    "name": "get_guide",
+    "needs": [],
+    "routing": "none",
+    "transaction": "live",
+    "readOnly": true,
+    "forReaders": true
+  },
   {
     "name": "get_document_info",
     "needs": ["app"],
     "routing": "any",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "open_file",
     "needs": ["app"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": true
   },
   {
     "name": "create_file",
     "needs": ["app"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "list_files",
     "needs": ["app"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_selection",
     "needs": ["document"],
     "routing": "active",
     "transaction": "live",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "start_working_on_nodes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "finish_working_on_nodes",
     "needs": ["document"],
     "routing": "every",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "undo_my_changes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "refused",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "undo_comment_changes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "refused",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "checkpoint",
     "needs": ["document"],
     "routing": "document",
     "transaction": "refused",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "list_checkpoints",
     "needs": ["document"],
     "routing": "document",
     "transaction": "live",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": false
   },
   {
     "name": "begin_transaction",
     "needs": ["document", "transactions"],
     "routing": "document",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "get_transaction_diff",
     "needs": ["document", "transactions"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": false
   },
   {
     "name": "commit_transaction",
     "needs": ["document", "transactions"],
     "routing": "none",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "rollback_transaction",
     "needs": ["transactions"],
     "routing": "named",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "wait_for_changes",
     "needs": ["document"],
     "routing": "document",
     "transaction": "live",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "get_comments",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": true
+    "readOnly": true,
+    "forReaders": true
   },
   {
     "name": "claim_comment",
     "needs": ["document"],
     "routing": "document",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "release_comment",
     "needs": ["document"],
     "routing": "document",
     "transaction": "live",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "reply_to_comment",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   },
   {
     "name": "resolve_comment",
     "needs": ["document"],
     "routing": "document",
     "transaction": "staged",
-    "readOnly": false
+    "readOnly": false,
+    "forReaders": false
   }
 ]

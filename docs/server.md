@@ -91,6 +91,22 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
   the rest is tested without it.
 
+## Reviewing what agents did
+The Agents panel shows, for the design in front, each agent's changes by board and by request (`agent-review.tsx`). The
+list `work` tells them (`core/src/agent-work.ts`), from the document's own log (`document-work.ts`) and the calls (`agent-activity.ts`).
+
+- **A request is what its changes name**: the comment (`forComment`), else the transaction, else the one call. Never that they
+  were close in time.
+- **An edit, its save and a check are three things.** A change is `pending` until a save that has it ended. A check is of the
+  revision the call read, says the rules it left out or could not run, and goes at the first change its board could show, by
+  anyone. A check of a transaction's copy counts only if that very copy is applied.
+- **It is of one opening**, named by document and generation, in memory alone. It has IDs, counts and names of rules: no argument,
+  no text, no picture and no path. Whoever may read the design may read it.
+- **The scope of an undo is the author's**: the declared name on this machine, the access on a remote server. `undo_my_changes`
+  with `preview` says whose work it would take back, and a checkpoint only says since when. For one task: `undo_comment_changes`,
+  or the comment's thread, which then offers to reopen a comment still resolved and writes nothing by itself.
+- A server older than the list answers 404 for it: the panel then has the calls alone.
+
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
   machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told
@@ -165,6 +181,12 @@ the app (`render-window.ts`). What is asked of the page is shared (`page.ts`), s
 2. Have the shared trace call it (`packages/mcp/src/testing/host-trace.ts`), or say in `NOT_TRACED` (`host-trace.test.ts`)
    where its host is tested.
 3. Add its refusals to `packages/server/tests/remote.test.ts`.
+4. Write its tables in [mcp.md](mcp.md) again: `UPDATE_MCP_REFERENCE=1 bun test packages/mcp/tests/reference.test.ts`.
+
+**An agent is told only of what it is served.** One value, the `Connection` (`packages/mcp/src/connection.ts`), decides the tools
+registered and every text: instructions, descriptions, guide, prompts. A text that names a tool some connection lacks takes the
+connection and says otherwise there; `connection.test.ts` reads them all on the four `PROFILES`. A tool that reads what only
+writes make has `forReaders: false`.
 
 ```sh
 UPDATE_HOST_TRACE=1 bun test packages/mcp/tests/host-trace.test.ts && bun run fmt
@@ -180,6 +202,8 @@ app all give the same `host-trace.json`, and a new host must too.
 2. Test that `traceDifferences` with the fixture is empty, as `packages/server/tests/host-trace.test.ts` does, or
    `packages/desktop/tests/smoke/host-trace.ts` for one that needs Electron. Put it in `check` if it needs no browser.
 3. A difference is a bug of the new host, not a reason to change the fixture.
+4. Give its `place` to the MCP server, for `get_guide` with `access`, and test that it serves what a profile of
+   `packages/mcp/src/testing/profiles.ts` says. A new set of services is a new profile.
 
 ## Reading `bun run perf`
 Compare runs of one machine, never two at once. `open.paintedMs` of the 1k files is over its budget already (#9), and

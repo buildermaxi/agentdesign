@@ -1,3 +1,5 @@
+import type { Connection } from "./connection.ts";
+
 /** The guide's `devices` topic: artboard sizes, safe areas, and the phone's own bars as HTML. */
 
 /** Common screens, in CSS pixels, portrait for phones and tablets. */
@@ -30,17 +32,33 @@ const HOME_INDICATOR = [
   "</div>",
 ];
 
-export function devicesTopic(): string[] {
-  return [
-    "# Device sizes",
-    "Sizes in CSS px, to pass to create_artboard as `width` and `height`. Ask, or take the size of " +
-      "the artboards already there, before choosing one.",
-    "",
+export function devicesTopic({ writes }: Connection): string[] {
+  const table = [
     "| Screen | Width × height | Safe area |",
     "|---|---|---|",
     ...DEVICES.map(
       ({ name, width, height, safe = "none" }) => `| ${name} | ${width} × ${height} | ${safe} |`,
     ),
+  ];
+  if (!writes) {
+    return [
+      "# Device sizes",
+      "Sizes in CSS px, to know which screen an artboard is for.",
+      "",
+      ...table,
+      "",
+      "- **Safe area**: what the device covers (status bar, camera, home indicator). Backgrounds go " +
+        "under it, text and controls never do.",
+      "- **Touch targets** are at least 44 × 44 px on phones and tablets.",
+      "- render_breakpoints shows one design at other widths, and changes nothing.",
+    ];
+  }
+  return [
+    "# Device sizes",
+    "Sizes in CSS px, to pass to create_artboard as `width` and `height`. Ask, or take the size of " +
+      "the artboards already there, before choosing one.",
+    "",
+    ...table,
     "",
     "- **Safe area**: what the device covers (status bar, camera, home indicator). Backgrounds go " +
       "under it, text and controls never do. Nothing adds it for you: keep it with the bars below, " +

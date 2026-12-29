@@ -1,3 +1,4 @@
+import type { Connection } from "./connection.ts";
 import {
   ALIGNED_PX,
   CONTRAST_EDGE_SHARE,
@@ -55,8 +56,7 @@ const RULES: Record<(typeof LINT_RULES)[number], string> = {
   "missing-image": "an Image or a `background-image` whose asset is not in the library.",
   "missing-font":
     "a node whose `font-family` means a family (its first one that is not generic) neither " +
-    "installed nor downloaded. When it is a Google Fonts family, its download failed: " +
-    "add_google_font says why. One still being downloaded is not missing.",
+    "installed nor downloaded.",
 };
 
 /** Why `contrast` could not decide. Typed by cause, as `RULES` is by rule. */
@@ -75,7 +75,13 @@ const UNDECIDED: Record<UndecidedCause, string> = {
   "not-captured": "the artboard is too large to capture.",
 };
 
-export function lintTopic(): string[] {
+/** The end of `missing-font`: its first sentence is for a caller who can ask why. */
+const fontDownloads = (asks: boolean) =>
+  (asks
+    ? " When it is a Google Fonts family, its download failed: add_google_font says why."
+    : "") + " One still being downloaded is not missing.";
+
+export function lintTopic({ writes, services }: Connection): string[] {
   return [
     "# What lint checks",
     "lint renders the node's artboard away from the user's screen, in Chrome, and measures it: " +
@@ -93,7 +99,10 @@ export function lintTopic(): string[] {
     "- It fails with `not-rendered` when the node or an ancestor is hidden.",
     "",
     "## Rules",
-    ...LINT_RULES.map((rule) => `- \`${rule}\`: ${RULES[rule]}`),
+    ...LINT_RULES.map((rule) => {
+      const more = rule === "missing-font" ? fontDownloads(writes && services.has("fonts")) : "";
+      return `- \`${rule}\`: ${RULES[rule]}${more}`;
+    }),
     "",
     "## Undecided",
     "`contrast` says why in `data.undecided`, and the node it comes from in `data.on`: judge the " +

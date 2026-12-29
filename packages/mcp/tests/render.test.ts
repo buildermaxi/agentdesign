@@ -92,7 +92,7 @@ describe("screenshot", () => {
       "export_html",
     ]);
     expect(SERVER_INSTRUCTIONS).toContain("Check each section before the next: screenshot it");
-    expect(client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+    expect(client.getInstructions()).toStartWith(SERVER_INSTRUCTIONS);
   });
 
   test("is absent without a renderer", async () => {
