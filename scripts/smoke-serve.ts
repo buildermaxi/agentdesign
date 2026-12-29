@@ -46,6 +46,12 @@ function reproduce(file: string, name?: string): string {
   return `bun run smoke:serve ${file}${pattern === undefined ? "" : ` -t ${quoted(pattern)}`}`;
 }
 
+/** What Bun reports a failure outside of any test as, and its phase. Before 1.5, a file that does not load is absent. */
+const NAMELESS = new Map([
+  ["(unnamed)", "hook"],
+  ["(unhandled error)", "load"],
+]);
+
 /** What is wrong with a run of `files`, by its report. `byName`: only the tests of one name were asked for. */
 export function failuresOf(
   files: readonly string[],
@@ -58,10 +64,9 @@ export function failuresOf(
     for (const { name, group, outcome, message } of own) {
       const scenario = [file, group, name].filter((part) => part !== "").join(" › ");
       if (outcome === "failed") {
-        // Bun gives no name to a hook.
-        const hook = name === "(unnamed)";
-        const again = reproduce(file, hook ? undefined : name);
-        const phase = hook ? "hook" : "test";
+        const nameless = NAMELESS.get(name);
+        const again = reproduce(file, nameless === undefined ? name : undefined);
+        const phase = nameless ?? "test";
         failures.push({ scenario, phase, problem: message, reproduce: again });
       } else if (outcome === "skipped" && !byName) {
         const problem = `This test was skipped${message === "" ? "" : ` (${message})`}.`;

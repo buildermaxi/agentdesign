@@ -75,7 +75,6 @@ describe("a run", () => {
   }, 60_000);
 
   test.each([
-    ["does not load", `${PASSES}throw new Error("broken");`, "smoke/two.ts (completeness)"],
     ["has no test", 'import { test } from "bun:test"; void test;', "smoke/two.ts (completeness)"],
     [
       "skips one",
@@ -94,6 +93,15 @@ describe("a run", () => {
     },
     60_000,
   );
+
+  test("fails when a file does not load, and says to run all of it again", async () => {
+    const [failure, ...others] = await failures(`${PASSES}throw new Error("broken");`);
+    expect(others).toEqual([]);
+    // Bun 1.5 reports the error; before, the file is absent from the report.
+    expect(failure?.scenario).toStartWith("smoke/two.ts");
+    expect(["load", "completeness"]).toContain(failure!.phase);
+    expect(failure?.reproduce).toBe("bun run smoke:serve smoke/two.ts");
+  }, 60_000);
 
   test("fails when a test ends the process, which Bun passes with no report", async () => {
     const two = 'import { test } from "bun:test"; test("ends", () => process.exit(0));';
