@@ -16,8 +16,11 @@ import {
   type CaptureRequest,
   type CaptureResult,
   createChangeFeed,
+  createMemoryAssetStore,
   createMemoryCanvas,
+  createMemoryFontService,
   createMemoryHost,
+  createTransactions,
   type DocumentHost,
   type CreatedFileResult,
   type FileResult,
@@ -316,4 +319,44 @@ export function fakeApp(
   return { app, calls };
 }
 
+/** Every service, as the app gives them: what a client is served then is `FULL_CONNECTION`'s. */
+export const everyService = () => ({
+  assets: createMemoryAssetStore().store,
+  renderer: fakeRenderer().renderer,
+  app: fakeApp().app,
+  fonts: createMemoryFontService([]),
+  transactions: createTransactions(),
+});
+
 export { encodePng } from "../src/testing/png.ts";
+
+/**
+ * What every agent reads of the tools at every session (#204): the descriptions and the parameters'
+ * texts, all together. Past it, shorten a text or move a detail to a topic of the guide; raise it
+ * only in a PR that says what the new text is worth to an agent that does not use the tool.
+ */
+export const TEXT_BUDGET = 25_650;
+
+export type ListedTool = { name: string; description?: string | undefined; inputSchema: unknown };
+
+/** Every `description` inside a JSON schema. A property named `description` is a schema, not one. */
+function parameterTexts(schema: unknown): string[] {
+  if (typeof schema !== "object" || schema === null) return [];
+  return Object.entries(schema).flatMap(([key, value]) =>
+    key === "description" && typeof value === "string" ? [value] : parameterTexts(value),
+  );
+}
+
+export const textsOf = (tool: ListedTool) => [
+  tool.description ?? "",
+  ...parameterTexts(tool.inputSchema),
+];
+
+export const sizeOf = (tools: readonly ListedTool[]) =>
+  tools.flatMap(textsOf).reduce((total, text) => total + text.length, 0);
+
+/** The topics a tool's texts send to, in the form `see` writes. */
+export const pointersOf = (tool: ListedTool) =>
+  textsOf(tool).flatMap((text) =>
+    [...text.matchAll(/get_guide `([^`]*)`/g)].map((match) => match[1] as string),
+  );
