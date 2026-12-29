@@ -27,25 +27,40 @@ export function cpuMs(): number {
 
 /**
  * How much more CPU time `run` takes at `large` than at `small`: the median ratio of five pairs,
- * each timed back to back, after one pair to warm up. The median stays put when a pause (a
+ * each timed back to back, after two pairs to warm up. The median stays put when a pause (a
  * collection, a compilation) lands on either side of two pairs. With `large` a multiple of
  * `small`, a linear `run` gives about that multiple, a quadratic one its square.
  *
  * A pair is one run at `large` and the time of one at `small`, taken over as many runs as make the
  * same size in all. So a linear `run` fills the same memory on both sides, and both pay for its
  * collections: timed alone, a small run often ends before any, and a linear import gave more than
- * 24 for a multiple of 8 (#178). Each side must take measurable time (milliseconds), or the ratio
- * means nothing.
+ * 24 for a multiple of 8 (#178).
+ *
+ * A quick `run` is made again until each side lasts about `sideMs`: a pause of tens of milliseconds
+ * passes for growth on a side of 15 (#80).
  */
-export function growthRatio(run: (size: number) => void, small: number, large: number): number {
+export function growthRatio(
+  run: (size: number) => void,
+  small: number,
+  large: number,
+  sideMs = 100,
+): number {
   const multiple = Math.round(large / small);
   const timed = (size: number, runs: number) => {
     const started = cpuMs();
     for (let i = 0; i < runs; i++) run(size);
     return (cpuMs() - started) / runs;
   };
-  const ratio = () => timed(large, 1) / timed(small, multiple);
-  ratio();
+  let rounds = 1;
+  const pair = () => [timed(large, rounds), timed(small, multiple * rounds)] as const;
+  pair();
+  const [once, spread] = pair();
+  // Never zero, which a run quicker than the clock's step may give.
+  rounds = Math.max(1, Math.ceil(sideMs / Math.max(Math.min(once, spread * multiple), 0.05)));
+  const ratio = () => {
+    const [much, little] = pair();
+    return much / little;
+  };
   const ratios = Array.from({ length: 5 }, ratio);
   return ratios.toSorted((a, b) => a - b)[2] as number;
 }

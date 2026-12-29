@@ -107,6 +107,24 @@ test("the files that register tests are known by what they call, a helper apart"
   ).toEqual(["a.ts", "alias.ts", "global.ts", "helped.ts", "later.ts", "required.ts"]);
 });
 
+test.each([
+  ["its folder", "./kit"],
+  ["its folder, with a slash", "./kit/"],
+  ["its folder, as index", "./kit/index"],
+  ["the folder it is in", "."],
+  ["the folder above", ".."],
+])("a file that has them from an index, by %s, is one of them", async (_name, path) => {
+  const kit = 'export { test } from "bun:test";';
+  const from = path === ".." ? "in/" : "";
+  const sources = {
+    [path.startsWith("./") ? "kit/index.ts" : "index.ts"]: kit,
+    [`${from}all.ts`]: `import * as kit from "${path}"; kit.test("a", () => {});`,
+    [`${from}one.ts`]: `import { test as one } from "${path}"; one("a", () => {});`,
+    [`${from}other.ts`]: `import * as kit from "${path}"; kit; /a/.test("a");`,
+  };
+  expect(await filesWithTests(sources)).toEqual([`${from}all.ts`, `${from}one.ts`]);
+});
+
 describe("what only looks like one passes", () => {
   test.each([
     ["a comment", '// test.only("a")\n/* it.only("b") */'],

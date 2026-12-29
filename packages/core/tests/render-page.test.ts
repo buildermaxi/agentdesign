@@ -13,7 +13,7 @@ import {
   svgIdPrefix,
 } from "../src/index.ts";
 import { ASSETS, SVG_ICONS } from "../src/testing.ts";
-import { workspace } from "./helpers.ts";
+import { cpuMs, workspace } from "./helpers.ts";
 
 type Created = { nodeId: string };
 
@@ -240,9 +240,10 @@ describe("artboardOf", () => {
       };
       doc.relations[id] = { parent: i === 0 ? "p" : `n${i - 1}`, sortKey: "a0" };
     }
-    const started = performance.now();
+    const started = cpuMs();
     expect(artboardOf(doc, `n${depth - 1}`)).toBe("n0");
-    // Quadratic, it takes seconds; linear, well under a tenth of one.
-    expect(performance.now() - started).toBeLessThan(250);
+    // Quadratic, it takes seconds; linear, under a hundredth of one. Two sizes would not tell: a level
+    // costs six times more once the document leaves the caches of the CPU.
+    expect(cpuMs() - started).toBeLessThan(500);
   });
 });
