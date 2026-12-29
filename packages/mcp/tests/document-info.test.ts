@@ -396,5 +396,5 @@ describe("get_tree's sizes", () => {
 
 test("the guide starts with get_document_info", async () => {
   const { buildGuide } = await import("../src/index.ts");
-  expect(buildGuide()).toContain("1. **Read before you write.** get_document_info first");
+  expect(buildGuide()).toContain("1. **Read before you write.** get_notes first");
 });

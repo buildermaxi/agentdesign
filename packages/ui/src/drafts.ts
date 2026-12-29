@@ -23,7 +23,8 @@ export function keepDraft(field: Element, draft: Draft): () => void {
   };
 }
 
-export type PendingField = { label: string; text: string };
+/** `target`: what it is about, when that is not what the person has selected; empty: nothing to name. */
+export type PendingField = { label: string; text: string; target?: string };
 
 /** Read without committing. A new editor may already own the document. */
 export function pendingFields(root: ParentNode): PendingField[] {

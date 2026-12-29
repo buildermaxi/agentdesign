@@ -73,6 +73,7 @@ import {
   type PanelGesture,
   type PanelHost,
 } from "./panel-host.ts";
+import { createNotesDraft, type NotesDraft } from "./notes-draft.ts";
 import { createPanelStore, type PanelStore } from "./panel-store.ts";
 import { Shell } from "./panels.tsx";
 import type { ToolbarHost } from "./toolbar.tsx";
@@ -263,6 +264,7 @@ type Open = {
   idle: unknown;
   /** What the panels read: the document from patches, the editor's state as signals. */
   store: PanelStore;
+  notes: NotesDraft;
   /** Which boards changed, for what the server tells of them. */
   boards: ChangedBoards;
   selection: Signal<readonly NodeId[]>;
@@ -1357,6 +1359,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     empty.hidden = true;
     documentArea.hidden = false;
     let created: Open | undefined;
+    const store = createPanelStore(session.document);
     const editor = editorFor(session, () => created, seen);
     created = {
       generation,
@@ -1365,7 +1368,10 @@ export function startRenderer(options: RendererOptions): Renderer {
       editor,
       held,
       idle: null,
-      store: createPanelStore(session.document),
+      store,
+      notes: createNotesDraft(store.notes, (name, input) =>
+        created !== undefined && open === created ? runHuman(created, name, input) : NO_DOCUMENT,
+      ),
       boards: createChangedBoards(session.document, () => session.opening()),
       selection: signal(editor.selection()),
       shownPage: signal(editor.shownPage()),
@@ -1382,6 +1388,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     panels.value = {
       key: ++panelKey,
       store: target.store,
+      notes: target.notes,
       doc: session.document,
       selection: target.selection,
       shownPage: target.shownPage,
@@ -1487,8 +1494,9 @@ export function startRenderer(options: RendererOptions): Renderer {
   function settle(): string[] {
     if (open === null) return [];
     const refused = settleDrafts(documentArea);
+    const notes = open.notes.settle();
     settleHuman(open);
-    return refused;
+    return notes === null ? refused : [...refused, notes];
   }
 
   function settleHuman(current: Open): void {
@@ -1852,7 +1860,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       interrupt(open);
       actions.changed();
     },
-    pendingFields: () => pendingFields(documentArea),
+    pendingFields: () => [...pendingFields(documentArea), ...(open?.notes.pending() ?? [])],
     settle,
     hold() {
       const refused = settle();

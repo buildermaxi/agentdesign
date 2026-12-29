@@ -99,6 +99,7 @@ describe("get_document_info", () => {
         name: "Wallet.opendesign",
         path: "/work/Wallet.opendesign",
         schema: SCHEMA_VERSION,
+        notesLength: 0,
         pageCount: 2,
         pages: [
           {

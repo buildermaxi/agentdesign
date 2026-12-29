@@ -965,8 +965,7 @@ const CAPTURE_OPTIONS = {
     })
     .optional()
     .describe(
-      "Only this part of the node, in CSS pixels from its top-left corner: reads a tall page at " +
-        "full size.",
+      "Only this part, in CSS pixels from the node's top-left corner: a tall page at full size.",
     ),
   scale: z
     .number()

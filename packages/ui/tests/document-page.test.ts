@@ -284,6 +284,38 @@ describe("before a page closes", () => {
     expect(p.following().shared.client.drafts).toHaveLength(0);
   });
 
+  test("notes someone replaced while they were written are reported before close, and kept", async () => {
+    const p = await opened();
+    const notes = () =>
+      p.container.querySelector<HTMLTextAreaElement>('[aria-label="Project notes"]')!;
+    notes().value = "Mine";
+    notes().dispatchEvent(new p.window.Event("input", { bubbles: true }) as unknown as Event);
+    p.host.write({ kind: "agent", id: "claude" }, "setNotes", { text: "Theirs" });
+    await p.pass();
+    expect(notes().value).toBe("Mine");
+    expect((await p.settled())?.lost).toContain("the project notes changed while you wrote them");
+    expect(p.host.session.document.meta.notes).toBe("Theirs");
+    // Someone else edits it here: what was written is still the person's, about no page.
+    const link = p.of("link-open")[0]!.link;
+    p.deliver({ type: "link-text", link, text: JSON.stringify({ type: "editor", who: "other" }) });
+    await settle();
+    const kept = p.container.querySelector(".od-sharing")?.textContent;
+    expect(kept).toContain("Unsaved project notes edit");
+    expect(kept).toContain("Mine");
+    expect(kept).not.toContain("Home");
+    expect(notes().value).toBe("Theirs");
+    expect(notes().readOnly).toBe(true);
+  });
+
+  test("notes sent as an agent's were on their way are refused, and kept to be made again", async () => {
+    const p = await opened();
+    p.host.write({ kind: "agent", id: "claude" }, "setNotes", { text: "Theirs" });
+    p.following().shared.execute("setNotes", { text: "Mine" }, { time: 0 });
+    expect((await p.settled())?.lost).toBe("the server did not take a change of yours");
+    expect(p.host.session.document.meta.notes).toBe("Theirs");
+    expect(p.container.querySelector(".od-sharing")?.textContent).toContain("Mine");
+  });
+
   test("a change the server did not take is said", async () => {
     const p = await opened();
     // Deleted there while the person renames it here.

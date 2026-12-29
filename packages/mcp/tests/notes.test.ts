@@ -148,6 +148,12 @@ describe("a change of the notes", () => {
     const f = await fixture();
     await f.write("Calm.");
     output(await f.call("set_notes", { text: "Loud." }));
+    const seen = output<Record<string, unknown>>(
+      await f.call("undo_my_changes", { preview: true }),
+    );
+    expect(seen).toMatchObject({ preview: true, entries: 1, changes: [{ kind: "notes" }] });
+    expect(seen.whose).toEqual(expect.any(String));
+    expect((await f.notes()).notes).toBe("Loud.");
     const undone = output<{ changes: Record<string, unknown>[] }>(await f.call("undo_my_changes"));
     expect(undone.changes).toEqual([{ kind: "notes", change: "changed" }]);
     expect((await f.notes()).notes).toBe("Calm.");
