@@ -27,19 +27,20 @@ import {
   URL_PROPERTY,
   WORKING_MARK_TTL_MS,
 } from "@opendesign/core";
-import { INFO_NAME_LIMIT, MAX_INFO_ENTRIES } from "./document-info.ts";
 import { FONT_WAIT_MS } from "./fonts.ts";
+import { type Connection, FULL_CONNECTION } from "./connection.ts";
+import { accessTopic } from "./guide-access.ts";
 import { codeTopic } from "./guide-code.ts";
 import { devicesTopic } from "./guide-devices.ts";
 import { importTopic } from "./guide-import.ts";
 import { lintTopic } from "./guide-lint.ts";
+import { HOW_TO_LOOK, HOW_TO_READ, readingWorkflow } from "./guide-reading.ts";
 import {
   DEFAULT_BREAKPOINTS,
   MIN_CONTRAST,
   MIN_CONTRAST_LARGE,
   MIN_TAP_TARGET_PX,
 } from "./lint.ts";
-import { DEFAULT_CAPTURE_SIZE } from "./renderer.ts";
 import { TRANSACTION_IDLE_MS } from "./transactions.ts";
 
 /**
@@ -47,6 +48,9 @@ import { TRANSACTION_IDLE_MS } from "./transactions.ts";
  * what the document accepts, and the list of the topics. Every list of the `css` topic is
  * generated from `core`, so the guide cannot drift from the validator; a test reads them back, and
  * another inserts every snippet of the guide.
+ *
+ * It is written for one `Connection`: a caller who may only read has a guide to inspect, and one
+ * whose host lacks a service is told so where the guide would send to its tools (#20).
  */
 
 /** The topics of `get_guide`, and what each holds. */
@@ -60,9 +64,29 @@ export const GUIDE_TOPICS = {
     "porting HTML or JSX from another tool: what is accepted, what to rewrite, and what " +
     "insert_html does with clones, images and icons",
   code: "handing a design to a codebase: what get_jsx and get_tailwind return and count on",
+  access: "short: where you are connected, what you may do now, how to go on when that changed",
 } as const;
 export type GuideTopic = keyof typeof GUIDE_TOPICS;
 export const GUIDE_TOPIC_NAMES = Object.keys(GUIDE_TOPICS) as GuideTopic[];
+
+/** The topics of a caller who may only read, where they hold something else; `null`: none. */
+const READING_TOPICS: Partial<Record<GuideTopic, string | null>> = {
+  workflow: "how to inspect a design here, step by step",
+  css: null,
+  review: "how to check a design: what to look for, and what to report",
+  devices: "screen sizes and safe areas",
+  import: null,
+};
+
+/** The topics `connection` is served, and what each holds for it. */
+export function guideTopics({ writes }: Connection): Map<GuideTopic, string> {
+  const topics = new Map<GuideTopic, string>();
+  for (const name of GUIDE_TOPIC_NAMES) {
+    const holds = writes ? GUIDE_TOPICS[name] : (READING_TOPICS[name] ?? GUIDE_TOPICS[name]);
+    if (writes || READING_TOPICS[name] !== null) topics.set(name, holds);
+  }
+  return topics;
+}
 
 /** The headings of the generated lists, which the guide test reads back. */
 export const GUIDE_SECTIONS = {
@@ -83,7 +107,8 @@ function byReason(reasons: Readonly<Record<string, string>>): [names: string[], 
   return [...groups].map(([reason, entries]) => [entries.map(([name]) => name), reason]);
 }
 
-function supportedCss(): string[] {
+function supportedCss(connection: Connection): string[] {
+  const addsImages = connection.services.has("assets");
   const keywords = Object.entries(ALLOWED_KEYWORDS).map(
     ([property, allowed]) => `- \`${property}\`: ${code(allowed)} only.`,
   );
@@ -136,10 +161,13 @@ function supportedCss(): string[] {
     "- Several lines, then an ellipsis: on the Text node, `display: -webkit-box; " +
       "-webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden`, the four together.",
     `- \`url()\` only in \`${URL_PROPERTY}\` (or \`background\`), and only for an image of the ` +
-      "library: `url(asset://<sha256>)`, as add_image returns it. An `https`/`http` or `data:` " +
-      "`url()` given to insert_html, set_styles or create_artboard is downloaded into the library and rewritten " +
-      "to that first; one that cannot be added drops its declaration (`image-not-added`). An " +
-      "`asset://` the library lacks is kept, with an `unknown-asset` diagnostic.",
+      (addsImages
+        ? "library: `url(asset://<sha256>)`, as add_image returns it. An `https`/`http` or `data:` " +
+          "`url()` given to insert_html, set_styles or create_artboard is downloaded into the library and rewritten " +
+          "to that first; one that cannot be added drops its declaration (`image-not-added`). An " +
+          "`asset://` the library lacks is kept, with an `unknown-asset` diagnostic."
+        : "library: `url(asset://<sha256>)`, as a design here has it already. Any other `url()` drops " +
+          "its declaration (`unsupported-value`): this server adds no image."),
     "- Grid lines by number and `span`: no named lines or areas.",
     "- `box-sizing` defaults to `content-box`, as in CSS, everywhere but on a new artboard: set " +
       "`box-sizing: border-box` where padding and borders must stay inside a width.",
@@ -177,29 +205,88 @@ function supportedCss(): string[] {
   ];
 }
 
-const WORKFLOW = [
+const FONTS_DOWNLOADED =
+  "9. **Fonts**: write a family by name in `font-family`, an installed one or any Google Fonts " +
+  "family. Of a list, the first that is not generic counts: one the app " +
+  "lacks is downloaded in the background (the write's diagnostics say `font-downloading`), " +
+  "and screenshot, lint and the other captures wait for it, up to " +
+  `${FONT_WAIT_MS / 1000} s: one still on its way then shows a fallback font and is in their ` +
+  "`diagnostics`. Opening a file downloads the families it uses the same way. list_fonts " +
+  "with `query` gives a Google family's weights without downloading it. A family that is " +
+  "nowhere, or whose download failed, is `missing-font` and shows a fallback font; " +
+  "add_google_font downloads a family ahead, all its weights but 1 and 1000, or says why it " +
+  "cannot.";
+
+/** On a server that has no fonts service (`folder`, `remote`). */
+const FONTS_AS_THEY_ARE =
+  "9. **Fonts**: write a family by name in `font-family`, with a generic one after it. This server " +
+  "downloads none and cannot tell which it has: get_document_info gives `null` for each, lint puts " +
+  "`missing-font` in `notChecked`, and a family it lacks shows the next of the list with no " +
+  "diagnostic. Keep to those the design uses, or that the user names, and look at a screenshot.";
+
+/** Which design a call is for, and where new ones go. */
+function files({ references, place }: Connection): string {
+  if (references) {
+    return (
+      "12. **Designs**: several may be open at once. Pass `file`, the `opendesign://…` that " +
+      "list_files, open_file or create_file returned, to every call about a design: it reaches that " +
+      "one, and still does once it is renamed. No path is taken, of your machine or of the " +
+      "server's. create_file makes a design in this project, under the `name` you give. Without " +
+      "`file`, a call with IDs reaches the only open design holding them, and one that could mean " +
+      "several is refused (`file-required`, with the open ones in `files`). list_files lists the " +
+      "designs of the project, the latest changed first, with `query` to find the one the user " +
+      "names by part of its name; open_file its `path` to work in it. A `missing` one is no " +
+      "longer there. get_document_info lists those open, and the one in view, if anyone looks."
+    );
+  }
+  const made =
+    place?.kind === "folder"
+      ? "create_file without `path` makes a new file in the folder this server serves, and a path " +
+        "outside it is refused. "
+      : "create_file without `path` makes a new file in the user's projects folder. ";
+  const known =
+    place?.kind === "folder"
+      ? "list_files lists the designs of that folder, the "
+      : "list_files lists the user's design " +
+        "files, as their Home shows them (the projects folder and every file the app knows), the ";
+  return (
+    "12. **Files**: several may be open at once, each in a tab. Pass `file`, the path open_file or " +
+    "create_file returned, to every call about a document: it reaches that file whatever the user " +
+    "looks at, and still does once they rename or move it. " +
+    made +
+    "Without `file`, a call with IDs reaches the only open file holding them, and one that " +
+    "could mean several files is refused (`file-required`). get_document_info lists the open " +
+    "files and the one the user looks at. " +
+    known +
+    "latest changed first, with `query` to find the one the user names by part of its name; " +
+    "open_file its `path` to work in it. A `missing` file is no longer on disk."
+  );
+}
+
+/** How to place an image, and where one comes from. */
+function images({ references, services }: Connection): string {
+  const source = !services.has("assets")
+    ? "Only an `asset://<sha256>` a design here has already: copy its `src` from get_node. This " +
+      "server adds none, and an `<img>` with any other `src` is dropped " +
+      "(`unsupported-image-source`): draw a placeholder there, and tell the user. "
+    : "An `https` or `data:` `src` is " +
+      "downloaded into the local image library and rewritten to `asset://<sha256>`, so the design " +
+      "never depends on the internet. " +
+      (references
+        ? "A file of your machine is uploaded, as the `access` topic says, then used by the `src` answered. "
+        : "A local file goes through add_image, which returns the `src` to write. ");
+  return (
+    `- **Images**: \`<img src="${services.has("assets") ? "…" : "asset://…"}" style="width: …; height: …">\`. ` +
+    source +
+    "Give it a width and a height, or it takes its natural size (in a flex column, such " +
+    "as a new artboard, an image with no width stretches to the column's: `align-self: " +
+    "flex-start` keeps its own); `object-fit` and `object-position` set how it fills its box."
+  );
+}
+
+const workflow = (connection: Connection) => [
   "## How to work",
-  "1. **Read before you write.** get_document_info first, for a design you do not know: its " +
-    "`pages` and their `artboards` (`x` and `y` on the canvas, `width`, `height`), the `fonts` its " +
-    "styles mean and its `tokens`. A size left to the content is rendered to be known, and named " +
-    "in `measured`; it is `null` with `display: none`, or when that fails, and `diagnostics` " +
-    "says why. A font is " +
-    "`installed`, `cached` (downloaded by the app) or `missing`, one still downloading too; " +
-    "`null`, the app cannot tell. It lists at most " +
-    `${MAX_INFO_ENTRIES} pages, artboards in all, fonts and modes, beside their counts: ` +
-    "`cut` on a page, `pagesCut`, `fontsCut` and `modesCut` say that some are left out, and " +
-    `\`nameCut\` that a name is over ${INFO_NAME_LIMIT} characters. get_tree lists every page ` +
-    "with all its artboards, their place and size too (`null` for one left to the content: it " +
-    "renders nothing); on an ID, it goes deeper, and with `measure` it renders what it reads and " +
-    "gives each node's `box`. find_nodes searches by name, text, type, tag, style or token. A color in " +
-    "its `value` is found however it is written (`#6b655d`, `rgb(107, 101, 93)`), alone or in a " +
-    "shadow or a gradient, and through a token as it is in `mode`: `via` then names it " +
-    "(`var(--ink)`). `location` says where each match is (`Page › Artboard › Parent`), `path` " +
-    "with the IDs. get_node gives one node's styles, or several at once: longhands, the names " +
-    "find_nodes' `property` and get_computed_styles take, or with `compact` the shorter form " +
-    "export_html writes. To see what others changed since you read, tokens included, call " +
-    'wait_for_changes `{ "timeoutMs": 0, "authors": "all" }` before you read, then again with the ' +
-    "`cursor` it gave as `since`: it answers at once. After move_nodes, its answer is the new " +
+  `1. **Read before you write.** ${HOW_TO_READ} After move_nodes, its answer is the new ` +
     `order (\`affectedParents\`: at most ${MAX_MOVED_CHILDREN} \`children\` in all, \`childrenCut\` past that), ` +
     "so no get_tree.",
   "2. **Write in small pieces.** Insert one section with insert_html, read the result, then go on. " +
@@ -247,25 +334,8 @@ const WORKFLOW = [
   "8. **Check your work** after each section, with the loop of the `review` topic: screenshot, " +
     "when the app offers it, then lint, which lists overflowing or cut text, weak contrast, nodes outside the artboard, " +
     "near-miss alignments, small tap targets, missing images and fonts neither installed nor " +
-    "downloaded. An image is scaled down to fit " +
-    `${DEFAULT_CAPTURE_SIZE} pixels on its long side: \`scale\` in the output says by how much, and ` +
-    "a pixel of the image divided by it is a CSS pixel. " +
-    "Look at a whole page first for its layout, then pass `region` (`{ x, y, width, height }` in " +
-    "CSS pixels from the node's top-left corner; the output gives it as clipped to the node) to read one section at full size whenever " +
-    "`scale` came back under 1: a larger `maxSize` gives an image a model API may shrink again " +
-    'or refuse. `format: "webp"` or `"jpeg"` makes a capture full of photos lighter. ' +
-    "render_breakpoints shows an artboard at phone, tablet and desktop widths in " +
-    "one call.",
-  "9. **Fonts**: write a family by name in `font-family`, an installed one or any Google Fonts " +
-    "family. Of a list, the first that is not generic counts: one the app " +
-    "lacks is downloaded in the background (the write's diagnostics say `font-downloading`), " +
-    "and screenshot, lint and the other captures wait for it, up to " +
-    `${FONT_WAIT_MS / 1000} s: one still on its way then shows a fallback font and is in their ` +
-    "`diagnostics`. Opening a file downloads the families it uses the same way. list_fonts " +
-    "with `query` gives a Google family's weights without downloading it. A family that is " +
-    "nowhere, or whose download failed, is `missing-font` and shows a fallback font; " +
-    "add_google_font downloads a family ahead, all its weights but 1 and 1000, or says why it " +
-    "cannot.",
+    `downloaded. ${HOW_TO_LOOK}`,
+  connection.services.has("fonts") ? FONTS_DOWNLOADED : FONTS_AS_THEY_ARE,
   "10. Every write can be undone by the user in the app. To take back all of your own work, " +
     "call undo_my_changes: it leaves the user's and other agents' changes alone, and undoes " +
     "nothing if one of theirs came after one of yours on the same thing. Of nodes one inside the " +
@@ -288,15 +358,7 @@ const WORKFLOW = [
     "began on, one at a time there per client name, and is rolled back after " +
     `${TRANSACTION_IDLE_MS / 60_000} minutes without a call naming it, or when that document ` +
     "closes. undo_my_changes is refused until then, as is checkpoint: commit or roll back first.",
-  "12. **Files**: several may be open at once, each in a tab. Pass `file`, the path open_file or " +
-    "create_file returned, to every call about a document: it reaches that file whatever the user " +
-    "looks at, and still does once they rename or move it. create_file without `path` makes a " +
-    "new file in the user's projects folder. Without `file`, a call with IDs reaches the only open file holding them, and one that " +
-    "could mean several files is refused (`file-required`). get_document_info lists the open " +
-    "files and the one the user looks at. list_files lists the user's design " +
-    "files, as their Home shows them (the projects folder and every file the app knows), the " +
-    "latest changed first, with `query` to find the one the user names by part of its name; " +
-    "open_file its `path` to work in it. A `missing` file is no longer on disk.",
+  files(connection),
   "    **Saves with no window** (a server started on a folder): a write answers once it is on disk. " +
     "`save-failed`: it was not made, and once what the message names is fixed you can make it " +
     "again. `save-unknown`, or `outcome-unknown` after a lost connection: it may have been made: " +
@@ -366,14 +428,8 @@ const WORKFLOW = [
     "top-right corner. In flow or not, the target does not move; an `overflow: hidden` on the " +
     "way up still clips the overlay.",
   "- A node is an HTML element with inline styles: a Frame (an element with children), a Text " +
-    `(an element with text, line breaks and inline formatting), an Image (\`<${IMAGE_TAG} src="asset://…">\`, from add_image or ` +
-    `insert_html) or an Svg (an inline \`<${SVG_TAG}>\` icon, one node).`,
-  '- **Images**: `<img src="…" style="width: …; height: …">`. An `https` or `data:` `src` is ' +
-    "downloaded into the local image library and rewritten to `asset://<sha256>`, so the design " +
-    "never depends on the internet. A local file goes through add_image, which returns the `src` " +
-    "to write. Give it a width and a height, or it takes its natural size (in a flex column, such " +
-    "as a new artboard, an image with no width stretches to the column's: `align-self: " +
-    "flex-start` keeps its own); `object-fit` and `object-position` set how it fills its box.",
+    `(an element with text, line breaks and inline formatting), an Image (\`<${IMAGE_TAG} src="asset://…">\`${connection.services.has("assets") ? ", from add_image or insert_html" : ""}) or an Svg (an inline \`<${SVG_TAG}>\` icon, one node).`,
+  images(connection),
   "- **Icons**: draw one as inline `<svg>`, with `stroke` or `fill` set to `currentColor`, so it " +
     "takes the node's `color`, a token included (`color: var(--brand)` in the svg's `style`: a " +
     "`var()` inside the markup is dropped). Size it with `width` and `height` styles. set_svg " +
@@ -402,7 +458,7 @@ const WORKFLOW = [
 ];
 
 /** The review loop, in this app's tools. `lint` measures part of it; the list is the rest. */
-const REVIEW = [
+const REVIEW_LOOP = [
   "# Reviewing a design",
   "Run this loop on each section before you start the next, and once on the whole artboard at the " +
     "end. A section is done when a look finds nothing left to fix, not when it is written.",
@@ -419,7 +475,25 @@ const REVIEW = [
     "it again loses what was right, and what the user changed.",
   "5. **screenshot again.** If the same point still fails after two or three tries, tell the user " +
     "what resists rather than going on.",
+];
+
+/** The same for a caller who may only read: what it finds is told, not fixed. */
+const READING_LOOP = [
+  "# Reviewing a design",
+  "Go section by section, then over the whole artboard. You may not change it: what you find goes in " +
+    "your answer.",
   "",
+  "## The loop",
+  "1. **screenshot** the section by its node ID, and look at the image. Read small text with " +
+    "`region` when `scale` came back under 1.",
+  "2. **lint** it (the `lint` topic says what each rule checks). An `info` is a rule that could not " +
+    "decide (contrast over a photo, say): judge that one from the screenshot.",
+  "3. **Go through the list** below.",
+  "4. **Report** each point with the node's name and ID, what is wrong and the value you suggest, " +
+    "the worst first. Say what you could not check.",
+];
+
+const WHAT_TO_LOOK_FOR = [
   "## What to look for",
   "- **Spacing**: gaps from one scale (4, 8, 12, 16, 24, 32…), the same between the same things, " +
     "and smaller inside a group than between groups. Set them with `gap` and `padding` on the " +
@@ -454,30 +528,38 @@ const REVIEW = [
 
 const WORKFLOW_TITLE = "# Working in agentdesign";
 
-const TOPIC_TEXT: Record<GuideTopic, () => string[]> = {
-  workflow: () => [WORKFLOW_TITLE, "", ...WORKFLOW],
+/** Of a caller who writes, but for those every caller has. */
+const TOPIC_TEXT: Record<GuideTopic, (connection: Connection) => string[]> = {
+  workflow: (connection) =>
+    connection.writes
+      ? [WORKFLOW_TITLE, "", ...workflow(connection)]
+      : ["# Inspecting a design in agentdesign", "", ...readingWorkflow(connection)],
   css: supportedCss,
-  review: () => REVIEW,
+  review: ({ writes }) => [...(writes ? REVIEW_LOOP : READING_LOOP), "", ...WHAT_TO_LOOK_FOR],
   lint: lintTopic,
   devices: devicesTopic,
   import: importTopic,
   code: codeTopic,
+  access: accessTopic,
 };
 
-/** The guide for agents, as Markdown: `topic` alone, or the workflow, the CSS and the topics. */
-export function buildGuide(topic?: GuideTopic): string {
-  if (topic !== undefined) return TOPIC_TEXT[topic]().join("\n");
+/**
+ * The guide for agents, as Markdown, for `connection`: `topic` alone, or the workflow, the CSS for
+ * one that writes, and the topics.
+ */
+export function buildGuide(topic?: GuideTopic, connection: Connection = FULL_CONNECTION): string {
+  if (topic !== undefined) return TOPIC_TEXT[topic](connection).join("\n");
+  const [title = "", , ...text] = TOPIC_TEXT.workflow(connection);
+  const here: readonly GuideTopic[] = connection.writes ? ["workflow", "css"] : ["workflow"];
+  const others = [...guideTopics(connection)].filter(([name]) => !here.includes(name));
   return [
-    WORKFLOW_TITLE,
+    title,
     "",
     GUIDE_SECTIONS.topics,
-    "This is `workflow` and `css`. Call get_guide with `topic` for the others when you need them:",
-    ...GUIDE_TOPIC_NAMES.filter((name) => name !== "workflow" && name !== "css").map(
-      (name) => `- \`${name}\`: ${GUIDE_TOPICS[name]}.`,
-    ),
+    `This is ${here.map((name) => `\`${name}\``).join(" and ")}. Call get_guide with \`topic\` for the others when you need them:`,
+    ...others.map(([name, holds]) => `- \`${name}\`: ${holds}.`),
     "",
-    ...WORKFLOW,
-    "",
-    ...supportedCss(),
+    ...text,
+    ...(connection.writes ? ["", ...supportedCss(connection)] : []),
   ].join("\n");
 }

@@ -159,6 +159,7 @@ export async function serve(
       renderer,
       images: resources,
     },
+    place: { kind: "folder", path: folder.root },
     ...(options.port === undefined ? {} : { port: options.port }),
   });
   if (!server.ok) {

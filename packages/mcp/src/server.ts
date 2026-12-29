@@ -4,13 +4,10 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { DEFAULT_PORT, MCP_PATH } from "./endpoint.ts";
 import { type CallObserver, observeCalls } from "./calls.ts";
+import { connectionOf, type Place } from "./connection.ts";
+import { serverInstructions } from "./instructions.ts";
 import { registerPrompts } from "./prompts.ts";
-import {
-  registerTools,
-  SERVER_INSTRUCTIONS,
-  type ToolServices,
-  type VerifiedCaller,
-} from "./tools.ts";
+import { registerTools, type ToolServices, type VerifiedCaller } from "./tools.ts";
 
 export { DEFAULT_PORT, MCP_PATH };
 /** The only address the server listens on. */
@@ -23,8 +20,10 @@ export type McpServerOptions = {
   onCall?: CallObserver | undefined;
   /** Who calls, when the host verified it. */
   caller?: VerifiedCaller;
-  /** What this host tells its clients at the connection, after what every one does. */
+  /** What this host tells its clients in the instructions, after what every one does. */
   notes?: string;
+  /** What the connection reaches, told by `get_guide` with `access`. */
+  place?: Place;
 };
 
 /**
@@ -32,12 +31,12 @@ export type McpServerOptions = {
  * the prompts.
  */
 export function createMcpServer(services: ToolServices, options: McpServerOptions = {}): McpServer {
-  const { onCall, caller, notes } = options;
-  const instructions = [SERVER_INSTRUCTIONS, ...(notes === undefined ? [] : [notes])].join("\n");
-  const server = new McpServer(SERVER_INFO, { instructions });
+  const { onCall, caller, notes, place } = options;
+  const connection = connectionOf(services, caller, { notes, place });
+  const server = new McpServer(SERVER_INFO, { instructions: serverInstructions(connection) });
   const reached = onCall === undefined ? undefined : observeCalls(server, onCall, caller);
-  registerTools(server, services, { reached, caller });
-  registerPrompts(server);
+  registerTools(server, services, connection, { reached, caller });
+  registerPrompts(server, connection);
   return server;
 }
 
@@ -98,6 +97,7 @@ export type StartMcpServerOptions = {
   /** Told of every tool call the server gets. */
   onCall?: CallObserver;
   mount?: HttpMount;
+  place?: Place;
 };
 
 export type RunningMcpServer = {
@@ -126,9 +126,11 @@ export type StartMcpServerResult = ({ ok: true } & RunningMcpServer) | StartMcpS
 export async function startMcpServer(
   options: StartMcpServerOptions,
 ): Promise<StartMcpServerResult> {
-  const { services, port = DEFAULT_PORT, allowedOrigins = [], onCall, mount } = options;
+  const { services, port = DEFAULT_PORT, allowedOrigins = [], onCall, mount, place } = options;
   const origins: ReadonlySet<string> = new Set(allowedOrigins);
-  const mcp = createMcpEndpoint(() => createMcpServer(services, { onCall }));
+  const mcp = createMcpEndpoint(() =>
+    createMcpServer(services, { onCall, ...(place === undefined ? {} : { place }) }),
+  );
   let boundPort = port;
 
   const mounted = (req: IncomingMessage) => mount?.serves(pathOf(req)) === true;

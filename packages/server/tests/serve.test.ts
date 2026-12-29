@@ -1,5 +1,11 @@
-import { connectAgent, type Agent, type ToolResult } from "@opendesign/mcp/testing";
-import type { CaptureRequest, CaptureResult } from "@opendesign/mcp";
+import {
+  type Agent,
+  connectAgent,
+  PROFILES,
+  servedTools,
+  type ToolResult,
+} from "@opendesign/mcp/testing";
+import { type CaptureRequest, type CaptureResult, serverInstructions } from "@opendesign/mcp";
 import {
   createDocument,
   createSession,
@@ -88,6 +94,14 @@ function commentedDocument() {
   if (!comment.ok) throw new Error(comment.message);
   return { commentId: comment.output.commentId, text: session.serialize() };
 }
+
+test("an agent is told and served what the folder's profile says", async () => {
+  const { connection } = PROFILES.folder;
+  const { tools } = await agent.client.listTools();
+  expect(tools.map(({ name }) => name)).toEqual(servedTools(connection));
+  expect(agent.client.getInstructions()).toBe(serverInstructions(connection));
+  expect((await call("get_guide", { topic: "access" })).guide).toContain(designs);
+});
 
 describe("the folder served", () => {
   test("a path outside it is neither read, created nor listed, whatever leads there", async () => {

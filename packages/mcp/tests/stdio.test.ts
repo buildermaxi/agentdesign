@@ -11,7 +11,7 @@ import {
   createTransactions,
   type DocumentHost,
   FALLBACK_AGENT_ID,
-  NOT_RUNNING_INSTRUCTIONS,
+  notRunningInstructions,
   type RunningMcpServer,
   SERVER_INSTRUCTIONS,
   singleDocument,
@@ -117,7 +117,8 @@ describe.each(ERAS)("a %s client over stdio", (era) => {
     cleanup.push(() => direct.close());
     const agent = await bridged(direct.server.url, "stdio-agent", era);
 
-    expect(agent.client.getInstructions()).toBe(SERVER_INSTRUCTIONS);
+    expect(agent.client.getInstructions()).toStartWith(SERVER_INSTRUCTIONS);
+    expect(agent.client.getInstructions()).toBe(direct.client.getInstructions() as string);
     const overHttp = await direct.client.listTools();
     const overStdio = await agent.client.listTools();
     expect(overStdio.tools).toEqual(overHttp.tools);
@@ -190,7 +191,7 @@ describe.each(ERAS)("a %s client over stdio", (era) => {
     const port = await freePort();
     const url = `http://127.0.0.1:${port}/mcp`;
     const agent = await bridged(url, "stdio-agent", era);
-    expect(agent.client.getInstructions()).toBe(NOT_RUNNING_INSTRUCTIONS);
+    expect(agent.client.getInstructions()).toBe(notRunningInstructions(new URL(url)));
 
     // An empty list, not an error: some agents show a server whose list fails as broken.
     expect((await agent.client.listTools()).tools).toEqual([]);
@@ -324,7 +325,8 @@ const MODERN_ENVELOPE = {
 describe("the bridge process", () => {
   test("writes protocol messages only to stdout, app down or up, and exits when stdin closes", async () => {
     const port = await freePort();
-    const bridge = spawnBridge(["--url", `http://127.0.0.1:${port}/mcp`]);
+    const url = `http://127.0.0.1:${port}/mcp`;
+    const bridge = spawnBridge(["--url", url]);
     bridge.send({
       jsonrpc: "2.0",
       id: 1,
@@ -336,7 +338,7 @@ describe("the bridge process", () => {
       },
     });
     expect(await bridge.answer(1)).toMatchObject({
-      result: { instructions: NOT_RUNNING_INSTRUCTIONS },
+      result: { instructions: notRunningInstructions(new URL(url)) },
     });
     bridge.send({ jsonrpc: "2.0", method: "notifications/initialized" });
     bridge.send({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
@@ -496,6 +498,99 @@ describe("an app that goes away while it answers (#263)", () => {
     expect(down).toMatchObject({ kind: "host", reason: "app-not-running" });
     expect(made).toBe(2);
   });
+});
+
+/**
+ * What stands before an app elsewhere: it answers `status` while there is one, and else hands the
+ * request on to `app`. `cut` has it answer that status once the app made the call.
+ */
+function gateway(status: number | null) {
+  const state: { status: number | null; app: string; cut: number | null; calls: number } = {
+    status,
+    app: "",
+    cut: null,
+    calls: 0,
+  };
+  const door = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(request) {
+      if (state.status !== null) return new Response("No.", { status: state.status });
+      const body = await request.text();
+      if (body.includes('"tools/call"')) state.calls += 1;
+      const headers = new Headers(request.headers);
+      headers.set("host", new URL(state.app).host);
+      const { method } = request;
+      const answer = await fetch(state.app, { method, headers, ...(body === "" ? {} : { body }) });
+      if (state.cut === null) return answer;
+      await answer.text();
+      return new Response("Gone.", { status: state.cut });
+    },
+  });
+  cleanup.push(() => door.stop(true));
+  return { url: `http://127.0.0.1:${door.port}/mcp`, state };
+}
+
+describe("a bridge to a server behind a proxy (#20)", () => {
+  test.each([
+    [401, "Its token is missing, wrong or ended"],
+    [404, "no such project, or no access to it"],
+  ])("refused at the opening with %d, says so and not to start the app", async (status, why) => {
+    const { url } = gateway(status);
+    const agent = await bridged(url, "stdio-agent", "modern");
+    const told = agent.client.getInstructions() ?? "";
+    expect(told).toContain(`HTTP ${status}`);
+    expect(told).toContain(why);
+    expect(told).not.toContain("start the agentdesign app");
+    const refused = toolError(await agent.call("create_page", { name: "P" }));
+    expect(refused).toMatchObject({ kind: "host", reason: "request-refused" });
+    expect(refused.message).toContain(why);
+    expect(refused.message).toContain("Do not send it again");
+  });
+
+  test("the server behind it not up yet, is told of the tools once it is, and finds how to work", async () => {
+    const { url, state } = gateway(502);
+    const agent = await bridged(url, "stdio-agent", "modern");
+    expect(agent.client.getInstructions()).toBe(notRunningInstructions(new URL(url)));
+    expect((await agent.client.listTools()).tools).toEqual([]);
+    expect(toolError(await agent.call("create_page", { name: "P" })).reason).toBe(
+      "app-not-running",
+    );
+    state.app = (await serve({ documents: singleDocument(memoryFixture().host) })).url;
+    state.status = null;
+    await waitFor(() => agent.listChanged() === 1);
+    expect((await agent.client.listTools()).tools.length).toBeGreaterThan(0);
+    // The instructions are those of the start: the guide has the ones the agent missed.
+    expect(agent.client.getInstructions()).toBe(notRunningInstructions(new URL(url)));
+    const { guide } = output<{ guide: string }>(await agent.call("get_guide", { topic: "access" }));
+    expect(guide).toContain(SERVER_INSTRUCTIONS);
+  });
+
+  test.each([502, 504, 524])(
+    "a write whose answer it replaced with %d is unknown, and not sent again",
+    async (cut) => {
+      const { host, session } = memoryFixture();
+      const { url, state } = gateway(null);
+      state.app = (await serve({ documents: singleDocument(host) })).url;
+      const agent = await bridged(url, "stdio-agent", "modern");
+      state.cut = cut;
+      const lost = toolError(await agent.call("create_page", { name: "Once" }));
+      expect(lost).toMatchObject({ kind: "host", reason: "outcome-unknown" });
+      expect(lost.message).toContain("may or may not have been done");
+      await Bun.sleep(APP_RETRY_MS);
+      expect(state.calls).toBe(1);
+      expect(Object.values(session.document.pages).map((page) => page.name)).toEqual(["Once"]);
+    },
+  );
+});
+
+test("a bridge to another machine says whose server to start, not an app of this one", () => {
+  const told = notRunningInstructions(new URL("https://design.example.com/projects/1/mcp"));
+  expect(told).toContain("https://design.example.com started, by its owner");
+  expect(told).not.toContain("start the agentdesign app");
+  for (const words of ["List the tools again", "get_guide", "`access`", "restart this session"]) {
+    expect(told).toContain(words);
+  }
 });
 
 /** A `data:` URL of `bytes` bytes, more or less: what an agent sends for an inline image. */
