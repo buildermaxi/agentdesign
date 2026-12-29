@@ -8,15 +8,18 @@ export type InventoryEntry = {
   routing: Routing;
   transaction: TransactionMode;
   readOnly: boolean;
+  /** Whether a caller who may only read is served it. */
+  forReaders: boolean;
 };
 
 /** Every tool of the registry, in the order `tools/list` gives them. */
 export function toolInventory(): InventoryEntry[] {
-  return TOOLS.map(({ name, needs, routing, transaction, annotations }) => ({
+  return TOOLS.map(({ name, needs, routing, transaction, annotations, forReaders }) => ({
     name,
     needs: [...needs],
     routing,
     transaction,
     readOnly: annotations.readOnlyHint,
+    forReaders,
   }));
 }
