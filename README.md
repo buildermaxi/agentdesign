@@ -39,13 +39,20 @@ cd ~/Library/Application\ Support && mkdir -p agentdesign && cp -R Electron/{ass
 
 ## On a server, from your other devices
 
-On a Linux machine that is always on, the server runs from a clone, as a service of systemd:
-**[docs/self-hosting.md](docs/self-hosting.md)** has each step, from what the machine needs to the link that signs you in, at a
-private address through Tailscale or at one of your own domain.
+On a Linux machine that is always on, with [Tailscale](https://tailscale.com/download), as a normal user:
 
-**Pending: an install with no clone.** It downloads a published version, and
-[there is none yet](https://github.com/buildermaxi/agentdesign/releases): until then its download answers 404.
-[docs/remote-access.md](docs/remote-access.md) is its guide.
+```bash
+curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh &&
+  sh install-agentdesign.sh &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  sudo tailscale set --operator=$USER &&
+  agentdesign up
+```
+
+`up` runs it in the background, gives it a private HTTPS address, and prints a link that signs you in. Designs then open and save;
+`agentdesign setup-browser` installs what the visual checks need.
+**[docs/remote-access.md](docs/remote-access.md)** has what the machine needs and the rest: your own domain, more people and agents,
+updates, backups. To run it from a clone instead: [docs/self-hosting.md](docs/self-hosting.md).
 
 ## Connect an agent
 
@@ -141,7 +148,7 @@ The agent connects to `https://design.example.com/projects/<project ID>/mcp` wit
 (`invite <person> Shop --url https://design.example.com`): they open it in a browser, or give it to the app in Settings, Servers,
 "Add server".
 `bun run access ~/agentdesign-data list` shows the IDs and who may do what, and `revoke`, `deny` and `remove` take it back at once.
-[docs/remote-access.md](docs/remote-access.md) does all of this with one command, once a version is published; [docs/self-hosting.md](docs/self-hosting.md) does it
+[docs/remote-access.md](docs/remote-access.md) does all of this with one command, `agentdesign`; [docs/self-hosting.md](docs/self-hosting.md) does it
 by hand, from a clone, and has backups and the move of a project; [docs/server.md](docs/server.md#the-remote-server) says what is checked.
 
 ### Tools
