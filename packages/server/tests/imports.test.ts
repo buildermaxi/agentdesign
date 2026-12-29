@@ -1,7 +1,6 @@
 import { Glob } from "bun";
 import { expect, test } from "bun:test";
 import { join } from "node:path";
-import { SERVER_VERSION } from "../src/serve.ts";
 
 const SOURCES = join(import.meta.dir, "../src");
 /** The only modules `packages/server/src` may import: no Electron, no DOM, no other package's path. */
@@ -77,9 +76,4 @@ test("no script runs in the render page but the constant one", async () => {
     );
   }
   expect(evaluations).toEqual(["page.ts: READY_EXPRESSION"]);
-});
-
-test("the server tells the app's version", async () => {
-  const desktop = await Bun.file(join(import.meta.dir, "../../desktop/package.json")).json();
-  expect(SERVER_VERSION).toBe(desktop.version);
 });

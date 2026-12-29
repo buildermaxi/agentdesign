@@ -234,7 +234,8 @@ export function readPlaceText(value: unknown): PlaceText | undefined {
 
 /** What installs a server on a Linux machine, then starts it. */
 export const SERVER_COMMANDS = {
+  // Not `curl … | sh`, which passes for a success when the download fails.
   install:
-    "curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh",
+    "curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh && sh install-agentdesign.sh",
   up: "agentdesign up",
 } as const;
