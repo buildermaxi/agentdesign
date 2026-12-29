@@ -3535,6 +3535,46 @@ describe("undo_my_changes", () => {
     expect(canonical(f.session)).toBe(before);
   });
 
+  test("`preview` says what it would undo and whose work it is, and changes nothing", async () => {
+    const f = await fixture({ name: "claude" });
+    const twin = await connectTo(f.host, { name: "claude" });
+    output(await twin.call("set_text", { nodeId: f.ids.body, text: "The twin's" }));
+    const { checkpointId } = output(await f.call("checkpoint", { name: "before" }));
+    output(await f.call("set_text", { nodeId: f.ids.label, text: "Mine" }));
+    const before = canonical(f.session);
+    const seen = output<{ whose: string }>(await f.call("undo_my_changes", { preview: true }));
+    expect(seen).toMatchObject({ preview: true, entries: 2, changeCount: 2, olderDropped: false });
+    // A name is all that tells one client from another here: the twin's work is in it, and said.
+    expect(seen.whose).toContain("every client that calls itself `claude`");
+    expect(seen.whose).toContain("undo_comment_changes");
+    const since = output<{ whose: string }>(
+      await f.call("undo_my_changes", { preview: true, to: checkpointId }),
+    );
+    expect(since).toMatchObject({ entries: 1, changes: [{ id: f.ids.label }] });
+    // The checkpoint narrows since when, not whose.
+    expect(since.whose).toContain("every client that calls itself `claude`");
+    expect(since.whose).toContain("since that checkpoint");
+    expect(canonical(f.session)).toBe(before);
+    expect(f.session.canRedo).toBe(false);
+    const undone = output(await f.call("undo_my_changes"));
+    expect<object>({ ...undone, preview: true, whose: seen.whose }).toEqual(seen);
+  });
+
+  test("`preview` tells a conflict as the undo would, and who gave no name", async () => {
+    const f = await fixture({ name: "claude" });
+    const other = await connectTo(f.host, { name: "other" });
+    output(await f.call("set_text", { nodeId: f.ids.body, text: "Mine" }));
+    output(await other.call("set_text", { nodeId: f.ids.body, text: "Theirs" }));
+    const seen = toolError(await f.call("undo_my_changes", { preview: true }));
+    expect(seen).toMatchObject({ kind: "undo", reason: "conflict" });
+    expect(toolError(await f.call("undo_my_changes"))).toEqual(seen);
+    const nameless = await connectTo(f.host, { era: "legacy" });
+    const { whose } = output<{ whose: string }>(
+      await nameless.call("undo_my_changes", { preview: true }),
+    );
+    expect(whose).toContain(`every client that gave no name (\`${FALLBACK_AGENT_ID}\`)`);
+  });
+
   test("the schema refuses arguments", async () => {
     const f = await fixture();
     await expectRefused(f, "undo_my_changes", { nodeIds: [f.ids.card] });

@@ -20,6 +20,8 @@ import {
 } from "@opendesign/mcp/testing";
 import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
+import { createAgentActivity } from "../src/agent-activity.ts";
+import type { ServedDocument } from "../src/document.ts";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { openAssetUsage, USAGE_FILE } from "../src/asset-usage.ts";
@@ -127,6 +129,15 @@ async function serviceHost(
       },
     },
     port: 0,
+    // As every real host: what is told of a call must change nothing of what it does.
+    onCall: createAgentActivity({
+      documentOf(on) {
+        const document =
+          typeof on === "string" ? service.at(on) : service.find((on as ServedDocument).documentId);
+        return document && { id: document.documentId, path: document.path, served: document };
+      },
+      onChange: () => undefined,
+    }).observe,
   });
   if (!server.ok) throw new Error(server.message);
 

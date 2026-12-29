@@ -1,5 +1,6 @@
 import {
   type AgentsActivity,
+  type AgentWork,
   type CachedFontFace,
   type ChosenImage,
   type FontAdded,
@@ -9,6 +10,7 @@ import {
   type MainMessage,
   type ProjectsReport,
   readAgentsActivity,
+  readAgentWork,
   readLibraryReport,
   readProjectsReport,
   type RendererMessage,
@@ -46,6 +48,7 @@ export type PageRequests = {
    * window left it: an answer that comes late is not about the next server.
    */
   agents(): Promise<AgentsActivity | null>;
+  work(): Promise<AgentWork | null>;
   fonts(): Promise<CachedFontFace[] | null>;
   /** Handles a message of a page, `answer` reaching that page. False when it is not one of these. */
   receive(message: RendererMessage, answer: Answer): boolean;
@@ -317,6 +320,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     act,
     leave,
     agents: () => list("agents", readAgentsActivity),
+    work: () => list("work", readAgentWork),
     // Checked by the page, face by face.
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),
     listHome() {

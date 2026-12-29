@@ -39,6 +39,7 @@ const REPORT: AgentsReport = {
   client: "cursor",
   agents: [AGENT],
   calls: [CALL],
+  work: null,
 };
 
 describe("connectSnippet", () => {
@@ -132,6 +133,7 @@ describe("the agents messages", () => {
           { ...CALL, id: 2, failure: { reason: null, message: "Tool x not found" } },
           { ...CALL, failure: { reason: "file-required", message: "Which file?" } },
         ],
+        work: [],
       },
       focus: false,
     },

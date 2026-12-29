@@ -2894,7 +2894,8 @@
               { "kind": "node", "id": "3-s2", "change": "changed" }
             ],
             "changeCount": 5,
-            "olderDropped": false
+            "olderDropped": false,
+            "stillResolved": true
           },
           "documents": { "/work/trace-wallet.opendesign": "4af82f89f5c9" }
         },

@@ -99,6 +99,22 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
   the rest is tested without it.
 
+## Reviewing what agents did
+The Agents panel shows, for the design in front, each agent's changes by board and by request (`agent-review.tsx`). The
+list `work` tells them (`core/src/agent-work.ts`), from the document's own log (`document-work.ts`) and the calls (`agent-activity.ts`).
+
+- **A request is what its changes name**: the comment (`forComment`), else the transaction, else the one call. Never that they
+  were close in time.
+- **An edit, its save and a check are three things.** A change is `pending` until a save that has it ended. A check is of the
+  revision the call read, says the rules it left out or could not run, and goes at the first change its board could show, by
+  anyone. A check of a transaction's copy counts only if that very copy is applied.
+- **It is of one opening**, named by document and generation, in memory alone. It has IDs, counts and names of rules: no argument,
+  no text, no picture and no path. Whoever may read the design may read it.
+- **The scope of an undo is the author's**: the declared name on this machine, the access on a remote server. `undo_my_changes`
+  with `preview` says whose work it would take back, and a checkpoint only says since when. For one task: `undo_comment_changes`,
+  or the comment's thread, which then offers to reopen a comment still resolved and writes nothing by itself.
+- A server older than the list answers 404 for it: the panel then has the calls alone.
+
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
   machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told

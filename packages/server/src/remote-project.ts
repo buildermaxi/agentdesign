@@ -167,6 +167,7 @@ export async function openRemoteProject(
     version: BUILD_VERSION,
     assets: join(own, "assets"),
     fonts: join(own, "fonts"),
+    onWork: () => host.changed("work"),
     say,
   });
   if (!opened.ok) return opened;
@@ -336,9 +337,11 @@ export async function openRemoteProject(
     documentOf(on) {
       const path = typeof on === "string" ? pathOf(on) : shownOf.get(on)?.path;
       const document = typeof path === "string" ? service.at(path) : undefined;
-      return document && { id: document.documentId, path: referenceOf(document.path) };
+      if (document === undefined) return undefined;
+      return { id: document.documentId, path: referenceOf(document.path), served: document };
     },
     onChange: () => host.changed("agents"),
+    onWork: () => host.changed("work"),
   });
   const host = createHostRoutes({
     identity: {
@@ -388,6 +391,7 @@ export async function openRemoteProject(
         ),
         calls: activity.calls(),
       }),
+      work: async () => activity.work(service.documents.list().filter(visible)),
     },
     page: null,
     host,

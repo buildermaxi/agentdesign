@@ -174,11 +174,14 @@ export type Session = {
    * nothing.
    *
    * With `to`, a checkpoint of `author`, only the entries after it, by the same rules.
+   *
+   * With `preview`, says what it would do, a conflict included, and changes nothing.
    */
   undoAuthor(meta: {
     author: Author;
     time: number;
     to?: string;
+    preview?: boolean;
     stillWanted?: () => boolean;
   }): UndoAuthorResult;
   /**
@@ -232,6 +235,14 @@ export type Session = {
   ): BlockResult;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  /** The number of the last entry of the history, which has the change just made: `0` with none. */
+  readonly lastEntry: number;
+  /**
+   * Whether what each entry changed stands: `false` for one undone, by Undo or by an undo of its
+   * author's or its comment's work. An entry that left the history is not there: whether past its
+   * limit or, undone, once something else was done, what was last said of it holds for good.
+   */
+  entriesStanding(): ReadonlyMap<number, boolean>;
   /**
    * Opens a gesture by `author` (a drag, a resize, a nudge): every command it runs is applied to
    * the document at once, and the history only learns of them when the gesture ends. Throws if a
@@ -489,6 +500,7 @@ export function createSession(options: SessionOptions): Session {
       author: Author;
       time: number;
       stillWanted: (() => boolean) | undefined;
+      preview?: boolean;
       olderDropped: boolean;
       conflict: ConflictText;
     },
@@ -569,6 +581,24 @@ export function createSession(options: SessionOptions): Session {
       throw new CommandExpired(name);
     }
 
+    const changes: UndoneChange[] = [];
+    for (const { target, before } of targets.values()) {
+      const after = exists(document, target);
+      if (!before && !after) continue;
+      changes.push({
+        ...target,
+        change: before === after ? "changed" : before ? "removed" : "restored",
+      });
+    }
+    // A node removed was inside another before the undo; any other is where the undo left it.
+    const outermost = topChanges(changes, (id, change) =>
+      change === "removed" ? parentsBefore.get(id) : parentIn(document, id),
+    );
+    const outcome = { entries: undone.length, changes: outermost, changeCount: changes.length };
+    if (asked.preview === true) {
+      apply(document, applied.inverse, "take back an undo only looked at");
+      return { ok: true, patches: [], ...outcome, olderDropped };
+    }
     sinceMark?.push(applied.inverse);
     push({
       author: copyAuthor(author),
@@ -580,26 +610,7 @@ export function createSession(options: SessionOptions): Session {
     });
     redoStack.length = 0;
     canMerge = false;
-    const changes: UndoneChange[] = [];
-    for (const { target, before } of targets.values()) {
-      const after = exists(document, target);
-      if (!before && !after) continue;
-      changes.push({
-        ...target,
-        change: before === after ? "changed" : before ? "removed" : "restored",
-      });
-    }
-    return {
-      ok: true,
-      patches: [...patches],
-      entries: undone.length,
-      // A node removed was inside another before the undo; any other is where the undo left it.
-      changes: topChanges(changes, (id, change) =>
-        change === "removed" ? parentsBefore.get(id) : parentIn(document, id),
-      ),
-      changeCount: changes.length,
-      olderDropped,
-    };
+    return { ok: true, patches: [...patches], ...outcome, olderDropped };
   }
 
   /** See `Session.committedDocument`. */
@@ -790,7 +801,7 @@ export function createSession(options: SessionOptions): Session {
       canMerge = false;
       return { ok: true, patches: [...patches] };
     },
-    undoAuthor({ author, time, to, stillWanted }) {
+    undoAuthor({ author, time, to, stillWanted, preview = false }) {
       if (!isAuthor(author)) throw new TypeError("undoAuthor: `author` is not a valid Author.");
       if (!Number.isFinite(time)) {
         throw new TypeError("undoAuthor: `time` must be a finite number.");
@@ -805,6 +816,7 @@ export function createSession(options: SessionOptions): Session {
         author,
         time,
         stillWanted,
+        preview,
         // Nothing after a checkpoint left the history, or it would have expired.
         olderDropped: found === undefined && dropped.has(authorKey(author)),
         conflict: {
@@ -933,6 +945,21 @@ export function createSession(options: SessionOptions): Session {
     },
     get canRedo() {
       return redoStack.length > 0;
+    },
+    get lastEntry() {
+      return undoStack.at(-1)?.seq ?? 0;
+    },
+    entriesStanding() {
+      const standing = new Map(undoStack.map(({ seq }) => [seq, true]));
+      for (const { seq } of redoStack) standing.set(seq, false);
+      // An undo may have pushed what it undid out of the history: it says so of it all the same.
+      for (const { inverts } of redoStack) {
+        for (const { seq } of inverts ?? []) if (!standing.has(seq)) standing.set(seq, true);
+      }
+      for (const { inverts } of undoStack) {
+        for (const { seq } of inverts ?? []) standing.set(seq, false);
+      }
+      return standing;
     },
     beginGesture({ author, time }) {
       if (!isAuthor(author)) throw new TypeError("beginGesture: `author` is not a valid Author.");

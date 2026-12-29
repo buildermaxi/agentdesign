@@ -621,6 +621,8 @@ async function playSession(
   const renamed = inFolder("trace-renamed");
   const wait = { since: trace.cursor(copy), authors: "all", file: copy };
   const waits = host.requestReached(copy, "wait");
+  // It may be asked over another channel than the call's: once this is answered, it listens.
+  await host.text(copy);
   const waiting = observer.call("wait_for_changes", wait);
   let answered = false;
   // Also when it fails: the step that awaits it says so, unless an earlier one ended the trace.
@@ -655,6 +657,7 @@ async function playSession(
   const moved = inFolder("trace-moved");
   const racing = { nodeIds: [poster], name: "Poster, moved", file: renamed };
   const writes = host.requestReached(renamed, "write");
+  await host.text(renamed);
   const written = second.call("set_node_props", racing);
   written.catch(() => {});
   await inTime("set_node_props did not reach the document", writes);

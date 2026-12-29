@@ -9,7 +9,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
 import { assert, assertEqual, check, closeAll, waitFor } from "./harness.ts";
-import { click, key } from "./input.ts";
+import { click, enter, key } from "./input.ts";
 import { connect, copyClipboard, failure, output } from "./mcp.ts";
 import { AGENTS_ITEM, AGENTS_PANEL, CONNECT_DIALOG } from "./scripts.ts";
 
@@ -28,10 +28,15 @@ type Panel = {
   connect: Point | null;
   agents: string[];
   calls: { state: string; text: string }[];
+  review: { label: string; text: string; checks: number }[];
 };
 
 /** Whether an agent has a working mark in `first`. */
 const marked = (panel: Panel) => panel.agents.some((row) => row.includes("Editing first"));
+
+/** Whether the changes of `smoke-http` on the board "Reviewed" are told as `test` says. */
+const reviewed = (test: (group: Panel["review"][number]) => boolean) => (panel: Panel) =>
+  panel.review.some((group) => group.label === "smoke-http, Reviewed" && test(group));
 
 const readItem = async (running: RunningApp) =>
   (await running.window.webContents.executeJavaScript(AGENTS_ITEM)) as Item | null;
@@ -249,6 +254,79 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
       output(await http.call("finish_working_on_nodes"));
       await panelShows(running, "no mark", (p) => !marked(p));
     });
+
+    await check(
+      "what an agent changed shows by board with its check; Show change goes there and back by keyboard",
+      async () => {
+        const id = tabs.at(first)?.id ?? null;
+        tabs.activate(id);
+        const page = running.page;
+        const { pageId } = output<{ pageId: string }>(
+          await http.call("create_page", { name: "Far", file: first }),
+        );
+        const size = { width: 100, height: 100, file: first };
+        const { nodeId } = output<{ nodeId: string }>(
+          await http.call("create_artboard", { pageId, name: "Reviewed", ...size }),
+        );
+        await panelShows(
+          running,
+          "the change, saved and not checked",
+          reviewed(({ text }) => text.includes("Saved") && text.includes("Not checked")),
+        );
+        output(await http.call("screenshot", { nodeId, file: first }));
+        await panelShows(
+          running,
+          "its check",
+          reviewed(({ checks }) => checks === 1),
+        );
+        // What is said aloud alone is in the panel's own scroll: outside, the page would scroll.
+        const scrolls = `document.documentElement.scrollHeight > innerHeight`;
+        assertEqual(await page.executeJavaScript(scrolls), false, "the page scrolls");
+        /** The page shown, and the button's words once it has the keys. */
+        const view = async () =>
+          (await page.executeJavaScript(`(() => {
+            const shown = document.querySelector('.od-canvas [data-od-id="${nodeId}"]') !== null;
+            return [shown, document.activeElement?.textContent ?? ""];
+          })()`)) as [boolean, string];
+        assertEqual(
+          (await view())[0],
+          false,
+          "the board's page is in front before it is asked for",
+        );
+        await page.executeJavaScript(`[...document.querySelectorAll(".od-review-group")]
+          .find((group) => group.getAttribute("aria-label") === "smoke-http, Reviewed")
+          .querySelector(".od-review-actions button").focus()`);
+        for (const [asked, shown, next] of [
+          ["the change", true, "Back to your view"],
+          ["the view before", false, "Show change"],
+        ] as const) {
+          // oxlint-disable-next-line no-await-in-loop -- one after the other
+          await enter(page);
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await waitFor(`${asked} to show, the keys kept`, async () => {
+            const [on, words] = await view();
+            return on === shown && words === next ? true : undefined;
+          });
+        }
+        // A change there ends the check.
+        output(await http.call("set_styles", { nodeIds: [nodeId], style: "color: red" }));
+        await panelShows(
+          running,
+          "no check since the last change",
+          reviewed(({ checks }) => checks === 0),
+        );
+        // What was done while the panel was closed is there to be read, not said as if it came now.
+        await clickItem(running);
+        await panelGone(running);
+        output(await http.call("create_artboard", { pageId, name: "Meanwhile", ...size }));
+        await clickItem(running);
+        await panelShows(running, "what was done meanwhile", ({ review }) =>
+          review.some(({ label }) => label === "smoke-http, Meanwhile"),
+        );
+        const said = `document.querySelector('.od-review > [role="status"]').textContent`;
+        assertEqual(await page.executeJavaScript(said), "", "what is said as the panel opens");
+      },
+    );
 
     await check("one panel follows the tab shown, Home too; Escape closes it", async () => {
       const left = running.page;
