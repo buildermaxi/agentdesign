@@ -2782,6 +2782,14 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
 ];
 
+/**
+ * The tools that look at a design as Chrome draws it: with no browser they fail. Not `export_file`, which
+ * fails with them and says why itself: it checks nothing, and agents elsewhere are not served it.
+ */
+export const VISUAL_CHECKS: readonly string[] = TOOLS.filter(
+  ({ needs }) => needs.includes("renderer") && !needs.includes("files"),
+).map(({ name }) => name);
+
 /** A change as `wait_for_changes` returns it: the lists that are empty are left out. */
 function describeChange(entry: ChangeEntry): Record<string, unknown> {
   const { nodes, pages, tokens, modes, comments }: ChangeSummary = entry.summary;

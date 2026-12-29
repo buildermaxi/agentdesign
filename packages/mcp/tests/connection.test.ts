@@ -14,6 +14,7 @@ import {
   singleDocument,
   TOOLS,
   type ToolServices,
+  VISUAL_CHECKS,
 } from "../src/index.ts";
 import { type ProfileName, PROFILES, servedTools } from "../src/testing.ts";
 import {
@@ -252,6 +253,12 @@ describe("a server without a service", () => {
     expect(error).toMatchObject({ kind: "host", reason: "not-served" });
     expect(error.message).toContain("draw a placeholder");
     await expect(call("no_such_tool")).rejects.toThrow("no_such_tool");
+  });
+
+  test("names, as the checks a browser is needed for, only tools every host serves", () => {
+    const served = new Set(servedTools(PROFILES.remoteReader.connection));
+    expect(VISUAL_CHECKS.filter((name) => !served.has(name))).toEqual([]);
+    expect(VISUAL_CHECKS).toContain("screenshot");
   });
 
   test("tells each one it lacks, with what to do instead", () => {

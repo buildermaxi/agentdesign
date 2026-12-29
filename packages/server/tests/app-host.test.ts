@@ -138,9 +138,18 @@ test("it says which server it is, to a program and never to a page", async () =>
   expect(there.identity).toMatchObject({ kind: "app", schema: SCHEMA_VERSION, folder: designs });
   expect(there.identity.environment).toBe(host.workspace.service.environmentId);
   expect(incompatibility(there.identity)).toBeUndefined();
-  for (const other of [{ protocols: [99] }, { schema: SCHEMA_VERSION + 1 }]) {
-    expect(incompatibility({ ...there.identity, ...other })).toContain("update the older");
-  }
+  const [ours = 0] = SYNC_PROTOCOLS;
+  const why = (other: object) => incompatibility({ ...there.identity, version: "9.9.9", ...other });
+  // Another build is no reason by itself, nor a protocol more than this one speaks.
+  expect(why({})).toBeUndefined();
+  expect(why({ protocols: [ours, ours + 1] })).toBeUndefined();
+  const [app, server] = ["this app is the older", "the server is the older"];
+  expect(why({ protocols: [ours + 1] })).toContain(app);
+  expect(why({ protocols: [ours - 1] })).toContain(server);
+  // The format of the designs counts on its own, whatever is spoken.
+  expect(why({ schema: SCHEMA_VERSION + 1 })).toContain(app);
+  expect(why({ schema: SCHEMA_VERSION - 1 })).toContain(server);
+  expect(why({ protocols: [ours, ours + 1], schema: SCHEMA_VERSION - 1 })).toContain(server);
 
   const headers = { "sec-fetch-site": "same-origin" };
   for (const path of ["/sync/host", "/sync/events"]) {

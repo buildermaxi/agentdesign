@@ -2,7 +2,10 @@
 # Installs the agentdesign server and its `agentdesign` command, for the user who runs it. Linux with
 # glibc, x64 or arm64; needs only sh, tar, sha256sum, and curl or wget.
 #
-#   curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh
+#   curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh &&
+#     sh install-agentdesign.sh
+#
+# In two steps: into a pipe, a download that fails leaves `sh` with nothing to do, which passes for a success.
 #
 # Environment:
 #   AGENTDESIGN_VERSION       the version to install (default: the latest)
@@ -80,7 +83,9 @@ Make a user for it, then run this again as that user:
   trap 'exit 143' TERM
 
   printf 'Downloading agentdesign %s\n' "${version:-(latest)}"
-  fetch "$from/SHA256SUMS" "$staging/SHA256SUMS" || fail "no such release at $from."
+  fetch "$from/SHA256SUMS" "$staging/SHA256SUMS" ||
+    fail "nothing to install at $from: that version may not be published (see $releases).
+From source meanwhile: https://github.com/buildermaxi/agentdesign/blob/main/docs/self-hosting.md"
   fetch "$from/$archive" "$staging/$archive" || fail "could not download $from/$archive."
   expected="$(sed -n "s/^\([0-9a-f]\{64\}\) [ *]$archive\$/\1/p" "$staging/SHA256SUMS")"
   [ -n "$expected" ] || fail "the release says no checksum for $archive."

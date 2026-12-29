@@ -1,5 +1,5 @@
 import { type RunningMcpServer, startMcpServer } from "@opendesign/mcp";
-import { SCHEMA_VERSION, SYNC_FEATURES, SYNC_PROTOCOLS } from "@opendesign/core";
+import { BUILD_VERSION, SCHEMA_VERSION, SYNC_FEATURES, SYNC_PROTOCOLS } from "@opendesign/core";
 import { createAgentActivity } from "./agent-activity.ts";
 import { defaultAssetsFolder, defaultFontsFolder } from "./assets-folder.ts";
 import { type ChromiumRenderer, createChromiumRenderer } from "./chromium.ts";
@@ -18,9 +18,6 @@ import { createSyncMount } from "./sync-http.ts";
 import { createSyncHub } from "./sync-hub.ts";
 import { writeDesignFile } from "./asset-usage.ts";
 import type { WorkspaceOptions } from "./workspace.ts";
-
-/** What `get_document_info` tells: the same as `version` in `packages/desktop` (a test checks it). */
-export const SERVER_VERSION = "0.1.0";
 
 export type ServeOptions = {
   /** The one folder read and written. It must exist. */
@@ -63,7 +60,7 @@ export async function serve(
   const page = options.page === undefined ? null : await readPageFiles(options.page);
   if (page?.ok === false) return page;
   const opened = await openDesigns(folder, {
-    version: SERVER_VERSION,
+    version: BUILD_VERSION,
     assets: options.assets ?? defaultAssetsFolder(),
     // The app's own is opened as the app does, whatever its state.
     anyAssets: options.assets === undefined,
@@ -94,7 +91,7 @@ export async function serve(
   const routes = createHostRoutes({
     identity: {
       name: "agentdesign",
-      version: SERVER_VERSION,
+      version: BUILD_VERSION,
       protocols: [...SYNC_PROTOCOLS],
       schema: SCHEMA_VERSION,
       environment: service.environmentId,
@@ -107,7 +104,7 @@ export async function serve(
         folder,
         library,
         usage,
-        images: createImageImport({ library, version: SERVER_VERSION }),
+        images: createImageImport({ library, version: BUILD_VERSION }),
         exporting: { files: exportFiles, renderer, fonts: undefined },
         writeFile: async (path, text) =>
           usage.writeDesign(path, text, () => writeDesignFile(path, text)),

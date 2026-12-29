@@ -154,7 +154,7 @@ export const RETRY_MS = 10 * 60_000;
 /** How long a code no one used is still said to have expired, or to be revoked. */
 const FORGET_MS = 30 * DAY_MS;
 
-const ACCESS_FILE = "access.sqlite";
+export const ACCESS_FILE = "access.sqlite";
 /** The version of the tables below, as the file says it. */
 const TABLES_VERSION = 1;
 const TABLES = `
@@ -600,6 +600,37 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     },
     close: () => db.close(),
   };
+}
+
+/**
+ * What the store of the data folder `folder` says to one that may not be of its version: whether a newer
+ * agentdesign made its tables, or else where the projects are. `undefined` when there is none. It asks and
+ * changes nothing, where `openAccessStore` adds the tables that lack. The connection is not `readOnly`: SQLite
+ * may then refuse a file in WAL mode that no one has open. Throws when it cannot be looked at.
+ */
+export function lookAtAccess(
+  folder: string,
+): { file: string; newer: boolean; folders: string[] } | undefined {
+  const file = join(folder, ACCESS_FILE);
+  // Not `existsSync`, for which a file in a folder that cannot be read is not there.
+  if (fs.statSync(file, { throwIfNoEntry: false }) === undefined) return undefined;
+  // SQLite says less of why, and may go through what this process has open already.
+  fs.accessSync(file, fs.constants.R_OK);
+  const db = new DatabaseSync(file);
+  try {
+    db.exec("PRAGMA busy_timeout = 5000");
+    const version = Number(db.prepare("PRAGMA user_version").get()?.user_version);
+    // At 0 its tables are not made yet. Those of a newer one may be others.
+    const known = version > 0 && version <= TABLES_VERSION;
+    const rows = known ? db.prepare("SELECT folder FROM projects").all() : [];
+    return {
+      file,
+      newer: version > TABLES_VERSION,
+      folders: rows.map((row) => row.folder as string),
+    };
+  } finally {
+    db.close();
+  }
 }
 
 /** Makes the tables of a new file, all or none, and refuses the file of a newer version. */

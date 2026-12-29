@@ -14,7 +14,8 @@ const ALLOWED = [
 
 /** `@opendesign/mcp/testing`: it may use `core`'s own, and the app's code imports neither. */
 const TESTING = /^testing[./]/;
-const FOR_TESTS = /^(@opendesign\/core\/testing|\.\.?\/(?:.*\/)?testing[./].*)$/;
+const FOR_TESTS =
+  /^(@opendesign\/core\/testing|@modelcontextprotocol\/client\/stdio|\.\.?\/(?:.*\/)?testing[./].*)$/;
 
 test("packages/mcp/src imports only core, Node, the MCP SDK and zod", async () => {
   const offending: string[] = [];

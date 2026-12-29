@@ -1,4 +1,5 @@
 import {
+  BUILD_VERSION,
   type LibraryReport,
   type ProjectsReport,
   SCHEMA_VERSION,
@@ -36,7 +37,6 @@ import { createHostRoutes } from "./host-http.ts";
 import { createHostLists } from "./host-lists.ts";
 import { createImageImport, type ResolveHost } from "./image-import.ts";
 import { checkProjectFolder, projectData } from "./project-folder.ts";
-import { SERVER_VERSION } from "./serve.ts";
 import { createSyncMount, type SyncMount } from "./sync-http.ts";
 import { createSyncHub } from "./sync-hub.ts";
 
@@ -164,7 +164,7 @@ export async function openRemoteProject(
   }
 
   const opened = await openDesigns(served.folder, {
-    version: SERVER_VERSION,
+    version: BUILD_VERSION,
     assets: join(own, "assets"),
     fonts: join(own, "fonts"),
     say,
@@ -257,7 +257,7 @@ export async function openRemoteProject(
 
   const images = createImageImport({
     library,
-    version: SERVER_VERSION,
+    version: BUILD_VERSION,
     files: false,
     maxBytes: options.imageBytes,
     refuses: refusedRemoteAddress,
@@ -343,7 +343,7 @@ export async function openRemoteProject(
   const host = createHostRoutes({
     identity: {
       name: "agentdesign",
-      version: SERVER_VERSION,
+      version: BUILD_VERSION,
       protocols: [...SYNC_PROTOCOLS],
       schema: SCHEMA_VERSION,
       environment: service.environmentId,
