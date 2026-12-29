@@ -27,6 +27,7 @@ import {
 import { type Modifier, click, key, sendEvents } from "./input.ts";
 import { connect, output } from "./mcp.ts";
 import {
+  FRAMES_SEEN,
   FRAMES_START,
   LAYER_ROWS,
   FRAMES_TAKE,
@@ -131,6 +132,12 @@ function report(name: string, frames: readonly number[]): string {
     `max ${Math.max(...frames).toFixed(1)} ms`
   );
 }
+
+/** The input events of a gesture whose frames are timed, and the frames it must give. */
+const GESTURE_EVENTS = 90;
+const MIN_FRAMES = 30;
+/** How many times that gesture is made at most. */
+const MAX_GESTURES = 10;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -342,10 +349,17 @@ export async function editorChecks(running: RunningApp, folder: string): Promise
       await move(contents, at);
       const measure = async (send: (i: number) => void): Promise<number[]> => {
         await contents.executeJavaScript(FRAMES_START);
-        for (let i = 0; i < 90; i++) {
-          send(i);
-          // oxlint-disable-next-line no-await-in-loop -- one input event per frame, in order
-          await sleep(16);
+        const enough = async () =>
+          ((await contents.executeJavaScript(FRAMES_SEEN)) as number) > MIN_FRAMES;
+        // A busy machine paints fewer frames in the same time: the gesture goes on until enough
+        // came (#52), and ends all the same if none do.
+        // oxlint-disable-next-line no-await-in-loop -- asked once a gesture ended
+        for (let round = 0; round < MAX_GESTURES && (round === 0 || !(await enough())); round++) {
+          for (let i = 0; i < GESTURE_EVENTS; i++) {
+            send(i);
+            // oxlint-disable-next-line no-await-in-loop -- one input event per frame, in order
+            await sleep(16);
+          }
         }
         await waitForCamera(running, "at rest");
         return (await contents.executeJavaScript(FRAMES_TAKE)) as number[];
@@ -353,7 +367,10 @@ export async function editorChecks(running: RunningApp, folder: string): Promise
       const zoom = await measure((i) => wheel(contents, at, 0, i < 45 ? -40 : 40, ["control"]));
       const pan = await measure((i) => wheel(contents, at, i % 2 === 0 ? 30 : -10, 20));
       console.log(`      ${report("zoom", zoom)}\n      ${report("pan", pan)}`);
-      assert(zoom.length > 30 && pan.length > 30, "too few frames recorded", { zoom, pan });
+      assert(zoom.length > MIN_FRAMES && pan.length > MIN_FRAMES, "too few frames recorded", {
+        zoom,
+        pan,
+      });
     },
   );
 

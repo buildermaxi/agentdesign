@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { exportHtml, exportRenderPage, type NodeId } from "@opendesign/core";
+import {
+  exportHtml,
+  exportJsx,
+  exportTailwind,
+  exportRenderPage,
+  type NodeId,
+} from "@opendesign/core";
 import {
   type CaptureFailureReason,
   type CaptureRequest,
@@ -604,5 +610,54 @@ describe("export_html", () => {
     const f = await fixture();
     expectSchemaRefusal(await f.call("export_html", { nodeId: f.ids.card, tokens: "dark" }));
     expectSchemaRefusal(await f.call("export_html", {}));
+  });
+});
+
+describe("get_jsx and get_tailwind", () => {
+  const tools = [
+    ["get_jsx", exportJsx, `color: "var(--brand)"`, `color: "#3366ff"`],
+    ["get_tailwind", exportTailwind, "text-[color:var(--brand)]", "text-[#3366ff]"],
+  ] as const;
+
+  test.each(tools)(
+    "%s returns the code, its tokens and its hidden nodes",
+    async (name, write, kept, value) => {
+      const f = await fixture();
+      const before = canonical(f.session);
+      const call = async (args: Record<string, unknown> = {}) =>
+        output<{ code: string; css?: string }>(await f.call(name, { nodeId: f.ids.card, ...args }));
+      const plain = await call();
+      expect({ ok: true, ...plain }).toEqual(write(f.session.document, f.ids.card) as never);
+      expect(plain).toMatchObject({ assets: [], hidden: [f.ids.gone] });
+      expect(plain.code).toContain(kept);
+      expect(plain.css).toContain("--brand: #3366ff;");
+
+      const resolved = await call({ tokens: "resolved" });
+      expect(resolved.code).toContain(value);
+      expect(resolved.css).toBeUndefined();
+      expect(canonical(f.session)).toBe(before);
+    },
+  );
+
+  test.each(tools)("%s gives the tokens of `mode`", async (name) => {
+    const f = await darkFixture();
+    const { css } = output<{ css: string }>(
+      await f.call(name, { nodeId: f.ids.card, mode: "dark" }),
+    );
+    expect(css).toContain("--brand: #000;");
+  });
+
+  test.each(tools)("%s refuses what export_html refuses, in the same words", async (name) => {
+    const f = await darkFixture();
+    const refused = [
+      { nodeId: "nope" },
+      { nodeId: f.ids.pageId },
+      { nodeId: f.ids.card, mode: "dim" },
+    ];
+    const errors = (tool: string) =>
+      Promise.all(refused.map(async (args) => toolError(await f.call(tool, args))));
+    expect(await errors(name)).toEqual(await errors("export_html"));
+    expectSchemaRefusal(await f.call(name, { nodeId: f.ids.card, tokens: "dark" }));
+    expectSchemaRefusal(await f.call(name, {}));
   });
 });

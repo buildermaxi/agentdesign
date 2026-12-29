@@ -133,8 +133,7 @@ const EXTRA_IMAGE = join(DIST, "../packages/core/tests/fixtures/images/image.gif
 /** The record of the shared trace on the memory host. */
 const HOST_TRACE = join(DIST, "../packages/mcp/tests/fixtures/host-trace.json");
 /** An image the library does not hold. */
-const MISSING_HASH = "0f".repeat(32);
-const MISSING_ASSET = `asset://${MISSING_HASH}`;
+const MISSING_ASSET = `asset://${"0f".repeat(32)}`;
 
 /** The value of switch `--<name>=<value>`, or `undefined`. */
 function argument(name: string): string | undefined {
@@ -549,6 +548,10 @@ async function run(): Promise<void> {
 
     await check("a missing image shows the placeholder and makes no network request", async () => {
       const path = join(folder, "images.opendesign");
+      // A hash of its own: the tab of the check before builds its scene again as it closes, and may
+      // ask for its own missing image while the requests are recorded here (#55).
+      const hash = "0d".repeat(32);
+      const missing = `asset://${hash}`;
       await writeDocument(path, (exec) => {
         const { pageId } = exec("createPage", { name: "Images" });
         const board = exec("createArtboard", { pageId, name: "A", width: 300, height: 200 })
@@ -557,16 +560,16 @@ async function run(): Promise<void> {
           parent: board,
           // Sized in both dimensions, in one, in none: each must show the placeholder.
           html:
-            `<img data-od-name="both" src="${MISSING_ASSET}" style="width: 100px; height: 60px">` +
-            `<img data-od-name="width" src="${MISSING_ASSET}" style="width: 100px">` +
-            `<img data-od-name="none" src="${MISSING_ASSET}">`,
+            `<img data-od-name="both" src="${missing}" style="width: 100px; height: 60px">` +
+            `<img data-od-name="width" src="${missing}" style="width: 100px">` +
+            `<img data-od-name="none" src="${missing}">`,
         });
       });
       const requests: string[] = [];
       const { webRequest } = contents.session;
       webRequest.onBeforeRequest((details, callback) => {
         const file = new URL(details.url).pathname.split("/").at(-1);
-        if (!details.url.startsWith(`${RENDERER_ORIGIN}/`) || file === MISSING_HASH) {
+        if (!details.url.startsWith(`${RENDERER_ORIGIN}/`) || file === hash) {
           requests.push(details.url);
         }
         callback({});

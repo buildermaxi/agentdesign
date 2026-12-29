@@ -28,6 +28,7 @@ import {
   WORKING_MARK_TTL_MS,
 } from "@opendesign/core";
 import { FONT_WAIT_MS } from "./fonts.ts";
+import { codeTopic } from "./guide-code.ts";
 import { devicesTopic } from "./guide-devices.ts";
 import { importTopic } from "./guide-import.ts";
 import { lintTopic } from "./guide-lint.ts";
@@ -57,6 +58,7 @@ export const GUIDE_TOPICS = {
   import:
     "porting HTML or JSX from another tool: what is accepted, what to rewrite, and what " +
     "insert_html does with clones, images and icons",
+  code: "handing a design to a codebase: what get_jsx and get_tailwind return and count on",
 } as const;
 export type GuideTopic = keyof typeof GUIDE_TOPICS;
 export const GUIDE_TOPIC_NAMES = Object.keys(GUIDE_TOPICS) as GuideTopic[];
@@ -447,6 +449,7 @@ const TOPIC_TEXT: Record<GuideTopic, () => string[]> = {
   lint: lintTopic,
   devices: devicesTopic,
   import: importTopic,
+  code: codeTopic,
 };
 
 /** The guide for agents, as Markdown: `topic` alone, or the workflow, the CSS and the topics. */

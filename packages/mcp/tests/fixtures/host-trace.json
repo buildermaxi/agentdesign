@@ -1141,6 +1141,26 @@
         },
         {
           "by": "builder",
+          "does": "get_jsx",
+          "with": { "nodeId": "3-s2" },
+          "reply": {
+            "code": "export function Card() {\n  return (\n    <div style={{ backgroundColor: \"#fff\", border: \"1px solid #e5e7eb\", borderRadius: \"12px\", display: \"flex\", flexDirection: \"column\", gap: \"12px\", marginTop: \"8px\", padding: \"16px 24px\" }}>\n      <header style={{ alignItems: \"center\", display: \"flex\", justifyContent: \"space-between\" }}>\n        <h2 style={{ color: \"var(--ink)\", fontSize: \"18px\", fontWeight: \"600\" }}>Send BTC</h2>\n        <span style={{ fontSize: \"12px\" }}>Step 1 of 2</span>\n      </header>\n      <p style={{ lineHeight: \"20px\" }}>{\"Choose an amount & a recipient.\"}</p>\n      <div style={{ display: \"flex\", gap: \"8px\" }}>\n        <span style={{ fontWeight: \"700\" }}>0.021 BTC</span>\n        <label>Amount</label>\n      </div>\n      <footer style={{ display: \"flex\", justifyContent: \"flex-end\" }}>\n        <button style={{ backgroundColor: \"var(--brand)\", color: \"#fff\", padding: \"12px 24px\" }}>Send</button>\n      </footer>\n    </div>\n  );\n}\n",
+            "css": ":root {\n  --brand: #f7931a;\n  --ink: #111827;\n}\n",
+            "assets": []
+          }
+        },
+        {
+          "by": "builder",
+          "does": "get_tailwind",
+          "with": { "nodeId": "5-s2", "mode": "dark" },
+          "reply": {
+            "code": "export function Title() {\n  return (\n    <h2 className=\"my-[0.83em] text-lg font-semibold text-[color:var(--ink)] [font-family:initial] leading-[normal]\">Send BTC</h2>\n  );\n}\n",
+            "css": ":root {\n  --ink: #f9fafb;\n}\n",
+            "assets": []
+          }
+        },
+        {
+          "by": "builder",
           "does": "start_working_on_nodes",
           "with": { "nodeIds": ["3-s2"] },
           "reply": { "file": "/work/trace-wallet.opendesign" }
@@ -1514,6 +1534,26 @@
         },
         {
           "by": "builder",
+          "does": "get_jsx",
+          "with": { "nodeId": "c-s2" },
+          "refused": {
+            "kind": "read",
+            "reason": "unknown-node",
+            "message": "`c-s2` is not a node. An unknown ID was deleted, never existed or belongs to another document: get_tree and find_nodes give the IDs of this one."
+          }
+        },
+        {
+          "by": "builder",
+          "does": "get_tailwind",
+          "with": { "nodeId": "3-s2", "mode": "none" },
+          "refused": {
+            "kind": "read",
+            "reason": "unknown-mode",
+            "message": "There is no mode `none`: the modes are `light`, `dark`."
+          }
+        },
+        {
+          "by": "builder",
           "does": "set_text",
           "with": {
             "updates": [
@@ -1619,7 +1659,7 @@
             "file": "/work/trace-wallet.opendesign"
           },
           "reply": { "commentId": "3b-s2" },
-          "documents": { "/work/trace-wallet.opendesign": "d0e712374a23" }
+          "documents": { "/work/trace-wallet.opendesign": "a4be51b80014" }
         },
         {
           "by": "builder",
@@ -1652,7 +1692,7 @@
                 "pageId": "1-s2",
                 "text": "Wider, please",
                 "author": { "kind": "human" },
-                "time": "2026-01-01T00:01:11.000Z",
+                "time": "2026-01-01T00:01:15.000Z",
                 "resolved": false,
                 "replies": [],
                 "claimedBy": "builder"
@@ -1665,14 +1705,14 @@
           "does": "set_styles",
           "with": { "nodeIds": ["3-s2"], "style": "width: 999px", "forComment": "3b-s2" },
           "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "a56da676e505" }
+          "documents": { "/work/trace-wallet.opendesign": "e47b051dcdcd" }
         },
         {
           "by": "second",
           "does": "create_page",
           "with": { "name": "Second's" },
           "reply": { "pageId": "3c-s2", "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "d77fc2d52225" }
+          "documents": { "/work/trace-wallet.opendesign": "2dbf550bada7" }
         },
         {
           "by": "builder",
@@ -1685,21 +1725,21 @@
             "olderDropped": false,
             "file": "/work/trace-wallet.opendesign"
           },
-          "documents": { "/work/trace-wallet.opendesign": "62740719ea3a" }
+          "documents": { "/work/trace-wallet.opendesign": "91677906540b" }
         },
         {
           "by": "builder",
           "does": "set_styles",
           "with": { "nodeIds": ["3-s2"], "style": "width: 360px", "forComment": "3b-s2" },
           "reply": { "diagnostics": [], "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "354952a6793a" }
+          "documents": { "/work/trace-wallet.opendesign": "4a832f380112" }
         },
         {
           "by": "builder",
           "does": "reply_to_comment",
           "with": { "commentId": "3b-s2", "text": "360 px wide now." },
           "reply": { "replyId": "3d-s2", "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "f550ee31d0d1" }
+          "documents": { "/work/trace-wallet.opendesign": "bd16c899318a" }
         },
         {
           "by": "builder",
@@ -1712,7 +1752,7 @@
           "does": "resolve_comment",
           "with": { "commentId": "3b-s2" },
           "reply": { "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "484e0343cb27" }
+          "documents": { "/work/trace-wallet.opendesign": "78d2d4226e61" }
         },
         {
           "by": "human",
@@ -1723,7 +1763,7 @@
             "file": "/work/trace-wallet.opendesign"
           },
           "reply": { "replyId": "3e-s2" },
-          "documents": { "/work/trace-wallet.opendesign": "5bc5a6ecf2b4" }
+          "documents": { "/work/trace-wallet.opendesign": "e4cb2db72ec7" }
         },
         {
           "by": "second",
@@ -1746,14 +1786,14 @@
           "does": "set_text",
           "with": { "nodeId": "5-s2", "text": "Second's title" },
           "reply": { "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "f96d4635b45f" }
+          "documents": { "/work/trace-wallet.opendesign": "f5ee3acffacc" }
         },
         {
           "by": "builder",
           "does": "set_text",
           "with": { "nodeId": "a-s2", "text": "1 BTC" },
           "reply": { "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "0be0d83761b9" }
+          "documents": { "/work/trace-wallet.opendesign": "98490a48cdd6" }
         },
         {
           "by": "second",
@@ -1769,14 +1809,14 @@
             "olderDropped": false,
             "file": "/work/trace-wallet.opendesign"
           },
-          "documents": { "/work/trace-wallet.opendesign": "9d13de873861" }
+          "documents": { "/work/trace-wallet.opendesign": "d265ad460b31" }
         },
         {
           "by": "second",
           "does": "set_text",
           "with": { "nodeId": "5-s2", "text": "Second's again" },
           "reply": { "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "7306c62889dd" }
+          "documents": { "/work/trace-wallet.opendesign": "fbc6073d2992" }
         },
         {
           "by": "human",
@@ -1787,7 +1827,7 @@
             "file": "/work/trace-wallet.opendesign"
           },
           "reply": {},
-          "documents": { "/work/trace-wallet.opendesign": "59e450376fb7" }
+          "documents": { "/work/trace-wallet.opendesign": "69496db79bcd" }
         },
         {
           "by": "second",
@@ -1816,7 +1856,7 @@
             "deletedCount": 10,
             "file": "/work/trace-wallet.opendesign"
           },
-          "documents": { "/work/trace-wallet.opendesign": "c340c6579ea5" }
+          "documents": { "/work/trace-wallet.opendesign": "b14161038a05" }
         },
         {
           "by": "builder",
@@ -1829,7 +1869,7 @@
             "olderDropped": false,
             "file": "/work/trace-wallet.opendesign"
           },
-          "documents": { "/work/trace-wallet.opendesign": "59e450376fb7" }
+          "documents": { "/work/trace-wallet.opendesign": "69496db79bcd" }
         },
         {
           "by": "builder",
@@ -1840,7 +1880,7 @@
               {
                 "id": "checkpoint-1-s2",
                 "name": "Before the try",
-                "time": "2026-01-01T00:01:31.000Z",
+                "time": "2026-01-01T00:01:35.000Z",
                 "entries": 0
               }
             ]
@@ -1861,49 +1901,49 @@
           "does": "create_page",
           "with": { "name": "Burst 1" },
           "reply": { "pageId": "3f-s2", "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "d55df7c7bb7f" }
+          "documents": { "/work/trace-wallet.opendesign": "47711500ef9b" }
         },
         {
           "by": "builder",
           "does": "create_page",
           "with": { "name": "Burst 2" },
           "reply": { "pageId": "3g-s2", "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "2676024156c6" }
+          "documents": { "/work/trace-wallet.opendesign": "0b4c2bcda231" }
         },
         {
           "by": "second",
           "does": "create_page",
           "with": { "name": "Burst 3" },
           "reply": { "pageId": "3h-s2", "file": "/work/trace-wallet.opendesign" },
-          "documents": { "/work/trace-wallet.opendesign": "8c01235424a7" }
+          "documents": { "/work/trace-wallet.opendesign": "1734352b77d6" }
         },
         {
           "by": "human",
           "does": "undo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "2676024156c6" }
+          "documents": { "/work/trace-wallet.opendesign": "0b4c2bcda231" }
         },
         {
           "by": "human",
           "does": "undo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "59e450376fb7" }
+          "documents": { "/work/trace-wallet.opendesign": "69496db79bcd" }
         },
         {
           "by": "human",
           "does": "redo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "2676024156c6" }
+          "documents": { "/work/trace-wallet.opendesign": "0b4c2bcda231" }
         },
         {
           "by": "human",
           "does": "redo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "8c01235424a7" }
+          "documents": { "/work/trace-wallet.opendesign": "1734352b77d6" }
         },
         {
           "by": "observer",
@@ -2153,7 +2193,7 @@
           "does": "set_text",
           "with": { "nodeId": "5-s2", "text": "The copy's", "file": "/work/trace-copy.opendesign" },
           "reply": {},
-          "documents": { "/work/trace-copy.opendesign": "0b9edb5763c1" }
+          "documents": { "/work/trace-copy.opendesign": "f7bc35b262dc" }
         },
         {
           "by": "builder",
@@ -2164,14 +2204,14 @@
             "file": "/work/trace-wallet.opendesign"
           },
           "reply": {},
-          "documents": { "/work/trace-wallet.opendesign": "a93745d10c46" }
+          "documents": { "/work/trace-wallet.opendesign": "8f2a320c2a3a" }
         },
         {
           "by": "builder",
           "does": "create_page",
           "with": { "name": "Aside", "file": "/work/trace-wallet.opendesign" },
           "reply": { "pageId": "3i-s2" },
-          "documents": { "/work/trace-wallet.opendesign": "191160f39a22" }
+          "documents": { "/work/trace-wallet.opendesign": "67224e31eabe" }
         },
         {
           "by": "second",
@@ -2184,14 +2224,14 @@
             "file": "/work/trace-copy.opendesign"
           },
           "reply": { "nodeId": "1-s3" },
-          "documents": { "/work/trace-copy.opendesign": "c2ea8f4ce773" }
+          "documents": { "/work/trace-copy.opendesign": "db89bed40169" }
         },
         {
           "by": "second",
           "does": "set_styles",
           "with": { "nodeIds": ["1-s3"], "style": "padding: 4px" },
           "reply": { "diagnostics": [], "file": "/work/trace-copy.opendesign" },
-          "documents": { "/work/trace-copy.opendesign": "0d79fa71e7ec" }
+          "documents": { "/work/trace-copy.opendesign": "417c82bc44bd" }
         },
         {
           "by": "second",
@@ -2219,14 +2259,14 @@
           "does": "undo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "a93745d10c46" }
+          "documents": { "/work/trace-wallet.opendesign": "8f2a320c2a3a" }
         },
         {
           "by": "human",
           "does": "redo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "191160f39a22" }
+          "documents": { "/work/trace-wallet.opendesign": "67224e31eabe" }
         },
         {
           "by": "second",
@@ -2329,7 +2369,7 @@
             "file": "/work/trace-copy.opendesign"
           },
           "reply": {},
-          "documents": { "/work/trace-renamed.opendesign": "60e2aa991a77" }
+          "documents": { "/work/trace-renamed.opendesign": "fbf0e9d4cd89" }
         },
         {
           "by": "observer",
@@ -2355,7 +2395,7 @@
           "does": "set_styles",
           "with": { "nodeIds": ["1-s3"], "style": "padding: 8px" },
           "reply": { "diagnostics": [], "file": "/work/trace-renamed.opendesign" },
-          "documents": { "/work/trace-renamed.opendesign": "1ac26981a898" }
+          "documents": { "/work/trace-renamed.opendesign": "8d46d4283238" }
         },
         {
           "by": "second",
@@ -2408,7 +2448,7 @@
           "by": "human",
           "does": "rename",
           "with": { "file": "/work/trace-renamed.opendesign", "name": "trace-moved" },
-          "documents": { "/work/trace-moved.opendesign": "6c2fb51f3020" }
+          "documents": { "/work/trace-moved.opendesign": "0b03efba1fee" }
         },
         {
           "by": "second",
@@ -2594,7 +2634,7 @@
             "file": "/work/trace-moved.opendesign"
           },
           "reply": {},
-          "documents": { "/work/trace-moved.opendesign": "18ec2afe71f3" }
+          "documents": { "/work/trace-moved.opendesign": "87f8b61551ff" }
         },
         {
           "by": "builder",
@@ -2623,7 +2663,7 @@
             },
             "file": "/work/trace-wallet.opendesign"
           },
-          "documents": { "/work/trace-wallet.opendesign": "9ab6ee26191f" }
+          "documents": { "/work/trace-wallet.opendesign": "bd5bf3b370e4" }
         },
         {
           "by": "builder",
@@ -2658,14 +2698,14 @@
           "does": "undo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "191160f39a22" }
+          "documents": { "/work/trace-wallet.opendesign": "67224e31eabe" }
         },
         {
           "by": "human",
           "does": "redo",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": { "ok": true },
-          "documents": { "/work/trace-wallet.opendesign": "9ab6ee26191f" }
+          "documents": { "/work/trace-wallet.opendesign": "bd5bf3b370e4" }
         },
         {
           "by": "builder",
@@ -2681,7 +2721,7 @@
             "changeCount": 5,
             "olderDropped": false
           },
-          "documents": { "/work/trace-wallet.opendesign": "1b91bcd9550e" }
+          "documents": { "/work/trace-wallet.opendesign": "f9863e40e253" }
         },
         {
           "by": "builder",
@@ -2704,7 +2744,7 @@
             "file": "/work/trace-wallet.opendesign"
           },
           "reply": {},
-          "documents": { "/work/trace-wallet.opendesign": "43ec0d9ae332" }
+          "documents": { "/work/trace-wallet.opendesign": "462704febb0c" }
         },
         {
           "by": "builder",
@@ -2865,17 +2905,17 @@
                 "3d-s2": {
                   "author": { "id": "builder", "kind": "agent" },
                   "text": "360 px wide now.",
-                  "time": "2026-01-01T00:01:19.000Z"
+                  "time": "2026-01-01T00:01:23.000Z"
                 },
                 "3e-s2": {
                   "author": { "kind": "human" },
                   "text": "Thanks.",
-                  "time": "2026-01-01T00:01:22.000Z"
+                  "time": "2026-01-01T00:01:26.000Z"
                 }
               },
               "resolved": true,
               "text": "Wider, please",
-              "time": "2026-01-01T00:01:11.000Z"
+              "time": "2026-01-01T00:01:15.000Z"
             }
           },
           "meta": {},
@@ -3253,27 +3293,27 @@
           "does": "undo until nothing is left",
           "with": { "file": "/work/trace-wallet.opendesign" },
           "reply": [
-            "1b91bcd9550e",
-            "9ab6ee26191f",
-            "191160f39a22",
-            "a93745d10c46",
-            "8c01235424a7",
-            "2676024156c6",
-            "59e450376fb7",
-            "c340c6579ea5",
-            "59e450376fb7",
-            "7306c62889dd",
-            "9d13de873861",
-            "0be0d83761b9",
-            "f96d4635b45f",
-            "5bc5a6ecf2b4",
-            "484e0343cb27",
-            "f550ee31d0d1",
-            "354952a6793a",
-            "62740719ea3a",
-            "d77fc2d52225",
-            "a56da676e505",
-            "d0e712374a23",
+            "f9863e40e253",
+            "bd5bf3b370e4",
+            "67224e31eabe",
+            "8f2a320c2a3a",
+            "1734352b77d6",
+            "0b4c2bcda231",
+            "69496db79bcd",
+            "b14161038a05",
+            "69496db79bcd",
+            "fbc6073d2992",
+            "d265ad460b31",
+            "98490a48cdd6",
+            "f5ee3acffacc",
+            "e4cb2db72ec7",
+            "78d2d4226e61",
+            "bd16c899318a",
+            "4a832f380112",
+            "91677906540b",
+            "2dbf550bada7",
+            "e47b051dcdcd",
+            "a4be51b80014",
             "f01b26327272",
             "ad4c15e926f5",
             "761efed198ee",
@@ -3347,60 +3387,60 @@
             "761efed198ee",
             "ad4c15e926f5",
             "f01b26327272",
-            "d0e712374a23",
-            "a56da676e505",
-            "d77fc2d52225",
-            "62740719ea3a",
-            "354952a6793a",
-            "f550ee31d0d1",
-            "484e0343cb27",
-            "5bc5a6ecf2b4",
-            "f96d4635b45f",
-            "0be0d83761b9",
-            "9d13de873861",
-            "7306c62889dd",
-            "59e450376fb7",
-            "c340c6579ea5",
-            "59e450376fb7",
-            "2676024156c6",
-            "8c01235424a7",
-            "a93745d10c46",
-            "191160f39a22",
-            "9ab6ee26191f",
-            "1b91bcd9550e",
-            "43ec0d9ae332"
+            "a4be51b80014",
+            "e47b051dcdcd",
+            "2dbf550bada7",
+            "91677906540b",
+            "4a832f380112",
+            "bd16c899318a",
+            "78d2d4226e61",
+            "e4cb2db72ec7",
+            "f5ee3acffacc",
+            "98490a48cdd6",
+            "d265ad460b31",
+            "fbc6073d2992",
+            "69496db79bcd",
+            "b14161038a05",
+            "69496db79bcd",
+            "0b4c2bcda231",
+            "1734352b77d6",
+            "8f2a320c2a3a",
+            "67224e31eabe",
+            "bd5bf3b370e4",
+            "f9863e40e253",
+            "462704febb0c"
           ],
-          "documents": { "/work/trace-wallet.opendesign": "43ec0d9ae332" }
+          "documents": { "/work/trace-wallet.opendesign": "462704febb0c" }
         },
         {
           "by": "human",
           "does": "undo until nothing is left",
           "with": { "file": "/work/trace-moved.opendesign" },
           "reply": [
-            "6c2fb51f3020",
-            "1ac26981a898",
-            "60e2aa991a77",
-            "0d79fa71e7ec",
-            "c2ea8f4ce773",
-            "0b9edb5763c1",
-            "8c01235424a7"
+            "0b03efba1fee",
+            "8d46d4283238",
+            "fbf0e9d4cd89",
+            "417c82bc44bd",
+            "db89bed40169",
+            "f7bc35b262dc",
+            "1734352b77d6"
           ],
-          "documents": { "/work/trace-moved.opendesign": "8c01235424a7" }
+          "documents": { "/work/trace-moved.opendesign": "1734352b77d6" }
         },
         {
           "by": "human",
           "does": "redo until nothing is left",
           "with": { "file": "/work/trace-moved.opendesign" },
           "reply": [
-            "0b9edb5763c1",
-            "c2ea8f4ce773",
-            "0d79fa71e7ec",
-            "60e2aa991a77",
-            "1ac26981a898",
-            "6c2fb51f3020",
-            "18ec2afe71f3"
+            "f7bc35b262dc",
+            "db89bed40169",
+            "417c82bc44bd",
+            "fbf0e9d4cd89",
+            "8d46d4283238",
+            "0b03efba1fee",
+            "87f8b61551ff"
           ],
-          "documents": { "/work/trace-moved.opendesign": "18ec2afe71f3" }
+          "documents": { "/work/trace-moved.opendesign": "87f8b61551ff" }
         }
       ]
     },
@@ -3417,7 +3457,7 @@
           "does": "set_text",
           "with": { "nodeId": "5-s2", "text": "Ours", "file": "/work/trace-wallet.opendesign" },
           "reply": {},
-          "documents": { "/work/trace-wallet.opendesign": "47f2f0abd02b" }
+          "documents": { "/work/trace-wallet.opendesign": "7f0156c042f1" }
         },
         {
           "by": "human",
@@ -3559,7 +3599,7 @@
               }
             ]
           },
-          "documents": { "/work/trace-wallet.opendesign": "eb9d1c402a60" }
+          "documents": { "/work/trace-wallet.opendesign": "888c944aa36a" }
         },
         {
           "by": "human",
@@ -3654,7 +3694,7 @@
               }
             ]
           },
-          "documents": { "/work/received/trace-wallet.opendesign": "821bdbb59352" }
+          "documents": { "/work/received/trace-wallet.opendesign": "d5113b2116ac" }
         },
         {
           "by": "builder",
@@ -3665,7 +3705,7 @@
             "file": "/work/received/trace-wallet.opendesign"
           },
           "reply": { "diagnostics": [] },
-          "documents": { "/work/received/trace-wallet.opendesign": "35714f034d26" }
+          "documents": { "/work/received/trace-wallet.opendesign": "6bb4ccb8b23f" }
         },
         {
           "by": "observer",
@@ -3703,17 +3743,17 @@
                 "3d-s2": {
                   "author": { "id": "builder", "kind": "agent" },
                   "text": "360 px wide now.",
-                  "time": "2026-01-01T00:01:19.000Z"
+                  "time": "2026-01-01T00:01:23.000Z"
                 },
                 "3e-s2": {
                   "author": { "kind": "human" },
                   "text": "Thanks.",
-                  "time": "2026-01-01T00:01:22.000Z"
+                  "time": "2026-01-01T00:01:26.000Z"
                 }
               },
               "resolved": true,
               "text": "Wider, please",
-              "time": "2026-01-01T00:01:11.000Z"
+              "time": "2026-01-01T00:01:15.000Z"
             }
           },
           "meta": {},
