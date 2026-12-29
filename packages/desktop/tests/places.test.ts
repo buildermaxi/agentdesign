@@ -9,6 +9,7 @@ import { fakeCredentials } from "./fake-credentials.ts";
 
 const HOME = "https://design.example.com";
 const SHOP: RemotePlace = { origin: HOME, project: "5a0b" };
+const SINCE = "2026-12-29T14:32:00.000Z";
 const BANK: RemotePlace = { origin: HOME, project: "7c1d" };
 const ann: Account = {
   id: "a1",
@@ -146,7 +147,7 @@ test("what a former place still says is heard by nobody", async () => {
   local!.events.onReached({} as Reached, false);
   local!.events.report("late");
   shop!.remote!.ask({ message: null, busy: false });
-  shop!.remote!.onAway({ answers: false, message: "late" });
+  shop!.remote!.onAway({ step: "network", since: SINCE, message: "late" });
   shop!.remote!.onAccount({ account: ann, project: "Shop", writes: true });
   expect(h.said).toEqual([]);
   expect(h.places.away).toBeNull();
@@ -169,9 +170,10 @@ test("a server that is away is told, until it is back", () => {
   const at = readRemoteAddress(`${HOME}/projects/5a0b`);
   const h = harness(at);
   const { onAway } = h.links[0]!.remote!;
-  onAway({ answers: false, message: "It does not answer." });
-  expect(h.places.report().away).toEqual({ answers: false, message: "It does not answer." });
-  onAway({ answers: true, message: "Something else does." });
+  const away = { step: "network", since: SINCE, message: "It does not answer." } as const;
+  onAway(away);
+  expect(h.places.report().away).toEqual(away);
+  onAway({ step: "server", since: SINCE, message: "Something else does." });
   onAway(null);
   expect(h.places.report().away).toBeNull();
   expect(h.said).toEqual([
@@ -184,7 +186,7 @@ test("a server that is away is told, until it is back", () => {
 
 test("an address that is no project's is told as such, with this machine to go to", async () => {
   const h = harness("https://design.example.com is not the address of a project.");
-  h.links[0]!.remote!.onAway({ answers: false, message: "It is not one." });
+  h.links[0]!.remote!.onAway({ step: "server", since: SINCE, message: "It is not one." });
   expect(h.places.report()).toMatchObject({ here: null, away: { message: "It is not one." } });
   expect(await h.places.goTo(null)).toBe(true);
   expect(h.places.report().away).toBeNull();

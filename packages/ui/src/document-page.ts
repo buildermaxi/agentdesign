@@ -91,8 +91,12 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
     switch (message.type) {
       case "document":
         if (following === null) follow(message.path);
-        // Told again by a window whose person signed in again: what the server let go of goes on.
+        // Told again by a window whose server is there again, its person signed in: what the server let
+        // go of goes on, and what waits for it waits no longer.
         else if (lostAccess(following)) following.renew();
+        else if (following.shared.client.status.state === "connecting") {
+          following.shared.client.retry();
+        }
         return;
       case "link-opened":
       case "link-text":

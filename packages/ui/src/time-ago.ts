@@ -11,6 +11,15 @@ export function timeAgo(iso: string, now: number): string {
   return `on ${iso.slice(0, 10)}`;
 }
 
+/** `29 Dec, 14:32`, where the person is: when something that lasts began. */
+export const timeAt = (time: number): string =>
+  new Date(time).toLocaleString(undefined, {
+    day: "numeric",
+    month: "short",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 /** The midnight that began the day of `time`, in the local time zone. */
 function startOfDay(time: number): number {
   return new Date(time).setHours(0, 0, 0, 0);

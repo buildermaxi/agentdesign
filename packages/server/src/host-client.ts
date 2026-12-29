@@ -61,6 +61,8 @@ export type HostClient = {
 export type NotThere = {
   ok: false;
   reason: "nothing" | "other" | "signed-out" | "no-access" | "elsewhere";
+  /** With `nothing`: it was reached, or what is in front of it, which said that it failed. */
+  reached?: true;
   message: string;
 };
 
@@ -281,7 +283,8 @@ export function whyRefused(
     );
   }
   if (status >= 500 || status === 408 || status === 429) {
-    return refused("nothing", `${address} does not answer: ${said ?? `HTTP ${status}.`}`);
+    const why = `${address} does not answer: ${said ?? `HTTP ${status}.`}`;
+    return { ...refused("nothing", why), reached: true };
   }
   return other(`${address} is not ${wanted}.`);
 }

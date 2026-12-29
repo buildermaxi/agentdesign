@@ -48,12 +48,14 @@ export {
 } from "./css-styles.ts";
 export { compactStyles } from "./css-compact.ts";
 export {
+  type AwayStep,
   type CodeAnswer,
   type CodePart,
   type GivenCode,
   isAccessText,
   isServerOrigin,
   MAX_SERVERS,
+  type PlaceAway,
   type PlacesReport,
   type PlaceText,
   readRemotePlace,
