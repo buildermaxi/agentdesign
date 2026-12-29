@@ -3,10 +3,11 @@
 // Node), the server with no window (`serve.mjs`, Node) and what says who may reach a remote one
 // (`access.mjs`, Node). `--smoke` also builds the smoke test's Electron entry, `--perf` the perf
 // measurements' (`bun run perf`), `--latency` the page of a far host and the entry that drives it
-// (`bun run latency`). `--serve` builds what a machine with no app needs, and nothing else.
+// (`bun run latency`). `bun run dev:fixture` builds its own in a folder of its own (`fixture.ts`).
+// `--serve` builds what a machine with no app needs, and nothing else.
 
 import { cp, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 
 const root = join(import.meta.dir, "..");
 export const DIST = join(root, "dist");
@@ -109,6 +110,13 @@ const PERF: Bundle = {
   format: "esm",
 };
 
+/** The app of `bun run dev:fixture`. */
+const FIXTURE: Bundle = {
+  ...SMOKE,
+  entry: join(desktop, "tests/fixture/main.ts"),
+  name: "fixture.mjs",
+};
+
 /** The page of a far host (#267), under the names `index.html` loads, and its entry. */
 const LATENCY: Bundle[] = [
   {
@@ -131,19 +139,25 @@ export async function build(options: {
   smoke: boolean;
   perf?: boolean;
   latency?: boolean;
+  fixture?: boolean;
+  /** The folder it goes in, emptied first: `dist/` unless given. */
+  into?: string;
 }): Promise<boolean> {
-  await rm(DIST, { recursive: true, force: true });
+  const { into = DIST } = options;
+  await rm(into, { recursive: true, force: true });
   const bundles = [
     ...BUNDLES,
     ...(options.smoke ? [SMOKE] : []),
     ...(options.smoke || options.perf === true ? [DRIVEN_SERVER] : []),
     ...(options.perf === true ? [PERF] : []),
     ...(options.latency === true ? LATENCY : []),
+    ...(options.fixture === true ? [FIXTURE] : []),
   ];
-  if (!(await bundleAll(bundles))) return false;
-  await Promise.all(["renderer", ...(options.latency === true ? ["latency"] : [])].map(copyPage));
+  if (!(await bundleAll(bundles, { into }))) return false;
+  const pages = ["renderer", ...(options.latency === true ? ["latency"] : [])];
+  await Promise.all(pages.map((page) => copyPage(page, into)));
   // Rendered from `icon.svg` beside it.
-  await cp(join(desktop, "assets/icon.png"), join(DIST, "icon.png"));
+  await cp(join(desktop, "assets/icon.png"), join(into, "icon.png"));
   return true;
 }
 
@@ -151,14 +165,14 @@ export async function build(options: {
  * What a page is besides its script. The icon is the one a browser shows (`page-files.ts`), the font
  * the interface's (#289), with the license it is given under.
  */
-async function copyPage(page: string): Promise<void> {
+async function copyPage(page: string, into = DIST): Promise<void> {
   await Promise.all([
     ...["index.html", "renderer.css"].map((file) =>
-      cp(join(ui, "src", file), join(DIST, page, file)),
+      cp(join(ui, "src", file), join(into, page, file)),
     ),
-    cp(join(desktop, "assets/icon.png"), join(DIST, page, "icon.png")),
-    cp(join(ui, "assets/geist/Geist-Variable.woff2"), join(DIST, page, "renderer.woff2")),
-    cp(join(ui, "assets/geist/LICENSE.txt"), join(DIST, page, "renderer.woff2.LICENSE.txt")),
+    cp(join(desktop, "assets/icon.png"), join(into, page, "icon.png")),
+    cp(join(ui, "assets/geist/Geist-Variable.woff2"), join(into, page, "renderer.woff2")),
+    cp(join(ui, "assets/geist/LICENSE.txt"), join(into, page, "renderer.woff2.LICENSE.txt")),
   ]);
 }
 
@@ -169,7 +183,7 @@ async function copyPage(page: string): Promise<void> {
  */
 export async function buildServe({ elsewhere = false } = {}): Promise<boolean> {
   const external = elsewhere ? ["playwright-core"] : [];
-  if (!(await bundleAll([SERVE, ACCESS, CLI, BRIDGE, RENDERER], external))) return false;
+  if (!(await bundleAll([SERVE, ACCESS, CLI, BRIDGE, RENDERER], { external }))) return false;
   await copyPage("renderer");
   return true;
 }
@@ -178,13 +192,13 @@ export const buildParity = () => bundleAll([PARITY]);
 
 async function bundleAll(
   bundles: readonly Bundle[],
-  external: readonly string[] = [],
+  { external = [], into = DIST }: { external?: readonly string[]; into?: string } = {},
 ): Promise<boolean> {
   const results = await Promise.all(
     bundles.map((bundle) =>
       Bun.build({
         entrypoints: [bundle.entry],
-        outdir: bundle.outdir,
+        outdir: join(into, relative(DIST, bundle.outdir)),
         naming: bundle.name,
         target: bundle.target,
         format: bundle.format,

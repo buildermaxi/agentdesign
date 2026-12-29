@@ -53,21 +53,32 @@ export const TEST_VAULT: NonNullable<AppOptions["vault"]> = {
 };
 
 /** `agentdesign access`, in a process of its own: what it says. */
-function access({ distDir, folder }: RemotePlace, ...args: string[]): string {
+export function access(
+  { distDir, folder }: Pick<RemotePlace, "distDir" | "folder">,
+  ...args: string[]
+): string {
   const asked = [join(distDir, "access.mjs"), join(folder, "data"), ...args];
   const { stdout, stderr, status } = spawnSync("node", asked, { encoding: "utf8" });
   assertEqual(status, 0, `agentdesign access ${args[0]}: ${stderr}`);
   return stdout;
 }
 /** A token of `name`, and what it is known by. */
-function tokenOf(place: RemotePlace, name: string): { token: string; id: string } {
+export function tokenOf(
+  place: Pick<RemotePlace, "distDir" | "folder">,
+  name: string,
+): { token: string; id: string } {
   const [token = "", said = ""] = access(place, "token", name).split("\n");
   const id = /The token ([0-9a-f]{16})/.exec(said)?.[1];
   assert(id !== undefined, "no token was given", said);
   return { token, id };
 }
 
-export async function startRemote({ distDir, folder, port, origin }: RemotePlace) {
+export async function startRemote({
+  distDir,
+  folder,
+  port,
+  origin,
+}: Pick<RemotePlace, "distDir" | "folder" | "port" | "origin">) {
   const asked = ["--remote", join(folder, "data"), "--url", origin];
   const child = spawn("node", [join(distDir, "serve.mjs"), ...asked, "--port", String(port)], {
     stdio: ["ignore", "pipe", "inherit"],
@@ -82,6 +93,8 @@ export async function startRemote({ distDir, folder, port, origin }: RemotePlace
   }
   assert(line.startsWith("Serving"), "the remote server did not start", line);
   return {
+    /** What it said once it was up: its address. */
+    line,
     async stop() {
       child.kill("SIGTERM");
       return exited;

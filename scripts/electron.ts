@@ -11,20 +11,25 @@ function electronPath(): string {
 }
 
 /**
- * Runs `electron dist/<entry> ...args` and resolves with its exit code. On Linux with no display,
- * it runs under `xvfb-run`, on a screen of `screen` (`<width>x<height>x<depth>`) if given, else
- * xvfb's default. Never with `--no-sandbox`.
+ * The command that is `electron ...args`. On Linux with no display, it runs under `xvfb-run`, on a screen
+ * of `screen` (`<width>x<height>x<depth>`) if given, else xvfb's default. Never with `--no-sandbox`.
  */
+export function electronCommand(args: readonly string[], screen?: string): string[] {
+  const command = [electronPath(), ...args];
+  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    const size = screen === undefined ? [] : ["--server-args", `-screen 0 ${screen}`];
+    return ["xvfb-run", "--auto-servernum", ...size, ...command];
+  }
+  return command;
+}
+
+/** Runs `electron dist/<entry> ...args` (`electronCommand`) and resolves with its exit code. */
 export async function runElectron(
   entry: string,
   args: readonly string[],
   screen?: string,
 ): Promise<number> {
-  let command = [electronPath(), join(DIST, entry), ...args];
-  if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
-    const size = screen === undefined ? [] : ["--server-args", `-screen 0 ${screen}`];
-    command = ["xvfb-run", "--auto-servernum", ...size, ...command];
-  }
+  const command = electronCommand([join(DIST, entry), ...args], screen);
   const child = Bun.spawn(command, { stdio: ["inherit", "inherit", "inherit"] });
   return child.exited;
 }
