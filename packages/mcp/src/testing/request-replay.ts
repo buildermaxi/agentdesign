@@ -1,5 +1,6 @@
 import {
   type Author,
+  type Comment,
   createDocument,
   createSession,
   diffDocuments,
@@ -9,7 +10,6 @@ import {
   serializeDocument,
 } from "@opendesign/core";
 import { promises as fs } from "node:fs";
-import { MAX_WAIT_MS } from "../changes.ts";
 import { connectAgent, expectSame, type ToolResult } from "./agent.ts";
 
 /**
@@ -213,22 +213,40 @@ async function wholeRequest(play: Play): Promise<void> {
   await reply(play);
 }
 
-/** The person edits `nodeId` while the agent listens: it hears of that change. */
-async function personEdits(play: Play, nodeId: NodeId, layer: string): Promise<void> {
+/** How often an agent that waits for a person names its transaction: unused, it would end (`idleMs`). */
+const KEEP_MS = 1000;
+
+/**
+ * The person edits `nodeId` while the agent listens: it hears of that change, and goes on once it is the
+ * one asked for. `staged`: the transaction it has open meanwhile.
+ */
+async function personEdits(
+  play: Play,
+  nodeId: NodeId,
+  layer: string,
+  staged?: string,
+): Promise<void> {
   const { host, call, file } = play;
   let since = (await call("wait_for_changes", { file, timeoutMs: 0 })).cursor;
   await host.edit({ file, nodeId, layer, opacity: OPACITY });
   const deadline = Date.now() + (host.patienceMs ?? PATIENCE_MS);
   for (;;) {
     const left = deadline - Date.now();
-    assert(left > 0, `The agent never heard of the person's edit of “${layer}”.`);
-    const timeoutMs = Math.min(left, MAX_WAIT_MS);
+    assert(left > 0, `The agent never heard that the opacity of “${layer}” is ${OPACITY}.`);
+    const timeoutMs = Math.min(left, KEEP_MS);
+    // oxlint-disable-next-line no-await-in-loop -- before each wait
+    if (staged !== undefined) await call("get_transaction_diff", { transactionId: staged });
     // oxlint-disable-next-line no-await-in-loop -- listens again until it hears it
     const heard = (await call("wait_for_changes", { file, since, timeoutMs })) as {
       cursor: string;
       changes: { nodes?: { id: string }[] }[];
     };
-    if (heard.changes.some(({ nodes }) => nodes?.some(({ id }) => id === nodeId))) return;
+    if (heard.changes.some(({ nodes }) => nodes?.some(({ id }) => id === nodeId))) {
+      // oxlint-disable-next-line no-await-in-loop -- once, for each edit of that layer
+      const { nodes } = await call("get_node", { file, nodeIds: [nodeId] });
+      const [node] = nodes as { styles: Record<string, string> }[];
+      if (node?.styles.opacity === OPACITY) return;
+    }
     since = heard.cursor;
   }
 }
@@ -245,12 +263,16 @@ async function poll<T>(ms: number, look: () => Promise<T | null>): Promise<T | n
   }
 }
 
-/** Waits until the agent may write (`may`) or no longer may: claiming again changes nothing else. */
-async function untilWrites(host: ReplayHost, design: Design, may: boolean): Promise<void> {
-  const { file, comment: commentId } = design;
+/**
+ * Waits until the agent may write (`may`) or no longer may: claiming again changes nothing else. Its
+ * transaction `staged` is kept open for as long as it may name it.
+ */
+async function untilWrites(play: Play, staged: string, may: boolean): Promise<void> {
+  const { host, file, comment: commentId } = play;
   const reached = await poll(host.patienceMs ?? PATIENCE_MS, async () => {
+    await play.call("get_transaction_diff", { transactionId: staged }).catch(() => null);
     // A connection each time, as an agent makes once it was cut.
-    const writes = await withAgent(host, design, ({ call }) =>
+    const writes = await withAgent(host, play, ({ call }) =>
       call("claim_comment", { file, commentId }),
     ).then(
       () => true,
@@ -273,9 +295,10 @@ function read(text: string): Document {
  * Why the file does not hold what agents read, or `null`: the two agree. `patient`: a save that failed is
  * given the time of the next one.
  */
-async function notSaved({ call, file, path }: Play, patient = false): Promise<string | null> {
+async function notSaved(play: Play, patient = false): Promise<string | null> {
+  const { call, file, path } = play;
   let problem = "the file never held what agents read";
-  const said = await poll(SAVE_MS, async () => {
+  const said = await poll(Math.min(SAVE_MS, play.host.patienceMs ?? SAVE_MS), async () => {
     const onDisk = read(await fs.readFile(path, "utf8"));
     const nodeIds = Object.keys(onDisk.nodes);
     const known = await call("get_node", { file, nodeIds }).then(
@@ -295,17 +318,41 @@ async function notSaved({ call, file, path }: Play, patient = false): Promise<st
         JSON.stringify(sorted(onDisk.nodes[nodeIds[i]!]?.styles ?? {})),
     );
     // A reply and a resolution are saved apart from the styles, by a host that answers first.
-    const { comments } = (await call("get_comments", { file })) as {
-      comments: { id: string; resolved: boolean; replies: unknown[] }[];
-    };
-    const told = comments.every(({ id, resolved, replies }) => {
-      const one = onDisk.comments[id];
-      return one?.resolved === resolved && Object.keys(one.replies).length === replies.length;
+    const { comments } = (await call("get_comments", { file })) as { comments: ToldComment[] };
+    const told = comments.every((comment) => {
+      const one = onDisk.comments[comment.id];
+      return (
+        one !== undefined &&
+        commentText(one, Object.entries(one.replies)) ===
+          commentText(
+            comment,
+            comment.replies.map((answer) => [answer.id, answer]),
+          )
+      );
     });
     return same === true && told ? { problem: null } : null;
   });
   return said === null ? problem : said.problem;
 }
+
+type Written = Pick<Comment, "text" | "author" | "time">;
+/** A comment as `get_comments` tells of it. */
+type ToldComment = Written & {
+  id: string;
+  resolved: boolean;
+  replies: (Written & { id: string })[];
+};
+/** All that was written in a comment, its replies in the order of their IDs, to compare. */
+const commentText = (
+  comment: Written & { resolved: boolean },
+  replies: readonly (readonly [string, Written])[],
+) =>
+  JSON.stringify([
+    written(comment),
+    comment.resolved,
+    replies.toSorted(([a], [b]) => (a < b ? -1 : 1)).map(([id, one]) => [id, written(one)]),
+  ]);
+const written = ({ text, author, time }: Written) => [text, sorted(author), time];
 const sorted = (record: Readonly<Record<string, string>>) =>
   Object.entries(record).toSorted(([a], [b]) => (a < b ? -1 : 1));
 
@@ -384,7 +431,7 @@ const CASES: readonly Script[] = [
     async play(play) {
       await claim(play);
       const transactionId = await preview(play);
-      await personEdits(play, play.note, "Note");
+      await personEdits(play, play.note, "Note", transactionId);
       const theirs = await saved(play);
       const caught = await refusal(commit(play, transactionId));
       assert(caught.startsWith("changed-since-begin"), `Refused for another reason: ${caught}`);
@@ -454,9 +501,13 @@ const CASES: readonly Script[] = [
       const theirs = await saved(play);
       const stale = html.replace(/style="/, `style="${STYLE}; `);
       await call("insert_html", { file, replace: button, html: stale, forComment: comment });
-      const caught = differences(withRequest(theirs, play), await saved(play));
+      const after = await saved(play);
+      const caught = differences(withRequest(theirs, play), after);
       assert(caught !== null, "The comparison does not see the edit that was lost.");
-      return caught;
+      // Another node took its place: the edit itself must be what is gone.
+      const now = Object.values(after.nodes).find(({ name }) => name === "Pay");
+      assert(now !== undefined && now.styles.opacity === undefined, "The edit was not lost.");
+      return `the opacity of “Pay” is lost: ${caught}`;
     },
   },
   {
@@ -500,13 +551,17 @@ const ACCESS_CASES: readonly Script[] = [
       const transactionId = await preview(play);
       const before = await fs.readFile(play.path, "utf8");
       await access.take();
-      await untilWrites(host, play, false);
+      await untilWrites(play, transactionId, false);
       const caught = await refusal(commit(play, transactionId));
       expectSame("the file", await fs.readFile(play.path, "utf8"), before);
       await access.give();
-      await untilWrites(host, play, true);
+      await untilWrites(play, transactionId, true);
       await withAgent(host, play, async (again) => {
-        await commit(again, transactionId);
+        // Unused for too long meanwhile, it ended: the change is staged again.
+        await commit(again, transactionId).catch(async (error: unknown) => {
+          if (!(error instanceof Refused) || error.reason !== "transaction-ended") throw error;
+          return commit(again, await preview(again));
+        });
         await reply(again);
         expectDocument(withRequest(read(play.text), play), await saved(again));
       });

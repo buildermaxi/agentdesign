@@ -14,7 +14,7 @@ import { expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { startAppHost } from "../src/app-host.ts";
+import { type AppHostTests, startAppHost } from "../src/app-host.ts";
 import { writeDesignFile } from "../src/asset-usage.ts";
 import { serve } from "../src/serve.ts";
 import { NO_RENDERS, output, startRemote } from "./remote-fixtures.ts";
@@ -36,7 +36,7 @@ const caught = (results: readonly ReplayResult[]) =>
 const CAUGHT = {
   "stale state": expect.stringContaining("changed-since-begin"),
   "saved content": expect.stringMatching(/changed (on disk|the file)/),
-  "unrelated edits": expect.stringContaining("“Pay” is gone"),
+  "unrelated edits": expect.stringContaining("opacity"),
   "narrow undo": expect.stringContaining("styles.color of “Note”"),
 };
 
@@ -61,7 +61,17 @@ const writeIn =
     return { file: path, path };
   };
 
-test("the app's server: each failing case is caught, each control passes", async () => {
+/** The request replayed on the app's server. `tests`: how it reads, writes and waits. */
+async function playOnApp(
+  tests: AppHostTests,
+  person: {
+    styles?: typeof styles;
+    /** How long they take, the agent listening meanwhile. */
+    after?: (edit: PersonEdit) => number;
+    patienceMs?: number;
+  } = {},
+): Promise<ReplayResult[]> {
+  let results: ReplayResult[] = [];
   await inFolder(async (base) => {
     const designs = join(base, "designs");
     const host = await startAppHost(
@@ -84,39 +94,85 @@ test("the app's server: each failing case is caught, each control passes", async
         closed() {},
         report() {},
       },
-      {
-        // A slow disk: what is read right after an answer is not there yet.
-        writeFile: async (...write) => {
-          await Bun.sleep(150);
-          return writeDesignFile(...write);
-        },
-      },
+      tests,
     );
     try {
-      const url = `${host.origin}/mcp`;
-      const results = await replayRequests({
-        url,
+      results = await replayRequests({
+        url: `${host.origin}/mcp`,
         renders: false,
+        ...(person.patienceMs === undefined ? {} : { patienceMs: person.patienceMs }),
         open: async (name, text) => {
           const design = await writeIn(designs)(name, text);
           await host.workspace.app.open(design.path);
           return design;
         },
         async edit(edit) {
+          const input = (person.styles ?? styles)(edit);
           const document = host.workspace.service.at(edit.file);
-          expect(await document?.human.execute("setStyles", styles(edit))).toMatchObject({
-            ok: true,
-          });
+          const made = Bun.sleep(person.after?.(edit) ?? 0).then(() =>
+            document?.human.execute("setStyles", input),
+          );
+          if (person.after === undefined) expect(await made).toMatchObject({ ok: true });
         },
       });
-      expect(problems(results)).toEqual([]);
-      expect(caught(results)).toEqual(CAUGHT);
-      expect(results).toHaveLength(8);
     } finally {
       const ended = await host.quit([]);
       if (!ended.ok) await host.quit(ended.unsaved);
     }
   });
+  return results;
+}
+
+test("the app's server: each failing case is caught, each control passes", async () => {
+  const results = await playOnApp({
+    // A slow disk: what is read right after an answer is not there yet.
+    writeFile: async (...write) => {
+      await Bun.sleep(150);
+      return writeDesignFile(...write);
+    },
+  });
+  expect(problems(results)).toEqual([]);
+  expect(caught(results)).toEqual(CAUGHT);
+  expect(results).toHaveLength(8);
+}, 60_000);
+
+const failed = (results: readonly ReplayResult[]) =>
+  problems(results).map(({ about, kind }) => `${about}, ${kind}`);
+
+/** What the agent writes too: lost, and nothing would say so. */
+const other: typeof styles = ({ nodeId }) => ({
+  nodeIds: [nodeId],
+  declarations: [{ property: "padding-left", value: "12px" }],
+});
+
+test("a person who edits something else is waited for, and no case passes on it", async () => {
+  const results = await playOnApp({}, { styles: other, patienceMs: 1000 });
+  expect(failed(results)).toEqual([
+    "stale state, failing case",
+    "unrelated edits, control",
+    "unrelated edits, failing case",
+    "narrow undo, control",
+    "narrow undo, failing case",
+  ]);
+}, 60_000);
+
+test("a reply saved with other words is seen", async () => {
+  const results = await playOnApp(
+    {
+      writeFile: (path, text, how) =>
+        writeDesignFile(path, text.replace("Done: 24px", "WRONG: 9px"), how),
+    },
+    { patienceMs: 1000 },
+  );
+  expect(failed(results)).toContain("saved content, control");
+}, 60_000);
+
+test("a person may take longer than a transaction lasts unused", async () => {
+  const results = await playOnApp(
+    { transactions: { idleMs: 2000 } },
+    { after: ({ layer }) => (layer === "Note" ? 3500 : 0) },
+  );
+  expect(problems(results)).toEqual([]);
 }, 60_000);
 
 test("the server of another machine: the same, and what the agent does once its access ended", async () => {

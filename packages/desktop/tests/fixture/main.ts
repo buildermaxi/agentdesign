@@ -12,13 +12,14 @@ import {
   syntheticDesign,
 } from "@opendesign/mcp/testing";
 import { app, type WebContents } from "electron";
-import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
-import { rename, writeFile } from "node:fs/promises";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type RunningApp, startApp } from "../../src/app.ts";
 import { access, startRemote, TEST_VAULT, tokenOf } from "../smoke/remote.ts";
+import { trashOf } from "./trash.ts";
 
 const distDir = dirname(fileURLToPath(import.meta.url));
 const argument = (name: string) =>
@@ -253,6 +254,12 @@ function sceneDesign(): string {
   }
   const path = join(designs, basename(given));
   copyFileSync(given, path);
+  // A design names its images and does not have them; a bundle does, in its zip.
+  if (!/\.zip$/i.test(path) && readFileSync(path, "utf8").includes("asset://")) {
+    say(
+      "Images   not there: only the design was copied. Give a bundle to have them (Export Bundle).",
+    );
+  }
   return path;
 }
 
@@ -275,7 +282,7 @@ async function main(): Promise<void> {
     mcpPort: 0,
     vault: TEST_VAULT,
     askToJoin: async () => false,
-    trashItem: (path) => rename(path, join(folder, "trash", `${Date.now()} ${basename(path)}`)),
+    trashItem: trashOf(folder),
     ...scene.options,
   });
   await scene.enter(running);

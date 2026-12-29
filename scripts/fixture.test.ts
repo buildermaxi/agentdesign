@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fixtureEnv, readFixtureArgs } from "./fixture.ts";
+import { fixtureEnv, readFixtureArgs, replayPassed } from "./fixture.ts";
 
 describe("bun run dev:fixture", () => {
   const plain = { file: null, replay: false, pause: false, remote: false, keep: false };
@@ -23,6 +25,33 @@ describe("bun run dev:fixture", () => {
     expect(readFixtureArgs(["a", "b"], "/x")).toBe("Give one file.");
     expect(readFixtureArgs(["none.opendesign"], "/x")).toBe("/x/none.opendesign is not there.");
     expect(readFixtureArgs(["fixture.ts", "--replay"], import.meta.dir)).toContain("give no file");
+  });
+
+  test("refuses a bundle on the remote server, which opens none", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "agentdesign-args-"));
+    try {
+      await writeFile(join(folder, "b.zip"), "");
+      expect(readFixtureArgs(["b.zip"], folder)).toMatchObject({ file: join(folder, "b.zip") });
+      expect(readFixtureArgs(["b.zip", "--remote"], folder)).toContain("bundle");
+    } finally {
+      await rm(folder, { recursive: true });
+    }
+  });
+
+  test("counts a replay as passed when all of it was played, whatever the app's exit says", async () => {
+    const folder = await mkdtemp(join(tmpdir(), "agentdesign-results-"));
+    const passed = async (results: object[]) => {
+      await writeFile(join(folder, "replay.json"), JSON.stringify(results));
+      return replayPassed(folder);
+    };
+    try {
+      expect(await replayPassed(folder)).toBe(false);
+      expect(await passed([])).toBe(false);
+      expect(await passed([{ about: "a" }, { about: "b", problem: "no" }])).toBe(false);
+      expect(await passed([{ about: "a" }, { about: "b" }])).toBe(true);
+    } finally {
+      await rm(folder, { recursive: true });
+    }
   });
 
   test("gives the app no folder of the person's but the browser it reads", () => {

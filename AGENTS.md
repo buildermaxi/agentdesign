@@ -128,7 +128,7 @@ One change often has several clients: a person in the app or a browser, an agent
 in the PR who can start it, who sees it, and how each recovers.
 
 ## Hard invariants
-- The table above is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
+- The table of "Map" is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
   (isolated installs, see `bunfig.toml`) and by lint. Editing any of those to make an import compile changes the
   architecture: ask first.
 - Import another package as `@opendesign/<name>`, never by relative path.

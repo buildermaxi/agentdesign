@@ -160,3 +160,19 @@ test("a replay that fails keeps its scene, and says where it is", async () => {
   expect(kept).toContain("synthetic stale state control.opendesign");
   expect(existsSync(join(folder, "dist"))).toBe(false);
 }, 120_000);
+
+test("a copy says that the images of its design are not there", async () => {
+  const design = join(base, "photo.opendesign");
+  const image = `"background-image":"url(asset://${"a".repeat(64)})"`;
+  const text = (await readFile(DESIGN, "utf8")).replace(
+    /"display": ?"flex"/,
+    (own) => `${image},${own}`,
+  );
+  expect(text).toContain(image);
+  await writeFile(design, text);
+  const run = start(design);
+  await run.told("Design");
+  expect(await run.told("Images")).toContain("Export Bundle");
+  run.child.kill("SIGINT");
+  await run.code;
+}, 120_000);

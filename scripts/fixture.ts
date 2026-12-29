@@ -12,7 +12,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
@@ -51,6 +51,9 @@ export function readFixtureArgs(args: readonly string[], cwd: string): FixtureAr
   }
   if (asked.pause) asked.replay = true;
   if (asked.replay && asked.file !== null) return "A replay is on synthetic designs: give no file.";
+  if (asked.remote && asked.file !== null && /\.zip$/i.test(asked.file)) {
+    return "The remote server opens no bundle: give the design, or leave --remote out.";
+  }
   if (asked.file !== null && !existsSync(asked.file)) return `${asked.file} is not there.`;
   return asked;
 }
@@ -153,6 +156,16 @@ async function askToKeep(): Promise<boolean> {
   }
 }
 
+/**
+ * Whether the replay of `folder` was played to its end and every case went as it should. The app's exit
+ * code does not say it: a window that is closed midway is an app that ends well.
+ */
+export async function replayPassed(folder: string): Promise<boolean> {
+  const text = await readFile(join(folder, "replay.json"), "utf8").catch(() => "[]");
+  const results = JSON.parse(text) as { problem?: string }[];
+  return results.length > 0 && results.every(({ problem }) => problem === undefined);
+}
+
 /** Runs the fixture and gives its exit code. */
 async function runFixture(asked: FixtureArgs): Promise<number> {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "agentdesign-fixture-")));
@@ -181,6 +194,10 @@ async function runFixture(asked: FixtureArgs): Promise<number> {
     if (stopped) app.stop();
     code = await app.ended;
     if (stopped) return 130;
+    if (asked.replay && code === 0 && !(await replayPassed(folder))) {
+      console.error("\nThe replay did not go to its end.");
+      code = 1;
+    }
     if (code !== 0) keep ||= await askToKeep();
     return code;
   } finally {
