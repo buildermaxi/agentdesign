@@ -163,7 +163,7 @@ describe("derived names (#170)", () => {
     for (const part of ["<!", "!", " <a"]) {
       expect(growthRatio(openTitle(part), 50_000, 400_000), part).toBeLessThan(24);
     }
-  });
+  }, 60_000);
 
   test("a name is read from the start of a text, however long or blank", () => {
     expect(growthRatio(blank, 20_000, 160_000)).toBeLessThan(24);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { createDocument, createSession, type Document, type FontFaceStyle } from "@opendesign/core";
 import {
   createMemoryAssetStore,
@@ -929,7 +929,7 @@ describe("captures wait for the Google families being downloaded", () => {
 
 describe("captures wait for the families of the mode they render", () => {
   test("a family only another mode's token names is neither waited for nor reported", async () => {
-    const f = await captureFixture({ download: () => new Promise(() => {}), waitMs: 500 });
+    const f = await captureFixture({ download: () => new Promise(() => {}), waitMs: 10 });
     await f.call("add_mode", { name: "dark" });
     await f.call("set_token", { name: "--f", type: "fontFamily", value: "Arial" });
     // Lora downloads, and never ends, for dark mode only.
@@ -938,15 +938,16 @@ describe("captures wait for the families of the mode they render", () => {
     const late = [expect.objectContaining({ reason: "font-downloading", family: "Lora" })];
     const diagnostics = async (tool: string, args: Record<string, unknown>) =>
       output<{ diagnostics?: unknown }>(await f.call(tool, args)).diagnostics;
-    const started = performance.now();
+    const waited = spyOn(f.fonts, "awaitDownloads");
     expect(await diagnostics("screenshot", { nodeId: f.board })).toBeUndefined();
     expect(await diagnostics("get_computed_styles", { nodeIds: [f.text] })).toBeUndefined();
     expect(await diagnostics("lint", { nodeId: f.board, rules: ["missing-font"] })).toBeUndefined();
     expect(
       await diagnostics("render_breakpoints", { artboardId: f.board, widths: [390], lint: false }),
     ).toBeUndefined();
-    // No wait: four captures together take less than one bound.
-    expect(performance.now() - started).toBeLessThan(500);
+    // Not by the time they took: a busy machine is as slow as a wait.
+    expect(waited).toHaveBeenCalled();
+    expect(waited.mock.calls.flatMap(([families]) => families)).not.toContain("Lora");
     expect(await diagnostics("screenshot", { nodeId: f.board, mode: "dark" })).toEqual(late);
     expect(
       await diagnostics("lint", { nodeId: f.board, mode: "dark", rules: ["missing-font"] }),

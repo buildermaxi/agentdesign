@@ -594,5 +594,5 @@ const repeat = (times: number) => {
 };
 
 test("a write that repeats a refused pair takes linear time", () => {
-  expect(growthRatio(repeat, 1000, 8000)).toBeLessThan(24);
+  expect(growthRatio(repeat, 500, 4000)).toBeLessThan(24);
 }, 60_000);

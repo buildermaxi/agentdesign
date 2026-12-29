@@ -11,8 +11,8 @@ function busy(ms: number): void {
 
 /**
  * A run that takes `small` ms at size 1 and `large` ms at size 8, with 50 ms more on the first run
- * of the pairs (counted per size, from 0: pair 0 warms up) listed in `stalled`. A pair runs size 1
- * eight times, size 8 once.
+ * of the pairs (counted per size, from 0: pairs 0 and 1 warm up) listed in `stalled`. A pair runs size
+ * 1 eight times, size 8 once: for a side of any length (`sideMs` 0).
  */
 function scripted(small: number, large: number, stalled: { 1?: number[]; 8?: number[] }) {
   const turns = { 1: 0, 8: 0 };
@@ -34,15 +34,25 @@ function collecting() {
 describe("growthRatio", () => {
   test("a quadratic run still shows when a pause lands on two of its small runs", () => {
     // Sixty-four times as long, as eight times the size gives when quadratic.
-    expect(growthRatio(scripted(4, 256, { 1: [1, 2] }), 1, 8)).toBeGreaterThan(24);
+    expect(growthRatio(scripted(4, 256, { 1: [2, 3] }), 1, 8, 0)).toBeGreaterThan(24);
   });
 
   test("a linear run stays linear when a pause lands on two of its large runs", () => {
     // Eight times as long, as eight times the size gives when linear.
-    expect(growthRatio(scripted(4, 32, { 8: [1, 2] }), 1, 8)).toBeLessThan(24);
+    expect(growthRatio(scripted(4, 32, { 8: [2, 3] }), 1, 8, 0)).toBeLessThan(24);
   });
 
   test("a linear run stays linear when most of its small runs end before a collection (#178)", () => {
-    expect(growthRatio(collecting(), 1, 8)).toBeLessThan(24);
+    expect(growthRatio(collecting(), 1, 8, 0)).toBeLessThan(24);
+  });
+
+  test("a quick linear run stays linear when a pause lands on each of its large sides (#80)", () => {
+    // 0.1 ms per unit of size, and 30 ms more in each side: the runs of one follow each other.
+    let last = 0;
+    const paused = (size: number) => {
+      busy(size / 10 + (size === 8 && last !== 8 ? 30 : 0));
+      last = size;
+    };
+    expect(growthRatio(paused, 1, 8)).toBeLessThan(24);
   });
 });
