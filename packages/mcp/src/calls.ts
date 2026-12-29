@@ -1,5 +1,8 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import type { OpenDocument } from "./documents.ts";
+import { MAX_WORK_NODES } from "@opendesign/core";
+import { type CallCheck, checkOf } from "./checks.ts";
+import { ID_ARGUMENTS, type OpenDocument } from "./documents.ts";
+import type { HostWitness } from "./host.ts";
 import { callerName, type VerifiedCaller } from "./tools.ts";
 
 /** How a tool call went. `reason` is the `ToolError`'s; `null` for one refused before it ran. */
@@ -12,12 +15,25 @@ export type CallOutcome = { ok: true } | { ok: false; reason: string | null; mes
  */
 export type CallSubject = OpenDocument | string;
 
+/**
+ * What a call was for, once it ended: the IDs its arguments name, as the client gave them (they may
+ * name nothing), and what it checked.
+ */
+export type CallAbout = {
+  commentId: string | null;
+  transactionId: string | null;
+  ids: readonly string[];
+  check: CallCheck | null;
+};
+
 /** What is told about one tool call, while it runs and once it ended. */
 export type CallWatcher = {
   /** The call is about this. */
   reached(on: CallSubject): void;
+  /** Told what it reads and changes there. */
+  witness?: HostWitness;
   /** Once, when the call is answered. */
-  ended(outcome: CallOutcome): void;
+  ended(outcome: CallOutcome, about: CallAbout): void;
 };
 
 /**
@@ -26,19 +42,19 @@ export type CallWatcher = {
  */
 export type CallObserver = (call: { tool: string; agent: string }) => CallWatcher;
 
-/** Tells what the call of request `id` is about. */
-export type DocumentReached = (id: string | number, on: CallSubject) => void;
+/** The watcher of the call of request `id`, while it runs. */
+export type WatcherOf = (id: string | number) => CallWatcher | undefined;
 
 /**
  * Tells `observer` of every tool call `server` gets: those the SDK refuses before any tool runs
- * (arguments the schema rejects, a tool that does not exist) too. Gives what the tools call with
- * the document they were routed to.
+ * (arguments the schema rejects, a tool that does not exist) too. Gives what the tools tell of the
+ * document they were routed to.
  */
 export function observeCalls(
   server: McpServer,
   observer: CallObserver,
   caller?: VerifiedCaller,
-): DocumentReached {
+): WatcherOf {
   /** The calls running, by request ID. */
   const running = new Map<string | number, CallWatcher>();
   server.server.use("tools/call", async (request, ctx, next) => {
@@ -49,19 +65,47 @@ export function observeCalls(
     });
     const { id } = ctx.mcpReq;
     running.set(id, watcher);
+    const args: unknown = request.params?.arguments;
     try {
       const result = await next(request, ctx);
-      watcher.ended(outcomeOf(result));
+      watcher.ended(outcomeOf(result), aboutOf(args, checkOf(tool, args, result)));
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
-      watcher.ended({ ok: false, reason: null, message });
+      watcher.ended({ ok: false, reason: null, message }, aboutOf(args));
       throw error;
     } finally {
       running.delete(id);
     }
   });
-  return (id, on) => running.get(id)?.reached(on);
+  return (id) => running.get(id);
+}
+
+/** What a call with `args` was for. They are the client's own: it may have been refused for them. */
+function aboutOf(args: unknown, check?: CallCheck): CallAbout {
+  const given =
+    typeof args === "object" && args !== null && !Array.isArray(args)
+      ? (args as Record<string, unknown>)
+      : {};
+  return {
+    commentId: idOf(given.forComment ?? given.commentId),
+    transactionId: idOf(given.transactionId),
+    ids: idsAt(given).slice(0, MAX_WORK_NODES),
+    check: check ?? null,
+  };
+}
+
+const idOf = (value: unknown) => (typeof value === "string" ? value : null);
+
+/** As `idsIn`, no deeper than a list's entries: nothing checked how deep these arguments go. */
+function idsAt(args: Record<string, unknown>, deeper = true): string[] {
+  return Object.entries(args).flatMap(([name, value]) =>
+    (Array.isArray(value) ? (value as unknown[]) : [value]).flatMap((each) => {
+      if (typeof each === "string") return ID_ARGUMENTS.has(name) ? [each] : [];
+      const nested = deeper && typeof each === "object" && each !== null && !Array.isArray(each);
+      return nested ? idsAt(each as Record<string, unknown>, false) : [];
+    }),
+  );
 }
 
 /** What a call's result says: a tool's failure is `{ error }`, the SDK's is text alone. */

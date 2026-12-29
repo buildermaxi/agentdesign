@@ -10,6 +10,8 @@ import type { OpenDocument } from "@opendesign/mcp";
 import { createAgentActivity } from "../src/agent-activity.ts";
 
 const BEGAN = Date.parse("2026-12-15T10:00:00.000Z");
+/** A call that named nothing, and checked nothing. */
+const NOTHING = { commentId: null, transactionId: null, ids: [], check: null };
 const at = (ms: number) => new Date(BEGAN + ms).toISOString();
 
 function activity() {
@@ -32,7 +34,7 @@ function activity() {
     const watcher = log.observe({ tool, agent });
     if (document !== undefined) watcher.reached(document);
     clock.now += ms;
-    watcher.ended({ ok: true });
+    watcher.ended({ ok: true }, NOTHING);
   };
   return { clock, tabs, log, open, call, changes: () => changes };
 }
@@ -61,10 +63,10 @@ test("a call shows while it runs, then its duration or why it failed, newest fir
   a.clock.now += 5;
   const second = a.log.observe({ tool: "get_tree", agent: "codex" });
   a.clock.now += 5;
-  first.ended({ ok: false, reason: "unknown-node", message: "No such node." });
+  first.ended({ ok: false, reason: "unknown-node", message: "No such node." }, NOTHING);
   // A clock set back is no negative time.
   a.clock.now = BEGAN;
-  second.ended({ ok: true });
+  second.ended({ ok: true }, NOTHING);
   expect(a.log.calls()).toEqual([
     { id: 2, tool: "get_tree", agent: "codex", time: at(5), duration: 0, failure: null },
     {
@@ -119,7 +121,7 @@ test("it stays small, whatever clients send, and what it gives is always a valid
   const long = "x".repeat(100_000);
   for (let i = 0; i <= MAX_AGENTS; i++) a.call(`agent ${i}`);
   const watcher = a.log.observe({ tool: long, agent: long });
-  watcher.ended({ ok: false, reason: long, message: long });
+  watcher.ended({ ok: false, reason: long, message: long }, NOTHING);
   const marks = [{ path: "/d/A.opendesign", agents: [long] }];
   const agents = a.log.agents(marks);
   const calls = a.log.calls();
@@ -131,6 +133,13 @@ test("it stays small, whatever clients send, and what it gives is always a valid
   expect(calls).toHaveLength(MAX_AGENT_CALLS);
   expect(calls[0]?.failure?.message).toHaveLength(MAX_AGENT_MESSAGE_LENGTH);
   const server = { state: "on", url: "http://127.0.0.1:1/mcp" } as const;
-  const report = { server, bridge: "/mcp.mjs", client: "codex" as const, agents, calls };
+  const report = {
+    server,
+    bridge: "/mcp.mjs",
+    client: "codex" as const,
+    agents,
+    calls,
+    work: a.log.work([]),
+  };
   expect(readAgentsReport(structuredClone(report))).toEqual(report);
 });

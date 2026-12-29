@@ -1,5 +1,6 @@
 import {
   type AgentsActivity,
+  type AgentWork,
   type CachedFontFace,
   type LibraryReport,
   type ProjectsReport,
@@ -26,6 +27,8 @@ export type HostLists = {
   font: Library["font"];
   /** The agents that called this server, and their last calls. */
   agents(): Promise<AgentsActivity>;
+  /** What they changed and checked in the open documents. */
+  work(): Promise<AgentWork>;
 };
 
 export type HostListsOptions = {
@@ -42,7 +45,7 @@ export type HostListsOptions = {
 /** The most thumbnails kept, some 50 KB each: the one made first goes first. */
 const MAX_THUMBNAILS = 500;
 
-export function createHostLists(options: HostListsOptions): Omit<HostLists, "agents"> {
+export function createHostLists(options: HostListsOptions): Omit<HostLists, "agents" | "work"> {
   const { folder, resources } = options;
   /** The designs of the last list. */
   let listed: readonly KnownDesign[] = [];

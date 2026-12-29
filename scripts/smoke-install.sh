@@ -83,6 +83,9 @@ export PATH="$HOME/.local/bin:$PATH"
 [ "$(agentdesign --version)" = 0.0.1 ] || die "not 0.0.1"
 agentdesign status | tee "$work/status"
 grep -q 'ok  Designs open and save' "$work/status" && grep -q 'ok  Visual checks' "$work/status" || die "status does not tell them apart"
+agentdesign status --json | tee "$work/status.json"
+grep -q '^  "result": "ok"' "$work/status.json" || die "status --json does not say that all is well"
+if grep -qF -e "$url" -e "$HOME" "$work/status.json"; then die "status --json says which machine it is"; fi
 link="$(grep -oE "$url/projects/[0-9a-f]+#code=[0-9A-Z-]+" "$work/up")"
 agentdesign status
 
