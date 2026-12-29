@@ -5,6 +5,7 @@ import {
   fontFamilyList,
   fontFamilyValues,
   listAssetReferences,
+  nodeFontFamilies,
   openDocument,
 } from "@opendesign/core";
 import { sha256 } from "@opendesign/mcp";
@@ -82,16 +83,13 @@ export async function copyResources(
 /** The families `doc` names, by key: fallbacks too, which may be what shows. */
 function familiesOf(doc: Document): Set<string> {
   const keys = new Set<string>();
-  const add = (value: string | undefined) => {
-    if (value === undefined) return;
+  const add = (value: string) => {
     for (const literal of fontFamilyValues(doc, value)) {
       for (const { name } of fontFamilyList(literal) ?? []) keys.add(fontFamilyKey(name));
     }
   };
   for (const node of Object.values(doc.nodes)) {
-    add(node.styles["font-family"]);
-    if (node.type !== "Text") continue;
-    for (const { styles } of node.ranges ?? []) add(styles["font-family"]);
+    for (const value of nodeFontFamilies(node)) add(value);
   }
   for (const token of Object.values(doc.tokens.items)) {
     if (token.type === "fontFamily") for (const value of Object.values(token.values)) add(value);

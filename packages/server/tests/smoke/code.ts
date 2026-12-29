@@ -309,6 +309,7 @@ test("what Chrome gives each tag, where the design leaves it and Tailwind's rese
       `<h2 style="letter-spacing: 3px; color: red; font-style: italic; font-variant-numeric: tabular-nums">` +
       `<button>Inside</button></h2>` +
       `<p style="text-decoration: underline wavy red 2px"><a>Link</a> and <a style="text-decoration-line: overline">two</a></p>` +
+      `<div style="font-family: Arial; letter-spacing: 2px">${SVG_ICONS.text}</div>${SVG_ICONS.text}` +
       `<div>Icon ${svg} and <img src="${ASSET}" style="width: 40px; height: 20px; padding: 3px"></div>` +
       `<div style="display: flex; width: 300px">${svg}<img src="${ASSET}" style="width: 400px; height: 20px"></div>` +
       `<div style="width: 100px; padding: 10px; border: 3px solid red">Content box</div>` +

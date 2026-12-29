@@ -52,6 +52,9 @@ import {
   WORKING_MARK_TTL_MS,
   missingNodes,
   unreadNodes,
+  type Node,
+  nodeFontFamilies,
+  svgFontFamilies,
 } from "@opendesign/core";
 import { basename } from "node:path";
 import * as z from "zod";
@@ -1321,7 +1324,8 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
   defineTool({
     name: "set_svg",
-    annotations: writes(true, true),
+    // A Google Fonts family set is downloaded.
+    annotations: writes(true, true, true),
     description:
       "Replaces the drawing of an Svg node with `markup`, sanitized as insert_html does " +
       `(${see("import")}). Its size, color and name stay: change size and color with ` +
@@ -1331,7 +1335,16 @@ export const TOOLS: readonly ToolDefinition[] = [
       nodeId: id("An Svg node."),
       markup: z.string().describe('One `<svg>` element, e.g. `<svg viewBox="0 0 24 24">…</svg>`.'),
     }),
-    run: (args, context) => runCommand(context, "setSvg", args),
+    run: (args, context) =>
+      fontChecked(
+        context,
+        mayNameFonts(args.markup),
+        (document) => runCommand(context, "setSvg", args, document),
+        () => () => [args.nodeId],
+        [],
+        // Its own style is not this write's to report.
+        (node) => (node.type === "Svg" ? svgFontFamilies(node.markup) : []),
+      ),
   }),
   defineTool({
     name: "move_nodes",
@@ -3319,7 +3332,7 @@ const MAY_NAME_FONTS = new RegExp(`font|[&\\\\]|<${CLONE_TAG}`, "i");
  * it means that is neither installed nor cached (`missingFontDiagnostics`). `check` says whether the
  * write may set a family at all; `uses(outcome)` then gives, from the document after the write, the
  * nodes whose `font-family` to check (`undefined`: none was set), and `tokens` the tokens to check
- * in every mode. The check reads the document the write went to (a `current` token passed to `write`),
+ * in every mode. `families` gives the values to check of a node. The check reads the document the write went to (a `current` token passed to `write`),
  * never one opened just after. Without a font service, or when that document cannot be read
  * anymore, the outcome is unchanged.
  */
@@ -3329,6 +3342,7 @@ async function fontChecked(
   write: (document?: HostExecuteOptions) => Promise<Outcome>,
   uses: (outcome: Outcome & { ok: true }) => ((doc: Document) => readonly string[]) | undefined,
   tokens: readonly string[] = [],
+  families: (node: Node) => string[] = nodeFontFamilies,
 ): Promise<Outcome> {
   const { host, fonts } = context;
   if (fonts === undefined || !check) return write();
@@ -3345,12 +3359,8 @@ async function fontChecked(
   for (const token of tokens) values.push({ value: `var(${token})`, token });
   for (const nodeId of nodeIds(doc)) {
     const node = doc.nodes[nodeId];
-    const value = node?.styles["font-family"];
-    if (value !== undefined) values.push({ value, nodeId });
-    // A part of a text may set its own family.
-    for (const range of node?.type === "Text" ? (node.ranges ?? []) : []) {
-      const family = range.styles["font-family"];
-      if (family !== undefined) values.push({ value: family, nodeId });
+    for (const value of node === undefined ? [] : families(node)) {
+      values.push({ value, nodeId });
     }
   }
   const missing: FontDiagnostic[] = await missingFontDiagnostics(doc, values, fonts);

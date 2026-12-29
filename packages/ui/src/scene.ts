@@ -22,6 +22,8 @@ import {
   scopeSvgIds,
   SVG_NAMESPACE,
   type SvgElement,
+  XML_NAMESPACE,
+  XML_SPACE,
   svgIdPrefix,
   tokenDeclarations,
 } from "@opendesign/core";
@@ -631,7 +633,9 @@ export function createScene(
     // Built in a fragment and placed at once; spreading the children as arguments would overflow
     // the call stack on a wide svg.
     const content = dom.createDocumentFragment();
-    for (const child of scoped.children) content.append(buildSvg(dom, child));
+    for (const child of scoped.children) {
+      content.append(typeof child === "string" ? child : buildSvg(dom, child));
+    }
     entry.element.replaceChildren(content);
   }
 
@@ -945,6 +949,10 @@ function buildSvg(dom: globalThis.Document, tree: SvgElement): SVGElement {
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
     const [source, built] = item;
     for (const child of source.children) {
+      if (typeof child === "string") {
+        built.append(child);
+        continue;
+      }
       const childBuilt = svgElement(dom, child);
       built.append(childBuilt);
       stack.push([child, childBuilt]);
@@ -990,11 +998,14 @@ function writeText(element: NodeElement, node: TextNode): void {
   element.replaceChildren(...out);
 }
 
-/** One SVG element with its attributes and, for a `title`, its text; no children. */
+/** One SVG element with its attributes and nothing in it. */
 function svgElement(dom: globalThis.Document, element: SvgElement): SVGElement {
   const built = dom.createElementNS(SVG_NAMESPACE, element.name);
-  for (const [name, value] of element.attributes) built.setAttribute(name, value);
-  if (element.text !== "") built.textContent = element.text;
+  for (const [name, value] of element.attributes) {
+    // As the parser of the export's HTML reads it; the root never has one.
+    if (name === XML_SPACE) built.setAttributeNS(XML_NAMESPACE, name, value);
+    else built.setAttribute(name, value);
+  }
   return built;
 }
 
