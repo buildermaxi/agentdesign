@@ -2065,13 +2065,17 @@ async function threePages() {
   return { session, call, a, b, c, a1, b1, b2, b3 };
 }
 
-/** A `get_tree` entry for an empty artboard. */
-const emptyArtboard = (id: string, name: string): TreeEntry => ({
+/** A `get_tree` entry for an empty artboard of `threePages`, `x` px from the left. */
+const emptyArtboard = (id: string, name: string, x = 0): TreeEntry => ({
   id,
   name,
   type: "Frame",
   tag: "div",
   childCount: 0,
+  x,
+  y: 0,
+  width: 390,
+  height: 844,
 });
 
 describe("get_tree", () => {
@@ -2085,7 +2089,11 @@ describe("get_tree", () => {
         name: "B",
         type: "Page",
         childCount: 3,
-        children: [emptyArtboard(t.b3, "B3"), emptyArtboard(t.b1, "B1"), emptyArtboard(t.b2, "B2")],
+        children: [
+          emptyArtboard(t.b3, "B3", 940),
+          emptyArtboard(t.b1, "B1"),
+          emptyArtboard(t.b2, "B2", 470),
+        ],
       },
       { id: t.c, name: "C", type: "Page", childCount: 0, children: [] },
     ]);
@@ -2105,6 +2113,10 @@ describe("get_tree", () => {
       type: "Frame",
       tag: "div",
       childCount: 2,
+      x: 0,
+      y: 0,
+      width: 390,
+      height: 844,
       children: [
         {
           id: f.ids.card,
@@ -3334,7 +3346,17 @@ describe("get_selection", () => {
       nodes: [
         { id: f.ids.body, name: "Body", type: "Text", tag: "p", childCount: 0, text: "Hello" },
         { id: f.ids.card, name: "Card", type: "Frame", tag: "div", childCount: 2 },
-        { id: f.ids.board, name: "Board", type: "Frame", tag: "div", childCount: 2 },
+        {
+          id: f.ids.board,
+          name: "Board",
+          type: "Frame",
+          tag: "div",
+          childCount: 2,
+          x: 0,
+          y: 0,
+          width: 390,
+          height: 844,
+        },
       ],
     });
   });

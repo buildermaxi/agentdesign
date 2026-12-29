@@ -32,16 +32,28 @@ import type { CaptureFailure, Renderer } from "./renderer.ts";
 /** The box of an artboard once rendered, in px: `x` is from its position, where its slot starts. */
 export type ArtboardBox = { x: number; width: number; height: number };
 
+/** The box of a node of an artboard once rendered, in px from that artboard's top left corner. */
+export type InnerBox = { x: number; y: number; width: number; height: number };
+
 /**
  * The rendered border boxes of artboards `ids` of `doc`, in its first mode, from one render of them
- * all; `null` for one that has none (hidden).
+ * all; `null` for one that has none (hidden). `inner`, the same of the nodes `inside` them, each
+ * with its artboard.
  */
 export async function artboardBoxes(
   doc: Document,
   ids: readonly NodeId[],
   renderer: Renderer,
-): Promise<{ ok: true; boxes: Map<NodeId, ArtboardBox | null> } | CaptureFailure> {
-  const nodeIds = [...ids, ...ids.map(slotId)];
+  inside: ReadonlyMap<NodeId, NodeId> = new Map(),
+): Promise<
+  | {
+      ok: true;
+      boxes: Map<NodeId, ArtboardBox | null>;
+      inner: Map<NodeId, InnerBox | null>;
+    }
+  | CaptureFailure
+> {
+  const nodeIds = [...ids, ...ids.map(slotId), ...inside.keys()];
   const page = exportArtboardsPage(doc, ids);
   const measured = await renderer.measure({ ...page, nodeIds, properties: [] });
   if (!measured.ok) return measured;
@@ -56,8 +68,30 @@ export async function artboardBoxes(
         : { x: box.x - slot.x, width: box.width, height: box.height },
     );
   }
-  return { ok: true, boxes };
+  const corners = new Map(ids.map((id, i) => [id, measured.elements[i]?.box]));
+  const inner = new Map<NodeId, InnerBox | null>();
+  for (const [i, [id, artboard]] of [...inside].entries()) {
+    const box = measured.elements[2 * ids.length + i]?.box;
+    const corner = corners.get(artboard);
+    inner.set(
+      id,
+      box === undefined || corner === undefined
+        ? null
+        : { x: box.x - corner.x, y: box.y - corner.y, width: box.width, height: box.height },
+    );
+  }
+  return { ok: true, boxes, inner };
 }
+
+/** `doc` with artboards `ids` shown: a hidden one is measured as it will show. */
+export function asShown(doc: Document, ids: readonly NodeId[]): Document {
+  const nodes = { ...doc.nodes };
+  for (const id of ids) nodes[id] = { ...(doc.nodes[id] as Node), hidden: false };
+  return { ...doc, nodes };
+}
+
+/** A length as reads give it: a hundredth of a pixel says enough. */
+export const roundedPx = (px: number): number => Math.round(px * 100) / 100;
 
 /** How many times one call measures: past it, artboards change faster than it can. */
 const MAX_MEASURES = 3;

@@ -147,9 +147,9 @@ by hand, from a clone, and has backups and the move of a project; [docs/server.m
 | Tool | Does |
 |---|---|
 | `get_guide` | How to work in agentdesign and the exact supported CSS, or one `topic`: `workflow`, `css`, `review`, `lint`, `devices`, `import`, `code` (needs no open document) |
-| `get_document_info` | The open files and the one you look at, a file's pages, counts and last save, and the app's version (needs no open document) |
+| `get_document_info` | The open files and the one you look at, a file's pages, artboards with their sizes, fonts, tokens and last save, and the app's version (needs no open document) |
 | `open_file`, `create_file` | Opens a `.opendesign` file, or creates one with an empty page (never over an existing file), in a tab of the window |
-| `get_tree` | Pages and artboards, or one subtree, without styles |
+| `get_tree` | Pages and artboards with their sizes, or one subtree, without styles; with `measure`, each node's rendered box |
 | `find_nodes` | Searches by name, text, type, tag, style property or value, token; under a node; with a limit |
 | `get_node` | One node or page, or several, with styles |
 | `get_tokens` | Every design token |

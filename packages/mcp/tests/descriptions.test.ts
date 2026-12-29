@@ -32,7 +32,7 @@ import {
  * texts, all together. Past it, shorten a text or move a detail to a topic of the guide; raise it
  * only in a PR that says what the new text is worth to an agent that does not use the tool.
  */
-const BUDGET = 25_300;
+const BUDGET = 25_650;
 
 /** A description may be longer than this with its reason here. */
 const LONG = 1_000;
