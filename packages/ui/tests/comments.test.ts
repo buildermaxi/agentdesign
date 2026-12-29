@@ -24,14 +24,16 @@ function onlyComment(e: E): [string, Comment] {
 
 const query = <T extends Element>(e: E, selector: string) =>
   e.container.querySelector(selector) as T | null;
-const popover = (e: E) => query<HTMLElement>(e, ".od-comment-popover")!;
+const panel = (e: E) => query<HTMLElement>(e, ".od-comment-panel")!;
 const field = (e: E) => query<HTMLTextAreaElement>(e, ".od-comment-field")!;
 const pins = (e: E) => [...e.container.querySelectorAll<HTMLElement>(".od-comment-pin")];
 const pin = (e: E, id: string) => query<HTMLButtonElement>(e, `[data-od-comment="${id}"]`);
 
 function buttonNamed(e: E, label: string): HTMLButtonElement {
-  const found = [...popover(e).querySelectorAll("button")].find(
-    (candidate) => candidate.textContent === label && !candidate.hidden,
+  const found = [...panel(e).querySelectorAll("button")].find(
+    (candidate) =>
+      (candidate.textContent || candidate.getAttribute("aria-label")) === label &&
+      !candidate.hidden,
   );
   if (found === undefined) throw new Error(`No button ${label}.`);
   return found;
@@ -59,13 +61,13 @@ function pointerDownOn(e: E, target: Element): void {
   );
 }
 
-/** Writes `text` in the popover's field and sends it with Enter. */
+/** Writes `text` in the panel's field and sends it with Enter. */
 function write(e: E, text: string): void {
   field(e).value = text;
   press(e, field(e), "Enter");
 }
 
-/** The comment tool (`C`), then a click at (x, y): the popover of a new comment there. */
+/** The comment tool (`C`), then a click at (x, y): the panel of a new comment there. */
 function commentAt(e: E, x: number, y: number): void {
   e.key("c");
   e.click(x, y);
@@ -75,8 +77,8 @@ describe("comments on the canvas", () => {
   test("the comment tool writes a comment on the deepest node; Enter sends it, its thread opens", () => {
     const e = editorOn();
     commentAt(e, 25, 25);
-    expect(popover(e).hidden).toBe(false);
-    expect(popover(e).getAttribute("aria-label")).toBe("New comment");
+    expect(panel(e).hidden).toBe(false);
+    expect(panel(e).getAttribute("aria-label")).toBe("New comment");
     // Shift+Enter is a new line, not a send.
     field(e).value = "Wider?";
     press(e, field(e), "Enter", { shiftKey: true });
@@ -95,8 +97,8 @@ describe("comments on the canvas", () => {
       summary: { nodes: [], comments: [{ id, changes: ["created"] }] },
     });
     // Its thread is open, for a reply; its pin is shown.
-    expect(popover(e).getAttribute("aria-label")).toBe("Comment");
-    expect(popover(e).textContent).toContain("Wider?\nBy 40px");
+    expect(panel(e).getAttribute("aria-label")).toBe("Comment");
+    expect(panel(e).textContent).toContain("Wider?\nBy 40px");
     expect(field(e).getAttribute("aria-label")).toBe("Reply");
     expect(pin(e, id)?.getAttribute("aria-expanded")).toBe("true");
     // The click selected nothing: the tool is not a selection.
@@ -106,15 +108,15 @@ describe("comments on the canvas", () => {
   test("a click with the comment tool on empty canvas writes nothing; Escape leaves the tool", () => {
     const e = editorOn();
     commentAt(e, 150, 50);
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
     e.key("c");
     e.key("Escape");
     e.click(25, 25);
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
     expect(e.selected()).toEqual(["Card"]);
   });
 
-  test("a reply, a resolve, a reopen and a delete from the popover, each an undoable change", () => {
+  test("a reply, a resolve, a reopen and a delete from the panel, each an undoable change", () => {
     const e = editorOn();
     commentAt(e, 25, 25);
     write(e, "Wider?");
@@ -125,7 +127,7 @@ describe("comments on the canvas", () => {
       expect.objectContaining({ text: "Done", author: { kind: "human" } }),
     ]);
     expect(pin(e, id)?.textContent).toBe("2");
-    buttonNamed(e, "Resolve").click();
+    buttonNamed(e, "Resolve thread").click();
     expect(onlyComment(e)[1].resolved).toBe(true);
     expect(pin(e, id)?.hasAttribute("data-od-resolved")).toBe(true);
     buttonNamed(e, "Reopen").click();
@@ -133,17 +135,17 @@ describe("comments on the canvas", () => {
     expect(pin(e, id)?.hasAttribute("data-od-resolved")).toBe(false);
     // Past the merge window: the delete is an entry of its own.
     e.advance(3_600_000);
-    buttonNamed(e, "Delete").click();
+    buttonNamed(e, "Delete the comment").click();
     expect(doc(e).comments).toEqual({});
     expect(pin(e, id)).toBe(null);
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
     // Undone: the comment and its pin come back.
     e.ask({ kind: "undo" });
     expect(onlyComment(e)[0]).toBe(id);
     expect(pin(e, id)).not.toBe(null);
   });
 
-  test("an empty comment is refused in the popover, which stays as it was", () => {
+  test("an empty comment is refused in the panel, which stays as it was", () => {
     const e = editorOn();
     commentAt(e, 25, 25);
     const saves = e.saves();
@@ -153,7 +155,7 @@ describe("comments on the canvas", () => {
     const error = query<HTMLElement>(e, ".od-comment-error")!;
     expect(error.hidden).toBe(false);
     expect(error.textContent).toContain("empty");
-    expect(popover(e).hidden).toBe(false);
+    expect(panel(e).hidden).toBe(false);
   });
 
   test("an agent's comment shows a pin; its resolve updates the pin; a click opens the thread", () => {
@@ -168,26 +170,26 @@ describe("comments on the canvas", () => {
     const selected = e.selected();
     pointerDownOn(e, shown);
     shown.click();
-    expect(popover(e).hidden).toBe(false);
-    expect(popover(e).textContent).toContain("claude");
+    expect(panel(e).hidden).toBe(false);
+    expect(panel(e).textContent).toContain("claude");
     expect(buttonNamed(e, "Reopen")).toBeDefined();
     // The press on the pin was not the canvas's.
     expect(e.selected()).toEqual(selected);
     // A second click closes it.
     shown.click();
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
   });
 
-  test("Escape or a press elsewhere closes the popover; what was typed is dropped", () => {
+  test("Escape or a press elsewhere closes the thread; what was typed is dropped", () => {
     const e = editorOn();
     commentAt(e, 25, 25);
     field(e).value = "draft";
     press(e, field(e), "Escape");
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
     commentAt(e, 25, 25);
     expect(field(e).value).toBe("");
     e.click(150, 50);
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
     expect(doc(e).comments).toEqual({});
   });
 
@@ -203,7 +205,7 @@ describe("comments on the canvas", () => {
     shown.click();
     const note = query<HTMLElement>(e, ".od-comment-note")!;
     expect(note.hidden).toBe(false);
-    // With the popover's field focused, Undo is the field's: the document stays.
+    // With the panel's field focused, Undo is the field's: the document stays.
     expect(e.ask({ kind: "undo" })).toEqual({ ok: true, patches: [] });
     expect(shown.hasAttribute("data-od-detached")).toBe(true);
     press(e, field(e), "Escape");
@@ -232,14 +234,57 @@ describe("comments on the canvas", () => {
   });
 });
 
-describe("review of #103: pins, popover and keys", () => {
-  test("keys and editing menu items from a focused popover button never reach the canvas", () => {
+describe("the thread's panel", () => {
+  test("takes the place of the right panel while a thread is open", async () => {
+    const e = editorOn();
+    const { commentId } = e.run("addComment", { nodeId: e.ids.Inner, text: "Hm" });
+    await settle();
+    const right = () => query<HTMLElement>(e, 'aside[data-side="right"]');
+    const area = query<HTMLElement>(e, ".od-thread-area")!;
+    expect([right() === null, area.hidden]).toEqual([false, true]);
+    pin(e, commentId!)!.click();
+    await settle();
+    expect([right() === null, area.hidden]).toEqual([true, false]);
+    expect(area.contains(panel(e))).toBe(true);
+    buttonNamed(e, "Close").click();
+    await settle();
+    expect([right() === null, area.hidden]).toEqual([false, true]);
+  });
+
+  test("says which layer it is about, in its artboard, and when each message was written", () => {
+    const e = editorOn();
+    const { commentId } = e.run("addComment", { nodeId: e.ids.Inner, text: "Hm" });
+    e.advance(5 * 60_000);
+    pin(e, commentId!)!.click();
+    const place = () =>
+      [...query(e, ".od-comment-place")!.children].map((part) => part.textContent);
+    expect(place()).toEqual(["A", "Inner"]);
+    expect(query(e, ".od-comment-meta time")?.textContent).toBe("5 min ago");
+    const { commentId: onA } = e.run("addComment", { nodeId: e.ids.A, text: "Hm" });
+    pin(e, onA!)!.click();
+    expect(place()).toEqual(["A"]);
+  });
+
+  test("a press on the bars or on the splitter keeps it, and what was typed", async () => {
+    const e = editorOn();
+    commentAt(e, 25, 25);
+    field(e).value = "draft";
+    await settle();
+    for (const selector of [".od-bars button", ".od-splitter"]) {
+      pointerDownOn(e, query(e, selector)!);
+      expect([panel(e).hidden, field(e).value]).toEqual([false, "draft"]);
+    }
+  });
+});
+
+describe("review of #103: pins, panel and keys", () => {
+  test("keys and editing menu items from a focused panel button never reach the canvas", () => {
     const e = editorOn();
     const { commentId } = e.run("addComment", { nodeId: e.ids.A, text: "Hm" });
     e.click(25, 25);
     expect(e.selected()).toEqual(["Card"]);
     pin(e, commentId!)!.click();
-    const resolveButton = buttonNamed(e, "Resolve");
+    const resolveButton = buttonNamed(e, "Resolve thread");
     resolveButton.focus();
     for (const key of ["Backspace", "Delete", "ArrowRight", "t"]) press(e, resolveButton, key);
     e.menu("duplicate");
@@ -248,14 +293,14 @@ describe("review of #103: pins, popover and keys", () => {
     expect(e.node("Card").relation).toBeDefined();
     expect(e.childNames("A")).toEqual(["Card"]);
     expect(e.selected()).toEqual(["Card"]);
-    // Escape from a button closes the popover.
+    // Escape from a button closes the thread.
     press(e, resolveButton, "Escape");
-    expect(popover(e).hidden).toBe(true);
+    expect(panel(e).hidden).toBe(true);
   });
 });
 
 describe("review of #156: the palette over a comment draft", () => {
-  test("a click on a palette row keeps the popover and what was typed", async () => {
+  test("a click on a palette row keeps the thread and what was typed", async () => {
     const e = editorOn();
     commentAt(e, 25, 25);
     field(e).value = "draft";
@@ -266,7 +311,7 @@ describe("review of #156: the palette over a comment draft", () => {
     row.click();
     await settle();
     expect(query(e, ".od-palette-input")).toBe(null);
-    expect(popover(e).hidden).toBe(false);
+    expect(panel(e).hidden).toBe(false);
     expect(field(e).value).toBe("draft");
   });
 });
@@ -319,18 +364,18 @@ describe("a claimed comment (#202)", () => {
     const { e, id } = commented();
     pin(e, id)!.click();
     claim(e, id);
-    buttonNamed(e, "Resolve").click();
+    buttonNamed(e, "Resolve thread").click();
     expect(claimed(e, id)).toBe(false);
     expect(claimNote(e).hidden).toBe(true);
     buttonNamed(e, "Reopen").click();
     expect(claimed(e, id)).toBe(false);
   });
 
-  test("a new comment's popover shows no claim", () => {
+  test("a new comment's panel shows no claim", () => {
     const { e, id } = commented();
     pin(e, id)!.click();
     claim(e, id);
-    press(e, popover(e), "Escape");
+    press(e, panel(e), "Escape");
     commentAt(e, 250, 50);
     expect(claimNote(e).hidden).toBe(true);
   });
@@ -377,7 +422,7 @@ describe("undoing what was made for a comment (#206)", () => {
     expect([color(e, "A"), color(e, "Card")]).toEqual([undefined, "blue"]);
     expect(undoButton(e).hidden).toBe(true);
     expect(errorNote(e).hidden).toBe(true);
-    // The keys stay in the popover: on the body, a Backspace would delete the selection.
+    // The keys stay in the panel: on the body, a Backspace would delete the selection.
     expect(e.container.ownerDocument.activeElement).toBe(field(e));
     expect(field(e).value).toBe("half typed");
     expect(e.saves()).toBe(saves + 1);
@@ -406,7 +451,7 @@ describe("undoing what was made for a comment (#206)", () => {
     press(e, field(e), "Escape");
     paint(e, "A", "blue", id);
     commentAt(e, 25, 25);
-    expect(popover(e).getAttribute("aria-label")).toBe("New comment");
+    expect(panel(e).getAttribute("aria-label")).toBe("New comment");
     expect(undoButton(e).hidden).toBe(true);
   });
 
@@ -454,35 +499,6 @@ describe("undoing what was made for a comment (#206)", () => {
     const { commentId: since } = e.run("addComment", { nodeId: e.ids.A, text: "?" }, HUMAN);
     pin(e, since!)!.click();
     expect(goneNote(e).hidden).toBe(true);
-  });
-
-  test("a refusal that makes the popover taller keeps it in the viewport", async () => {
-    const { container } = page();
-    const { doc: document, execute } = editor();
-    const { pageId } = execute("createPage", { name: "P" }).output;
-    const size = { width: 100, height: 100 };
-    const board = execute("createArtboard", { pageId, name: "B", ...size }).output.nodeId!;
-    const id = execute("addComment", { nodeId: board, text: "?" }).output.commentId!;
-    const comments = createCommentLayer(container, document, {
-      runCommand: () => ({ ok: false, reason: "invalid-input", message: "No." }),
-      work: () => ({ entries: 1, olderDropped: false, beforeOpen: false }),
-      undoWork: async () => ({ ok: false, reason: "conflict", message: "No.", conflicts: [] }),
-    });
-    comments.refresh(pageId!);
-    comments.place({ x: 0, y: 0, zoom: 1 }, new Map([[board, { x: 0, y: 300, ...size }]]));
-    comments.open(id);
-    const shown = container.querySelector<HTMLElement>(".od-comment-popover")!;
-    const refusal = shown.querySelector<HTMLElement>(".od-comment-error")!;
-    const top = () => Number.parseFloat(shown.style.top);
-    const before = top();
-    expect(before).toBeGreaterThan(60);
-    // Just the room it takes until the refusal shows, whose text takes 60 px more.
-    Object.defineProperty(container, "clientHeight", { value: before + 100 });
-    Object.defineProperty(shown, "offsetHeight", { get: () => (refusal.hidden ? 100 : 160) });
-    shown.querySelector<HTMLElement>(".od-comment-undo")!.click();
-    await settle();
-    expect(refusal.hidden).toBe(false);
-    expect(top()).toBe(before - 60);
   });
 
   test("once its entries passed the history's limit, the thread says so", () => {

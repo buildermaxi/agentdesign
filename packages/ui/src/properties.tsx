@@ -24,6 +24,7 @@ import {
 } from "@opendesign/core";
 import { type Signal, useSignal } from "@preact/signals";
 import {
+  ALargeSmall,
   ArrowDown,
   ArrowDownLeft,
   ArrowDownRight,
@@ -33,12 +34,15 @@ import {
   ArrowUp,
   ArrowUpLeft,
   ArrowUpRight,
+  CodeXml,
   CornerUpLeft,
-  Eye,
+  Ellipsis,
   EyeOff,
+  Frame,
+  Image as ImageIcon,
   Italic,
+  Layers,
   Lock,
-  LockOpen,
   type LucideIcon,
   MoveHorizontal,
   MoveVertical,
@@ -46,8 +50,10 @@ import {
   PanelLeft,
   PanelRight,
   PanelTop,
-  Plus,
+  Scaling,
   Scan,
+  Settings2,
+  Spline,
   TextAlignCenter,
   TextAlignEnd,
   TextAlignJustify,
@@ -72,6 +78,7 @@ import { FontPicker } from "./font-picker.tsx";
 import { GradientControl } from "./gradient-control.tsx";
 import { Icon } from "./icon.tsx";
 import { ListControl, RemoveButton } from "./list-control.tsx";
+import { MenuButton } from "./menu-button.tsx";
 import type { ComputedStyle } from "./metrics.ts";
 import {
   BoundField,
@@ -95,9 +102,8 @@ import {
   ValueControl,
 } from "./panel-fields.tsx";
 import type { PanelHost } from "./panel-host.ts";
-import { FoldedSections, Section, Writable } from "./panel-section.tsx";
+import { FoldedSections, Section, Writable, Writing } from "./panel-section.tsx";
 import type { NodeFields } from "./panel-store.ts";
-import { OptionList, Popup } from "./popup.tsx";
 import {
   alignmentCell,
   alignmentValues,
@@ -133,16 +139,15 @@ import {
   TRACKS,
 } from "./properties-model.ts";
 import { SelectionScope, TextField } from "./text-field.tsx";
-import { PageSection, TokensSection } from "./tokens-panel.tsx";
+import { PageSection } from "./page-section.tsx";
 
 /**
  * The properties panel (#61): what the selection is made of, in
- * sections that show only when they apply, what a type is selected for first. Every value is
+ * sections that show only when they apply. Every value is
  * derived from `styles`, or is the one the canvas shows where they set none, muted. Every control
  * writes through a registered command as the human (`setStyles` with `atomic`, so an edit is all or
  * nothing), and a refusal shows the command's own message next to the control. What no section has
- * a control for is listed as raw declarations. With nothing selected it is the page. The document's
- * tokens close it.
+ * a control for is listed as raw declarations, which close it. With nothing selected it is the page.
  */
 export function Properties(props: { host: PanelHost; folded: Signal<ReadonlySet<string>> }) {
   const { host } = props;
@@ -198,7 +203,6 @@ export function Properties(props: { host: PanelHost; folded: Signal<ReadonlySet<
               <RawDeclarations ctx={ctx} />
             </SelectionScope.Provider>
           )}
-          <TokensSection host={host} />
         </div>
       </Writable.Provider>
     </FoldedSections.Provider>
@@ -239,11 +243,7 @@ function PanelSection({ id, ctx, fields }: SectionProps & { id: SectionId }) {
     case "appearance":
       return <AppearanceSection ctx={ctx} />;
     case "typography":
-      return (
-        <Section id={id} title="Typography" keepsText>
-          <TypographyControls ctx={ctx} />
-        </Section>
-      );
+      return <TypographySections ctx={ctx} />;
     case "image":
       return <ImageSection ctx={ctx} />;
     case "transform":
@@ -271,6 +271,14 @@ const TYPE_NAMES: Readonly<Record<SelectedNode["type"], string>> = {
   Svg: "SVG",
 };
 
+const TYPE_ICONS: Readonly<Record<SelectedNode["type"], LucideIcon>> = {
+  Frame,
+  Text: Type,
+  Image: ImageIcon,
+  Svg: Spline,
+};
+
+/** What is selected, at the top of the panel: its type, its name, its tag, and what is off about it. */
 function NodeSection({ ctx, fields }: SectionProps) {
   const [message, report] = useMessage();
   const ids = nodeIds(ctx);
@@ -284,47 +292,21 @@ function NodeSection({ ctx, fields }: SectionProps) {
   const tag = same("tag");
   const type = same("type");
   const leaf = fields.some((one) => one.type === "Image" || one.type === "Svg");
-  const flag = (key: "hidden" | "locked", label: string, on: LucideIcon, off: LucideIcon) => {
-    const value = same(key);
-    return (
-      <button
-        type="button"
-        class="od-panel-action od-flag"
-        aria-label={label}
-        aria-pressed={value ?? "mixed"}
-        title={
-          value === undefined ? `${label}: mixed` : value ? label : `Not ${label.toLowerCase()}`
-        }
-        onClick={() =>
-          report(ctx.host.run("setNodeProps", { nodeIds: ids, [key]: value !== true }))
-        }
-      >
-        <Icon of={value === false ? off : on} size={14} />
-      </button>
-    );
-  };
-  const title =
+  const what =
     fields.length === 1 && type !== undefined
       ? TYPE_NAMES[type]
       : `${fields.length} ${type === undefined ? "layers" : `${TYPE_NAMES[type]} layers`}`;
   return (
-    <Section
-      id="node"
-      title={title}
-      action={
-        <span class="od-panel-heading-actions">
-          {flag("hidden", "Hidden", EyeOff, Eye)}
-          {flag("locked", "Locked", Lock, LockOpen)}
+    <section class="od-node" data-section="node" aria-label={what}>
+      <div class="od-node-head">
+        <span class="od-node-icon" title={what}>
+          <Icon of={type === undefined ? Layers : TYPE_ICONS[type]} label={what} />
         </span>
-      }
-    >
-      <div class="od-control">
-        <div class="od-row">
-          <span class="od-label">Name</span>
+        <Writing>
           <TextField
             label="Name"
             value={derived ? null : (name ?? null)}
-            placeholder={name === undefined ? "Mixed" : derived ? name : ""}
+            placeholder={name === undefined ? what : derived ? name : ""}
             onCommit={(text) => {
               if (text === "") {
                 message.value = "A name cannot be empty.";
@@ -333,11 +315,9 @@ function NodeSection({ ctx, fields }: SectionProps) {
               return report(ctx.host.run("setNodeProps", { nodeIds: ids, name: text }));
             }}
           />
-        </div>
-        <div class="od-row">
-          <span class="od-label">Tag</span>
           <Dropdown
             label="Tag"
+            class="od-node-tag"
             value={tag ?? null}
             mixed={tag === undefined}
             disabled={leaf}
@@ -354,10 +334,23 @@ function NodeSection({ ctx, fields }: SectionProps) {
               );
             }}
           />
-        </div>
-        <Message message={message} />
+        </Writing>
+        {ctx.host.writable ? (
+          <MenuButton
+            panel
+            label="Layer options"
+            icon={Ellipsis}
+            // Turned back in the layers: the canvas selects no layer that is hidden or locked.
+            options={[
+              { value: "hidden", label: "Hide", icon: EyeOff },
+              { value: "locked", label: "Lock", icon: Lock },
+            ]}
+            onPick={(key) => report(ctx.host.run("setNodeProps", { nodeIds: ids, [key]: true }))}
+          />
+        ) : null}
       </div>
-    </Section>
+      <Message message={message} />
+    </section>
   );
 }
 
@@ -757,13 +750,29 @@ function QuadControl(props: {
 
 // --- Size and position --------------------------------------------------------------------------
 
-const POSITIONS = keywords("static", "relative", "absolute");
+const POSITIONS: Kind = {
+  kind: "list",
+  options: [
+    { value: "static", label: "Static" },
+    { value: "relative", label: "Relative" },
+    { value: "absolute", label: "Absolute" },
+  ],
+};
 const SIDE_NAMES: Readonly<Record<Side, string>> = {
   top: "Top",
   right: "Right",
   bottom: "Bottom",
   left: "Left",
 };
+/** What a side is on the canvas: the place of a layer along an axis, or the other edge's. */
+const SIDE_LETTERS: Readonly<Record<Side, string>> = {
+  left: "X",
+  top: "Y",
+  right: "R",
+  bottom: "B",
+};
+/** The two that place a layer, always there; the other two once set, or added. */
+const PLACING: ReadonlySet<Side> = new Set(["left", "top"]);
 /** The limits of a size, shown once set, or once added from the section's button. */
 const LIMITS = [
   ["min-width", "Min width"],
@@ -784,30 +793,39 @@ function SizeSection({ ctx }: { ctx: Ctx }) {
     added.value = new Set();
   }, [scope]);
   const shown = LIMITS.filter(([property]) => shows(ctx, added.value.has(property), property));
-  const hidden = LIMITS.filter((limit) => !shown.includes(limit));
-  const offsets = SIDES.filter((side) => shows(ctx, placed, side));
+  const sides = (["left", "top", "right", "bottom"] as const).filter((side) =>
+    shows(ctx, placed && (PLACING.has(side) || added.value.has(side)), side),
+  );
+  const hidden = [
+    ...LIMITS.filter((limit) => !shown.includes(limit)),
+    ...(placed ? SIDES.filter((side) => !sides.includes(side)) : []).map(
+      (side) => [side, SIDE_NAMES[side]] as const,
+    ),
+  ];
   return (
     <Section
       id="size"
       title="Size and position"
       action={
         hidden.length === 0 ? null : (
-          <AddLimit
-            limits={hidden}
-            onAdd={(property) => (added.value = new Set([...added.value, property]))}
+          <MenuButton
+            panel
+            label="Add a limit or a side"
+            icon={Scaling}
+            options={hidden.map(([value, label]) => ({ value, label }))}
+            onPick={(property) => (added.value = new Set([...added.value, property]))}
           />
         )
       }
     >
-      <SizeRow ctx={ctx} axis="x" />
-      <SizeRow ctx={ctx} axis="y" />
+      <ValueControl ctx={ctx} property="position" label="Positioning" kind={POSITIONS} bare />
+      {sides.length === 0 ? null : <Offsets ctx={ctx} sides={sides} added={added.value} />}
+      <SizeRow ctx={ctx} />
       {shown.map(([property, label]) => (
         <Focused key={property} on={added.value.has(property)}>
           <ValueControl ctx={ctx} property={property} label={label} scrub />
         </Focused>
       ))}
-      <ValueControl ctx={ctx} property="position" label="Position" kind={POSITIONS} />
-      {offsets.length === 0 ? null : <Offsets ctx={ctx} sides={offsets} />}
     </Section>
   );
 }
@@ -818,65 +836,32 @@ function Focused({ on, children }: { on: boolean; children: ComponentChildren })
   useEffect(() => {
     if (on) box.current?.querySelector("input")?.focus();
   }, []);
-  return <div ref={box}>{children}</div>;
-}
-
-function AddLimit(props: {
-  limits: readonly (typeof LIMITS)[number][];
-  onAdd(property: string): void;
-}) {
-  const open = useSignal(false);
-  const button = useRef<HTMLButtonElement>(null);
-  const label = "Add a minimum or maximum size";
   return (
-    <>
-      <button
-        ref={button}
-        type="button"
-        class="od-panel-action"
-        aria-label={label}
-        aria-haspopup="listbox"
-        aria-expanded={open.value}
-        title={label}
-        onClick={() => (open.value = !open.value)}
-      >
-        <Icon of={Plus} size={14} />
-      </button>
-      {open.value ? (
-        <Popup anchor={button} class="od-menu" onClose={() => (open.value = false)}>
-          <OptionList
-            label={label}
-            options={props.limits.map(([value, name]) => ({ value, label: name }))}
-            onPick={(property) => {
-              open.value = false;
-              props.onAdd(property);
-            }}
-            onClose={() => (open.value = false)}
-          />
-        </Popup>
-      ) : null}
-    </>
+    <div ref={box} class="od-focused">
+      {children}
+    </div>
   );
 }
 
-/** `top`, `right`, `bottom` and `left` of a node its parent does not place. */
-function Offsets({ ctx, sides }: { ctx: Ctx; sides: readonly Side[] }) {
+/** `left`, `top`, `right` and `bottom` of a node its parent does not place. */
+function Offsets(props: { ctx: Ctx; sides: readonly Side[]; added: ReadonlySet<string> }) {
+  const { ctx } = props;
   const [message, report] = useMessage();
   return (
     <div class="od-control">
       <div class="od-row">
-        <span class="od-label">Offset</span>
         <span class="od-cells">
-          {sides.map((side) => (
-            <Cell
-              key={side}
-              ctx={ctx}
-              properties={[side]}
-              name={SIDE_NAMES[side]}
-              icon={SIDE_ICONS[SIDES.indexOf(side)] as LucideIcon}
-              label={SIDE_NAMES[side]}
-              report={report}
-            />
+          {props.sides.map((side) => (
+            <Focused key={side} on={props.added.has(side)}>
+              <Cell
+                ctx={ctx}
+                properties={[side]}
+                name={SIDE_NAMES[side]}
+                icon={SIDE_LETTERS[side]}
+                label={SIDE_NAMES[side]}
+                report={report}
+              />
+            </Focused>
           ))}
         </span>
       </div>
@@ -891,14 +876,30 @@ const MODE_LABELS: Readonly<Record<SizingMode, string>> = {
   hug: "Hug",
 };
 
+/** Width and height, side by side. */
+function SizeRow({ ctx }: { ctx: Ctx }) {
+  const [message, report] = useMessage();
+  return (
+    <div class="od-control">
+      <div class="od-row">
+        <span class="od-cells">
+          <SizeCell ctx={ctx} axis="x" message={message} report={report} />
+          <SizeCell ctx={ctx} axis="y" message={message} report={report} />
+        </span>
+      </div>
+      <Message message={message} />
+    </div>
+  );
+}
+
 /**
  * Width or height with its sizing mode (#58): fixed, fill or hug, as
  * `core`'s translation writes them. Fixed takes the size the canvas measures.
  */
-function SizeRow({ ctx, axis }: { ctx: Ctx; axis: Axis }) {
+function SizeCell(props: { ctx: Ctx; axis: Axis; message: Signal<string | null>; report: Report }) {
+  const { ctx, axis, message, report } = props;
   const property = axis === "x" ? "width" : "height";
   const sizing = readSizing(ctx.nodes, axis, ctx.tokens);
-  const [message, report] = useMessage();
   const setMode = (mode: SizingMode) => {
     const steps: { name: CommandName; input: unknown }[] = [];
     for (const node of ctx.nodes) {
@@ -917,31 +918,29 @@ function SizeRow({ ctx, axis }: { ctx: Ctx; axis: Axis }) {
     report(runAll(ctx, steps));
   };
   return (
-    <div class="od-control" data-properties={property}>
-      <div class="od-row">
-        <ScrubLabel ctx={ctx} properties={[property]} report={report}>
-          {axis === "x" ? "Width" : "Height"}
-        </ScrubLabel>
-        <span class="od-cells od-size-cells">
-          <span class="od-grow">
-            <BoundField ctx={ctx} properties={[property]} label={property} report={report} />
-          </span>
-          {sizing.modes.length === 0 ? null : (
-            <Dropdown
-              label={`${property} sizing`}
-              class="od-sizing"
-              value={sizing.mode === "mixed" ? null : sizing.mode}
-              mixed={sizing.mode === "mixed"}
-              options={sizing.modes.map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))}
-              onPick={(mode) => {
-                if (mode !== null) setMode(mode as SizingMode);
-              }}
-            />
-          )}
-        </span>
-      </div>
-      <Message message={message} />
-    </div>
+    <Cell
+      ctx={ctx}
+      properties={[property]}
+      name={axis === "x" ? "Width" : "Height"}
+      icon={axis === "x" ? "W" : "H"}
+      label={property}
+      report={report}
+      end={
+        sizing.modes.length === 0 ? null : (
+          <Dropdown
+            label={`${property} sizing`}
+            // Fixed is what a number says already: its name shows in the list alone.
+            class={`od-sizing ${sizing.mode === "fixed" ? "od-sizing-fixed" : ""}`}
+            value={sizing.mode === "mixed" ? null : sizing.mode}
+            mixed={sizing.mode === "mixed"}
+            options={sizing.modes.map((mode) => ({ value: mode, label: MODE_LABELS[mode] }))}
+            onPick={(mode) => {
+              if (mode !== null) setMode(mode as SizingMode);
+            }}
+          />
+        )
+      }
+    />
   );
 }
 
@@ -1208,7 +1207,9 @@ const TEXT_ALIGN: Kind = {
   ],
 };
 
-function TypographyControls({ ctx }: { ctx: Ctx }) {
+/** A text's font and lines, then its color, each a section. */
+function TypographySections({ ctx }: { ctx: Ctx }) {
+  const more = useSignal(false);
   // A part of the one text selected, in the text editor: its size and color are the part's,
   // read from each of its pieces (a range's style, or the node's where no range sets it).
   const selected = ctx.host.selectedText.value;
@@ -1239,21 +1240,85 @@ function TypographyControls({ ctx }: { ctx: Ctx }) {
       : sharedStack(ctx),
     entries,
   );
+  const styled = shows(ctx, false, "font-style");
+  const lines = useMessage();
+  const font = useMessage();
   return (
     <>
-      <FontControl ctx={ctx} entries={entries} />
-      <ValueControl
-        ctx={ctx}
-        property="font-weight"
-        label="Weight"
-        kind={{ kind: "list", options: weights }}
-      />
-      <ValueControl ctx={part} property="font-size" label="Size" scrub />
-      <ValueControl ctx={ctx} property="line-height" label="Line height" scrub />
-      <ValueControl ctx={ctx} property="letter-spacing" label="Letter spacing" scrub />
-      <ValueControl ctx={ctx} property="font-style" label="Style" kind={FONT_STYLES} />
-      <ValueControl ctx={ctx} property="text-align" label="Align" kind={TEXT_ALIGN} />
-      <ColorControl ctx={part} properties={["color"]} label="Color" />
+      <Section
+        id="typography"
+        title="Typography"
+        keepsText
+        action={
+          <button
+            type="button"
+            class="od-panel-action"
+            aria-label="Font style"
+            aria-pressed={more.value || styled}
+            title={styled ? "Font style (set)" : "Font style"}
+            disabled={styled}
+            onClick={() => (more.value = !more.value)}
+          >
+            <Icon of={Settings2} />
+          </button>
+        }
+      >
+        <FontControl ctx={ctx} entries={entries} />
+        <div class="od-control">
+          <div class="od-row">
+            <span class="od-cells od-type-cells">
+              <span class="od-grow" data-properties="font-weight">
+                <BoundField
+                  ctx={ctx}
+                  properties={["font-weight"]}
+                  label="Weight"
+                  kind={{ kind: "list", options: weights }}
+                  report={font[1]}
+                />
+              </span>
+              <Cell
+                ctx={part}
+                properties={["font-size"]}
+                name="Size"
+                icon={ALargeSmall}
+                label="Size"
+                report={font[1]}
+              />
+            </span>
+          </div>
+          <Message message={font[0]} />
+        </div>
+        <div class="od-control">
+          <div class="od-row">
+            <span class="od-cells">
+              <Cell
+                ctx={ctx}
+                properties={["line-height"]}
+                name="Line height"
+                icon={MoveVertical}
+                label="Line height"
+                report={lines[1]}
+              />
+              <Cell
+                ctx={ctx}
+                properties={["letter-spacing"]}
+                name="Letter spacing"
+                icon={MoveHorizontal}
+                label="Letter spacing"
+                report={lines[1]}
+              />
+            </span>
+          </div>
+          <Message message={lines[0]} />
+        </div>
+        <ValueControl ctx={ctx} property="text-align" label="Align" kind={TEXT_ALIGN} bare />
+        {more.value || styled ? (
+          <ValueControl ctx={ctx} property="font-style" label="Style" kind={FONT_STYLES} />
+        ) : null}
+      </Section>
+      <Section id="color" title="Text color" keepsText>
+        <ColorControl ctx={part} properties={["color"]} label={null} name="Color" />
+      </Section>
     </>
   );
 }
@@ -1318,7 +1383,6 @@ function FontControl({ ctx, entries }: { ctx: Ctx; entries: readonly FontEntry[]
   return (
     <div class="od-control" data-properties={property}>
       <div class="od-row">
-        <span class="od-label">Font</span>
         {field.kind === "value" && (field.token !== null || isPartial(field)) ? (
           <BoundField ctx={ctx} properties={[property]} label="Font" report={report} />
         ) : (
@@ -1570,7 +1634,7 @@ function RawDeclarations({ ctx }: { ctx: Ctx }) {
   const properties = rawProperties(ctx.nodes);
   const [message, report] = useMessage();
   return (
-    <Section id="raw" title="Declarations">
+    <Section id="raw" title="CSS declarations" icon={CodeXml}>
       {properties.map((property) => (
         <RawRow key={property} ctx={ctx} property={property} report={report} />
       ))}

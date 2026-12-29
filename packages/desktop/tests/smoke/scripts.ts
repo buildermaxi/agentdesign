@@ -576,7 +576,8 @@ export const LEFT_PANEL = `(() => {
   const rows = all(".od-layer-row").map(box);
   return {
     starts: [
-      ...all(".od-panel-heading, .od-page-name").map(textLeft),
+      ...all(".od-panel-heading").map(textLeft),
+      box(panel.querySelector(".od-page .od-icon")).left,
       box(panel.querySelector(".od-layer-toggle .od-icon")).left,
     ],
     ends: [...all(".od-panel-toggle, .od-page-check, .od-layer-name")].map((one) => box(one).right),
@@ -644,7 +645,7 @@ export const PROPERTY_MESSAGES = `Array.from(
 
 /** The box in the window of the label that scrubs the opacity, or null without one. */
 export const OPACITY_SCRUB = `(() => {
-  const label = document.querySelector('.od-properties [data-properties="opacity"] .od-label[data-scrub]');
+  const label = document.querySelector('.od-properties [data-properties="opacity"] [data-scrub]');
   if (label === null) return null;
   const box = label.getBoundingClientRect();
   return [box.left, box.top, box.width, box.height];
@@ -660,7 +661,7 @@ export const FOCUSED_VALUE = `(() => {
 
 /**
  * What of the properties panel is cut off or too narrow to read: each visible field or select
- * narrower than 32 px, each token name or value whose text is cut, and anything past the panel's
+ * narrower than 32 px (but for the one that is its arrow alone), each token name or value whose text is cut, and anything past the panel's
  * right edge, and the page itself if it scrolls: something of the panel escaped its scrolled part.
  * Empty when everything shows.
  */
@@ -670,7 +671,7 @@ export const PANEL_LAYOUT = `(() => {
   const shown = (element) => element.getClientRects().length > 0;
   const bad = [];
   const outside = (rect) => rect.left < box.left - 0.5 || rect.right > box.right + 0.5;
-  for (const element of panel.querySelectorAll("input.od-field, .od-dropdown")) {
+  for (const element of panel.querySelectorAll("input.od-field, .od-dropdown:not(.od-sizing-fixed)")) {
     if (!shown(element)) continue;
     const rect = element.getBoundingClientRect();
     if (rect.width < 32 || outside(rect)) {
@@ -760,6 +761,11 @@ export const PANEL_POPUP = `(() => {
   };
 })()`;
 
+/** Unfolds the sections of the properties panel: a new window has some folded. */
+export const UNFOLD_SECTIONS = `document
+  .querySelectorAll('.od-properties .od-section-toggle[aria-expanded="false"]')
+  .forEach((toggle) => toggle.click())`;
+
 /** How many token chips the properties panel shows. */
 export const TOKEN_CHIPS = `document.querySelectorAll(".od-properties .od-token-chip").length`;
 
@@ -817,16 +823,8 @@ export const AGENTS_PANEL = `(() => {
   return {
     server: panel.querySelector(".od-agents-server").textContent,
     focused: panel.contains(document.activeElement),
-    segments: Array.from(panel.querySelectorAll(".od-segment"), (segment) => ({
-      label: segment.textContent,
-      center: center(segment),
-    })),
-    snippets: Array.from(panel.querySelectorAll(".od-agents-snippet"), (snippet) => ({
-      form: snippet.dataset.form,
-      text: snippet.querySelector("pre").textContent,
-      button: snippet.querySelector("button").textContent,
-      copy: center(snippet.querySelector("button")),
-    })),
+    // What opens the dialog below; none with the server off.
+    connect: Array.from(panel.querySelectorAll(".od-agents-foot button"), center)[0] ?? null,
     agents: Array.from(
       panel.querySelectorAll('[aria-label="Connected agents"] > li'),
       (row) => row.textContent,
@@ -835,5 +833,34 @@ export const AGENTS_PANEL = `(() => {
       state: row.dataset.state,
       text: row.textContent,
     })),
+  };
+})()`;
+
+/** The dialog that connects an agent, over the page, or `null` while it is closed. */
+export const CONNECT_DIALOG = `(() => {
+  const dialog = document.querySelector('.od-dialog-area [role="dialog"]');
+  if (dialog === null) return null;
+  const center = (element) => {
+    const box = element.getBoundingClientRect();
+    return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];
+  };
+  const snippet = dialog.querySelector(".od-connect-snippet");
+  return {
+    clients: Array.from(dialog.querySelectorAll(".od-segment"), (segment) => ({
+      label: segment.textContent,
+      picked: segment.getAttribute("aria-pressed") === "true",
+      center: center(segment),
+    })),
+    form: snippet.dataset.form,
+    text: snippet.querySelector("pre").textContent,
+    button: snippet.querySelector("button").textContent,
+    copy: center(snippet.querySelector("button")),
+    formList: center(dialog.querySelector('[aria-label="How it connects"]')),
+    forms: Object.fromEntries(
+      Array.from(document.querySelectorAll('.od-popup [role="option"]'), (option) => [
+        option.dataset.value,
+        center(option),
+      ]),
+    ),
   };
 })()`;

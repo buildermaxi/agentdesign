@@ -7,13 +7,13 @@ type Editor = ReturnType<typeof editorOn>;
 
 const documentOf = (e: Editor) => (e.ask({ kind: "read" }) as { document: Document }).document;
 const button = (e: Editor, label: string) =>
-  e.container.querySelector<HTMLButtonElement>(`.od-toolbar [aria-label^="${label}"]`)!;
+  e.container.querySelector<HTMLButtonElement>(`.od-bars button[aria-label^="${label}"]`)!;
 const pressed = (e: Editor) =>
   Array.from(e.container.querySelectorAll('.od-toolbar [aria-pressed="true"]'), (one) =>
     one.getAttribute("aria-label"),
   );
 const options = (e: Editor) =>
-  Array.from(e.container.querySelectorAll<HTMLElement>(".od-action-menu .od-option"));
+  Array.from(e.container.querySelectorAll<HTMLElement>(".od-popup .od-option"));
 const option = (e: Editor, id: string) => options(e).find((one) => one.dataset.value === id)!;
 /** The nodes of the document that were not in `before`. */
 const added = (e: Editor, before: Document) => {

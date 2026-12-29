@@ -3,7 +3,7 @@ import { signal } from "@preact/signals";
 import { h, render } from "preact";
 import {
   createPanelLayout,
-  PANEL_DEFAULT_WIDTH,
+  PANEL_DEFAULT_WIDTHS,
   PANEL_MAX_WIDTH,
   PANEL_MIN_WIDTH,
   type PanelHost,
@@ -30,28 +30,49 @@ function mountShell() {
 }
 
 describe("shell", () => {
-  test("each panel's toggle is in its first heading, with no row of its own", async () => {
+  test("each panel's toggle is in its first row, with no row of its own", async () => {
     const m = mountShell();
     await settle();
-    const first = (side: string) => {
-      const heading = m.container.querySelector(`aside[data-side="${side}"] .od-panel-heading`)!;
-      return [heading.textContent, heading.querySelectorAll(".od-panel-toggle").length];
-    };
-    expect(first("left")).toEqual(["Pages", 1]);
-    expect(first("right")).toEqual(["Properties", 1]);
+    const left = m.container.querySelector('aside[data-side="left"] .od-panel-heading')!;
+    expect(left.textContent).toBe("Pages");
+    expect(left.querySelectorAll(".od-panel-toggle")).toHaveLength(1);
+    const right = m.container.querySelector('aside[data-side="right"] .od-panel-tabs')!;
+    const tabs = [...right.querySelectorAll<HTMLElement>('[role="tab"]')];
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Design", "Tokens"]);
+    expect(right.querySelectorAll(".od-panel-toggle")).toHaveLength(1);
     expect(m.container.querySelectorAll(".od-panel-toggle")).toHaveLength(2);
+  });
+
+  test("the right panel shows one tab at a time, picked by mouse or with the arrow keys", async () => {
+    const m = mountShell();
+    await settle();
+    const tab = (id: string) =>
+      m.container.querySelector<HTMLElement>(`.od-panel-tab[data-panel-tab="${id}"]`)!;
+    const shown = () =>
+      ["design", "tokens"].map((id) => tab(id).getAttribute("aria-selected") === "true");
+    const modes = () => m.container.querySelector('[data-section="mode"]');
+    expect(shown()).toEqual([true, false]);
+    tab("tokens").click();
+    await settle();
+    expect(shown()).toEqual([false, true]);
+    expect(modes()).not.toBeNull();
+    m.key(tab("tokens"), "ArrowLeft");
+    await settle();
+    expect(shown()).toEqual([true, false]);
+    expect(modes()).toBeNull();
+    expect(m.container.ownerDocument.activeElement).toBe(tab("design"));
   });
 
   test("the splitter says the panel's width and its range, and arrow keys resize it", async () => {
     const m = mountShell();
     await settle();
     const splitter = () => m.container.querySelector<HTMLElement>(".od-splitter")!;
-    expect(splitter().getAttribute("aria-valuenow")).toBe(`${PANEL_DEFAULT_WIDTH}`);
+    expect(splitter().getAttribute("aria-valuenow")).toBe(`${PANEL_DEFAULT_WIDTHS.left}`);
     expect(splitter().getAttribute("aria-valuemin")).toBe(`${PANEL_MIN_WIDTH}`);
     expect(splitter().getAttribute("aria-valuemax")).toBe(`${PANEL_MAX_WIDTH}`);
     m.key(splitter(), "ArrowRight");
     await settle();
-    expect(m.layout.left.width.value).toBe(PANEL_DEFAULT_WIDTH + 16);
+    expect(m.layout.left.width.value).toBe(PANEL_DEFAULT_WIDTHS.left + 16);
     for (let i = 0; i < 10; i++) m.key(splitter(), "ArrowLeft", true);
     await settle();
     expect(m.layout.left.width.value).toBe(PANEL_MIN_WIDTH);

@@ -243,6 +243,11 @@ export type RendererMessage =
   /** The human ran a main process action from the command palette. */
   | { type: "run-action"; action: MainActionId }
   /**
+   * The human pressed the top bar's command palette: it opens in the page below the bar, a
+   * document's, which only the main process reaches.
+   */
+  | { type: "open-palette" }
+  /**
    * The actions that may run now, as the renderer sees them (a document open, a selection, no text
    * edited), sent when that changes: the menu enables its items from it.
    */
@@ -612,6 +617,10 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
         return invalid(`run-action: unknown action ${describe(fields.action)}.`);
       }
       return valid({ type: "run-action", action });
+    }
+    case "open-palette": {
+      const shape = exactKeys(fields, ["type"]);
+      return shape ?? valid({ type: "open-palette" });
     }
     case "availability": {
       const shape = exactKeys(fields, ["type", "available"]);

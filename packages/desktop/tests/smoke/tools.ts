@@ -39,9 +39,10 @@ const BAR = `(() => {
   if (bar === null) return null;
   return {
     bar: box(bar),
-    canvas: box(document.querySelector(".od-viewport")),
+    // What the panels leave of it.
+    canvas: box(document.querySelector(".od-canvas-free")),
     pressed: [...bar.querySelectorAll('[aria-pressed="true"]')].map((one) => one.ariaLabel),
-    zoom: [...bar.querySelectorAll("button")].at(-1).textContent,
+    zoom: document.querySelector(".od-toolbar-zoom button").textContent,
     // Two lines, or a bar wider than its buttons, would show here.
     overflow: bar.scrollWidth > bar.clientWidth || bar.scrollHeight > bar.clientHeight,
   };
@@ -152,7 +153,7 @@ export async function toolChecks(running: RunningApp, folder: string, photo: str
     const shown = await bar();
     const [x, y, width, height] = shown.bar;
     const [left, top, across, down] = shown.canvas;
-    assertEqual([height, top + down - (y + height)], [40, 16], "its height, and from the bottom");
+    assertEqual([height, top + down - (y + height)], [56, 34], "its height, and from the bottom");
     assert(Math.abs(x + width / 2 - (left + across / 2)) <= 1, "it is not centered", shown);
     assert(!shown.overflow, "its buttons do not fit", shown);
     assertEqual(shown.zoom, `${Math.round(zoom * 100)}%`, "the zoom shown");

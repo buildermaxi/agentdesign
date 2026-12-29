@@ -203,7 +203,7 @@ export function OptionList(props: {
               {option.value === props.selected ? <Icon of={Check} size={14} /> : null}
             </span>
           ) : null}
-          {option.icon === undefined ? null : <Icon of={option.icon} size={14} />}
+          {option.icon === undefined ? null : <Icon of={option.icon} />}
           <span class={option.code === true ? "od-token-name" : "od-option-label"}>
             {option.label}
           </span>

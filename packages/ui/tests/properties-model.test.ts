@@ -318,40 +318,17 @@ describe("fields", () => {
 describe("sections", () => {
   test("each applies only where it makes sense", () => {
     expect(shownSections([])).toEqual([]);
-    expect(shownSections([node({})])).toEqual([
-      "node",
-      "layout",
-      "size",
-      "appearance",
-      "transform",
-      "effects",
-    ]);
-    // What a type is selected for comes right after the node.
-    expect(shownSections([node({}, "Text", "p")])).toEqual([
-      "node",
-      "typography",
-      "size",
-      "appearance",
-      "transform",
-      "effects",
-    ]);
-    expect(shownSections([node({}, "Image")])).toEqual([
-      "node",
-      "image",
-      "size",
-      "appearance",
-      "transform",
-      "effects",
-    ]);
-    // Nodes of several types: the order of a frame.
+    const tail = ["appearance", "transform", "effects"] as const;
+    expect(shownSections([node({})])).toEqual(["node", "size", "layout", ...tail]);
+    // The order is the same for every type: a section is where the last selection had it.
+    expect(shownSections([node({}, "Text", "p")])).toEqual(["node", "size", "typography", ...tail]);
+    expect(shownSections([node({}, "Image")])).toEqual(["node", "size", "image", ...tail]);
     expect(shownSections([node({}, "Text", "p"), node({})])).toEqual([
       "node",
-      "layout",
       "size",
-      "appearance",
+      "layout",
       "typography",
-      "transform",
-      "effects",
+      ...tail,
     ]);
     expect(shownSections([node({ "font-size": "12px" })])).toContain("typography");
     expect(shownSections([node({}, "Image"), node({})])).not.toContain("image");

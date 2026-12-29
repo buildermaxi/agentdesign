@@ -1,9 +1,12 @@
 import type { NodeId } from "@opendesign/core";
+import { Frame, type LucideIcon, MousePointer2 } from "lucide-preact";
 import { type Camera, type Point, type Rect, rectToScreen, type Size, toScreen } from "./camera.ts";
+import { iconPath } from "./canvas-icon.ts";
+import { ICON_STROKE_PX } from "./icon.tsx";
 
 /**
- * What the HUD draws over the scene, in one pass: artboard names, the agents' working marks, the
- * hover outline, the selection's outlines and size label, the marquee, and the caret and selection
+ * What the HUD draws over the scene, in one pass: artboard names and sizes, the agents at work
+ * on them, the hover outline, the selection's outlines and size label, the marquee, and the caret and selection
  * of the text being edited. Everything comes in
  * scene coordinates with the camera of the frame, and is drawn in screen pixels, so lines and
  * labels keep their size at every zoom.
@@ -14,7 +17,8 @@ export type HudView = {
   /** Physical pixels per CSS pixel of the screen: lines are snapped to them, to stay crisp. */
   devicePixelRatio: number;
   artboards: readonly { id: NodeId; name: string; box: Rect; selected: boolean }[];
-  working: readonly { box: Rect; agents: readonly string[] }[];
+  /** The artboards agents work on, each with their names. */
+  working: readonly { id: NodeId; agents: readonly string[] }[];
   hover: Rect | null;
   selection: readonly Rect[];
   /** The selection's bounds, labelled with its size; `null` when nothing is selected. */
@@ -44,20 +48,30 @@ export type HudView = {
    */
   text: { caret: Rect | null; color: string; ranges: readonly Rect[] } | null;
   colors: HudColors;
-  /** The labels' font (`createLabelFont`); `null` while it loads: they are left out. */
+  /** The labels' font family (`createLabelFont`); `null` while it loads: they are left out. */
   font: string | null;
 };
 
 /** The roles of the stylesheet's palette the HUD draws with. */
 export const HUD_ROLES = {
   selection: "--od-ui-accent",
-  working: "--od-ui-working",
   /** Snap guides and spacing handles: a color nothing else on the HUD uses. */
   guide: "--od-ui-guide",
-  name: "--od-ui-artboard-name",
+  onGuide: "--od-ui-on-guide",
+  /** An artboard's name, its size, the icon before them, and the name of a selected one. */
+  name: "--od-ui-text-secondary",
+  size: "--od-ui-text-muted",
+  icon: "--od-ui-icon",
+  selectedName: "--od-ui-accent-text",
+  /** Who works on an artboard: the mark, the text, and the label they are on. */
+  agent: "--od-ui-agent",
+  agentBehind: "--od-ui-agent-behind",
+  agentText: "--od-ui-accent-text",
+  agentLabel: "--od-ui-surface",
+  agentBorder: "--od-ui-border",
   refused: "--od-ui-refused",
   handle: "--od-ui-handle",
-  /** The text of a label, on any of the colors above. */
+  /** The text of a label, on the selection's color or on a refusal's. */
   label: "--od-ui-on-accent",
 } as const;
 
@@ -83,17 +97,35 @@ const SPACING_OPACITY = 0.18;
 const TEXT_SELECTION_OPACITY = 0.3;
 /** The caret's width, in CSS pixels of the screen. */
 export const CARET_WIDTH_PX = 1;
-const LABEL_FONT_PX = 11;
+/** A label's text, and an artboard's name and size. */
+const LABEL_FONT = "600 12px";
+const NAME_FONT = "600 13px";
+const SIZE_FONT = "13px";
 /** How long the labels wait for their font: as long as Chrome hides a text that waits for its own. */
 const LABEL_FONT_WAIT_MS = 3000;
-const NAME_HEIGHT_PX = 14;
-const NAME_GAP_PX = 6;
-const WORKING_OFFSET_PX = 3;
+/** The line of an artboard's name, and how far above the artboard it is. */
+const NAME_HEIGHT_PX = 16;
+const NAME_GAP_PX = 14;
+/** From the top of a line of text to its baseline. */
+const NAME_BASELINE_PX = 12.5;
+const NAME_ICON_PX = 15;
+const NAME_ICON_GAP_PX = 6;
+const SIZE_GAP_PX = 9;
+/** Who works on an artboard, at its top right corner. */
+const AGENT_HEIGHT_PX = 26;
+const AGENT_GAP_PX = 9;
+const AGENT_PADDING_PX = 11;
+const AGENT_MARK_PX = 14;
+const AGENT_MARK_GAP_PX = 6;
+/** The least of a name that is worth showing beside who works there. */
+const MIN_NAME_PX = 48;
+/** The side of the grid Lucide draws on. */
+const ICON_GRID_PX = 24;
 /** Longest agent name drawn, in characters: names are self-reported. */
 const MAX_AGENT_NAME = 40;
 
 /**
- * The font of the labels, the interface's own, read on the HUD's `canvas`. A canvas draws with the
+ * The font family of the labels, the interface's own, read on the HUD's `canvas`. A canvas draws with the
  * next family at once when a font is not loaded, and is not drawn again: this is `null` until it is,
  * then `loaded` is called. With a file that does not come, it is the next family, as everywhere else.
  */
@@ -110,11 +142,12 @@ export function createLabelFont(
   };
   return () => {
     if (font === null) {
-      const family = view?.getComputedStyle(canvas).fontFamily;
-      font = `${LABEL_FONT_PX}px ${family || "sans-serif"}`;
-      ready = fonts?.check(font) ?? true;
+      font = view?.getComputedStyle(canvas).fontFamily || "sans-serif";
+      // One file for every weight and size.
+      const any = `${SIZE_FONT} ${font}`;
+      ready = fonts?.check(any) ?? true;
       if (!ready) {
-        fonts.load(font).then(done, done);
+        fonts.load(any).then(done, done);
         view?.setTimeout(done, LABEL_FONT_WAIT_MS);
       }
     }
@@ -127,48 +160,27 @@ export function drawHud(context: CanvasRenderingContext2D, view: HudView): NameL
   const { camera, colors } = view;
   const ratio = view.devicePixelRatio > 0 ? view.devicePixelRatio : 1;
   context.clearRect(0, 0, view.size.width, view.size.height);
-  if (view.font !== null) context.font = view.font;
   context.textBaseline = "alphabetic";
 
   const label: typeof pill = (...args) => {
-    if (view.font !== null) pill(...args);
+    if (view.font === null) return;
+    context.font = `${LABEL_FONT} ${view.font}`;
+    pill(...args);
   };
 
   const labels: NameLabel[] = [];
-  for (const artboard of view.font === null ? [] : view.artboards) {
-    const box = rectToScreen(camera, artboard.box);
-    const width = Math.min(context.measureText(artboard.name).width, Math.max(box.width, 0));
-    const rect = {
-      x: box.x,
-      y: box.y - NAME_GAP_PX - NAME_HEIGHT_PX,
-      width,
-      height: NAME_HEIGHT_PX,
-    };
-    context.fillStyle = artboard.selected ? colors.selection : colors.name;
-    context.save();
-    context.beginPath();
-    context.rect(rect.x, rect.y, Math.max(box.width, 0), rect.height + NAME_GAP_PX);
-    context.clip();
-    context.fillText(artboard.name, rect.x, box.y - NAME_GAP_PX - 3);
-    context.restore();
-    labels.push({ id: artboard.id, rect });
-  }
-
-  for (const mark of view.working) {
-    const box = inflate(rectToScreen(camera, mark.box), WORKING_OFFSET_PX);
-    outline(context, box, colors.working, 2, ratio);
-    const names = mark.agents.map((agent) =>
-      agent.length > MAX_AGENT_NAME ? `${agent.slice(0, MAX_AGENT_NAME)}…` : agent,
-    );
-    label(
-      context,
-      names.join(", "),
-      box.x + box.width,
-      box.y - 4,
-      "right",
-      colors.working,
-      colors.label,
-    );
+  if (view.font !== null) {
+    const atWork = new Map(view.working.map(({ id, agents }) => [id, agents]));
+    for (const artboard of view.artboards) {
+      const box = rectToScreen(camera, artboard.box);
+      const agents = atWork.get(artboard.id);
+      // Who works there keeps its place: the name gets what is left, or the line below.
+      const taken = agents === undefined ? 0 : agentLabelWidth(context, agents, view.font) + 8;
+      const above = taken > 0 && box.width - taken < MIN_NAME_PX;
+      const room = Math.max(box.width - (above ? 0 : taken), 0);
+      labels.push({ id: artboard.id, rect: drawName(context, artboard, box, room, view) });
+      if (agents !== undefined) drawAgents(context, agents, box, above, view);
+    }
   }
 
   if (view.hover !== null) {
@@ -186,11 +198,10 @@ export function drawHud(context: CanvasRenderingContext2D, view: HudView): NameL
       context,
       text,
       bounds.x + bounds.width / 2,
-      bounds.y + bounds.height + 6,
+      bounds.y + bounds.height + 8,
       "center",
       colors.selection,
       colors.label,
-      "top",
     );
   }
 
@@ -206,11 +217,10 @@ export function drawHud(context: CanvasRenderingContext2D, view: HudView): NameL
       context,
       view.spacing.label,
       rect.x + rect.width / 2,
-      rect.y + rect.height / 2 - 8,
+      rect.y + rect.height / 2 - LABEL_HEIGHT_PX / 2,
       "center",
       colors.guide,
-      colors.label,
-      "top",
+      colors.onGuide,
     );
   }
 
@@ -265,7 +275,6 @@ export function drawHud(context: CanvasRenderingContext2D, view: HudView): NameL
       "left",
       colors.refused,
       colors.label,
-      "top",
     );
   }
   return labels;
@@ -309,15 +318,6 @@ export function formatLength(length: number): string {
   return String(Math.round(length * 100) / 100);
 }
 
-function inflate(rect: Rect, by: number): Rect {
-  return {
-    x: rect.x - by,
-    y: rect.y - by,
-    width: rect.width + 2 * by,
-    height: rect.height + 2 * by,
-  };
-}
-
 /**
  * A rectangle's outline, `width` CSS pixels wide, just outside it: its edges are snapped to the
  * screen's physical pixels first, so a line fills whole pixels instead of blurring over two.
@@ -339,26 +339,137 @@ function outline(
   context.strokeRect(left - width / 2, top - width / 2, right - left + width, bottom - top + width);
 }
 
-/** A label in `labelColor` on a rounded box of `color`, anchored at `x` and `y`. */
+/** A label's box. */
+const LABEL_HEIGHT_PX = 21;
+const LABEL_PADDING_PX = 8;
+
+/** A label in `labelColor` on a rounded box of `color`, anchored at the top at `x` and `y`. */
 function pill(
   context: CanvasRenderingContext2D,
   text: string,
   x: number,
   y: number,
-  align: "center" | "right" | "left",
+  align: "center" | "left",
   color: string,
   labelColor: string,
-  from: "top" | "bottom" = "bottom",
 ): void {
-  const padding = 4;
-  const height = 16;
-  const width = context.measureText(text).width + 2 * padding;
-  const left = align === "center" ? x - width / 2 : align === "left" ? x : x - width;
-  const top = from === "top" ? y : y - height;
+  const width = context.measureText(text).width + 2 * LABEL_PADDING_PX;
+  const left = align === "center" ? x - width / 2 : x;
   context.fillStyle = color;
   context.beginPath();
-  context.roundRect(left, top, width, height, 3);
+  context.roundRect(left, y, width, LABEL_HEIGHT_PX, 5);
   context.fill();
   context.fillStyle = labelColor;
-  context.fillText(text, left + padding, top + height - 4);
+  context.fillText(text, left + LABEL_PADDING_PX, y + LABEL_HEIGHT_PX - 6.5);
+}
+
+/**
+ * An artboard's icon, name and size above its top left corner, in at most `room` pixels: the size
+ * goes first when they do not fit. Gives where the name is.
+ */
+function drawName(
+  context: CanvasRenderingContext2D,
+  artboard: HudView["artboards"][number],
+  box: Rect,
+  room: number,
+  { colors, font }: HudView,
+): Rect {
+  const top = box.y - NAME_GAP_PX - NAME_HEIGHT_PX;
+  const baseline = top + NAME_BASELINE_PX;
+  const { name, selected } = artboard;
+  const size = `${formatLength(artboard.box.width)} × ${formatLength(artboard.box.height)}`;
+  context.save();
+  context.beginPath();
+  context.rect(box.x, top - 2, room, NAME_HEIGHT_PX + 6);
+  context.clip();
+  context.strokeStyle = selected ? colors.selectedName : colors.icon;
+  drawIcon(context, Frame, { x: box.x, y: top + 0.5 }, NAME_ICON_PX, "stroke");
+  const start = box.x + NAME_ICON_PX + NAME_ICON_GAP_PX;
+  context.font = `${NAME_FONT} ${font}`;
+  context.fillStyle = selected ? colors.selectedName : colors.name;
+  context.fillText(name, start, baseline);
+  const end = start + context.measureText(name).width;
+  context.font = `${SIZE_FONT} ${font}`;
+  if (end + SIZE_GAP_PX + context.measureText(size).width <= box.x + room) {
+    context.fillStyle = colors.size;
+    context.fillText(size, end + SIZE_GAP_PX, baseline);
+  }
+  context.restore();
+  return { x: box.x, y: top, width: Math.min(end - box.x, room), height: NAME_HEIGHT_PX };
+}
+
+/** "Codex is editing", "Codex, Claude Code are editing". */
+export function agentsAtWork(agents: readonly string[]): string {
+  const names = agents.map((agent) =>
+    agent.length > MAX_AGENT_NAME ? `${agent.slice(0, MAX_AGENT_NAME)}…` : agent,
+  );
+  return `${names.join(", ")} ${names.length === 1 ? "is" : "are"} editing`;
+}
+
+function agentLabelWidth(
+  context: CanvasRenderingContext2D,
+  agents: readonly string[],
+  font: string,
+): number {
+  context.font = `${NAME_FONT} ${font}`;
+  const text = context.measureText(agentsAtWork(agents)).width;
+  return text + 2 * AGENT_PADDING_PX + AGENT_MARK_PX + AGENT_MARK_GAP_PX;
+}
+
+/** Who works on the artboard in `box`: at its top right corner, or `above` its name. */
+function drawAgents(
+  context: CanvasRenderingContext2D,
+  agents: readonly string[],
+  box: Rect,
+  above: boolean,
+  { colors, font }: HudView,
+): void {
+  const width = agentLabelWidth(context, agents, font ?? "");
+  const left = above ? box.x : box.x + box.width - width;
+  const bottom = box.y - (above ? NAME_GAP_PX + NAME_HEIGHT_PX + 6 : AGENT_GAP_PX);
+  const top = bottom - AGENT_HEIGHT_PX;
+  context.fillStyle = colors.agentLabel;
+  context.strokeStyle = colors.agentBorder;
+  context.lineWidth = 1;
+  context.beginPath();
+  context.roundRect(left + 0.5, top + 0.5, width - 1, AGENT_HEIGHT_PX - 1, AGENT_HEIGHT_PX / 2);
+  context.fill();
+  context.stroke();
+  const mark = { x: left + AGENT_PADDING_PX, y: top + (AGENT_HEIGHT_PX - AGENT_MARK_PX) / 2 };
+  const each = AGENT_MARK_PX * 0.72;
+  const behind = { x: mark.x + AGENT_MARK_PX - each, y: mark.y + AGENT_MARK_PX - each };
+  context.fillStyle = colors.agentBehind;
+  drawIcon(context, MousePointer2, behind, each, "fill");
+  context.fillStyle = colors.agent;
+  drawIcon(context, MousePointer2, mark, each, "fill");
+  context.fillStyle = colors.agentText;
+  context.fillText(
+    agentsAtWork(agents),
+    mark.x + AGENT_MARK_PX + AGENT_MARK_GAP_PX,
+    top + AGENT_HEIGHT_PX / 2 + 4.5,
+  );
+}
+
+/** A Lucide icon of `size` pixels, its lines as `Icon` draws them or filled, in the color set. */
+function drawIcon(
+  context: CanvasRenderingContext2D,
+  icon: LucideIcon,
+  at: Point,
+  size: number,
+  how: "stroke" | "fill",
+): void {
+  const path = iconPath(icon);
+  if (path === null) return;
+  const scale = size / ICON_GRID_PX;
+  context.save();
+  context.translate(at.x, at.y);
+  context.scale(scale, scale);
+  if (how === "fill") context.fill(path);
+  else {
+    context.lineWidth = ICON_STROKE_PX / scale;
+    context.lineCap = "round";
+    context.lineJoin = "round";
+    context.stroke(path);
+  }
+  context.restore();
 }

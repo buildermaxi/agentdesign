@@ -13,35 +13,49 @@ import {
   repliesInOrder,
   type UndoConflict,
 } from "@opendesign/core";
-import { type Camera, type Point, type Rect, toScreen } from "./camera.ts";
+import {
+  ArrowUp,
+  Check,
+  MessageCircle,
+  Trash2,
+  Undo2,
+  User,
+  X,
+  type LucideIcon,
+} from "lucide-preact";
+import { h, render } from "preact";
+import { AgentAvatar } from "./agent-mark.tsx";
+import { type Camera, type Rect, toScreen } from "./camera.ts";
 import type { CommandRefusal, CommandRun } from "./editor.ts";
-import { pageOf } from "./selection.ts";
+import { Icon } from "./icon.tsx";
 import { OVERLAY_ATTRIBUTE } from "./palette.tsx";
+import { artboardOf, pageOf } from "./selection.ts";
+import { timeAgo } from "./time-ago.ts";
 
 /**
  * The comments on the canvas: a pin at the top right corner of each commented node of the page
  * shown, and a row of pins at the top left for the comments whose node was deleted (detached).
- * A pin opens a small popover to read the thread, reply, resolve, reopen or delete, and to undo
- * what agents changed for the comment; the comment tool opens one to write a new comment. Every
- * write is the human's. Read-only, the threads only open.
+ * A pin opens a panel to read the thread, reply, resolve, reopen or delete, and to undo what agents
+ * changed for the comment; the comment tool opens it to write a new comment. Every write is the
+ * human's. Read-only, the threads only open.
  */
 export type CommentLayer = {
-  /** Brings the pins and the open popover in line with the document and the page shown. */
+  /** Brings the pins and the open panel in line with the document and the page shown. */
   refresh(page: PageId | null): void;
-  /** Places the pins and the popover where the camera shows their nodes now. */
+  /** Places the pins where the camera shows their nodes now. */
   place(camera: Camera, boxes: ReadonlyMap<NodeId, Rect>): void;
   /**
    * `claimedBy` or `work` may say something else: the pins and the open thread show it, what is
    * typed stays.
    */
   stateChanged(): void;
-  /** Opens the popover to write a new comment on node `nodeId`. */
+  /** Opens the panel to write a new comment on node `nodeId`. */
   compose(nodeId: NodeId): void;
   /** Opens comment `id`'s thread; ignored for a comment the document lacks. */
   open(id: CommentId): void;
-  /** Closes the popover, if open: a comment being written is dropped. */
+  /** Closes the panel, if open: a comment being written is dropped. */
   close(): void;
-  /** True for a pin, the popover, or anything in them. */
+  /** True for a pin, the panel, or anything in them. */
   contains(target: Node | null): boolean;
   destroy(): void;
 };
@@ -57,7 +71,14 @@ export type CommentLayerOptions = {
   undoWork?: ((id: CommentId) => Promise<UndoCommentRun>) | undefined;
   /** The threads are only read: nothing to reply, resolve, delete or undo with (#266). */
   readOnly?: boolean | undefined;
+  /** Where the panel goes; over the canvas by default (tests of the canvas alone). */
+  place?: ThreadPlace | undefined;
+  /** Milliseconds: "5 min ago" counts from it. */
+  now?: (() => number) | undefined;
 };
+
+/** The place of an open thread beside the canvas: `shown` tells whether it holds one. */
+export type ThreadPlace = { element: HTMLElement; shown(open: boolean): void };
 
 /**
  * `beforeOpen`: the file was opened with the comment in it. Changes made for it before are out of
@@ -74,12 +95,12 @@ export type UndoCommentRun =
 export type CommentCommand = "addComment" | "replyToComment" | "resolveComment" | "deleteComment";
 
 /** A pin's size, and the room between pins, in CSS pixels of the screen. */
-export const PIN_PX = 22;
+export const PIN_PX = 28;
 const PIN_GAP_PX = 4;
 /** The detached pins' row: this far from the viewport's top left corner. */
 const DETACHED_INSET_PX = 8;
-/** Room between a pin and its popover. */
-const POPOVER_GAP_PX = 8;
+/** What the person may press with a thread open: it stays, and so does what they typed. */
+const KEEPS_THREAD = `[${OVERLAY_ATTRIBUTE}], .od-bars, .od-splitter`;
 /** The longest preview of a comment in its pin's tooltip, in characters. */
 const PREVIEW_LENGTH = 80;
 /** The most things a refused undo names. */
@@ -87,7 +108,7 @@ const MAX_CONFLICTS_NAMED = 3;
 /** The longest agent name shown: names are self-reported. */
 const MAX_AUTHOR_LENGTH = 40;
 
-/** What the popover shows: the thread of a comment, or a new comment being written on a node. */
+/** What the panel shows: the thread of a comment, or a new comment being written on a node. */
 type Anchor = { kind: "thread"; id: CommentId } | { kind: "new"; nodeId: NodeId };
 
 export function createCommentLayer(
@@ -97,6 +118,7 @@ export function createCommentLayer(
 ): CommentLayer {
   const dom = viewport.ownerDocument;
   const readOnly = options.readOnly === true;
+  const now = options.now ?? (() => Date.now());
   const layer = dom.createElement("div");
   layer.className = "od-comments";
   viewport.append(layer);
@@ -104,17 +126,24 @@ export function createCommentLayer(
   const pins = new Map<CommentId, HTMLButtonElement>();
   /** Where each pin goes: on a node, or in the detached row (its place there). */
   const spots = new Map<CommentId, { node: NodeId } | { detached: number }>();
-  /** The camera and boxes of the last placement: a popover opened later is placed with them. */
-  let lastView: { camera: Camera; boxes: ReadonlyMap<NodeId, Rect> } | null = null;
   let page: PageId | null = null;
   let anchor: Anchor | null = null;
-  /** Where the anchor was last placed, in screen coordinates. */
-  let anchorPoint: Point | null = null;
 
-  const popover = dom.createElement("div");
-  popover.className = "od-comment-popover";
-  popover.setAttribute("role", "dialog");
-  popover.hidden = true;
+  const panel = dom.createElement("section");
+  panel.className = "od-comment-panel";
+  panel.hidden = true;
+  const heading = dom.createElement("header");
+  heading.className = "od-comment-head";
+  const title = dom.createElement("h2");
+  const remove = iconButton("Delete the comment", Trash2, () => deleteComment());
+  heading.append(icon(MessageCircle), title);
+  if (!readOnly) heading.append(remove);
+  heading.append(iconButton("Close", X, () => close()));
+  /** The node the thread is on, in its artboard. */
+  const whereabouts = dom.createElement("p");
+  whereabouts.className = "od-comment-place";
+  const content = dom.createElement("div");
+  content.className = "od-comment-content";
   const thread = dom.createElement("ol");
   thread.className = "od-comment-thread";
   const detachedNote = dom.createElement("p");
@@ -126,8 +155,9 @@ export function createCommentLayer(
   const workNote = dom.createElement("p");
   workNote.className = "od-comment-note od-comment-gone";
   workNote.hidden = true;
-  const undoWork = button("Undo these changes", () => void undoChanges());
-  undoWork.className = "od-comment-undo";
+  const undoWork = button("Undo these changes", () => void undoChanges(), Undo2);
+  undoWork.classList.add("od-comment-undo");
+  undoWork.dataset.quiet = "";
   undoWork.title = "Undo what agents changed in the design for this comment, and nothing else";
   undoWork.hidden = true;
   const field = dom.createElement("textarea");
@@ -138,39 +168,71 @@ export function createCommentLayer(
   error.className = "od-comment-error";
   error.setAttribute("role", "alert");
   error.hidden = true;
-  const actions = dom.createElement("div");
-  actions.className = "od-comment-actions";
-  const submit = button("Comment", () => send());
-  const resolve = button("Resolve", () => toggleResolved());
-  const remove = button("Delete", () => deleteComment());
-  actions.append(remove, resolve, submit);
-  popover.append(thread, claimNote, detachedNote);
-  if (readOnly) popover.tabIndex = -1;
-  else popover.append(undoWork, workNote, field, error, actions);
-  layer.append(popover);
+  const submit = iconButton("Send", ArrowUp, () => send());
+  submit.classList.add("od-comment-send");
+  const written = dom.createElement("div");
+  written.className = "od-comment-written";
+  written.append(field, submit);
+  const resolve = button("Resolve thread", () => toggleResolved(), Check);
+  resolve.classList.add("od-comment-resolve");
+  const foot = dom.createElement("footer");
+  foot.className = "od-comment-foot";
+  foot.append(error, written, resolve);
+  content.append(thread, claimNote, detachedNote);
+  panel.append(heading, whereabouts, content);
+  if (readOnly) panel.tabIndex = -1;
+  else {
+    content.append(undoWork, workNote);
+    panel.append(foot);
+  }
+  (options.place?.element ?? layer).append(panel);
 
-  function button(label: string, run: () => void): HTMLButtonElement {
+  /** A button of the shared look (`controls.tsx`). */
+  function button(label: string, run: () => void, of: LucideIcon): HTMLButtonElement {
     const element = dom.createElement("button");
     element.type = "button";
-    element.textContent = label;
+    element.className = "od-ui-button";
+    const text = dom.createElement("span");
+    text.className = "od-ui-button-label";
+    text.textContent = label;
+    element.append(icon(of), text);
     element.addEventListener("click", run);
     return element;
   }
 
-  // The canvas never sees what happens in the popover or on a pin: no marquee, no pan, no zoom.
-  for (const type of ["pointerdown", "mousedown", "dblclick", "wheel"]) {
-    layer.addEventListener(type, (event) => {
-      if (event.target !== layer) event.stopPropagation();
+  function iconButton(label: string, of: LucideIcon, run: () => void): HTMLButtonElement {
+    const element = button("", run, of);
+    element.lastElementChild!.remove();
+    element.dataset.quiet = "";
+    element.dataset.square = "";
+    element.title = label;
+    element.setAttribute("aria-label", label);
+    return element;
+  }
+
+  function icon(of: LucideIcon): HTMLElement {
+    const holder = dom.createElement("span");
+    holder.className = "od-comment-icon";
+    render(h(Icon, { of }), holder);
+    return holder;
+  }
+
+  // The canvas never sees what happens in the panel or on a pin: no marquee, no pan, no zoom.
+  for (const root of [layer, panel]) {
+    for (const type of ["pointerdown", "mousedown", "dblclick", "wheel"]) {
+      root.addEventListener(type, (event) => {
+        if (event.target !== layer) event.stopPropagation();
+      });
+    }
+    // Nor its keys: a Backspace on a focused button must not delete the canvas's selection.
+    root.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Escape") {
+        event.preventDefault();
+        close();
+      }
     });
   }
-  // Nor its keys: a Backspace on a focused button must not delete the canvas's selection.
-  layer.addEventListener("keydown", (event) => {
-    event.stopPropagation();
-    if (event.key === "Escape") {
-      event.preventDefault();
-      close();
-    }
-  });
   field.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       // Enter sends, Shift+Enter starts a new line.
@@ -178,13 +240,12 @@ export function createCommentLayer(
       send();
     }
   });
-  /** A press anywhere else than the popover or a pin closes it. */
+  /** A press anywhere else than the panel or a pin closes it: the design takes its place. */
   function onOutsidePress(event: Event): void {
     if (anchor === null) return;
     const target = event.target as Node | null;
-    if (target !== null && (popover.contains(target) || isPin(target))) return;
-    // The command palette opens over the popover: a press there leaves the draft alone.
-    if ((target as Element | null)?.closest?.(`[${OVERLAY_ATTRIBUTE}]`)) return;
+    if (target !== null && (panel.contains(target) || isPin(target))) return;
+    if ((target as Element | null)?.closest?.(KEEPS_THREAD)) return;
     close();
   }
   dom.addEventListener("pointerdown", onOutsidePress, true);
@@ -216,7 +277,7 @@ export function createCommentLayer(
       if (pin === undefined) {
         pin = pinFor(id);
         pins.set(id, pin);
-        layer.insertBefore(pin, popover);
+        layer.append(pin);
       }
       showPin(pin, id, "detached" in spot);
       if ("detached" in spot) {
@@ -231,7 +292,7 @@ export function createCommentLayer(
       (!Object.hasOwn(doc.nodes, anchor.nodeId) || pageOf(doc, anchor.nodeId) !== page)
     ) {
       close();
-    } else if (anchor !== null) showPopover();
+    } else if (anchor !== null) showPanel();
   }
 
   function pinFor(id: CommentId): HTMLButtonElement {
@@ -280,10 +341,10 @@ export function createCommentLayer(
   function stateChanged(): void {
     for (const [id, pin] of pins) showPin(pin, id, "detached" in spots.get(id)!);
     showClaim();
-    // Its button may go under the keys: they stay in the popover, not on the canvas's selection.
+    // Its button may go under the keys: they stay in the panel, not on the canvas's selection.
     const focused = dom.activeElement === undoWork;
     showWork();
-    if (focused && undoWork.hidden && !popover.hidden) field.focus();
+    if (focused && undoWork.hidden && !panel.hidden) field.focus();
   }
 
   function showPin(pin: HTMLButtonElement, id: CommentId, detached: boolean): void {
@@ -306,7 +367,6 @@ export function createCommentLayer(
   }
 
   function place(camera: Camera, boxes: ReadonlyMap<NodeId, Rect>): void {
-    lastView = { camera, boxes };
     // Pins at the same corner (a node's, or nodes sharing their top right corner) go side by side.
     const taken = new Map<string, number>();
     for (const [id, spot] of spots) {
@@ -325,87 +385,87 @@ export function createCommentLayer(
       pin.style.left = `${corner.x + rank * (PIN_PX + PIN_GAP_PX) - PIN_PX / 2}px`;
       pin.style.top = `${corner.y - PIN_PX / 2}px`;
     }
-    anchorPoint = null;
-    if (anchor?.kind === "thread") {
-      const pin = pins.get(anchor.id);
-      if (pin !== undefined && !pin.hidden) {
-        anchorPoint = {
-          x: Number.parseFloat(pin.style.left) + PIN_PX + POPOVER_GAP_PX,
-          y: Number.parseFloat(pin.style.top),
-        };
-      }
-    } else if (anchor?.kind === "new") {
-      const box = boxes.get(anchor.nodeId);
-      if (box !== undefined) {
-        const corner = toScreen(camera, { x: box.x + box.width, y: box.y });
-        anchorPoint = { x: corner.x + POPOVER_GAP_PX, y: corner.y };
-      }
-    }
-    // Its node no longer shows (hidden, say): the popover closes rather than float on its own.
-    if (anchor !== null && anchorPoint === null) close();
-    else placePopover();
   }
 
-  /** Puts the popover next to its anchor, inside the viewport when it has a size. */
-  function placePopover(): void {
-    if (anchor === null || anchorPoint === null) return;
-    const width = viewport.clientWidth;
-    const height = viewport.clientHeight;
-    let { x, y } = anchorPoint;
-    if (width > 0) x = Math.max(0, Math.min(x, width - popover.offsetWidth));
-    if (height > 0) y = Math.max(0, Math.min(y, height - popover.offsetHeight));
-    popover.style.left = `${x}px`;
-    popover.style.top = `${y}px`;
-  }
-
-  /** Fills the popover for its anchor: the thread, or nothing for a new comment. */
-  function showPopover(): void {
+  /** Fills the panel for its anchor: the thread, or nothing for a new comment. */
+  function showPanel(): void {
     if (anchor === null) return;
-    popover.hidden = false;
     error.hidden = true;
     showClaim();
     showWork();
-    if (anchor.kind === "new") {
-      popover.setAttribute("aria-label", "New comment");
-      thread.replaceChildren();
-      detachedNote.hidden = true;
-      field.placeholder = "Add a comment…";
-      field.setAttribute("aria-label", "Comment");
-      submit.textContent = "Comment";
-      resolve.hidden = true;
-      remove.hidden = true;
-      for (const pin of pins.values()) pin.setAttribute("aria-expanded", "false");
-      return;
-    }
-    const comment = doc.comments[anchor.id]!;
-    popover.setAttribute("aria-label", "Comment");
+    const fresh = anchor.kind === "new";
+    const comment = anchor.kind === "new" ? null : doc.comments[anchor.id]!;
+    const label = fresh ? "New comment" : "Comment";
+    title.textContent = label;
+    panel.setAttribute("aria-label", label);
+    showPlace(anchor.kind === "new" ? anchor.nodeId : comment!.node);
     thread.replaceChildren(
-      message(comment.author, comment.time, comment.text),
-      ...repliesInOrder(comment).map(([, reply]) => message(reply.author, reply.time, reply.text)),
+      ...(comment === null
+        ? []
+        : [
+            message(comment.author, comment.time, comment.text),
+            ...repliesInOrder(comment).map(([, reply]) =>
+              message(reply.author, reply.time, reply.text),
+            ),
+          ]),
     );
-    detachedNote.hidden = !isDetached(doc, comment);
-    field.placeholder = "Reply…";
-    field.setAttribute("aria-label", "Reply");
-    submit.textContent = "Reply";
-    resolve.hidden = false;
-    resolve.textContent = comment.resolved ? "Reopen" : "Resolve";
-    remove.hidden = false;
+    detachedNote.hidden = comment === null || !isDetached(doc, comment);
+    field.placeholder = fresh ? "Add a comment…" : "Write a reply…";
+    field.setAttribute("aria-label", fresh ? "Comment" : "Reply");
+    resolve.hidden = fresh;
+    resolve.lastElementChild!.textContent =
+      comment?.resolved === true ? "Reopen" : "Resolve thread";
+    // A thread is there to be resolved; one that is has nothing left to ask for.
+    resolve.dataset.variant = comment?.resolved === true ? "normal" : "primary";
+    remove.hidden = fresh;
     for (const [id, pin] of pins) {
-      pin.setAttribute("aria-expanded", String(id === anchor.id));
+      pin.setAttribute("aria-expanded", String(anchor.kind === "thread" && id === anchor.id));
     }
+    if (!panel.hidden) return;
+    panel.hidden = false;
+    options.place?.shown(true);
+  }
+
+  /** Says which node it is about, after its artboard: nothing for one that was deleted. */
+  function showPlace(node: NodeId): void {
+    const there = Object.hasOwn(doc.nodes, node);
+    const artboard = there ? artboardOf(doc, node) : null;
+    const names = there
+      ? [...(artboard === null || artboard === node ? [] : [artboard]), node].map((id) =>
+          nodeNameIn(doc, id),
+        )
+      : [];
+    whereabouts.hidden = names.length === 0;
+    whereabouts.title = names.join(" › ");
+    whereabouts.replaceChildren(
+      ...names.map((name) => {
+        const part = dom.createElement("span");
+        part.textContent = name;
+        return part;
+      }),
+    );
   }
 
   function message(author: Author, time: string, text: string): HTMLLIElement {
     const item = dom.createElement("li");
     const meta = dom.createElement("div");
     meta.className = "od-comment-meta";
+    const picture = dom.createElement("span");
+    picture.className = "od-comment-picture";
+    render(
+      author.kind === "human"
+        ? h("span", { class: "od-avatar", "data-kind": "human" }, h(Icon, { of: User }))
+        : h(AgentAvatar, { size: 28 }),
+      picture,
+    );
     const name = dom.createElement("span");
     name.className = "od-comment-author";
     name.textContent = authorName(author);
     const when = dom.createElement("time");
     when.dateTime = time;
-    when.textContent = shownTime(time);
-    meta.append(name, " ", when);
+    when.title = shownTime(time);
+    when.textContent = Number.isNaN(Date.parse(time)) ? time : timeAgo(time, now());
+    meta.append(picture, name, " ", when);
     const body = dom.createElement("p");
     body.className = "od-comment-text";
     body.textContent = text;
@@ -416,11 +476,8 @@ export function createCommentLayer(
   function openAt(next: Anchor): void {
     anchor = next;
     field.value = "";
-    showPopover();
-    // Placed next to its own anchor now, not where the last popover was.
-    anchorPoint = null;
-    if (lastView !== null) place(lastView.camera, lastView.boxes);
-    (readOnly ? popover : field).focus();
+    showPanel();
+    (readOnly ? panel : field).focus();
   }
 
   function open(id: CommentId): void {
@@ -431,16 +488,16 @@ export function createCommentLayer(
   function close(): void {
     if (anchor === null) return;
     anchor = null;
-    anchorPoint = null;
-    popover.hidden = true;
     field.value = "";
     for (const pin of pins.values()) pin.setAttribute("aria-expanded", "false");
     // The keys go back to the canvas.
     const focused = dom.activeElement;
-    if (popover.contains(focused)) (focused as HTMLElement).blur();
+    if (panel.contains(focused)) (focused as HTMLElement).blur();
+    panel.hidden = true;
+    options.place?.shown(false);
   }
 
-  /** Shows why a write was refused; the popover stays as it was, with what was typed. */
+  /** Shows why a write was refused; the panel stays as it was, with what was typed. */
   function refused(result: CommandRun): boolean {
     if (result.ok) return false;
     showError(result.message);
@@ -450,8 +507,6 @@ export function createCommentLayer(
   function showError(why: string): void {
     error.textContent = why;
     error.hidden = false;
-    // It may have grown past the viewport's edge.
-    placePopover();
   }
 
   /** The thread whose changes are being undone: asked for once, however often it is pressed. */
@@ -470,9 +525,9 @@ export function createCommentLayer(
       showError(conflicts === undefined ? result.message : conflictText(doc, conflicts));
       return;
     }
-    // Its button is gone: the keys stay in the popover, not on the canvas's selection.
+    // Its button is gone: the keys stay in the panel, not on the canvas's selection.
     showWork();
-    if (!popover.hidden) field.focus();
+    if (!panel.hidden) field.focus();
   }
 
   function send(): void {
@@ -518,9 +573,12 @@ export function createCommentLayer(
     },
     open,
     close,
-    contains: (target) => target !== null && target !== layer && layer.contains(target),
+    contains: (target) =>
+      target !== null && ((target !== layer && layer.contains(target)) || panel.contains(target)),
     destroy() {
       dom.removeEventListener("pointerdown", onOutsidePress, true);
+      close();
+      panel.remove();
       layer.remove();
     },
   };

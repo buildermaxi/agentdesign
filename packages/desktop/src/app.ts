@@ -311,7 +311,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     // The tab bar is the title bar on a Mac, beside the window's buttons. Elsewhere, the system's
     // title bar stays, the tab bar below it.
     ...(platform === "mac"
-      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 14, y: 13 } }
+      ? { titleBarStyle: "hiddenInset" as const, trafficLightPosition: { x: 18, y: 19 } }
       : {}),
     webPreferences,
   });
@@ -523,6 +523,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       case "sign-out":
         remoteLink?.forget();
         return window.close();
+      case "open-palette":
+        toRenderer("command-palette");
+        return focusShown();
       case "tab-activate":
         tabs.activate(message.id);
         // The click gave the focus to the tab bar's page.
@@ -1000,14 +1003,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   });
   const openPath = (path: string) => fileActions.open(path);
 
+  /** Runs an action of the page that has the keys. */
+  function toRenderer(action: RendererActionId): void {
+    // In the field over a tab's name, Select All is the field's. Any other action is for what the
+    // window shows, never for Home hidden behind a document: it leaves the field, which renames.
+    if (editedTab !== null && action !== "select-all") endTabEdit();
+    keysPage().channel.send({ type: "menu", action });
+  }
+
   function buildMenu(): void {
     menu = setUpMenu(platform, window, tabs, link, {
-      toRenderer(action) {
-        // In the field over a tab's name, Select All is the field's. Any other action is for what the
-        // window shows, never for Home hidden behind a document: it leaves the field, which renames.
-        if (editedTab !== null && action !== "select-all") endTabEdit();
-        keysPage().channel.send({ type: "menu", action });
-      },
+      toRenderer,
       unavailable: () => told.unavailable,
       openPath,
       exportBundle: () => fileActions.exportBundle(),

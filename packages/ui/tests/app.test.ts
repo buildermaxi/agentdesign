@@ -307,6 +307,8 @@ describe("renderer", () => {
     await settle();
     const root = r.container.querySelector<HTMLElement>(".od-camera > div")!;
     const { made } = r.host;
+    r.container.querySelector<HTMLElement>('.od-panel-tab[data-panel-tab="tokens"]')!.click();
+    await settle();
     r.container
       .querySelector<HTMLElement>('[aria-label="Mode shown on the canvas: dark"]')!
       .click();
@@ -317,8 +319,8 @@ describe("renderer", () => {
     execute("deleteMode", { name: "dark" });
     await settle();
     expect(root.style.getPropertyValue("--bg")).toBe("#fff");
-    expect(r.container.querySelector('[aria-label="Mode dark name"]')).toBeNull();
-    expect(r.container.querySelector('[aria-label="Mode default name"]')).not.toBeNull();
+    const modes = r.container.querySelectorAll('[data-section="mode"] .od-segment');
+    expect([...modes].map((one) => one.textContent)).toEqual(["default"]);
   });
 
   test("in a name field, the menu's Select All and Undo are the field's, Duplicate does nothing", async () => {

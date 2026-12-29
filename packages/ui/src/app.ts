@@ -1,5 +1,6 @@
 import {
   actionById,
+  type AgentClient,
   type AgentsReport,
   type AgentsStatus,
   type Author,
@@ -26,6 +27,7 @@ import {
   type ResolvedImage,
   type RunnableActionId,
   type Session,
+  TAB_BAR_HEIGHT,
   type TabsReport,
   type Timers,
 } from "@opendesign/core";
@@ -47,11 +49,12 @@ import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
 import { type Actions, createActions } from "./actions.ts";
-import { type Signal, signal } from "@preact/signals";
+import { effect, type Signal, signal } from "@preact/signals";
 import { h, render } from "preact";
 import { CULLING_HOOK, CULLING_MIN_NODES } from "./culling.ts";
 import { type PendingField, pendingFields, settleDrafts } from "./drafts.ts";
 import {
+  canvasInsets,
   createPanelLayout,
   type PanelFonts,
   type PanelGesture,
@@ -60,10 +63,17 @@ import {
 import { createPanelStore, type PanelStore } from "./panel-store.ts";
 import { Shell } from "./panels.tsx";
 import type { ToolbarHost } from "./toolbar.tsx";
-import { AgentsItem, AgentsPanel, type CopiedSnippet, focusAgents } from "./agents-panel.tsx";
+import {
+  AgentsItem,
+  AgentsPanel,
+  ConnectDialog,
+  type CopiedSnippet,
+  focusAgents,
+} from "./agents-panel.tsx";
+import { createDialogs } from "./dialog.tsx";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
-import { TabBar } from "./tabs.tsx";
+import { PaletteItem, TabBar } from "./tabs.tsx";
 import {
   createFontRegistry,
   type FontSet,
@@ -300,7 +310,11 @@ export function startRenderer(options: RendererOptions): Renderer {
   const agentsArea = dom.createElement("div");
   agentsArea.className = "od-agents-area";
   agentsArea.hidden = true;
-  stage.append(empty, documentArea, libraryArea, agentsArea);
+  // A comment's thread: in the place of the right panel, of the design's own.
+  const threadArea = dom.createElement("div");
+  threadArea.className = "od-thread-area";
+  threadArea.hidden = true;
+  stage.append(empty, documentArea, threadArea, libraryArea, agentsArea);
   if (inWindow) container.append(tabBar);
   container.append(notice, status, stage);
   // The canvas sits between the panels; the editor of each document draws into it.
@@ -309,7 +323,22 @@ export function startRenderer(options: RendererOptions): Renderer {
   // The panels' layout is the page's: it outlives its editor.
   const layout = createPanelLayout();
   const panels = signal<PanelHost | null>(null);
+  // What takes the place of the right panel takes its width too.
+  effect(() => {
+    for (const area of [agentsArea, threadArea]) area.style.width = `${layout.right.width.value}px`;
+  });
+  /** Set at once, not in the next render: the thread's field takes the focus as it opens. */
+  const thread = {
+    element: threadArea,
+    shown(shows: boolean) {
+      threadArea.hidden = !shows;
+      layout.thread.value = shows;
+    },
+  };
   const isMac = options.editor?.isMac ?? /Mac/.test(dom.defaultView?.navigator.platform ?? "");
+  // The bar at the top of the window stays in use.
+  const aboveOverlays = inWindow ? TAB_BAR_HEIGHT : 0;
+  const dialogs = createDialogs(container, aboveOverlays, () => actions.changed());
   /** The main process's actions it cannot run now (`unavailable`). */
   let mainUnavailable: ReadonlySet<MainActionId> = new Set();
   const actions: Actions = createActions(container, {
@@ -317,6 +346,8 @@ export function startRenderer(options: RendererOptions): Renderer {
     actions: thereActions,
     menu: native,
     available: (id, focus) => available(id, focus),
+    covered: () => dialogs.shown,
+    clear: aboveOverlays,
     run: (id) => runAction(id),
     sendAvailability: (ids) => bridge.send({ type: "availability", available: ids }),
   });
@@ -337,7 +368,17 @@ export function startRenderer(options: RendererOptions): Renderer {
     run: (id) => actions.run(id),
     dismiss: () => (canvasMessage.value = null),
   };
-  render(h(Shell, { layout, host: panels, canvas, toolbar, isMac }), documentArea);
+  render(
+    h(Shell, {
+      layout,
+      host: panels,
+      canvas,
+      toolbar,
+      isMac,
+      start: native ? { connectAgent: () => homeFiles.connectAgent() } : {},
+    }),
+    documentArea,
+  );
 
   const view = dom.defaultView;
   const fontRegistry = createFontRegistry(
@@ -389,7 +430,19 @@ export function startRenderer(options: RendererOptions): Renderer {
   function drawTabBar(makes: boolean): void {
     render(
       h(TabBar, {
-        ...(native ? { end: h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }) } : {}),
+        end: [
+          h(PaletteItem, {
+            platform: isMac ? "mac" : "other",
+            open: () =>
+              native ? bridge.send({ type: "open-palette" }) : actions.run("command-palette"),
+          }),
+          ...(native
+            ? [
+                h("span", { class: "od-tabs-line", "aria-hidden": "true" }),
+                h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }),
+              ]
+            : []),
+        ],
         report: tabsReport,
         // The app's bar is its window's title bar: a browser has its own.
         isMac: isMac && native,
@@ -452,7 +505,10 @@ export function startRenderer(options: RendererOptions): Renderer {
     newFile: () => bridge.send({ type: "run-action", action: "new" }),
     openPicker: () => bridge.send({ type: "run-action", action: "open" }),
     connectAgent() {
-      if (agentsStatus.peek()?.open !== true) toggleAgents();
+      connecting = true;
+      // The panel has what the dialog shows: opened first, it is behind it once one is connected.
+      if (agentsReport.peek() === null) toggleAgents();
+      else showConnect();
     },
     chooseFolder: () => bridge.send({ type: "projects-folder" }),
     pathForFile: (file) => bridge.pathForFile?.(file) ?? "",
@@ -509,7 +565,7 @@ export function startRenderer(options: RendererOptions): Renderer {
    * the window, never gets them. Escape closes it. The palette, over it, keeps its own keys.
    */
   const libraryKeys = (event: KeyboardEvent) => {
-    if (actions.mode() !== null) return;
+    if (actions.mode() !== null || dialogs.shown) return;
     // Immediate: a key sent to the window itself reaches its other listeners otherwise.
     event.stopImmediatePropagation();
     if (event.key === "Escape") {
@@ -520,15 +576,35 @@ export function startRenderer(options: RendererOptions): Renderer {
     }
   };
 
+  /** What connects an agent shows once the Agents panel's report comes. */
+  let connecting = false;
+  const pickClient = (client: AgentClient) => bridge.send({ type: "agents-client", client });
+
+  function showConnect(): void {
+    connecting = false;
+    dialogs.show(
+      h(ConnectDialog, {
+        report: agentsReport,
+        copied: copiedSnippet,
+        pick: pickClient,
+        copy: (client, form) => bridge.send({ type: "copy-snippet", client, form }),
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+    );
+  }
+
   /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
   function showAgents(content: AgentsReport | null, focus: boolean): void {
     const shown = !agentsArea.hidden;
     agentsReport.value = content;
     if (content === null) {
       if (!shown) return;
+      dialogs.hide();
       const focused = agentsArea.contains(dom.activeElement);
       render(null, agentsArea);
       agentsArea.hidden = true;
+      layout.agents.value = false;
       copiedSnippet.value = null;
       // Home's keys are its own, not the window's as the canvas's: they go back to it.
       if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
@@ -536,22 +612,23 @@ export function startRenderer(options: RendererOptions): Renderer {
     }
     if (!shown) {
       agentsArea.hidden = false;
+      layout.agents.value = true;
       render(
         h(AgentsPanel, {
           report: agentsReport,
-          copied: copiedSnippet,
           now,
-          pick: (client) => bridge.send({ type: "agents-client", client }),
-          copy: (client, form) => bridge.send({ type: "copy-snippet", client, form }),
+          connect: showConnect,
           close: toggleAgents,
         }),
         agentsArea,
       );
     }
-    if (!focus) return;
-    // The human is done with what they were typing or dragging.
-    if (open !== null) settleHuman(open);
-    focusAgents(agentsArea);
+    if (focus) {
+      // The human is done with what they were typing or dragging.
+      if (open !== null) settleHuman(open);
+      focusAgents(agentsArea);
+    }
+    if (connecting) showConnect();
   }
 
   /** Says for a moment that a snippet was copied, or could not be. */
@@ -662,7 +739,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     const focus = dom.activeElement;
     if (open?.writable === false) return;
     if (clipboardData === null || defaultPrevented || open === null) return;
-    if (actions.mode() !== null || libraryShown || isTyping(focus)) return;
+    if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(focus)) return;
     if (agentsArea.contains(focus)) return;
     event.preventDefault();
     void inserter.paste(clipboardData);
@@ -704,7 +781,8 @@ export function startRenderer(options: RendererOptions): Renderer {
   function possible(id: RunnableActionId, focus: Element | null): boolean {
     const field = textField(focus);
     // The Library screen covers the canvas: only what does not act on it runs.
-    if (libraryShown && !OVER_LIBRARY.has(id))
+    // A dialog covers everything.
+    if (dialogs.shown || (libraryShown && !OVER_LIBRARY.has(id)))
       return id === "undo" || id === "redo" || id === "select-all" ? field !== null : false;
     const current = open;
     if (current?.writable === false && WRITING.has(id) && field === null) return false;
@@ -908,6 +986,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     return createEditor(canvas, session.document, {
       ...options.editor,
       readOnly: !session.writable,
+      insets: () => canvasInsets(layout),
+      thread,
+      now,
       resources,
       ...(seen === undefined ? {} : { view: seen }),
       runCommand(name: CommandName, input: unknown): CommandRun {
@@ -1165,7 +1246,12 @@ export function startRenderer(options: RendererOptions): Renderer {
         return;
       case "tabs":
         // In the app each tab is a page, with its own Library screen; here they share this one.
-        if (!native && message.report.active !== tabsReport.peek()?.active) closeLibrary();
+        if (message.report.active !== tabsReport.peek()?.active) {
+          if (!native) closeLibrary();
+          // Of what was shown, and the bar stays in use above them.
+          actions.close();
+          dialogs.hide();
+        }
         tabsReport.value = message.report;
         if (!message.report.tabs.some((tab) => tab.id === tabEditing.value))
           tabEditing.value = null;
@@ -1362,9 +1448,9 @@ const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
   "tab-9",
 ]);
 
-/** Whether `focus` is in the comments (a pin, a popover): not the canvas either. */
+/** Whether `focus` is in the comments (a pin, a thread): not the canvas either. */
 function inComments(focus: Element | null): boolean {
-  return (focus?.closest(".od-comments") ?? null) !== null;
+  return (focus?.closest(".od-comments, .od-thread-area") ?? null) !== null;
 }
 
 /** True when two working views name the same agents on the same artboards. */

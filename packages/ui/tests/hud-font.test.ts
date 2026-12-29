@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { createLabelFont, drawHud, type HudView } from "../src/hud.ts";
 
-const FONT = `11px "opendesign UI", system-ui`;
+const FONT = `"opendesign UI", system-ui`;
 
 /** A HUD's canvas on a page whose font is loaded or not, as a browser tells it. */
 function canvasOn(loaded: boolean) {
@@ -35,7 +35,7 @@ test("the labels wait for the interface's font, then are drawn again", async () 
     let redrawn = 0;
     const font = createLabelFont(page.canvas, () => redrawn++);
     expect([font(), font()]).toEqual([null, null]);
-    expect(page.asked).toEqual([FONT]);
+    expect(page.asked).toEqual([`13px ${FONT}`]);
     page[end]();
     // oxlint-disable-next-line no-await-in-loop -- one after the other
     await Bun.sleep(0);
@@ -75,7 +75,7 @@ test("with no font yet, the shapes are drawn and no text is", () => {
     size: { width: 100, height: 100 },
     devicePixelRatio: 1,
     artboards: [{ id: "a", name: "Home", box, selected: false }],
-    working: [{ box, agents: ["claude"] }],
+    working: [{ id: "a", agents: ["claude"] }],
     hover: null,
     selection: [box],
     selectionBounds: box,
@@ -94,6 +94,8 @@ test("with no font yet, the shapes are drawn and no text is", () => {
   expect(drawn).not.toContain("fillText");
   expect(drawn).not.toContain("measureText");
   expect(drawHud(context, { ...view, font: FONT })).toHaveLength(1);
-  for (const text of ["Home", "claude", "50 × 50", "8", "No"]) expect(drawn).toContain(text);
-  expect(drawn.filter((one) => one === FONT)).toHaveLength(5);
+  for (const text of ["Home", "claude is editing", "50 × 50", "8", "No"])
+    expect(drawn).toContain(text);
+  // The name and its size, and one text for each of the four others.
+  expect(drawn.filter((one) => one.endsWith(FONT))).toHaveLength(6);
 });

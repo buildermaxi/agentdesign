@@ -157,8 +157,8 @@ async function copyPage(page: string): Promise<void> {
       cp(join(ui, "src", file), join(DIST, page, file)),
     ),
     cp(join(desktop, "assets/icon.png"), join(DIST, page, "icon.png")),
-    cp(join(ui, "assets/inter/InterVariable.woff2"), join(DIST, page, "renderer.woff2")),
-    cp(join(ui, "assets/inter/LICENSE.txt"), join(DIST, page, "renderer.woff2.LICENSE.txt")),
+    cp(join(ui, "assets/geist/Geist-Variable.woff2"), join(DIST, page, "renderer.woff2")),
+    cp(join(ui, "assets/geist/LICENSE.txt"), join(DIST, page, "renderer.woff2.LICENSE.txt")),
   ]);
 }
 

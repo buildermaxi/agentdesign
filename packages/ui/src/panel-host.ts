@@ -9,7 +9,7 @@ import type {
   PageId,
 } from "@opendesign/core";
 import { type ReadonlySignal, type Signal, signal } from "@preact/signals";
-import type { Rect } from "./camera.ts";
+import type { Insets, Rect } from "./camera.ts";
 import type { CommandRun, SelectedText } from "./editor.ts";
 import type { ComputedStyle, NodeMetrics } from "./metrics.ts";
 import type { PanelStore } from "./panel-store.ts";
@@ -103,19 +103,56 @@ export type PanelLayout = {
   right: SidePanel;
   /** The sections of the properties panel that are folded, by their `data-section`. */
   folded: Signal<ReadonlySet<string>>;
+  /** What the right panel shows. */
+  tab: Signal<RightTab>;
+  /** The Agents panel is over the right one, collapsed or not. */
+  agents: Signal<boolean>;
+  /** A comment's thread is in the right panel, collapsed or not. */
+  thread: Signal<boolean>;
 };
 
-/** A side panel's width limits and default, in CSS pixels. */
-export const PANEL_MIN_WIDTH = 180;
+export type RightTab = "design" | "tokens";
+
+/** A side panel's width limits and defaults, in CSS pixels. */
+export const PANEL_MIN_WIDTH = 200;
 export const PANEL_MAX_WIDTH = 480;
-export const PANEL_DEFAULT_WIDTH = 240;
+export const PANEL_DEFAULT_WIDTHS = { left: 232, right: 265 } as const;
+/** How far the panels float from the edges of the canvas (`.od-panel` in `renderer.css`). */
+export const PANEL_MARGIN_PX = 14;
+/**
+ * What the canvas's bars take at its bottom (`.od-bars`), and what the names of the artboards and
+ * who works on them take above a fit.
+ */
+const BARS_PX = 90;
+const NAMES_PX = 31;
 
 export function createPanelLayout(): PanelLayout {
-  return { left: sidePanel(), right: sidePanel(), folded: signal(new Set()) };
+  return {
+    left: { width: signal(PANEL_DEFAULT_WIDTHS.left), collapsed: signal(false) },
+    right: { width: signal(PANEL_DEFAULT_WIDTHS.right), collapsed: signal(false) },
+    folded: signal(new Set(FOLDED_AT_FIRST)),
+    tab: signal("design"),
+    agents: signal(false),
+    thread: signal(false),
+  };
 }
 
-function sidePanel(): SidePanel {
-  return { width: signal(PANEL_DEFAULT_WIDTH), collapsed: signal(false) };
+/** The sections few edits need: a press away. */
+const FOLDED_AT_FIRST = ["appearance", "transform", "effects", "raw"];
+
+/** What is on the right of the canvas: its panel, or what is shown in its place. */
+export const rightShown = ({ right, agents, thread }: PanelLayout): boolean =>
+  !right.collapsed.value || agents.value || thread.value;
+
+/** What floats over the edges of the canvas now. Read in a render, it follows the panels. */
+export function canvasInsets(layout: PanelLayout): Insets {
+  const { left, right } = layout;
+  return {
+    left: left.collapsed.value ? 0 : PANEL_MARGIN_PX + left.width.value,
+    right: rightShown(layout) ? PANEL_MARGIN_PX + right.width.value : 0,
+    top: NAMES_PX,
+    bottom: BARS_PX,
+  };
 }
 
 /** `width` within the panels' limits, in whole pixels. */

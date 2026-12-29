@@ -100,46 +100,28 @@ describe("the editor's palette", async () => {
 
   /** A text, what it is written on, and WCAG AA's ratio for small text. */
   const TEXTS: [text: string, on: string[]][] = [
-    ["text", ["canvas", "backdrop", "sunken", "surface", "field", "surface-hover"]],
-    ["text", ["surface-selected", "control-hover", "control-strong", "accent-soft"]],
-    ["text-secondary", ["canvas", "backdrop", "sunken", "surface", "field", "accent-soft"]],
-    ["text-muted", ["backdrop", "sunken", "surface", "surface-hover", "field"]],
-    ["link", ["backdrop", "surface"]],
-    ["accent-text", ["accent-soft"]],
-    ["on-primary", ["primary", "primary-hover"]],
+    ["text", ["canvas", "top", "sunken", "surface", "field", "segment", "surface-hover"]],
+    ["text", ["control-hover", "control-strong", "accent-soft"]],
+    ["text-secondary", ["canvas", "top", "sunken", "surface", "field", "accent-soft"]],
+    ["text-secondary", ["surface-hover", "control-hover"]],
+    ["text-muted", ["canvas", "top", "sunken", "surface", "surface-hover", "field"]],
+    ["accent-text", ["top", "surface", "accent-soft"]],
     ["danger", ["danger-surface", "surface", "field", "sunken", "control-hover"]],
     ["notice", ["notice-surface"]],
-    ["success", ["success-surface"]],
-    ["artboard-name", ["canvas"]],
-    ["on-pin", ["pin", "pin-detached"]],
-    ["text-faint", ["surface", "accent-soft"]],
-    // The labels of the HUD, and an agent's name in the layers.
-    ["on-accent", ["accent", "working", "guide", "refused"]],
+    ["success", ["surface", "success-surface"]],
+    // The buttons that are filled, the pins, and the labels of the HUD.
+    ["on-accent", ["accent", "accent-hover", "danger-fill", "danger-fill-hover", "refused"]],
+    ["on-accent", ["pin-detached"]],
+    ["on-guide", ["guide"]],
   ];
   /** A line or an icon, what it is drawn on, and WCAG AA's ratio for what is no text. */
   const MARKS: [mark: string, on: string[]][] = [
-    ["icon", ["backdrop", "surface", "surface-hover", "field", "control-hover"]],
-    ["accent", ["canvas", "backdrop", "surface"]],
-    ["working", ["canvas", "sunken", "surface"]],
+    ["icon", ["canvas", "top", "surface", "surface-hover", "field", "control-hover"]],
+    ["accent", ["canvas", "top", "surface"]],
+    ["agent", ["canvas", "top", "surface", "accent-soft"]],
     ["guide", ["canvas"]],
-    ["online", ["sunken", "surface", "control-hover"]],
-    ["pin", ["canvas"]],
+    ["online", ["top", "surface", "control-hover"]],
   ];
-  /** Under their ratio in the light appearance since before the dark one, which left it as it was. */
-  const BEFORE = new Set([
-    "icon on control-hover",
-    "link on backdrop",
-    "artboard-name on canvas",
-    "text-faint on surface",
-    "text-faint on accent-soft",
-    "on-accent on accent",
-    "on-accent on working",
-    "on-accent on guide",
-    "accent on canvas",
-    "accent on backdrop",
-    "accent on surface",
-    "pin on canvas",
-  ]);
 
   for (const side of ["light", "dark"] as const) {
     test(`is readable in the ${side} appearance`, () => {
@@ -152,9 +134,7 @@ describe("the editor's palette", async () => {
           for (const back of backs) {
             const ratio = contrast(palette[side].get(front)!, palette[side].get(back)!);
             const pair = `${front} on ${back}`;
-            if (ratio < least && !(side === "light" && BEFORE.has(pair))) {
-              low.push(`${pair}: ${ratio.toFixed(2)}`);
-            }
+            if (ratio < least) low.push(`${pair}: ${ratio.toFixed(2)}`);
           }
         }
       }
@@ -166,9 +146,9 @@ describe("the editor's palette", async () => {
     for (const { 0: a, 1: b } of [
       ["surface", "canvas"],
       ["surface", "surface-hover"],
-      ["surface-hover", "surface-selected"],
+      ["surface", "accent-soft"],
       ["surface", "field"],
-      ["sunken", "control-hover"],
+      ["field", "control-hover"],
       ["surface", "border"],
     ] as const) {
       for (const side of ["light", "dark"] as const) {

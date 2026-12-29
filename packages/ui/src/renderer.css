@@ -40,8 +40,8 @@ body {
 }
 
 /*
- * The interface's font, the same on every machine (#289): Inter, shipped with the page. Under a name
- * of our own: a design that asks for Inter would find it here, on a computer where what it renders
+ * The interface's font, the same on every machine (#289): Geist, shipped with the page. Under a name
+ * of our own: a design that asks for Geist would find it here, on a computer where what it renders
  * and exports does not.
  */
 @font-face {
@@ -75,135 +75,134 @@ body::before,
 .od-agents-area,
 .od-panel,
 .od-splitter,
+.od-thread-area,
+.od-dots,
 .od-scene-empty,
 .od-hud,
 .od-comments,
-.od-toolbar-area,
-.od-canvas-message-area,
+.od-canvas-free,
 .od-palette-backdrop,
+.od-dialog-area,
 .od-gate {
   /* The one place that names the interface's font; the others are for the scripts it lacks. */
   --od-font: "opendesign UI", system-ui, sans-serif;
   font-family: var(--od-font);
 
-  /* Surfaces: behind the artboards; behind Home's and the Library's cards; the tab bar and what is
-     sunk in a card; a panel, a card, a menu or a button; a field in a panel. */
-  --od-ui-canvas: #e8e8e8;
-  --od-ui-backdrop: #f5f5f5;
-  --od-ui-sunken: #ececec;
+  /* Surfaces: behind the artboards, and the dots there; the top bar, and what is behind Home's cards,
+     the Library's and the settings'; what is sunk in a card; a panel, a card, a menu or a button; a
+     field in a panel, and the part chosen in one of several. */
+  --od-ui-canvas: #f0f3f6;
+  --od-ui-dot: #d3dae2;
+  --od-ui-top: #fafbfd;
+  --od-ui-sunken: #edf0f4;
   --od-ui-surface: #ffffff;
-  --od-ui-field: #ececec;
-  /* A row or a button under the pointer, a selected row; a small button under the pointer, and one
-     that is already on a hovered background. */
-  --od-ui-surface-hover: #f0f0f0;
-  --od-ui-surface-selected: #d6ebff;
-  --od-ui-control-hover: #e2e2e2;
-  --od-ui-control-strong: #d4d4d4;
+  --od-ui-field: #f2f4f7;
+  --od-ui-segment: #ffffff;
+  /* A row or a button under the pointer; a small button under the pointer, and one that is already on
+     a hovered background. */
+  --od-ui-surface-hover: #f5f7fa;
+  --od-ui-control-hover: #e9edf2;
+  --od-ui-control-strong: #dce2e9;
   /* Lines: around a control or a card, between the parts of a panel, under the pointer. */
-  --od-ui-border: #d4d4d4;
-  --od-ui-border-soft: #e0e0e0;
-  --od-ui-border-strong: #b4b4b4;
+  --od-ui-border: #dce2e9;
+  --od-ui-border-soft: #e6eaf0;
+  --od-ui-border-strong: #b7c1cd;
   /* Text, from the most to the least present; an icon at rest. */
-  --od-ui-text: #1f1f1f;
-  --od-ui-text-secondary: #545454;
-  --od-ui-text-muted: #6b6b6b;
-  --od-ui-text-faint: #7a7a7a;
-  --od-ui-text-disabled: #a0a0a0;
-  --od-ui-icon: #7a7a7a;
-  /* The accent, a light fill of it, text on that fill, and text on the accent itself. Link text: the
-     accent on white is under the 4.5:1 that WCAG AA asks of small text. */
-  --od-ui-accent: #0d99ff;
-  --od-ui-accent-soft: #e5f2ff;
-  --od-ui-accent-text: #0b5cad;
+  --od-ui-text: #19212c;
+  --od-ui-text-secondary: #394352;
+  --od-ui-text-muted: #5f6b79;
+  --od-ui-text-disabled: #98a3b0;
+  --od-ui-icon: #6a7685;
+  /* The accent: what a screen wants pressed, what is chosen; under the pointer; a light fill of it, for
+     a row that is selected; text on that fill, and a link; text on the accent itself, and on the fill
+     of a danger. */
+  --od-ui-accent: #0865dc;
+  --od-ui-accent-hover: #0759c2;
+  --od-ui-accent-soft: #e4f0ff;
+  --od-ui-accent-text: #0755b6;
   --od-ui-on-accent: #ffffff;
-  --od-ui-link: #2f6fde;
-  /* The main button, and a message over the panels. */
-  --od-ui-primary: #1f1f1f;
-  --od-ui-primary-hover: #454545;
-  --od-ui-on-primary: #ffffff;
   /* What went wrong or cannot be undone, what to know, what went well. */
-  --od-ui-danger: #7a1a12;
-  --od-ui-danger-surface: #fde4e1;
-  --od-ui-danger-border: #eabbb6;
-  --od-ui-danger-border-strong: #d19a92;
+  --od-ui-danger: #a3271c;
+  --od-ui-danger-fill: #b3261e;
+  --od-ui-danger-fill-hover: #97201a;
+  --od-ui-danger-surface: #fdebe8;
+  --od-ui-danger-border: #f0c6c0;
+  --od-ui-danger-border-strong: #dba098;
   --od-ui-notice: #5c4500;
-  --od-ui-notice-surface: #fdf3d4;
-  --od-ui-notice-border: #e6cf8a;
-  --od-ui-success: #24461a;
-  --od-ui-success-surface: #e8f3e3;
-  --od-ui-success-border: #b9d4b0;
+  --od-ui-notice-surface: #fdf5dc;
+  --od-ui-notice-border: #ecdca8;
+  --od-ui-success: #137452;
+  --od-ui-success-surface: #e8f8f1;
+  --od-ui-success-border: #b5dfcd;
   /* The dot of what runs. */
-  --od-ui-online: #2c8a45;
-  /* The HUD and the comment pins, over the canvas and over designs: the agents' marks, the snap
-     guides and spacing handles (a color nothing else uses), an artboard's name, a refused drop, the
-     inside of a handle. Most are the same in both appearances, as the designs under them are; the
-     text on the accent and on these is not. */
-  --od-ui-working: #8b5cf6;
-  --od-ui-guide: #f2385a;
-  --od-ui-artboard-name: #6b6b6b;
-  --od-ui-refused: #5c5c5c;
+  --od-ui-online: #10875f;
+  /* The agents' mark: the cursor in front, and the one behind it. */
+  --od-ui-agent: #0755b6;
+  --od-ui-agent-behind: #8fb4e8;
+  /* The HUD and the comment pins, over the canvas and over designs: the snap guides and spacing
+     handles, and the text on them; a refused drop; the inside of a handle; a comment whose layer is
+     gone. */
+  --od-ui-guide: #1973d6;
+  --od-ui-on-guide: #ffffff;
+  --od-ui-refused: #4c5866;
   --od-ui-handle: #ffffff;
-  --od-ui-pin: #f5a623;
-  --od-ui-pin-detached: #b8b8b8;
+  --od-ui-pin-detached: #5f6b79;
   --od-ui-pin-border: #ffffff;
-  --od-ui-on-pin: #1f1f1f;
-  /* Under what floats, behind the palette, and around a color's swatch. */
-  --od-ui-shadow: #0000002e;
-  --od-ui-scrim: #0000001f;
+  /* Under what floats, behind a dialog, and around a color's swatch. */
+  --od-ui-shadow: #1c2b3d1a;
+  --od-ui-scrim: #19212c33;
   --od-ui-swatch-border: #00000026;
 
   color-scheme: light dark;
   color: var(--od-ui-text);
 
   @media (prefers-color-scheme: dark) {
-    --od-ui-canvas: #1e1e1e;
-    --od-ui-backdrop: #1e1e1e;
-    --od-ui-sunken: #181818;
-    --od-ui-surface: #2a2a2a;
-    --od-ui-field: #383838;
-    --od-ui-surface-hover: #353535;
-    --od-ui-surface-selected: #1b4160;
-    --od-ui-control-hover: #454545;
-    --od-ui-control-strong: #575757;
-    --od-ui-border: #484848;
-    --od-ui-border-soft: #3a3a3a;
-    --od-ui-border-strong: #6e6e6e;
-    --od-ui-text: #ebebeb;
-    --od-ui-text-secondary: #c4c4c4;
-    --od-ui-text-muted: #ababab;
-    --od-ui-text-faint: #a3a3a3;
-    --od-ui-text-disabled: #757575;
-    --od-ui-icon: #a3a3a3;
-    --od-ui-accent: #0d99ff;
-    --od-ui-accent-soft: #1e3a52;
-    --od-ui-accent-text: #8accff;
-    --od-ui-on-accent: #000000;
-    --od-ui-link: #75aeff;
-    --od-ui-primary: #ebebeb;
-    --od-ui-primary-hover: #ffffff;
-    --od-ui-on-primary: #1f1f1f;
+    --od-ui-canvas: #181a1d;
+    --od-ui-dot: #33393f;
+    --od-ui-top: #1e2125;
+    --od-ui-sunken: #181a1d;
+    --od-ui-surface: #24272c;
+    --od-ui-field: #30353c;
+    --od-ui-segment: #454d56;
+    --od-ui-surface-hover: #2b2f35;
+    --od-ui-control-hover: #3a4048;
+    --od-ui-control-strong: #4b545e;
+    --od-ui-border: #454d56;
+    --od-ui-border-soft: #373c43;
+    --od-ui-border-strong: #6b7683;
+    --od-ui-text: #f3f6fa;
+    --od-ui-text-secondary: #d2d8e0;
+    --od-ui-text-muted: #acb7c5;
+    --od-ui-text-disabled: #74808d;
+    --od-ui-icon: #a6b3c2;
+    --od-ui-accent: #106ee5;
+    --od-ui-accent-hover: #0d63cf;
+    --od-ui-accent-soft: #153758;
+    --od-ui-accent-text: #91caff;
+    --od-ui-on-accent: #ffffff;
     --od-ui-danger: #ffaba1;
+    --od-ui-danger-fill: #c0372c;
+    --od-ui-danger-fill-hover: #a82e24;
     --od-ui-danger-surface: #47231f;
-    --od-ui-danger-border: #7d4039;
+    --od-ui-danger-border: #6e3a34;
     --od-ui-danger-border-strong: #a8584f;
     --od-ui-notice: #f3dc97;
-    --od-ui-notice-surface: #3f3517;
-    --od-ui-notice-border: #6e5d27;
-    --od-ui-success: #b9dfab;
-    --od-ui-success-surface: #273b20;
-    --od-ui-success-border: #4a6b3d;
-    --od-ui-online: #4cc26b;
-    --od-ui-working: #8b5cf6;
-    --od-ui-guide: #f2385a;
-    --od-ui-artboard-name: #ababab;
-    --od-ui-refused: #9e9e9e;
+    --od-ui-notice-surface: #3a3219;
+    --od-ui-notice-border: #61532a;
+    --od-ui-success: #65dbaf;
+    --od-ui-success-surface: #193d32;
+    --od-ui-success-border: #2c6350;
+    --od-ui-online: #51d8a4;
+    --od-ui-agent: #91caff;
+    --od-ui-agent-behind: #54708c;
+    --od-ui-guide: #66b6ff;
+    --od-ui-on-guide: #0d1f33;
+    --od-ui-refused: #5b6673;
     --od-ui-handle: #ffffff;
-    --od-ui-pin: #f5a623;
-    --od-ui-pin-detached: #b8b8b8;
+    --od-ui-pin-detached: #5b6673;
     --od-ui-pin-border: #ffffff;
-    --od-ui-on-pin: #1f1f1f;
-    --od-ui-shadow: #00000080;
-    --od-ui-scrim: #00000080;
+    --od-ui-shadow: #00000059;
+    --od-ui-scrim: #0d0f1199;
     --od-ui-swatch-border: #ffffff40;
   }
 }
@@ -279,11 +278,11 @@ body::before {
   display: flex;
   flex: none;
   align-items: center;
-  gap: 6px;
-  height: 40px;
-  padding: 0 8px;
-  border-bottom: 1px solid var(--od-ui-border);
-  background: var(--od-ui-sunken);
+  gap: 8px;
+  height: 52px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+  background: var(--od-ui-top);
   user-select: none;
 }
 
@@ -293,47 +292,58 @@ body::before {
 }
 
 .od-tabs[data-window-buttons] {
-  padding-left: 84px;
+  padding-left: 91px;
 }
 
 .od-tabs-line {
   flex: none;
   width: 1px;
-  height: 18px;
-  background: var(--od-ui-border);
+  height: 20px;
+  margin: 0 2px;
+  background: var(--od-ui-border-soft);
 }
 
 .od-tabs-list {
   display: flex;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
 }
 
 .od-tab {
+  position: relative;
   box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: center;
-  height: 28px;
-  border: 0;
-  border-radius: 6px;
+  height: 36px;
+  border: 1px solid transparent;
+  border-radius: 9px;
   background: transparent;
-  color: var(--od-ui-text-secondary);
+  color: var(--od-ui-text-muted);
   font: inherit;
+  font-weight: 500;
   -webkit-app-region: no-drag;
 }
 
 .od-tab:hover {
   background: var(--od-ui-control-hover);
+  color: var(--od-ui-text);
 }
 
 .od-tab[data-active="true"] {
+  border-color: var(--od-ui-border);
   background: var(--od-ui-surface);
   color: var(--od-ui-text);
-  /* Inside: the list, which scrolls, would cut it. */
-  box-shadow: inset 0 0 0 1px var(--od-ui-border);
+}
+
+.od-tab[data-active="true"] .od-tab-label {
+  font-weight: 600;
+}
+
+.od-tab[data-active="true"] :is(.od-tab-name, .od-tab-rename) .od-icon {
+  color: var(--od-ui-accent-text);
 }
 
 .od-tab[data-dragging] {
@@ -341,25 +351,36 @@ body::before {
 }
 
 .od-tab-home {
-  gap: 6px;
-  padding: 0 10px;
+  gap: 8px;
+  padding: 0 12px;
 }
 
 .od-tab-name {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   min-width: 0;
   height: 100%;
-  padding: 0 4px 0 10px;
+  padding: 0 12px;
   border: 0;
+  border-radius: 8px;
   background: transparent;
   color: inherit;
   font: inherit;
 }
 
+.od-tab-name:focus-visible,
+.od-tab-home:focus-visible,
+.od-tab-close:focus-visible,
+.od-tab-new:focus-visible,
+.od-bar-item:focus-visible,
+.od-agents-item:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -2px;
+}
+
 .od-tab-label {
-  max-width: 160px;
+  max-width: 180px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -369,9 +390,9 @@ body::before {
 .od-tab-rename {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 190px;
-  padding: 0 4px 0 10px;
+  gap: 8px;
+  width: 200px;
+  padding: 0 4px 0 12px;
 }
 
 .od-tab-new {
@@ -379,13 +400,13 @@ body::before {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: transparent;
-  color: var(--od-ui-text-secondary);
+  color: var(--od-ui-text-muted);
   -webkit-app-region: no-drag;
 }
 
@@ -396,33 +417,90 @@ body::before {
 
 /* What is about the whole window, at the other end of the bar. */
 .od-tabs-end {
+  display: flex;
   flex: none;
+  gap: 4px;
+  align-items: center;
   margin-left: auto;
 }
 
+.od-bar-item,
 .od-agents-item {
+  box-sizing: border-box;
   display: flex;
+  gap: 8px;
   align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 9px;
   background: transparent;
-  color: var(--od-ui-text-secondary);
+  color: var(--od-ui-text-muted);
   font: inherit;
+  font-weight: 500;
   white-space: nowrap;
   -webkit-app-region: no-drag;
 }
 
-.od-agents-item:hover,
-.od-agents-item[aria-expanded="true"] {
+.od-agents-item {
+  color: var(--od-ui-text);
+  font-weight: 600;
+}
+
+.od-agents-item .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-bar-item:hover,
+.od-agents-item:hover {
   background: var(--od-ui-control-hover);
   color: var(--od-ui-text);
 }
 
+.od-agents-item[aria-expanded="true"] {
+  background: var(--od-ui-accent-soft);
+}
+
+/* The agents' mark (`agent-mark.tsx`): two pointers, filled, the one behind lighter. */
+.od-agent-mark {
+  position: relative;
+  display: inline-block;
+  flex: none;
+}
+
+.od-agent-mark .od-icon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--od-ui-agent);
+  fill: currentcolor;
+}
+
+.od-agent-mark .od-icon:first-child {
+  inset: auto 0 0 auto;
+  color: var(--od-ui-agent-behind);
+}
+
+/* Who did something, beside their name. */
+.od-avatar {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--od-ui-accent-soft);
+}
+
+.od-avatar[data-kind="human"] {
+  background: var(--od-ui-control-hover);
+  color: var(--od-ui-text-secondary);
+}
+
 .od-agents-problem {
   color: var(--od-ui-danger);
+  font-weight: 500;
 }
 
 /* The MCP server: a full dot while it is on, a ring while it is off. */
@@ -445,30 +523,46 @@ body::before {
   flex: none;
   width: 8px;
   height: 8px;
-  margin: 0 2px;
+  margin: 0 8px 0 -4px;
   border-radius: 4px;
   background: var(--od-ui-text-muted);
 }
 
 /* The color of the agents' working marks on the canvas. */
 .od-tab-agents {
-  background: var(--od-ui-working);
+  background: var(--od-ui-agent);
 }
 
+/* On the tab shown it has its place; on another, it shows over the end of the name, under the pointer
+   or the keys. */
 .od-tab-close {
   display: flex;
   flex: none;
-  width: 20px;
-  height: 20px;
-  margin: 0 4px 0 2px;
-  padding: 2px;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  margin: 0 6px 0 0;
+  padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
   color: var(--od-ui-text-muted);
 }
 
-.od-tab-close:hover {
+.od-tab:not([data-active="true"]) .od-tab-close {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  margin: 0;
+  background: var(--od-ui-control-hover);
+}
+
+.od-tab:not([data-active="true"], :hover) .od-tab-close:not(:focus-visible) {
+  clip-path: inset(50%);
+}
+
+.od-tab .od-tab-close:hover {
   background: var(--od-ui-control-strong);
   color: var(--od-ui-text);
 }
@@ -486,10 +580,10 @@ body::before {
 .od-ui-input,
 .od-ui-select {
   box-sizing: border-box;
-  height: 32px;
+  height: 36px;
   margin: 0;
   border: 1px solid var(--od-ui-border);
-  border-radius: 8px;
+  border-radius: 7px;
   background: var(--od-ui-surface);
   color: var(--od-ui-text);
   font: 13px/1.4 var(--od-font);
@@ -501,7 +595,8 @@ body::before {
   gap: 7px;
   align-items: center;
   justify-content: center;
-  padding: 0 12px;
+  padding: 0 14px;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
 }
@@ -531,8 +626,8 @@ body::before {
 
 .od-ui-select-box .od-icon {
   position: absolute;
-  top: 8px;
-  right: 8px;
+  top: 10px;
+  right: 10px;
   pointer-events: none;
 }
 
@@ -566,11 +661,8 @@ body::before {
   position: absolute;
   right: 10px;
   display: none;
-  padding: 0 5px;
-  border: 1px solid var(--od-ui-border);
-  border-radius: 4px;
   color: var(--od-ui-text-muted);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 16px;
   pointer-events: none;
 }
@@ -599,15 +691,14 @@ body::before {
 }
 
 .od-ui-button[data-variant="primary"] {
-  border-color: var(--od-ui-primary);
-  background: var(--od-ui-primary);
-  color: var(--od-ui-on-primary);
-  font-weight: 500;
+  border-color: var(--od-ui-accent);
+  background: var(--od-ui-accent);
+  color: var(--od-ui-on-accent);
 }
 
 .od-ui-button[data-variant="primary"]:enabled:hover {
-  border-color: var(--od-ui-primary-hover);
-  background: var(--od-ui-primary-hover);
+  border-color: var(--od-ui-accent-hover);
+  background: var(--od-ui-accent-hover);
 }
 
 .od-ui-button[data-variant="danger"] {
@@ -620,12 +711,24 @@ body::before {
   background: var(--od-ui-danger-surface);
 }
 
+/* The one a dialog is about, when it takes something away. */
+.od-ui-button[data-variant="danger-fill"] {
+  border-color: var(--od-ui-danger-fill);
+  background: var(--od-ui-danger-fill);
+  color: var(--od-ui-on-accent);
+}
+
+.od-ui-button[data-variant="danger-fill"]:enabled:hover {
+  border-color: var(--od-ui-danger-fill-hover);
+  background: var(--od-ui-danger-fill-hover);
+}
+
 /* The quiet ones, with no border: a field keeps its fill, a button and a select have none. */
 .od-ui-button[data-quiet] {
+  height: 32px;
   padding: 0 10px;
   border-color: transparent;
   background: transparent;
-  font-weight: 500;
 }
 
 .od-ui-button[data-quiet]:enabled:hover {
@@ -642,8 +745,12 @@ body::before {
 }
 
 .od-ui-button[data-square] {
-  width: 32px;
+  width: 36px;
   padding: 0;
+}
+
+.od-ui-button[data-square][data-quiet] {
+  width: 32px;
 }
 
 .od-ui-input[data-quiet] {
@@ -721,10 +828,9 @@ body::before {
   white-space: nowrap;
 }
 
-/* A bar that floats over the bottom of what is around it (`floating-bar.tsx`): 40 px tall, 16 px
-   from the edge, the same on every screen. It covers the bottom 56 px, which what is under or above
-   it counts with: Home's end and its confirmation, the canvas's message area, and the margin
-   of Zoom to Fit (`FIT_PADDING_PX`). */
+/* A bar that floats over the bottom of what is around it (`floating-bar.tsx`), the same on every
+   screen. In Home it is 46 px tall, 16 px from the edge: Home's end and its confirmation count with
+   that. The canvas's are placed by `.od-bars`. */
 .od-floating-bar {
   position: absolute;
   right: 0;
@@ -737,10 +843,10 @@ body::before {
   align-items: center;
   width: fit-content;
   max-width: calc(100% - 32px);
-  height: 40px;
+  height: 46px;
   margin: 0 auto;
-  padding: 4px;
-  border-radius: 12px;
+  padding: 6px;
+  border-radius: 14px;
   background: var(--od-ui-surface);
   box-shadow:
     0 0 0 1px var(--od-ui-border),
@@ -753,9 +859,9 @@ body::before {
 .od-floating-bar-line {
   flex: none;
   width: 1px;
-  height: 20px;
-  margin: 0 4px;
-  background: var(--od-ui-border-strong);
+  height: 22px;
+  margin: 0 6px;
+  background: var(--od-ui-border);
 }
 
 /* The bar of what to do with a selection (`selection-bar.tsx`), as it shows, while a double click on
@@ -774,7 +880,7 @@ body::before {
 @media (max-width: 960px) {
   .od-selection-bar .od-ui-button {
     position: relative;
-    width: 32px;
+    width: 34px;
     padding: 0;
   }
 
@@ -793,7 +899,7 @@ body::before {
   display: flex;
   flex: 1;
   min-height: 0;
-  background: var(--od-ui-backdrop);
+  background: var(--od-ui-top);
 }
 
 .od-document {
@@ -807,27 +913,26 @@ body::before {
 .od-notice[hidden],
 .od-library-area[hidden],
 .od-agents-area[hidden],
+.od-thread-area[hidden],
 .od-empty[hidden],
 .od-document[hidden],
 .od-scene-empty[hidden] {
   display: none;
 }
 
-/* The shell: the left panel, the canvas, the right panel. */
+/* The document's page (`Shell`): the canvas, as large as the page, and what floats over it. */
 .od-shell {
-  display: flex;
+  position: relative;
   flex: 1;
   min-height: 0;
 }
 
-/* The canvas and what floats over it, stacked apart from the rest of the window. */
+/* The canvas and its bars, stacked apart from the panels. */
 .od-canvas-area {
-  position: relative;
+  position: absolute;
+  inset: 0;
   display: flex;
-  flex: 1;
   flex-direction: column;
-  min-width: 0;
-  min-height: 0;
   isolation: isolate;
 }
 
@@ -840,83 +945,313 @@ body::before {
   min-height: 0;
 }
 
-/* Where the canvas's toolbar is: as wide as the canvas, so that the toolbar can tell a narrow one.
-   Not the canvas itself, or the sizes of a design would have the editor as their container. */
-.od-toolbar-area {
+/* The canvas's dots, behind the scene. It moves by less than the distance between two (`placeDots`),
+   and is larger than the canvas by as much. */
+.od-dots {
   position: absolute;
-  right: 0;
+  inset: -20px 0 0 -20px;
+  background-image: radial-gradient(circle at 1px 1px, var(--od-ui-dot) 1px, transparent 1.5px);
+  background-size: 20px 20px;
+  pointer-events: none;
+}
+
+/* What the panels leave of the canvas: what is in it lets the pointer through but for its cards. The
+   bars tell a narrow one by it, which is not around the canvas: the sizes of a design would have the
+   editor as their container. */
+.od-canvas-free {
+  position: absolute;
+  top: 0;
   bottom: 0;
-  left: 0;
   z-index: 1;
-  height: 56px;
   container-type: inline-size;
   pointer-events: none;
 }
 
-.od-toolbar {
+.od-bars {
+  position: absolute;
+  right: 14px;
+  bottom: 34px;
+  left: 14px;
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) auto minmax(max-content, 1fr);
+  gap: 12px;
+  align-items: center;
+}
+
+.od-canvas-free[data-left] .od-bars {
+  left: 50px;
+}
+
+.od-canvas-free[data-right] .od-bars {
+  right: 50px;
+}
+
+.od-bars-side {
+  display: flex;
+}
+
+.od-bars-side:last-child {
+  justify-content: flex-end;
+}
+
+.od-bars .od-floating-bar {
+  position: static;
+  max-width: none;
+  margin: 0;
   pointer-events: auto;
+}
+
+.od-bars .od-ui-button {
+  height: 34px;
+  border-radius: 9px;
+}
+
+.od-bars .od-history .od-ui-button[data-square] {
+  width: 40px;
+}
+
+.od-bars .od-toolbar {
+  gap: 7px;
+  height: 56px;
+  padding: 9px;
+  border-radius: 17px;
+}
+
+.od-toolbar .od-floating-bar-line {
+  margin: 0 2px;
+}
+
+.od-bars .od-toolbar .od-ui-button {
+  height: 38px;
+}
+
+.od-bars .od-toolbar .od-ui-button[data-square] {
+  width: 38px;
 }
 
 /* The tool in use, in the canvas's toolbar (`toolbar.tsx`). */
 .od-toolbar .od-ui-button[aria-pressed="true"],
 .od-toolbar .od-ui-button[aria-pressed="true"]:enabled:hover {
   background: var(--od-ui-accent);
-  color: var(--od-ui-on-accent);
 }
 
-.od-toolbar .od-ui-button[aria-pressed="true"] .od-icon {
+.od-toolbar .od-ui-button[data-variant="normal"][aria-pressed="true"] .od-icon {
   color: var(--od-ui-on-accent);
 }
 
 /* As wide as the widest zoom, so that the bar stays still while the zoom changes. */
 .od-toolbar-zoom .od-ui-button {
-  min-width: 88px;
+  min-width: 82px;
   justify-content: space-between;
   font-variant-numeric: tabular-nums;
 }
 
-/* In a canvas too narrow for the bar and 16 px beside it, the bar is as tall and what it holds is
-   closer together: it fits down to 320 px. */
-@container (max-width: 419px) {
-  .od-toolbar {
-    max-width: none;
+/* Nothing was done yet to an empty page: nothing to take back. */
+.od-canvas-free:has(.od-start) .od-history:not(:has(:enabled)) {
+  visibility: hidden;
+}
+
+/* Between two panels in a small window: the bars come closer, then what they hold does, then the
+   tools take a line of their own. */
+@container (max-width: 640px) {
+  .od-canvas-free .od-bars.od-bars {
+    right: 12px;
+    left: 12px;
+    gap: 6px;
   }
 
-  .od-toolbar .od-floating-bar-line {
-    margin: 0 2px;
+  .od-bars .od-toolbar {
+    gap: 2px;
+    height: 46px;
+    padding: 6px;
+    border-radius: 14px;
   }
 
-  .od-toolbar .od-ui-button {
-    gap: 4px;
-    padding: 0 4px;
+  .od-bars .od-toolbar .od-ui-button {
+    height: 34px;
   }
 
-  .od-toolbar .od-ui-button[data-square] {
-    width: 28px;
-    padding: 0;
+  .od-bars .od-toolbar .od-ui-button[data-square] {
+    width: 34px;
+  }
+}
+
+@container (max-width: 520px) {
+  .od-canvas-free .od-bars.od-bars {
+    bottom: 12px;
+    grid-template-columns: 1fr 1fr;
   }
 
-  .od-toolbar-zoom .od-ui-button {
-    min-width: 72px;
+  .od-bars .od-toolbar {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    justify-self: center;
   }
+}
+
+/* The start of an empty page (`start-card.tsx`), in the middle of the canvas. */
+.od-start {
+  position: absolute;
+  inset: 0 0 90px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  color: var(--od-ui-text);
+}
+
+.od-start-picture {
+  position: relative;
+  flex: none;
+  width: 150px;
+  height: 124px;
+  margin-bottom: 18px;
+}
+
+.od-start-sheet {
+  position: absolute;
+  top: 8px;
+  left: 28px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  width: 88px;
+  height: 108px;
+  padding: 9px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 10px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 20px var(--od-ui-shadow);
+}
+
+.od-start-sheet:first-child {
+  transform: rotate(-9deg) translate(-10px, 2px);
+}
+
+.od-start-image {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--od-ui-accent-soft);
+  color: var(--od-ui-accent-text);
+}
+
+.od-start-line {
+  width: 70%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--od-ui-control-strong);
+}
+
+.od-start-line + .od-start-line {
+  width: 45%;
+}
+
+.od-start-picture .od-agent-mark {
+  position: absolute;
+  right: 12px;
+  bottom: 2px;
+}
+
+.od-start-title {
+  margin: 0 0 20px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.od-start-card {
+  flex: none;
+  box-sizing: border-box;
+  width: min(334px, calc(100% - 32px));
+  overflow: hidden;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 14px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 24px var(--od-ui-shadow);
+  pointer-events: auto;
+}
+
+.od-start-way {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  width: 100%;
+  height: 54px;
+  padding: 0 18px;
+  border: 0;
+  background: transparent;
+  color: var(--od-ui-text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.od-start-way + .od-start-way::before {
+  position: absolute;
+  top: 0;
+  right: 18px;
+  left: 18px;
+  height: 1px;
+  background: var(--od-ui-border-soft);
+  content: "";
+}
+
+.od-start-way > .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-start-way[data-first],
+.od-start-way[data-first] > .od-icon {
+  color: var(--od-ui-accent-text);
+}
+
+.od-start-way:hover {
+  background: var(--od-ui-surface-hover);
+}
+
+.od-start-way:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -4px;
+  border-radius: 12px;
+}
+
+.od-start-way-name {
+  flex: 1;
+}
+
+.od-start-key,
+.od-start-note {
+  color: var(--od-ui-text-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.od-start-note {
+  margin: 18px 0 0;
 }
 
 /* What opens from the toolbar is above it, clear of the bar's padding around the button: there is
    nothing but the edge of the window below. */
 .od-popup.od-action-menu {
   position-area: top span-right;
-  margin: 2px 0 8px;
+  margin: 2px 0 14px;
   max-width: 260px;
   font-weight: 400;
   white-space: normal;
 }
 
-.od-action-menu .od-option {
-  gap: 8px;
-  padding: 0 8px;
-}
-
-.od-action-menu .od-option .od-icon {
+.od-option > .od-icon {
+  flex: none;
   color: var(--od-ui-icon);
 }
 
@@ -933,11 +1268,11 @@ body::before {
   line-height: 1.4;
 }
 
-/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), 8 px above the toolbar. */
+/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), above its bars. */
 .od-canvas-message-area {
   position: absolute;
   right: 16px;
-  bottom: 64px;
+  bottom: 102px;
   left: 16px;
   z-index: 1;
   display: flex;
@@ -951,11 +1286,10 @@ body::before {
   min-width: 0;
   max-width: 440px;
   border: 1px solid var(--od-ui-border);
-  border-radius: 10px;
+  border-radius: 14px;
   background: var(--od-ui-surface);
   box-shadow: 0 8px 24px var(--od-ui-shadow);
   color: var(--od-ui-text);
-  font-size: 12px;
   /* The area it is in may let presses through. */
   pointer-events: auto;
 }
@@ -998,30 +1332,46 @@ body::before {
   outline-offset: -2px;
 }
 
+/* A panel floats over the canvas, 14 px from its edges (`PANEL_MARGIN_PX`). */
 .od-panel {
+  position: absolute;
+  top: 14px;
+  bottom: 14px;
+  z-index: 1;
+  box-sizing: border-box;
   display: flex;
-  flex: none;
   flex-direction: column;
-  min-height: 0;
+  max-width: calc(100% - 28px);
   overflow: hidden;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 14px;
   background: var(--od-ui-surface);
+  box-shadow: 0 4px 16px var(--od-ui-shadow);
   color: var(--od-ui-text);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .od-panel[data-side="left"] {
-  border-right: 1px solid var(--od-ui-border-soft);
+  left: 14px;
 }
 
 .od-panel[data-side="right"] {
-  border-left: 1px solid var(--od-ui-border-soft);
+  right: 14px;
 }
 
-/* Its toggle is as far from the top as in the open panel's heading. */
+/* Its button alone, where it is in the open panel. */
 .od-panel-collapsed {
+  bottom: auto;
   align-items: center;
-  width: 32px;
-  padding-top: 10px;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+}
+
+.od-panel-collapsed .od-panel-toggle {
+  width: 100%;
+  height: 100%;
 }
 
 .od-panel-stack {
@@ -1031,41 +1381,126 @@ body::before {
   min-height: 0;
 }
 
-/* The columns of the side panels, from their edges: headings, page names and the layers' chevrons
-   start at 10px; the buttons at the end of a heading or a row stop at 6px. A row is inset by 4px. */
+/* The columns of the side panels, from their edges: headings, and the text of a section, start and end
+   at 16px; a row is inset by 8px, and what it holds starts at 18px. */
 .od-panel-heading {
   box-sizing: border-box;
   display: flex;
   flex: none;
   align-items: center;
   justify-content: space-between;
-  height: 28px;
-  padding: 0 6px 0 10px;
-  color: var(--od-ui-text-muted);
-  font-size: 11px;
-  font-weight: 500;
+  height: 48px;
+  padding: 0 11px 0 16px;
+  color: var(--od-ui-text);
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .od-panel-heading-actions {
   display: flex;
-  gap: 2px;
+  gap: 6px;
 }
 
-/* The heading of a whole panel, whose content scrolls under its line: as far from the top as the
-   first one of the other panel, and as high but for the line. */
-.od-panel-title {
-  height: 29px;
-  margin-top: 6px;
+.od-panel-tabs {
+  height: 53px;
   border-bottom: 1px solid var(--od-ui-border-soft);
 }
 
-.od-panel-empty {
-  margin: 12px 10px;
+.od-panel-tablist {
+  display: flex;
+  gap: 20px;
+  height: 100%;
+}
+
+.od-panel-tab {
+  position: relative;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--od-ui-text-muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.od-panel-tab:hover,
+.od-panel-tab[aria-selected="true"] {
+  color: var(--od-ui-text);
+}
+
+/* Over the line of the heading. */
+.od-panel-tab[aria-selected="true"]::after {
+  position: absolute;
+  right: 0;
+  bottom: -1px;
+  left: 0;
+  height: 2px;
+  background: var(--od-ui-accent);
+  content: "";
+}
+
+.od-panel-tab:focus-visible {
+  border-radius: 4px;
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -2px;
+}
+
+/* The end of a panel, under a line that does not reach its edges. */
+.od-panel-foot {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  height: 51px;
+  padding: 0 16px;
+  border: 0;
+  background: transparent;
   color: var(--od-ui-text-secondary);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+
+.od-panel-foot::before {
+  position: absolute;
+  top: 0;
+  right: 16px;
+  left: 16px;
+  height: 1px;
+  background: var(--od-ui-border-soft);
+  content: "";
+}
+
+.od-panel-foot:hover {
+  background: var(--od-ui-surface-hover);
+  color: var(--od-ui-text);
+}
+
+.od-panel-foot:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -4px;
+  border-radius: 14px;
+}
+
+.od-panel-foot .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-panel-foot-name {
+  flex: 1;
+}
+
+.od-panel-empty {
+  margin: 8px 16px 16px;
+  color: var(--od-ui-text-muted);
 }
 
 .od-panel-message {
-  padding: 6px 10px;
+  padding: 8px 16px;
   border-top: 1px solid var(--od-ui-danger-border);
   background: var(--od-ui-danger-surface);
   color: var(--od-ui-danger);
@@ -1081,11 +1516,11 @@ body::before {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 7px;
   background: transparent;
   color: var(--od-ui-icon);
   cursor: pointer;
@@ -1097,8 +1532,8 @@ body::before {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 26px;
+  height: 26px;
   color: var(--od-ui-icon);
 }
 
@@ -1124,27 +1559,42 @@ body::before {
   outline-offset: -2px;
 }
 
+/* Over the inner edge of its panel (`Splitter`): it shows as a line along it. */
 .od-splitter {
-  position: relative;
-  z-index: 1;
-  flex: none;
-  width: 5px;
-  margin: 0 -2px;
+  position: absolute;
+  top: 28px;
+  bottom: 28px;
+  z-index: 2;
+  width: 9px;
+  margin: 0 -5px;
   cursor: col-resize;
 }
 
-.od-splitter:hover,
+.od-splitter::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 4px;
+  width: 2px;
+  border-radius: 1px;
+  content: "";
+}
+
 .od-splitter:focus-visible {
   outline: none;
-  background: color-mix(in srgb, var(--od-ui-accent) 40%, transparent);
+}
+
+.od-splitter:hover::after,
+.od-splitter:focus-visible::after {
+  background: var(--od-ui-accent);
 }
 
 .od-rename {
   flex: 1;
   min-width: 0;
-  padding: 1px 4px;
+  padding: 2px 5px;
   border: 1px solid var(--od-ui-accent);
-  border-radius: 3px;
+  border-radius: 5px;
   outline: none;
   background: var(--od-ui-surface);
   color: inherit;
@@ -1157,14 +1607,18 @@ body::before {
   flex: none;
   flex-direction: column;
   max-height: 35%;
-  padding-top: 6px;
+  padding-top: 4px;
   border-bottom: 1px solid var(--od-ui-border-soft);
 }
 
 .od-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin: 0;
-  padding: 0 4px 6px;
+  padding: 0 8px 14px;
   overflow-y: auto;
+  scrollbar-width: thin;
   list-style: none;
 }
 
@@ -1173,10 +1627,20 @@ body::before {
 .od-layer-row {
   box-sizing: border-box;
   display: flex;
+  flex: none;
   align-items: center;
-  height: 28px;
-  padding-right: 2px;
-  border-radius: 4px;
+  padding-right: 5px;
+  border-radius: 8px;
+  color: var(--od-ui-text-secondary);
+}
+
+.od-page {
+  height: 34px;
+}
+
+/* A pixel less than the tree gives it (`LAYER_ROW_HEIGHT`): two selected ones stay apart. */
+.od-layer-row {
+  height: 32px;
 }
 
 /* Holds its delete button while it is hidden. */
@@ -1190,7 +1654,9 @@ body::before {
 }
 
 .od-page[aria-current="page"] {
-  font-weight: 500;
+  background: var(--od-ui-field);
+  color: var(--od-ui-text);
+  font-weight: 600;
 }
 
 .od-page:has(.od-page-name:focus-visible) {
@@ -1207,20 +1673,30 @@ body::before {
 }
 
 .od-page-name {
+  display: flex;
   flex: 1;
+  gap: 10px;
+  align-items: center;
   min-width: 0;
   height: 100%;
-  padding: 0 6px;
-  overflow: hidden;
+  padding: 0 0 0 10px;
   border: 0;
   outline: none;
   background: transparent;
   color: inherit;
   font: inherit;
   text-align: left;
+  cursor: default;
+}
+
+.od-page-name .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-page-text {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  cursor: default;
 }
 
 /* As wide as the delete button, which takes its place: the name keeps its width. */
@@ -1228,15 +1704,15 @@ body::before {
   display: flex;
   flex: none;
   justify-content: center;
-  width: 20px;
-  color: var(--od-ui-text-muted);
+  width: 26px;
+  color: var(--od-ui-text-secondary);
 }
 
 /* Shown while the pointer is on the page or the focus on the button. Until then it takes no room,
    but it is still there (not `display: none`), or no Tab could reach it. */
 .od-page:not(:hover) .od-page-delete:not(:focus-visible) {
   position: absolute;
-  right: 2px;
+  right: 5px;
   clip-path: inset(50%);
 }
 
@@ -1251,21 +1727,23 @@ body::before {
   flex: 1;
   flex-direction: column;
   min-height: 0;
-  padding-top: 6px;
+  padding-top: 4px;
 }
 
 .od-layers-tree {
   position: relative;
   flex: 1;
   min-height: 0;
-  padding: 0 4px 6px;
+  padding: 0 8px 8px;
   overflow-x: hidden;
   overflow-y: auto;
+  scrollbar-width: thin;
   outline: none;
   user-select: none;
 }
 
 .od-layers-tree:focus-visible {
+  border-radius: 8px;
   box-shadow: inset 0 0 0 1px var(--od-ui-accent);
 }
 
@@ -1285,8 +1763,19 @@ body::before {
   cursor: default;
 }
 
+.od-layer-row[data-artboard] {
+  color: var(--od-ui-text);
+  font-weight: 600;
+}
+
 .od-layer-row[aria-selected="true"] {
-  background: var(--od-ui-surface-selected);
+  background: var(--od-ui-accent-soft);
+  color: var(--od-ui-accent-text);
+  font-weight: 600;
+}
+
+.od-layer-row[aria-selected="true"] .od-icon {
+  color: var(--od-ui-accent-text);
 }
 
 .od-layers-tree:focus .od-layer-row[data-cursor] {
@@ -1298,7 +1787,7 @@ body::before {
 }
 
 /* A name no one gave: a chosen one stands out beside it. */
-.od-layer-name[data-derived] {
+.od-layer-row:not([aria-selected="true"]) .od-layer-name[data-derived] {
   color: var(--od-ui-text-muted);
 }
 
@@ -1307,10 +1796,9 @@ body::before {
   opacity: 0.45;
 }
 
-/* Wider than its column (12px), to be easier to press: its margins give the room back. */
+/* Wider than its icon, to be easier to press. */
 .od-layer-toggle {
   width: 18px;
-  margin: 0 1px 0 -3px;
 }
 
 .od-layer-toggle[hidden] {
@@ -1320,7 +1808,7 @@ body::before {
 .od-layer-icon {
   display: flex;
   flex: none;
-  margin-right: 6px;
+  margin: 0 8px 0 1px;
   color: var(--od-ui-icon);
 }
 
@@ -1334,12 +1822,12 @@ body::before {
 .od-layer-working {
   max-width: 40%;
   margin-left: 4px;
-  padding: 0 4px;
+  padding: 1px 6px;
   overflow: hidden;
-  border-radius: 3px;
-  background: var(--od-ui-working);
-  color: var(--od-ui-on-accent);
-  font-size: 10px;
+  border-radius: 6px;
+  background: var(--od-ui-accent-soft);
+  color: var(--od-ui-accent-text);
+  font-size: 12px;
   text-overflow: ellipsis;
 }
 
@@ -1370,11 +1858,11 @@ body::before {
   right: 8px;
   left: 8px;
   z-index: 2;
-  padding: 4px 6px;
-  border-radius: 4px;
-  background: var(--od-ui-primary);
-  color: var(--od-ui-on-primary);
-  font-size: 11px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: var(--od-ui-refused);
+  color: var(--od-ui-on-accent);
+  font-size: 12px;
   pointer-events: none;
 }
 
@@ -1477,7 +1965,7 @@ body::before {
   /* Fixed colors: part of how a design looks, the same in both appearances. */
   position: absolute;
   z-index: -2147483648;
-  background: #e8e8e8;
+  background: #f0f3f6;
   pointer-events: none;
 }
 
@@ -1490,8 +1978,8 @@ body::before {
   pointer-events: none;
 }
 
-/* Comments (#65): pins over the HUD, at their node's top right corner (`comments.ts`), and the
-   popover of a thread. The layer itself lets the pointer through to the canvas. */
+/* Comments (#65): pins over the HUD, at their node's top right corner (`comments.ts`). The layer
+   itself lets the pointer through to the canvas. */
 .od-comments {
   position: absolute;
   inset: 0;
@@ -1501,15 +1989,15 @@ body::before {
 .od-comment-pin {
   position: absolute;
   box-sizing: border-box;
-  width: 22px;
-  height: 22px;
+  width: 28px;
+  height: 28px;
   padding: 0;
   border: 2px solid var(--od-ui-pin-border);
-  border-radius: 11px 11px 11px 2px;
-  background: var(--od-ui-pin);
-  color: var(--od-ui-on-pin);
-  font: 600 11px var(--od-font);
-  box-shadow: 0 1px 3px var(--od-ui-shadow);
+  border-radius: 14px 14px 14px 3px;
+  background: var(--od-ui-accent);
+  color: var(--od-ui-on-accent);
+  font: 600 12px var(--od-font);
+  box-shadow: 0 2px 6px var(--od-ui-shadow);
   cursor: pointer;
   pointer-events: auto;
 }
@@ -1522,47 +2010,130 @@ body::before {
   background: var(--od-ui-pin-detached);
 }
 
-/* An agent works on it: the color of the agents' working marks. */
+/* An agent works on it: its colors the other way round. */
 .od-comment-pin[data-od-claimed] {
-  background: var(--od-ui-working);
-  color: var(--od-ui-on-accent);
+  border-color: var(--od-ui-agent);
+  background: var(--od-ui-surface);
+  color: var(--od-ui-agent);
 }
 
+.od-comment-pin:focus-visible,
 .od-comment-pin[aria-expanded="true"] {
-  border-color: var(--od-ui-accent);
+  outline: 2px solid var(--od-ui-accent);
+  opacity: 1;
 }
 
 .od-comment-pin[hidden],
-.od-comment-popover[hidden] {
+.od-comment-panel[hidden],
+.od-comment-panel [hidden] {
   display: none;
 }
 
-.od-comment-popover {
+/* What takes the place of the right panel, over it, at its width. */
+.od-agents-area,
+.od-thread-area {
   position: absolute;
-  /* Over the toolbar too: what is written there is being read. */
-  z-index: 2;
+  top: 14px;
+  right: 14px;
+  bottom: 14px;
+  z-index: 1;
+  max-width: calc(100% - 28px);
+}
+
+/* Over the Library screen too. */
+.od-agents-area {
+  z-index: 6;
+}
+
+.od-comment-panel,
+.od-agents {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  width: 260px;
-  max-height: 320px;
-  padding: 8px;
+  height: 100%;
+  overflow: hidden;
   border: 1px solid var(--od-ui-border);
-  border-radius: 6px;
+  border-radius: 14px;
+  outline: none;
   background: var(--od-ui-surface);
-  color: var(--od-ui-text);
-  font: 12px var(--od-font);
   box-shadow: 0 4px 16px var(--od-ui-shadow);
-  pointer-events: auto;
+  color: var(--od-ui-text);
+  font: 13px/1.4 var(--od-font);
+}
+
+.od-comment-panel {
   user-select: text;
-  cursor: auto;
+}
+
+.od-comment-head,
+.od-agents-title {
+  box-sizing: border-box;
+  display: flex;
+  flex: none;
+  gap: 8px;
+  align-items: center;
+  height: 53px;
+  padding: 0 8px 0 16px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+  user-select: none;
+}
+
+.od-comment-head h2,
+.od-agents-title h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.od-comment-icon {
+  display: flex;
+}
+
+.od-comment-place {
+  display: flex;
+  flex: none;
+  align-items: center;
+  margin: 0;
+  padding: 16px;
+  border-bottom: 1px solid var(--od-ui-border-soft);
+  color: var(--od-ui-text-muted);
+  white-space: nowrap;
+}
+
+.od-comment-place span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.od-comment-place span:last-child {
+  color: var(--od-ui-text);
+  font-weight: 500;
+}
+
+.od-comment-place span + span::before {
+  margin: 0 8px;
+  color: var(--od-ui-icon);
+  content: "›";
+  font-weight: 400;
+}
+
+.od-comment-content {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  min-height: 0;
+  padding: 20px 16px;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .od-comment-thread {
+  width: 100%;
   margin: 0;
   padding: 0;
-  overflow-y: auto;
   list-style: none;
 }
 
@@ -1571,23 +2142,39 @@ body::before {
 }
 
 .od-comment-thread li + li {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: 1px solid var(--od-ui-border-soft);
+  margin-top: 26px;
 }
 
 .od-comment-meta {
+  display: flex;
+  gap: 8px;
+  align-items: center;
   color: var(--od-ui-text-muted);
-  font-size: 11px;
+  font-size: 12px;
+}
+
+.od-comment-picture {
+  display: flex;
 }
 
 .od-comment-author {
+  flex: 1;
+  overflow: hidden;
   color: var(--od-ui-text);
+  font-size: 13px;
   font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-comment-meta time {
+  flex: none;
 }
 
 .od-comment-text {
-  margin: 2px 0 0;
+  margin: 9px 0 0;
+  color: var(--od-ui-text-secondary);
+  line-height: 20px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -1595,19 +2182,19 @@ body::before {
 .od-comment-note,
 .od-comment-error {
   margin: 0;
-  font-size: 11px;
+  font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .od-comment-claim {
-  align-self: flex-start;
-  max-width: 100%;
   box-sizing: border-box;
+  max-width: 100%;
   margin: 0;
-  padding: 1px 6px;
-  border-radius: 3px;
-  background: var(--od-ui-working);
-  color: var(--od-ui-on-accent);
-  font-size: 11px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--od-ui-accent-soft);
+  color: var(--od-ui-accent-text);
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
@@ -1616,39 +2203,65 @@ body::before {
 }
 
 .od-comment-error {
+  padding: 8px 10px;
+  border-radius: 7px;
+  background: var(--od-ui-danger-surface);
   color: var(--od-ui-danger);
 }
 
 .od-comment-undo {
-  align-self: flex-start;
+  align-self: center;
 }
 
-.od-comment-claim[hidden],
-.od-comment-undo[hidden],
-.od-comment-note[hidden],
-.od-comment-error[hidden] {
-  display: none;
+.od-comment-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+}
+
+/* The field and the button that sends what is in it, in one box. */
+.od-comment-written {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 0 8px 8px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 10px;
+}
+
+.od-comment-written:hover {
+  border-color: var(--od-ui-border-strong);
+}
+
+.od-comment-written:focus-within {
+  border-color: var(--od-ui-accent);
 }
 
 .od-comment-field {
   box-sizing: border-box;
   width: 100%;
-  resize: vertical;
+  min-height: 48px;
+  max-height: 200px;
+  padding: 11px 5px 4px;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  field-sizing: content;
   font: inherit;
+  resize: none;
 }
 
-.od-comment-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 6px;
+.od-ui-button.od-comment-send {
+  width: 28px;
+  height: 28px;
+  background: var(--od-ui-field);
 }
 
-.od-comment-popover button {
-  font-family: inherit;
-}
-
-.od-comment-actions button[hidden] {
-  display: none;
+.od-comment-foot > .od-ui-button {
+  width: 100%;
 }
 
 /* The layer of the text being edited (`text-editor.ts`): placed and styled inline, transparent.
@@ -1692,8 +2305,8 @@ body::before {
   flex: none !important;
 }
 
-/* Properties (#61, #169). One rhythm: a row is 28px high and its field 24px, its label in a column
-   of 84px (`--od-label`), every field from there to the edge. */
+/* Properties (#61, #169). One rhythm: a row and its field are 32px high, 8px from the next one, its
+   label in a column of 77px (`--od-label`), every field from there to the edge. */
 .od-panel-scroll {
   flex: 1;
   min-height: 0;
@@ -1702,15 +2315,72 @@ body::before {
 }
 
 .od-properties {
-  --od-label: 84px;
+  --od-label: 77px;
 
   display: flex;
   flex-direction: column;
-  padding-bottom: 12px;
+  min-height: 100%;
+}
+
+/* What is selected, at the top: its type, its name and its tag, edited in place. */
+.od-node {
+  border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-node-head {
+  box-sizing: border-box;
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  height: 53px;
+  padding: 0 11px 0 16px;
+}
+
+.od-node-icon {
+  display: flex;
+  flex: none;
+  color: var(--od-ui-text-secondary);
+}
+
+.od-node-head .od-field {
+  margin-left: 2px;
+  padding: 0 6px;
+  background: transparent;
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+
+.od-node-head .od-field:focus {
+  background: var(--od-ui-surface);
+}
+
+.od-node-head .od-field::placeholder {
+  font-weight: 500;
+}
+
+.od-node-head .od-node-tag {
+  min-width: 32px;
+  justify-content: center;
+  flex: none;
+  gap: 0;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.od-node-tag .od-icon {
+  display: none;
+}
+
+.od-node > .od-field-message {
+  margin: 0 16px 12px;
 }
 
 .od-section {
-  padding-bottom: 6px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--od-ui-border-soft);
 }
 
@@ -1718,12 +2388,40 @@ body::before {
   padding-bottom: 0;
 }
 
+.od-section > .od-panel-heading .od-panel-action {
+  margin-left: 4px;
+}
+
+/* The last one, at the bottom of the panel and in sight there: the CSS as it is written. */
+.od-section[data-section="raw"] {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  border-top: 1px solid var(--od-ui-border-soft);
+  border-bottom: 0;
+  background: var(--od-ui-surface);
+}
+
+.od-section[data-section="raw"]:not([data-folded]) {
+  position: static;
+}
+
+.od-section:has(+ .od-section[data-section="raw"]) {
+  border-bottom: 0;
+}
+
+.od-section[data-section="raw"] .od-section-toggle {
+  gap: 10px;
+  color: var(--od-ui-text-secondary);
+  font-weight: 500;
+}
+
 /* A section's title, which folds it: as wide as the heading leaves, for a large target. */
 .od-section-toggle {
   display: flex;
   flex: 1;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
   min-width: 0;
   height: 100%;
   padding: 0;
@@ -1741,13 +2439,21 @@ body::before {
   white-space: nowrap;
 }
 
-/* The arrow shows under the pointer, and always on a folded section. */
 .od-section-toggle .od-icon {
-  flex: none;
   color: var(--od-ui-icon);
 }
 
-.od-section:not(:hover, [data-folded]) .od-section-toggle:not(:focus-visible) .od-icon {
+/* The arrow: after the title under the pointer, and at the end of a folded section. */
+.od-section-arrow {
+  display: flex;
+}
+
+.od-section[data-folded] .od-section-arrow {
+  margin-right: 6px;
+  margin-left: auto;
+}
+
+.od-section:not(:hover, [data-folded]) .od-section-toggle:not(:focus-visible) .od-section-arrow {
   opacity: 0;
 }
 
@@ -1760,18 +2466,22 @@ body::before {
 
 .od-control,
 .od-raw {
-  padding: 2px 10px;
+  padding: 4px 16px;
+}
+
+.od-panel-heading + :is(.od-control, .od-raw) {
+  padding-top: 0;
 }
 
 .od-row {
   display: flex;
   align-items: flex-start;
-  gap: 4px;
-  min-height: 24px;
+  gap: 6px;
+  min-height: 32px;
 }
 
 .od-row + .od-row {
-  margin-top: 4px;
+  margin-top: 8px;
 }
 
 .od-label,
@@ -1779,11 +2489,11 @@ body::before {
   flex: none;
   box-sizing: border-box;
   width: var(--od-label);
-  padding-right: 4px;
+  padding-right: 1px;
   overflow: hidden;
-  color: var(--od-ui-text-secondary);
-  font-size: 11px;
-  line-height: 24px;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+  line-height: 32px;
   text-overflow: ellipsis;
   white-space: nowrap;
   user-select: none;
@@ -1821,9 +2531,7 @@ body::before {
   margin-right: 4px;
 }
 
-.od-sides[aria-pressed="true"],
-.od-flag[aria-pressed="true"],
-.od-flag[aria-pressed="mixed"] {
+.od-sides[aria-pressed="true"] {
   color: var(--od-ui-accent);
 }
 
@@ -1865,17 +2573,17 @@ body::before {
   flex: 1;
   box-sizing: border-box;
   min-width: 0;
-  height: 24px;
+  height: 32px;
   border: 1px solid transparent;
-  border-radius: 4px;
+  border-radius: 7px;
   background: var(--od-ui-field);
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .od-field {
-  padding: 0 5px;
+  padding: 0 9px;
 }
 
 /* The browser's own gray is hard to read on the dark surfaces. */
@@ -1917,8 +2625,8 @@ body::before {
 .od-dropdown {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 0 3px 0 5px;
+  gap: 4px;
+  padding: 0 9px;
   text-align: left;
   cursor: pointer;
 }
@@ -1945,28 +2653,30 @@ body::before {
   color: var(--od-ui-icon);
 }
 
-/* A short set, side by side: the one set is raised; the one that applies unset only has a line. */
+/* A short set, side by side: the one set is raised; the one that applies unset only has a line. It
+   is a field of a panel, and the choice of a dialog or a setting. */
 .od-segmented {
   display: flex;
-  gap: 1px;
+  gap: 2px;
   padding: 1px;
 }
 
 .od-segment {
   display: flex;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
   min-width: 0;
-  height: 20px;
-  padding: 0 4px;
+  height: 28px;
+  padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 3px;
+  border-radius: 6px;
   background: transparent;
-  color: var(--od-ui-text-secondary);
+  color: var(--od-ui-text-muted);
   font: inherit;
-  font-size: 11px;
+  font-size: 13px;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -1986,9 +2696,9 @@ body::before {
 }
 
 .od-segment[aria-pressed="true"] {
-  border-color: var(--od-ui-border);
-  background: var(--od-ui-surface);
-  color: var(--od-ui-accent);
+  background: var(--od-ui-segment);
+  box-shadow: 0 1px 3px var(--od-ui-shadow);
+  color: var(--od-ui-text);
 }
 
 .od-segment:focus-visible,
@@ -2003,7 +2713,7 @@ body::before {
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 4px;
+  gap: 8px 6px;
   min-width: 0;
 }
 
@@ -2011,13 +2721,14 @@ body::before {
   grid-column: 1 / -1;
 }
 
-.od-size-cells {
-  grid-template-columns: minmax(0, 1fr) 58px;
+/* A weight has a name, a size a number. */
+.od-type-cells {
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
 }
 
-/* Beside its size, or below when a token takes the line. */
-.od-sizing {
-  grid-column: 2;
+/* Holds a cell to focus it: the cell is laid out as if it were not there. */
+.od-focused {
+  display: contents;
 }
 
 .od-cell {
@@ -2026,14 +2737,48 @@ body::before {
 }
 
 .od-cell .od-field {
-  height: 22px;
-  padding: 0 2px 0 3px;
+  height: 30px;
+  padding: 0 2px;
   border: 0;
   background: transparent;
 }
 
 .od-cell .od-token-chip {
-  height: 22px;
+  height: 30px;
+  padding-right: 1px;
+}
+
+.od-cell .od-token-bound {
+  padding: 0 0 0 5px;
+}
+
+/* How a size is made, at the end of its cell. Fixed, the number says it: its arrow alone comes, under
+   the pointer or the keys. */
+.od-cell .od-sizing {
+  flex: none;
+  gap: 2px;
+  max-width: 60%;
+  height: 24px;
+  margin-right: 3px;
+  padding: 0 4px;
+  border-color: transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-cell .od-sizing:enabled:hover,
+.od-cell .od-sizing[aria-expanded="true"] {
+  background: var(--od-ui-control-hover);
+}
+
+.od-cell .od-sizing-fixed .od-dropdown-text {
+  display: none;
+}
+
+.od-cell:not(:hover, :focus-within) .od-sizing-fixed {
+  opacity: 0;
 }
 
 .od-cell-icon {
@@ -2041,9 +2786,17 @@ body::before {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 18px;
-  height: 22px;
+  width: 28px;
+  height: 30px;
   color: var(--od-ui-icon);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+/* Two cells beside a label: narrow, the most of each for its number. */
+:is(.od-label, .od-label-box) ~ .od-cells .od-cell-icon {
+  width: 22px;
+  padding-left: 4px;
 }
 
 /* The alignment grid: as wide as a field. */
@@ -2052,9 +2805,9 @@ body::before {
   flex: 1;
   box-sizing: border-box;
   grid-template-columns: repeat(3, 1fr);
-  height: 60px;
-  padding: 2px;
-  border-radius: 4px;
+  height: 72px;
+  padding: 3px;
+  border-radius: 7px;
   background: var(--od-ui-field);
 }
 
@@ -2063,7 +2816,7 @@ body::before {
   min-width: 0;
   padding: 0;
   border: 0;
-  border-radius: 3px;
+  border-radius: 5px;
   background: transparent;
   cursor: pointer;
 }
@@ -2092,10 +2845,10 @@ body::before {
 
 .od-field-message,
 .od-field-note {
-  margin: 4px 0 2px;
-  padding: 4px 6px;
-  border-radius: 4px;
-  font-size: 11px;
+  margin: 6px 0 2px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
@@ -2111,14 +2864,14 @@ body::before {
 
 .od-button {
   flex: 1;
-  height: 24px;
-  padding: 0 8px;
+  height: 32px;
+  padding: 0 10px;
   border: 1px solid var(--od-ui-border);
-  border-radius: 4px;
+  border-radius: 7px;
   background: var(--od-ui-surface);
   color: inherit;
   font: inherit;
-  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
 }
 
@@ -2139,9 +2892,8 @@ body::before {
 .od-check {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  font-size: 12px;
-  line-height: 24px;
+  gap: 5px;
+  line-height: 32px;
 }
 
 /* A heading row of a list: its label takes what its buttons leave. */
@@ -2151,7 +2903,7 @@ body::before {
 
 .od-mixed {
   color: var(--od-ui-text-muted);
-  line-height: 24px;
+  line-height: 32px;
 }
 
 .od-row > .od-panel-action,
@@ -2161,19 +2913,32 @@ body::before {
 }
 
 .od-list-item {
-  padding: 2px 0 2px 8px;
+  padding: 2px 0 2px 10px;
   border-left: 2px solid var(--od-ui-border-soft);
-  margin: 2px 0;
+  margin: 4px 0;
+}
+
+/* The style of a border, beside its width, and a function's name, beside its value. */
+.od-border .od-dropdown,
+.od-list-item .od-dropdown {
+  gap: 2px;
+  padding: 0 6px 0 8px;
+}
+
+/* The four lengths of a shadow, on one line. */
+.od-list-item > .od-row > .od-field {
+  padding: 0 5px;
+  font-size: 12px;
 }
 
 .od-swatch {
   /* Fixed colors: the checkerboard shows a color's alpha as designs are seen, on light. */
   flex: none;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   padding: 0;
   border: 1px solid var(--od-ui-swatch-border);
-  border-radius: 4px;
+  border-radius: 5px;
   /* The color (`--od-swatch`, set inline) over a checkerboard that shows its alpha. */
   background-color: #fff;
   background-image:
@@ -2210,11 +2975,10 @@ body::before {
   align-items: center;
   box-sizing: border-box;
   min-width: 0;
-  height: 24px;
-  padding-right: 2px;
-  border-radius: 4px;
+  height: 32px;
+  padding-right: 4px;
+  border-radius: 7px;
   background: var(--od-ui-accent-soft);
-  font-size: 11px;
 }
 
 .od-token-bound {
@@ -2224,9 +2988,9 @@ body::before {
   gap: 4px;
   min-width: 0;
   height: 100%;
-  padding: 0 4px 0 6px;
+  padding: 0 4px 0 9px;
   border: 0;
-  border-radius: 4px;
+  border-radius: 7px;
   background: transparent;
   color: inherit;
   font: inherit;
@@ -2240,6 +3004,7 @@ body::before {
   overflow: hidden;
   color: var(--od-ui-accent-text);
   font-family: ui-monospace, monospace;
+  font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -2275,14 +3040,23 @@ body::before {
 .od-box .od-token-picker {
   position: absolute;
   top: 50%;
-  right: 2px;
-  border-radius: 4px;
+  right: 4px;
+  border-radius: 6px;
   background: var(--od-ui-field);
   transform: translateY(-50%);
 }
 
+/* In a cell, the field is narrow: a press in its middle is for its text. */
+.od-cell .od-box .od-token-picker {
+  right: 0;
+}
+
+.od-cell .od-box .od-token-picker .od-panel-action {
+  width: 20px;
+}
+
 .od-box .od-dropdown ~ .od-token-picker {
-  right: 17px;
+  right: 25px;
 }
 
 .od-box:not(:hover, :focus-within) .od-token-picker:not([data-open]) {
@@ -2300,17 +3074,17 @@ body::before {
     flip-block,
     flip-block flip-inline;
   box-sizing: border-box;
-  min-width: max(anchor-size(width), 96px);
-  max-width: 280px;
-  margin: 2px 0;
-  padding: 4px;
+  min-width: max(anchor-size(width), 120px);
+  max-width: 300px;
+  margin: 4px 0;
+  padding: 5px;
   overflow: hidden;
   border: 1px solid var(--od-ui-border);
-  border-radius: 6px;
+  border-radius: 10px;
   background: var(--od-ui-surface);
-  box-shadow: 0 4px 16px var(--od-ui-shadow);
+  box-shadow: 0 8px 28px var(--od-ui-shadow);
   color: var(--od-ui-text);
-  font-size: 12px;
+  font-size: 13px;
 }
 
 .od-options {
@@ -2325,17 +3099,17 @@ body::before {
 .od-option {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   box-sizing: border-box;
-  height: 24px;
-  padding: 0 8px 0 4px;
-  border-radius: 4px;
+  height: 32px;
+  padding: 0 10px 0 8px;
+  border-radius: 7px;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .od-option[data-active] {
-  background: var(--od-ui-surface-selected);
+  background: var(--od-ui-accent-soft);
 }
 
 .od-option[aria-disabled="true"] {
@@ -2388,7 +3162,6 @@ body::before {
 .od-option .od-token-name {
   flex: none;
   max-width: 160px;
-  font-size: 11px;
 }
 
 /* The font picker (`font-picker.tsx`): a search, a virtualized list, the whole stack as text. */
@@ -2419,7 +3192,7 @@ body::before {
 
 .od-font .od-option-label {
   font-size: 14px;
-  line-height: 28px;
+  line-height: 32px;
 }
 
 /* To download: in the interface's font, quieter. */
@@ -2428,12 +3201,7 @@ body::before {
 }
 
 .od-font[data-source="google"] .od-option-label {
-  font-size: 12px;
-}
-
-.od-font > .od-icon {
-  flex: none;
-  color: var(--od-ui-icon);
+  font-size: 13px;
 }
 
 .od-fonts .od-panel-empty {
@@ -2446,114 +3214,115 @@ body::before {
   padding-left: 4px;
 }
 
-/* The tokens: a row each, its name then a column per mode, as wide as the panel or wider, then
-   scrolled sideways under the names. */
-.od-tokens {
-  overflow-x: auto;
-  scrollbar-width: thin;
-}
-
-.od-token-row,
-.od-token-new {
-  display: grid;
-  align-items: center;
-  gap: 4px;
-}
-
+/* The tokens (`tokens-panel.tsx`): a row each, with what it is, its name and its value in the mode
+   shown, both edited in place. */
 .od-token-row {
-  grid-template-columns: minmax(84px, 1fr) repeat(var(--od-token-modes), minmax(84px, 1fr)) 20px;
-  min-width: calc(40px + 84px + var(--od-token-modes) * 88px + 4px);
-  box-sizing: border-box;
-  padding: 2px 6px 2px 10px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  margin: 0 8px;
+  padding: 0 5px 0 8px;
+  border-radius: 8px;
 }
 
-.od-token-row > :first-child {
-  position: sticky;
-  z-index: 1;
-  left: 10px;
+.od-token-row:hover {
+  background: var(--od-ui-surface-hover);
 }
 
-/* Edited in place: a name is text until the pointer is on it. */
-.od-token-row > .od-field,
-.od-token-head .od-field {
-  width: 100%;
-  background: var(--od-ui-surface);
+.od-token-row:focus-within,
+.od-token-row[data-open] {
+  background: var(--od-ui-accent-soft);
 }
 
-.od-token-row > .od-field {
-  left: 6px;
-  width: calc(100% + 4px);
-  margin-left: -4px;
-  padding: 0 3px;
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
+.od-token-icon {
+  display: flex;
+  flex: none;
+  justify-content: center;
+  width: 20px;
+  color: var(--od-ui-icon);
 }
 
-.od-token-head .od-label {
-  width: auto;
-  background: var(--od-ui-surface);
-}
-
-.od-token-head .od-field {
+.od-token-row .od-field {
+  height: 28px;
+  padding: 0 5px;
+  background: transparent;
   color: var(--od-ui-text-secondary);
-  font-size: 11px;
+  font-weight: 500;
+  text-overflow: ellipsis;
 }
 
-.od-token-head .od-panel-action {
-  position: absolute;
-  top: 2px;
-  right: 2px;
+.od-token-row .od-field:focus {
   background: var(--od-ui-surface);
 }
 
-.od-token-head .od-box:not(:hover, :focus-within) .od-panel-action,
-.od-token-row:not(:hover, :focus-within) .od-token-delete {
-  opacity: 0;
+.od-token-row > .od-field:first-of-type {
+  margin-left: 3px;
 }
 
-.od-token-group {
-  position: sticky;
-  left: 0;
-  width: fit-content;
-  padding: 6px 10px 2px;
+.od-token-row > .od-field:last-of-type {
   color: var(--od-ui-text-muted);
-  font-size: 11px;
+  text-align: right;
 }
 
-/* As wide as the panel, whatever the columns. */
+:is(.od-token-row:focus-within, .od-token-row[data-open]) .od-field:not(:focus) {
+  color: var(--od-ui-accent-text);
+}
+
+/* It takes the end of the row under the pointer or the keys. */
+.od-token-row:not(:hover, :focus-within) .od-token-delete {
+  position: absolute;
+  clip-path: inset(50%);
+}
+
 .od-token-picking {
-  position: sticky;
-  left: 0;
-  box-sizing: border-box;
-  max-width: 260px;
-  padding: 0 10px;
+  padding: 2px 16px;
 }
 
 .od-token > .od-field-message,
-.od-tokens > .od-field-message,
 .od-section > .od-field-message {
-  margin: 2px 10px;
+  margin: 2px 16px 6px;
+}
+
+.od-token-foot {
+  position: sticky;
+  bottom: 0;
+  margin-top: auto;
+  padding: 16px;
+  background: var(--od-ui-surface);
+}
+
+.od-token-foot > .od-ui-button {
+  width: 100%;
 }
 
 .od-token-new {
-  grid-template-columns: minmax(0, 1fr) 78px minmax(0, 1fr) 20px;
+  display: flex;
+  flex-direction: column;
+}
+
+.od-token-new-buttons {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 12px;
 }
 
 .od-cell .od-swatch {
-  width: 16px;
-  height: 16px;
-  margin-left: 3px;
+  width: 18px;
+  height: 18px;
+  margin: 0 5px 0 8px;
 }
 
 /* The color picker. */
 .od-picker {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 4px 0;
-  padding: 8px;
+  gap: 8px;
+  margin: 6px 0;
+  padding: 10px;
   border: 1px solid var(--od-ui-border);
-  border-radius: 4px;
+  border-radius: 10px;
   background: var(--od-ui-surface);
 }
 
@@ -2565,7 +3334,7 @@ body::before {
   /* Fixed colors: the color space itself. */
   position: relative;
   height: 140px;
-  border-radius: 3px;
+  border-radius: 6px;
   background-image:
     linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, transparent);
   cursor: crosshair;
@@ -2618,79 +3387,128 @@ body::before {
   gap: 4px;
 }
 
-/* The command palette and the shortcut list (#77): one overlay above the whole window. */
-.od-palette-backdrop {
+/* The command palette and the shortcut list (#77), and a dialog (`dialog.tsx`): over everything but
+   the top bar, where there is one (`--od-clear`). */
+.od-palette-backdrop,
+.od-dialog-area {
   position: fixed;
-  inset: 0;
+  inset: var(--od-clear, 0) 0 0;
   z-index: 10;
+  box-sizing: border-box;
   display: flex;
   justify-content: center;
   align-items: flex-start;
-  padding: 12vh 16px 16px;
+  padding: min(158px, 12vh) 16px 16px;
   background: var(--od-ui-scrim);
+  backdrop-filter: blur(3px);
 }
 
 .od-palette {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  width: min(520px, 100%);
-  max-height: 70vh;
+  width: min(572px, 100%);
+  max-height: min(520px, 100%);
   border: 1px solid var(--od-ui-border);
-  border-radius: 8px;
+  border-radius: 16px;
   background: var(--od-ui-surface);
   color: var(--od-ui-text);
-  box-shadow: 0 8px 32px var(--od-ui-shadow);
+  box-shadow: 0 16px 48px var(--od-ui-shadow);
   overflow: hidden;
 }
 
-.od-palette-input {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 10px 12px;
-  border: none;
+.od-palette-head {
+  display: flex;
+  flex: none;
+  gap: 13px;
+  align-items: center;
+  padding: 0 20px;
   border-bottom: 1px solid var(--od-ui-border-soft);
+}
+
+.od-palette-input {
+  flex: 1;
+  min-width: 0;
+  height: 62px;
+  padding: 0;
+  border: none;
   outline: none;
   background: transparent;
   color: inherit;
-  font: 14px var(--od-font);
+  font: 17px var(--od-font);
+}
+
+.od-palette-hint {
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
 }
 
 .od-palette-list {
+  flex: 1;
+  min-height: 0;
   margin: 0;
-  padding: 4px 0;
+  padding: 8px;
   list-style: none;
   overflow-y: auto;
+  scrollbar-width: thin;
 }
 
 .od-palette-row {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 12px;
+  gap: 13px;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border-radius: 9px;
+  font-size: 14px;
+  font-weight: 500;
   cursor: default;
+}
+
+.od-palette-row > .od-icon {
+  color: var(--od-ui-icon);
+}
+
+/* The shortcut list only lists: more of them in sight. */
+#od-palette-shortcuts .od-palette-row {
+  min-height: 32px;
+  font-size: 13px;
+  font-weight: 400;
 }
 
 /* The shortcut list's first row of each section carries its heading. */
 .od-palette-row[data-section] {
   flex-wrap: wrap;
+  row-gap: 0;
 }
 
 .od-palette-row[data-section]::before {
   content: attr(data-section);
   flex-basis: 100%;
-  margin: 4px 0 2px;
+  margin: 12px 0 6px;
   color: var(--od-ui-text-muted);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
 }
 
 .od-palette-row[aria-selected="true"] {
   background: var(--od-ui-accent-soft);
 }
 
-.od-palette-row[aria-disabled="true"] {
+#od-palette-palette .od-palette-row[aria-selected="true"],
+#od-palette-palette .od-palette-row[aria-selected="true"] > .od-icon {
+  color: var(--od-ui-accent-text);
+}
+
+/* On the row, not under its heading. */
+.od-palette-row[data-section][aria-selected="true"] {
+  background: linear-gradient(var(--od-ui-accent-soft), var(--od-ui-accent-soft)) bottom / 100% 32px
+    no-repeat;
+}
+
+.od-palette-row[aria-disabled="true"],
+.od-palette-row[aria-disabled="true"] > .od-icon {
   color: var(--od-ui-text-disabled);
 }
 
@@ -2698,29 +3516,116 @@ body::before {
   flex: 1;
 }
 
-.od-palette-section {
-  color: var(--od-ui-text-faint);
-  font-size: 11px;
-}
-
 .od-palette-keys {
   display: flex;
-  gap: 4px;
+  gap: 8px;
 }
 
 .od-palette-keys kbd {
-  padding: 1px 5px;
-  border: 1px solid var(--od-ui-border);
-  border-radius: 4px;
-  background: var(--od-ui-backdrop);
-  color: var(--od-ui-text-secondary);
-  font: 11px var(--od-font);
+  color: var(--od-ui-text-muted);
+  font: 500 12px var(--od-font);
 }
 
 .od-palette-none {
   margin: 0;
-  padding: 10px 12px;
-  color: var(--od-ui-text-faint);
+  padding: 4px 20px 20px;
+  color: var(--od-ui-text-muted);
+}
+
+.od-palette-foot {
+  display: flex;
+  flex: none;
+  gap: 20px;
+  align-items: center;
+  height: 44px;
+  padding: 0 20px;
+  border-top: 1px solid var(--od-ui-border-soft);
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-palette-foot span {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.od-dialog-area {
+  align-items: safe center;
+  padding: 16px;
+  overflow: auto;
+  outline: none;
+}
+
+.od-dialog {
+  box-sizing: border-box;
+  max-width: 100%;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 18px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 16px 48px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  font-size: 13px;
+}
+
+.od-dialog-head {
+  display: flex;
+  gap: 13px;
+  align-items: center;
+  padding: 24px 20px 0 26px;
+}
+
+.od-dialog-icon {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--od-ui-accent-soft);
+  color: var(--od-ui-accent-text);
+}
+
+.od-dialog-icon[data-danger] {
+  background: var(--od-ui-danger-surface);
+  color: var(--od-ui-danger);
+}
+
+.od-dialog-title {
+  flex: 1;
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.od-dialog-body {
+  padding: 22px 26px 24px;
+}
+
+.od-dialog-body p {
+  margin: 0;
+  color: var(--od-ui-text-secondary);
+  line-height: 20px;
+}
+
+.od-dialog-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 26px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-dialog-buttons {
+  display: flex;
+  gap: 10px;
+  margin-left: auto;
 }
 
 /* The Library screen (#71): over the document, which stays laid out behind it. */
@@ -2730,7 +3635,7 @@ body::before {
   inset: 0;
   z-index: 5;
   display: flex;
-  background: var(--od-ui-backdrop);
+  background: var(--od-ui-top);
 }
 
 .od-library {
@@ -2913,7 +3818,7 @@ body::before {
   padding: 0;
   border: none;
   background: none;
-  color: var(--od-ui-link);
+  color: var(--od-ui-accent-text);
   font: inherit;
   cursor: pointer;
 }
@@ -3055,7 +3960,7 @@ body::before {
   display: flex;
   flex-direction: column;
   gap: 1px;
-  padding: 11px 14px 10px;
+  padding: 12px 14px 10px;
 }
 
 .od-home-name {
@@ -3116,78 +4021,12 @@ body::before {
   font-size: 12px;
 }
 
-/* The Agents panel (#172), at the right of what the window shows, over it. */
-.od-agents-area {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 6;
-  width: min(380px, 100%);
-}
-
-.od-agents {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-  border-left: 1px solid var(--od-ui-border);
-  background: var(--od-ui-surface);
-  box-shadow: -4px 0 16px var(--od-ui-shadow);
-  font-size: 12px;
-  outline: none;
-}
-
-.od-agents-title {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  padding: 4px 6px 4px 10px;
-  border-bottom: 1px solid var(--od-ui-border-soft);
-}
-
-.od-agents-title h2 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
+/* The Agents panel (#172). Its box is that of a comment's thread, above. */
 .od-agents-content {
   flex: 1;
   min-height: 0;
   overflow: auto;
-}
-
-.od-agents-server {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin: 0;
-  padding: 10px;
-  border-bottom: 1px solid var(--od-ui-border-soft);
-  overflow-wrap: anywhere;
-}
-
-.od-agents-server code {
-  user-select: text;
-}
-
-.od-agents-off {
-  background: var(--od-ui-notice-surface);
-  color: var(--od-ui-notice);
-}
-
-.od-agents-connect {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 2px 10px 6px;
-}
-
-.od-agents-connect .od-segmented {
-  flex: none;
+  scrollbar-width: thin;
 }
 
 .od-agents-note {
@@ -3195,42 +4034,113 @@ body::before {
   color: var(--od-ui-text-muted);
 }
 
-.od-section > .od-agents-note {
-  padding: 2px 10px 6px;
+.od-agents-content > .od-agents-note {
+  padding: 18px 16px;
 }
 
-.od-agents-snippet {
-  border: 1px solid var(--od-ui-border-soft);
-  border-radius: 6px;
-}
-
-.od-agents-snippet-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding-left: 8px;
-  color: var(--od-ui-text-secondary);
-}
-
-.od-agents-snippet pre {
-  margin: 0;
-  padding: 6px 8px 8px;
-  color: var(--od-ui-text);
-  font-family: ui-monospace, monospace;
-  font-size: 11px;
-  overflow-wrap: anywhere;
-  user-select: text;
-  white-space: pre-wrap;
-}
-
-.od-agents-list {
+.od-agents-seen,
+.od-agents-calls {
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.od-agents-seen {
+  padding: 10px 0;
+}
+
 .od-agents-row {
-  padding: 4px 10px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 9px 16px;
+}
+
+.od-agents-who {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.od-agents-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.od-agents-name,
+.od-agents-who .od-agents-detail,
+.od-agents-by {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-agents-detail,
+.od-agents-outcome,
+.od-agents-row time {
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-agents-detail[data-working] {
+  color: var(--od-ui-accent-text);
+}
+
+.od-agents-row time {
+  flex: none;
+}
+
+.od-agents-activity {
+  padding: 18px 16px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-agents-activity h3 {
+  margin: 0 0 14px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* A call under the one after it, along a line. */
+.od-agents-call {
+  position: relative;
+  display: flex;
+  gap: 10px;
+  padding-bottom: 17px;
+}
+
+.od-agents-call:not(:last-child)::before {
+  position: absolute;
+  top: 20px;
+  bottom: -1px;
+  left: 7.5px;
+  width: 1px;
+  background: var(--od-ui-border-soft);
+  content: "";
+}
+
+.od-agents-state {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 18px;
+  color: var(--od-ui-icon);
+}
+
+.od-agents-running {
+  width: 7px;
+  height: 7px;
+  border: 3px solid var(--od-ui-accent-soft);
+  border-radius: 50%;
+  background: var(--od-ui-accent);
+}
+
+.od-agents-what {
+  flex: 1;
+  min-width: 0;
 }
 
 .od-agents-line {
@@ -3240,48 +4150,141 @@ body::before {
   justify-content: space-between;
 }
 
-.od-agents-line > :last-child {
+.od-agents-line > :last-child:not(:first-child) {
   flex: none;
 }
 
-.od-agents-name {
-  min-width: 0;
+.od-agents-words {
+  font-weight: 500;
+}
+
+.od-agents-line code {
   overflow: hidden;
+  font:
+    12px ui-monospace,
+    monospace;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.od-agents-detail,
-.od-agents-outcome,
-.od-agents-line time {
-  color: var(--od-ui-text-muted);
-  font-size: 11px;
+.od-agents-line > .od-agents-by {
+  flex: 0 1 auto;
 }
 
-/* The color of the agents' working marks on the canvas. */
-.od-agents-working {
-  display: inline-block;
-  width: 8px;
-  height: 8px;
-  margin-right: 5px;
-  border-radius: 4px;
-  background: var(--od-ui-working);
+.od-agents-call[data-state="running"] :is(.od-agents-words, .od-agents-outcome) {
+  color: var(--od-ui-accent-text);
 }
 
-.od-agents-row[data-state="failed"] .od-agents-outcome {
+.od-agents-call[data-state="failed"] :is(.od-agents-state, .od-agents-outcome) {
   color: var(--od-ui-danger);
 }
 
 .od-agents-failure {
   display: -webkit-box;
-  margin-top: 2px;
+  margin-top: 4px;
   overflow: hidden;
   color: var(--od-ui-danger);
-  font-size: 11px;
+  font-size: 12px;
   overflow-wrap: anywhere;
   user-select: text;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 4;
+}
+
+.od-agents-foot {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 16px;
+  padding: 15px 16px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-agents-foot > .od-ui-button {
+  width: 100%;
+}
+
+.od-agents-server {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.od-agents-online {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 500;
+}
+
+.od-agents-url {
+  display: block;
+  margin-top: 4px;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+  user-select: text;
+}
+
+.od-agents-off {
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: var(--od-ui-notice-surface);
+  color: var(--od-ui-notice);
+}
+
+/* What connects a client, in its dialog. */
+.od-connect {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.od-connect .od-segmented {
+  flex: none;
+  height: 38px;
+}
+
+.od-connect .od-segment {
+  height: 34px;
+}
+
+.od-connect-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-weight: 500;
+}
+
+.od-connect-head .od-dropdown {
+  flex: none;
+}
+
+.od-connect-snippet {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  min-height: 53px;
+  box-sizing: border-box;
+  padding: 10px 10px 10px 16px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 10px;
+  background: var(--od-ui-field);
+}
+
+.od-connect-snippet pre {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 7px 0;
+  color: var(--od-ui-text);
+  font:
+    12px/1.5 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
 }
 
 /* What stands before the page: a sign-in, the projects of a server (`sign-in.tsx`). Over the
@@ -3294,7 +4297,7 @@ body::before {
   box-sizing: border-box;
   padding: 16vh 16px 16px;
   outline: none;
-  background: var(--od-ui-backdrop);
+  background: var(--od-ui-top);
 }
 
 .od-gate-card {

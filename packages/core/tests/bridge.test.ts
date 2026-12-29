@@ -346,6 +346,7 @@ describe("parseRendererMessage", () => {
     { type: "projects-forget", paths: [] },
     { type: "sign-in", token: "od_person_abc" },
     { type: "sign-out" },
+    { type: "open-palette" },
   ])("accepts %j", (message) => {
     expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
   });
@@ -413,6 +414,7 @@ describe("parseRendererMessage", () => {
     { type: "run-action", action: "eval" },
     { type: "run-action" },
     { type: "run-action", action: "new", extra: 1 },
+    { type: "open-palette", query: "x" },
     { type: "availability", available: ["nudge"] },
     { type: "availability", available: ["new", 1] },
     { type: "availability", available: Array.from({ length: 100 }, () => "new") },

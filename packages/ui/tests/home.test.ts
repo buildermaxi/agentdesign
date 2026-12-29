@@ -9,7 +9,8 @@ import {
   thumbnailPath,
 } from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
-import { CONNECT_AGENT, shortPath, shownProjects, timeAgo } from "../src/home.tsx";
+import { CONNECT_AGENT, shortPath, shownProjects } from "../src/home.tsx";
+import { timeAgo } from "../src/time-ago.ts";
 import { page, settle } from "./helpers.ts";
 import { localHost } from "./local-host.ts";
 
@@ -314,12 +315,23 @@ describe("the Home screen", () => {
     expect(h.button("Open…")).toBeDefined();
     await h.click(h.button("Connect an agent…")!);
     expect(h.sentOf("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
-    // Open already, it stays.
-    h.deliver({
-      type: "agents-status",
-      status: { server: { state: "on", url: "http://x" }, open: true },
-    });
+    // The panel's report has what the dialog shows. Open already, it stays.
+    const report = {
+      server: { state: "on" as const, url: "http://x" },
+      bridge: "/b.mjs",
+      client: "codex" as const,
+      agents: [],
+      calls: [],
+    };
+    h.deliver({ type: "agents", report, focus: true });
+    await settle();
+    const dialog = () => h.container.querySelector('[role="dialog"]');
+    expect(dialog()?.textContent).toContain("codex mcp add");
+    h.container.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]')!.click();
+    await settle();
+    expect(dialog()).toBeNull();
     await h.click(h.button("Connect an agent…")!);
+    expect(dialog()).not.toBeNull();
     expect(h.sentOf("run-action")).toHaveLength(1);
   });
 

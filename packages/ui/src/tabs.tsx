@@ -1,5 +1,11 @@
 /** @jsxImportSource preact */
-import type { TabEntry, TabsReport } from "@opendesign/core";
+import {
+  actionById,
+  type Platform,
+  shortcutLabel,
+  type TabEntry,
+  type TabsReport,
+} from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
 import { File, LayoutGrid, Plus, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
@@ -33,7 +39,7 @@ export type TabBarProps = {
 };
 
 /** The side of the icon before a tab's name, in pixels. */
-const TAB_ICON_PX = 14;
+const TAB_ICON_PX = 16;
 /** How far the pointer goes before a press on a tab is a drag, in pixels. */
 const DRAG_PX = 4;
 
@@ -220,6 +226,26 @@ export function TabBar(props: TabBarProps) {
       )}
       {props.end === undefined ? null : <div class="od-tabs-end">{props.end}</div>}
     </div>
+  );
+}
+
+/** Opens the command palette, as its shortcut does, which it shows. */
+export function PaletteItem(props: { platform: Platform; open(): void }) {
+  const { title, shortcuts } = actionById("command-palette");
+  const [keys] = shortcuts[props.platform];
+  return (
+    <button
+      type="button"
+      class="od-bar-item"
+      aria-label={title}
+      title={title}
+      // The page keeps its focus: an action chosen runs where the person was.
+      onPointerDown={(event) => event.preventDefault()}
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={props.open}
+    >
+      {keys === undefined ? null : shortcutLabel(keys, props.platform)}
+    </button>
   );
 }
 

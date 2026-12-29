@@ -36,9 +36,9 @@ import {
   NODE_RECTS,
 } from "./scripts.ts";
 
-/** The HUD's colors (`--od-ui-accent`, `--od-ui-working` of `renderer.css`). */
-const SELECTION_COLOR = [0x0d, 0x99, 0xff];
-const WORKING_COLOR = [0x8b, 0x5c, 0xf6];
+/** The HUD's colors (`--od-ui-accent`, `--od-ui-agent` of `renderer.css`). */
+const SELECTION_COLOR = [0x08, 0x65, 0xdc];
+const WORKING_COLOR = [0x07, 0x55, 0xb6];
 /** Color management may move a channel a little; nothing else on screen is near these colors. */
 const COLOR_TOLERANCE = 40;
 
@@ -161,7 +161,7 @@ export async function editorChecks(running: RunningApp, folder: string): Promise
           `<div data-od-name="Locked" data-od-locked="true" style="margin-left: 40px; ` +
           `width: 100px; height: 60px; background-color: #0000ff"></div>`,
       });
-      exec("createArtboard", { pageId, name: "Second", width: 200, height: 200 });
+      exec("createArtboard", { pageId, name: "Second", width: 160, height: 160 });
     }),
   );
 
@@ -506,35 +506,39 @@ export async function editorChecks(running: RunningApp, folder: string): Promise
     await selectionIs(running, [], "the card came back unselected");
   });
 
-  await check("an agent's working mark is drawn around its artboard, then removed", async () => {
-    const board = byName("Board");
-    const rect = await rectOf(running, board);
-    const strip = () => row(running, [rect[0] - 8, rect[1] + rect[3] / 2], 8);
-    /**
-     * Waits for the mark to be drawn, or gone. The tool answers before the window's page has drawn
-     * it: on a slow machine, a capture made at once is of the frame before (#225).
-     */
-    const markIs = async (drawn: boolean, what: string) => {
-      let last: number[][] = [];
+  await check(
+    "an agent's working mark is drawn over its artboard's corner, then removed",
+    async () => {
+      const board = byName("Board");
+      const rect = await rectOf(running, board);
+      // Through the middle of the label, beside the artboard's name.
+      const strip = () => row(running, [rect[0] + rect[2] - 150, rect[1] - 9 - 13], 150);
+      /**
+       * Waits for the mark to be drawn, or gone. The tool answers before the window's page has drawn
+       * it: on a slow machine, a capture made at once is of the frame before (#225).
+       */
+      const markIs = async (drawn: boolean, what: string) => {
+        let last: number[][] = [];
+        try {
+          await waitFor(what, async () => {
+            last = await strip();
+            return last.some((color) => near(color, WORKING_COLOR)) === drawn ? true : undefined;
+          });
+        } catch (error) {
+          assert(false, error instanceof Error ? error.message : what, last);
+        }
+      };
+      await move(contents, [5, 5]);
+      assert(!(await strip()).some((color) => near(color, WORKING_COLOR)), "a mark before");
+      const agent = await connect(running.server.running ? running.server.url : "", "smoke-agent");
       try {
-        await waitFor(what, async () => {
-          last = await strip();
-          return last.some((color) => near(color, WORKING_COLOR)) === drawn ? true : undefined;
-        });
-      } catch (error) {
-        assert(false, error instanceof Error ? error.message : what, last);
+        output(await agent.call("start_working_on_nodes", { nodeIds: [byName("Inner")] }));
+        await markIs(true, "the mark to be drawn");
+        output(await agent.call("finish_working_on_nodes"));
+        await markIs(false, "the mark to be removed");
+      } finally {
+        await agent.close();
       }
-    };
-    await move(contents, [5, 5]);
-    assert(!(await strip()).some((color) => near(color, WORKING_COLOR)), "a mark before");
-    const agent = await connect(running.server.running ? running.server.url : "", "smoke-agent");
-    try {
-      output(await agent.call("start_working_on_nodes", { nodeIds: [byName("Inner")] }));
-      await markIs(true, "the mark to be drawn");
-      output(await agent.call("finish_working_on_nodes"));
-      await markIs(false, "the mark to be removed");
-    } finally {
-      await agent.close();
-    }
-  });
+    },
+  );
 }

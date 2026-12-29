@@ -76,6 +76,11 @@ describe("an emptied color text at a hold (#236)", () => {
     const e = editorOn();
     e.click(50, 90);
     await settle();
+    // Folded in a new window.
+    e.container
+      .querySelector<HTMLElement>('[data-section="appearance"] .od-section-toggle')!
+      .click();
+    await settle();
     e.container.querySelector<HTMLElement>('[aria-label="Fill: pick a color"]')!.click();
     await settle();
     const hex = e.container.querySelector<HTMLInputElement>('[aria-label="Hex"]');
