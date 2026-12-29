@@ -1,15 +1,22 @@
 import {
   type AgentCall,
   type AgentCallFailure,
+  type AgentCheck,
   type AgentDocument,
   type AgentEntry,
+  type AgentWork,
+  type DocumentWork,
   MAX_AGENT_CALLS,
   MAX_AGENT_MESSAGE_LENGTH,
   MAX_AGENT_NAME_LENGTH,
   MAX_AGENTS,
+  MAX_WORK_CHECKS,
+  MAX_WORK_DOCUMENTS,
   projectName,
 } from "@opendesign/core";
-import type { CallObserver, CallSubject } from "@opendesign/mcp";
+import type { CallAbout, CallObserver, CallSubject, StagedMoment } from "@opendesign/mcp";
+import type { ServedDocument } from "./document.ts";
+import type { LoggedRequest } from "./document-work.ts";
 
 /**
  * Who called the app's tools since it started, and their last calls, for the Agents panel (#172).
@@ -24,18 +31,50 @@ export type AgentActivity = {
   agents(marks: readonly DocumentMarks[]): AgentEntry[];
   /** The last calls, newest first. One that still runs changes once it ends. */
   calls(): AgentCall[];
+  /** What agents changed and checked in `documents`, those the reader may know of. */
+  work(documents: readonly WorkedDocument[]): AgentWork;
 };
+
+/** An opening of a document, with what agents changed in it. */
+export type WorkedDocument = Pick<
+  ServedDocument,
+  "documentId" | "generation" | "revision" | "work"
+>;
 
 /** An open document, and the agents with working marks in it. */
 export type DocumentMarks = { path: string; agents: readonly string[] };
 
 export type AgentActivityDeps = {
   /** The open document it is, or of the file at a path; `undefined` once it is closed. */
-  documentOf(on: CallSubject): { id: string; path: string } | undefined;
+  documentOf(on: CallSubject): ReachedDocument | undefined;
   /** A call began or ended, or an agent's document moved. */
   onChange(): void;
+  /** What `work` tells differs for a call that ended. Its documents tell of the rest themselves. */
+  onWork?(): void;
   now?: () => number;
 };
+
+/** `served`: the opening of it that the call reached. */
+export type ReachedDocument = { id: string; path: string; served?: WorkedDocument };
+
+/** An opening of a document. Never the document itself, which would outlive its closing here. */
+type Opening = Pick<WorkedDocument, "documentId" | "generation">;
+
+/** What a call listed did, for `work`. */
+type Deed = {
+  on: Opening | null;
+  /** The changes it made there. */
+  revisions: number[];
+  /** What it was for. */
+  about: Pick<CallAbout, "commentId" | "transactionId"> | null;
+  /** Of one that failed: the board of what it named. */
+  board: string | null;
+};
+
+/** A check, with the opening it was made on. */
+type Check = { on: Opening; check: AgentCheck };
+/** One of a transaction's copy: it is of the document once that very block is applied. */
+type StagedCheck = { at: StagedMoment; resolve(on: WorkedDocument, revision: number): void };
 
 type Agent = { lastCall: number; document: { id: string; path: string } | null };
 
@@ -45,7 +84,80 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
   const agents = new Map<string, Agent>();
   /** Oldest first. */
   const calls: AgentCall[] = [];
+  const deeds = new WeakMap<AgentCall, Deed>();
+  /** Oldest first. Those that no longer hold are left out as they are told, and go in turn. */
+  let checks: Check[] = [];
+  let staged: StagedCheck[] = [];
   let lastId = 0;
+
+  /** Keeps what `call` checked of the document as `revision` left it: one check for each board. */
+  function addChecks(
+    call: AgentCall,
+    on: WorkedDocument,
+    { tool, nodeIds, modes, widths, result }: NonNullable<CallAbout["check"]>,
+    revision: number,
+  ): void {
+    for (const board of on.work.boardsOf(nodeIds)) {
+      const check: AgentCheck = {
+        call: call.id,
+        agent: call.agent,
+        board,
+        tool,
+        time: new Date(now()).toISOString(),
+        revision,
+        nodeIds: nodeIds.filter((id) => on.work.boardsOf([id])[0] === board),
+        modes: modes.map(asName),
+        widths,
+        result:
+          result.state === "unavailable"
+            ? { state: "unavailable", reason: asName(result.reason) }
+            : { ...result, notChecked: result.notChecked.map(asName) },
+      };
+      // Asked the same again, only the last answer counts.
+      checks = checks.filter(
+        (other) => !isSame(other.on, on) || askedBy(other.check) !== askedBy(check),
+      );
+      checks.push({ on: openingOf(on), check });
+      if (checks.length > MAX_WORK_CHECKS) checks.shift();
+    }
+  }
+
+  /** The calls listed that reached this opening of `document`. */
+  const callsOn = (document: WorkedDocument) =>
+    calls.flatMap((call) => {
+      const deed = deeds.get(call);
+      return deed !== undefined && isSame(deed.on, document) ? [{ call, deed }] : [];
+    });
+
+  function workOn(document: WorkedDocument): DocumentWork {
+    const made = callsOn(document);
+    const told = new Set<AgentCall>();
+    const requests = document.work.requests().map(({ revisions, ...request }) => {
+      const agent = cut(request.agent, MAX_AGENT_NAME_LENGTH);
+      const own = made.filter(
+        ({ call, deed }) => call.agent === agent && isFor(deed, request.key, revisions),
+      );
+      for (const { call } of own) told.add(call);
+      return Object.assign(request, { agent, calls: own.map(({ call }) => call.id) });
+    });
+    const held = checks.filter(
+      ({ on, check: { board, revision } }) =>
+        isSame(on, document) && !document.work.changedSince(board, revision),
+    );
+    // One that could not look says so itself.
+    const looked = new Set(held.map(({ check }) => check.call));
+    return {
+      document: document.documentId,
+      generation: document.generation,
+      revision: document.revision,
+      requests,
+      checks: held.map(({ check }) => check).toReversed(),
+      failures: made
+        .filter(({ call }) => call.failure !== null && !told.has(call) && !looked.has(call.id))
+        .map(({ call, deed: { board } }) => ({ call: call.id, agent: call.agent, board }))
+        .toReversed(),
+    };
+  }
 
   return {
     observe({ tool, agent: declared }) {
@@ -65,20 +177,62 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
       };
       calls.push(call);
       if (calls.length > MAX_AGENT_CALLS) calls.shift();
+      const deed: Deed = { on: null, revisions: [], about: null, board: null };
+      deeds.set(call, deed);
+      let served: WorkedDocument | null = null;
+      /** What it read first: later, the document may no longer be what it looked at. */
+      let read: { revision: number } | StagedMoment | null = null;
       deps.onChange();
       return {
         reached(on) {
           const reached = deps.documentOf(on);
+          if (reached === undefined) return;
+          served = reached.served ?? null;
+          deed.on = served === null ? null : openingOf(served);
           // Its latest entry: it may have called again since.
           const latest = agents.get(name);
-          if (reached === undefined || latest === undefined) return;
-          latest.document = reached;
+          if (latest === undefined) return;
+          latest.document = { id: reached.id, path: reached.path };
           deps.onChange();
         },
-        ended(outcome) {
+        witness: {
+          read: (at) => void (read ??= at),
+          changed(revision, block) {
+            deed.revisions.push(revision);
+            if (block === undefined) return;
+            const its = staged.filter(({ at }) => at.transactionId === block.transactionId);
+            staged = staged.filter((one) => !its.includes(one));
+            // The document is now what the last of them looked at. What an earlier one saw is not.
+            for (const { at, resolve } of its) {
+              if (at.writes === block.writes && served !== null) resolve(served, revision);
+            }
+          },
+        },
+        ended(outcome, about) {
           // A clock set back meanwhile is no negative time.
           call.duration = Math.max(0, now() - began);
           call.failure = outcome.ok ? null : failureOf(outcome);
+          const on = served as WorkedDocument | null;
+          const at = read as { revision: number } | StagedMoment | null;
+          if (on !== null) {
+            deed.about = {
+              commentId: asId(about.commentId),
+              transactionId: asId(about.transactionId),
+            };
+            if (!outcome.ok) deed.board = on.work.boardsOf(about.ids)[0] ?? null;
+            const { check } = about;
+            if (check !== null && at !== null) {
+              if ("revision" in at) addChecks(call, on, check, at.revision);
+              else {
+                staged.push({
+                  at,
+                  resolve: (document, revision) => addChecks(call, document, check, revision),
+                });
+                if (staged.length > MAX_WORK_CHECKS) staged.shift();
+              }
+            }
+            deps.onWork?.();
+          }
           deps.onChange();
         },
       };
@@ -102,8 +256,56 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
         .toReversed();
     },
     calls: () => calls.toReversed(),
+    work: (documents) =>
+      documents
+        .map(workOn)
+        .filter(({ requests, checks: held, failures }) =>
+          [requests, held, failures].some((each) => each.length > 0),
+        )
+        .toSorted((a, b) => lastOf(b) - lastOf(a))
+        .slice(0, MAX_WORK_DOCUMENTS),
   };
 }
+
+/** Whether both are the same opening of the same document. */
+const isSame = (one: Opening | null, other: Opening) =>
+  one?.documentId === other.documentId && one.generation === other.generation;
+
+const openingOf = ({ documentId, generation }: WorkedDocument): Opening => ({
+  documentId,
+  generation,
+});
+
+/** An ID a client gave: one too long is none of the document's, and is not kept. */
+const asId = (id: string | null) => (id === null || id.length > MAX_AGENT_NAME_LENGTH ? null : id);
+
+/** Whether a call was for the request of `key`, or made one of its changes. */
+function isFor(
+  { about, revisions }: Deed,
+  key: LoggedRequest["key"],
+  changes: readonly number[],
+): boolean {
+  if (key.kind === "comment" && about?.commentId === key.id) return true;
+  if (key.kind === "transaction" && about?.transactionId === key.id) return true;
+  return revisions.some((revision) => changes.includes(revision));
+}
+
+/** What a check asks, of what: whatever it found, and when. */
+const askedBy = ({ agent, board, tool, nodeIds, modes, widths, result }: AgentCheck) =>
+  JSON.stringify([
+    [agent, board, tool, nodeIds, modes, widths],
+    result.state === "done" ? result.skipped : null,
+  ]);
+
+/** When something was last done, among what is told of a document. */
+const lastOf = ({ requests, checks, failures }: DocumentWork): number =>
+  Math.max(
+    ...[...requests, ...checks].map(({ time }) => Date.parse(time)),
+    // A call has no time here, and nothing else says when: after what has one.
+    failures.length === 0 ? -Infinity : 0,
+  );
+
+const asName = (text: string) => cut(text, MAX_AGENT_NAME_LENGTH);
 
 function documentAt(path: string): AgentDocument {
   return { name: projectName(path), path };

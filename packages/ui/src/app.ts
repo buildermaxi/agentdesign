@@ -74,6 +74,7 @@ import {
   type CopiedSnippet,
   focusAgents,
 } from "./agents-panel.tsx";
+import type { ReviewedDesign } from "./agent-review.tsx";
 import { createDialogs } from "./dialog.tsx";
 import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
@@ -222,6 +223,8 @@ export type HumanSession = Pick<
   claimedBy(id: CommentId): string | undefined;
   /** What can still be undone of what was made for comment `id` (#206). */
   commentWork(id: CommentId): CommentWork;
+  /** Which opening of the document it is on its server, once that is known. */
+  opening(): { document: string; generation: number } | null;
   /** Undoes it, whoever made it, as the person's own change. */
   undoComment(id: CommentId): Promise<UndoCommentRun>;
 };
@@ -831,6 +834,36 @@ export function startRenderer(options: RendererOptions): Renderer {
     );
   }
 
+  /** Where the person was before they looked at an agent's change, and which one shows. */
+  const reviewing = signal<{ key: string; of: number; was: ViewState } | null>(null);
+  const reviewKey = computed(() => reviewing.value?.key ?? null);
+  /** The design the panel tells the agents' work of: none under Home. */
+  const reviewed = computed<ReviewedDesign | null>(() => {
+    const shown = panels.value;
+    const target = open;
+    if (shown === null || target === null) return null;
+    return {
+      doc: shown.doc,
+      opening: () => target.session.opening(),
+      shown: reviewKey,
+      show(key, nodeIds) {
+        if (open !== target) return;
+        // What they were typing or dragging is done: the canvas goes elsewhere.
+        settleHuman(target);
+        const was = reviewing.peek()?.was ?? target.editor.viewState();
+        if (target.editor.reveal(nodeIds)) reviewing.value = { key, of: target.generation, was };
+        else showStatus("What changed is hidden or locked: it cannot be shown.");
+      },
+      back() {
+        const from = reviewing.peek();
+        reviewing.value = null;
+        if (open !== target || from === null) return;
+        settleHuman(target);
+        target.editor.showView(from.was);
+      },
+    };
+  });
+
   /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
   function showAgents(content: AgentsReport | null, focus: boolean): void {
     if (content === null) agentsClosing = false;
@@ -855,6 +888,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       render(
         h(AgentsPanel, {
           report: agentsReport,
+          design: reviewed,
           now,
           connect: showConnect,
           close: toggleAgents,
@@ -1188,6 +1222,8 @@ export function startRenderer(options: RendererOptions): Renderer {
     };
     open = created;
     const target = created;
+    // Another design: there is no way back from this one to that.
+    if (reviewing.peek()?.of !== generation) reviewing.value = null;
     canvasTool.value = editor.tool();
     canvasZoom.value = editor.zoom();
     panels.value = {

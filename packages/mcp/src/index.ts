@@ -20,6 +20,7 @@ export {
   type HostCheckpointResult,
   type HostCheckpointsResult,
   type HostWaitResult,
+  type HostWitness,
   CLOSED_WHILE_WAITING,
   type HostSelectionResult,
   type HostWorkingResult,
@@ -30,6 +31,7 @@ export {
   type SessionHostOptions,
   UNREF_TIMERS,
   type MemoryHostState,
+  type StagedMoment,
 } from "./host.ts";
 export {
   type FileReferences,
@@ -49,7 +51,7 @@ export {
   type GuideTopic,
 } from "./guide.ts";
 export { IMPORT_REWRITES, type ImportRewrite, rewriteHtml } from "./guide-import.ts";
-export type { CallObserver, CallOutcome, CallSubject, CallWatcher } from "./calls.ts";
+export type { CallAbout, CallObserver, CallOutcome, CallSubject, CallWatcher } from "./calls.ts";
 export { PROMPTS } from "./prompts.ts";
 export {
   createTransactions,

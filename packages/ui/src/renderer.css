@@ -4624,6 +4624,21 @@ body::before {
   font-size: 12px;
 }
 
+.od-comment-reopen {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.od-comment-reopen[hidden] {
+  display: none;
+}
+
+.od-comment-reopen > p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
 /* The Agents panel (#172). Its box is that of a comment's thread, above. */
 .od-agents-content {
   flex: 1;
@@ -4692,6 +4707,98 @@ body::before {
 
 .od-agents-row time {
   flex: none;
+}
+
+/* What agents changed in the design shown, by board, for the person to review. */
+.od-review {
+  padding: 18px 16px 8px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-review h3 {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.od-review ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-review-group {
+  margin: 0 0 12px;
+  padding: 12px;
+  border: 1px solid var(--od-ui-border-soft);
+  border-radius: 9px;
+}
+
+.od-review-group h4 {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.od-review-group h4 > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-review-group h4 > .od-agents-detail {
+  font-weight: 400;
+}
+
+.od-review-group p {
+  margin: 0;
+}
+
+.od-review-request + .od-review-request {
+  margin-top: 12px;
+}
+
+.od-review-title {
+  display: -webkit-box;
+  overflow: hidden;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.od-review-request [data-state="failed"] {
+  color: var(--od-ui-danger);
+}
+
+.od-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.od-review-checks {
+  margin-top: 12px;
+}
+
+.od-review-check {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+}
+
+.od-review-check .od-agents-detail {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.od-review-check[data-state="found"] .od-agents-state {
+  color: var(--od-ui-danger);
 }
 
 .od-agents-activity {

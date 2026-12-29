@@ -300,9 +300,13 @@ function sessionOf(shared: SharedDocument): HumanSession {
         }
       );
     },
+    opening() {
+      const { scope } = client;
+      return scope && { document: scope.document, generation: scope.generation };
+    },
     async undoComment(comment) {
       const outcome = await shared.undoComment(comment);
-      return outcome.ok ? { ok: true } : outcome;
+      return outcome.ok ? { ok: true, undone: outcome.revision !== null } : outcome;
     },
   };
 }

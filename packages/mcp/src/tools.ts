@@ -87,6 +87,7 @@ import {
 import {
   type DocumentHost,
   type HostExecuteOptions,
+  type HostWitness,
   type HostFailure,
   hostFailure,
   isHostFailureReason,
@@ -112,7 +113,7 @@ import {
   missingFontDiagnostics,
   withCompactFaces,
 } from "./fonts.ts";
-import type { CallSubject, DocumentReached } from "./calls.ts";
+import type { CallSubject, WatcherOf } from "./calls.ts";
 import { type ChangeEntry, DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./changes.ts";
 import { cutAccessibilityTree } from "./accessibility.ts";
 import {
@@ -338,6 +339,8 @@ type ToolContext = {
   author: Author;
   /** `VerifiedCaller.allowed`, for what does not go through `host`. */
   allowed: (() => boolean) | undefined;
+  /** As `allowed`: told what the call changes. */
+  witness: HostWitness | undefined;
   /** Aborted when the client goes away before the answer: a long wait ends then. */
   signal: AbortSignal | undefined;
   /**
@@ -390,8 +393,8 @@ export type ToolDefinition = {
 };
 
 export type RegisterOptions = {
-  /** Told which document each call is routed to. */
-  reached?: DocumentReached | undefined;
+  /** Who is told which document a call is routed to, and what it does there. */
+  watcherOf?: WatcherOf | undefined;
   caller?: VerifiedCaller | undefined;
 };
 
@@ -439,7 +442,7 @@ function defineTool<S extends z.ZodObject>(definition: {
     annotations,
     transaction,
     routing,
-    register(server, services, { reached, caller } = {}) {
+    register(server, services, { watcherOf, caller } = {}) {
       const reads = annotations.readOnlyHint || definition.forReaders === true;
       if (caller !== undefined && !caller.writes && !reads) return;
       if (needs.includes("assets") && services.assets === undefined) return;
@@ -505,8 +508,9 @@ function defineTool<S extends z.ZodObject>(definition: {
             return toResult(commentOnCommit(definition.name));
           }
           const signal: AbortSignal | undefined = ctx.mcpReq.signal;
+          const watcher = watcherOf?.(ctx.mcpReq.id);
           const reach = (on: CallSubject | null) => {
-            if (on !== null) reached?.(ctx.mcpReq.id, on);
+            if (on !== null) watcher?.reached(on);
           };
           let host: DocumentHost;
           let document: OpenDocument | null;
@@ -532,7 +536,8 @@ function defineTool<S extends z.ZodObject>(definition: {
             }
           }
           reach(document);
-          const bound = caller === undefined ? host : hostWhile(host, caller);
+          const witness = watcher?.witness;
+          const bound = hostWhile(host, caller, witness);
           const context: ToolContext = {
             host: forComment === undefined ? bound : hostFor(bound, forComment),
             document,
@@ -546,6 +551,7 @@ function defineTool<S extends z.ZodObject>(definition: {
             references,
             author,
             allowed: caller?.allowed,
+            witness,
             signal,
             reached: reach,
           };
@@ -583,11 +589,19 @@ function hostFor(host: DocumentHost, forComment: string): DocumentHost {
 }
 
 /**
- * `host`, which writes for `caller` only while its access lasts: a tool may write long after it was
- * called, once its images are downloaded, or once its turn came (`DocumentHost.during`).
+ * `host`, which tells `witness` what is done, and writes for `caller` only while its access lasts: a
+ * tool may write long after it was called, once its images are downloaded, or once its turn came
+ * (`DocumentHost.during`).
  */
-function hostWhile(host: DocumentHost, caller: VerifiedCaller): DocumentHost {
-  const bound = host.during?.(caller.allowed) ?? host;
+function hostWhile(
+  host: DocumentHost,
+  caller: VerifiedCaller | undefined,
+  witness: HostWitness | undefined,
+): DocumentHost {
+  if (caller === undefined) {
+    return witness === undefined ? host : (host.during?.(() => true, witness) ?? host);
+  }
+  const bound = host.during?.(caller.allowed, witness) ?? host;
   return {
     ...bound,
     execute: async (name, input, author, options) =>
@@ -826,6 +840,22 @@ function undoOutcome(
   if (isHostFailureReason(result.reason)) return hostError(result);
   const { ok: _, ...failure } = result;
   return { ok: false, error: { kind: "undo", ...failure } };
+}
+
+/**
+ * Whose work an undo under `name` takes back, in words: a name is often shared, and a checkpoint
+ * says since when, not whose. `verified`: the host gave the name, by the caller's token.
+ */
+function undoScope(name: string, verified: boolean, since: boolean): string {
+  const who = verified
+    ? `every client whose token is of the same principal as yours (\`${name}\`)`
+    : name === FALLBACK_AGENT_ID
+      ? `every client that gave no name (\`${name}\`)`
+      : `every client that calls itself \`${name}\``;
+  return (
+    `The work of ${who}, you or another${since ? ", since that checkpoint" : ""}.` +
+    " For one task alone: undo_comment_changes."
+  );
 }
 
 /**
@@ -2377,18 +2407,23 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       `Undoes every change of yours still in the history (its last ${HISTORY_LIMIT} ` +
       "entries), in one undo step, and no one else's. Clients with the same name, " +
-      `or with none (\`${FALLBACK_AGENT_ID}\`), count as one. Returns ` +
-      "`entries`, how many were undone, `changes`, what that touched (outermost nodes only), " +
-      "`changeCount`, how many in all, and `olderDropped`: true if, without `to`, older changes " +
-      "of yours stay. If someone else has since changed the same things, nothing is undone: error " +
-      "`conflict`, with `conflicts` saying what and `by` whom.",
+      `or none (\`${FALLBACK_AGENT_ID}\`), are one: \`preview\` first. Returns \`entries\`, how ` +
+      "many, `changes`, what that touched (outermost nodes), `changeCount`, how many in all, and " +
+      "`olderDropped`: true if, without `to`, older ones stay. If someone else since changed the " +
+      "same things, nothing is undone: error `conflict`, with `conflicts`, what and `by` whom.",
     inputSchema: z.strictObject({
       to: z
         .string()
         .optional()
         .describe("A `checkpointId` of yours: undoes only what came after it."),
+      preview: z.boolean().optional().describe("Only says what it would undo, and `whose`."),
     }),
-    run: async ({ to }, { host, author }) => undoOutcome(await host.undoAuthor(author, to)),
+    run: async ({ to, preview = false }, { host, author, allowed }) => {
+      const outcome = undoOutcome(await host.undoAuthor(author, to, preview));
+      if (!preview || !outcome.ok) return outcome;
+      const whose = undoScope(agentName(author), allowed !== undefined, to !== undefined);
+      return { ...outcome, output: { preview, whose, ...outcome.output } };
+    },
   }),
   defineTool({
     name: "undo_comment_changes",
@@ -2398,10 +2433,19 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       "undo_my_changes for one comment: undoes only your writes whose `forComment` is its ID. " +
       "`conflict` too if your other work changed the same things since. Only while the file " +
-      `stays open, within the history's last ${HISTORY_LIMIT} entries (${see("workflow")}).`,
+      `stays open, within the history's last ${HISTORY_LIMIT} entries. On \`stillResolved\`, ` +
+      `see ${see("workflow")}.`,
     inputSchema: z.strictObject({ commentId: id("The comment's ID.") }),
-    run: async ({ commentId }, { host, author }) =>
-      undoOutcome(await host.undoComment(author, commentId)),
+    run: async ({ commentId }, { host, author }) => {
+      const undone = await host.undoComment(author, commentId);
+      const outcome = undoOutcome(undone);
+      if (!outcome.ok || !undone.ok || undone.entries === 0) return outcome;
+      const read = await host.read();
+      const resolved = read.ok && read.document.comments[commentId]?.resolved === true;
+      return resolved
+        ? { ...outcome, output: { ...outcome.output, stillResolved: true } }
+        : outcome;
+    },
   }),
   defineTool({
     name: "checkpoint",
@@ -2497,10 +2541,17 @@ export const TOOLS: readonly ToolDefinition[] = [
       transactionId: id("The transaction's ID."),
       forComment: FOR_COMMENT_ARG,
     }),
-    run: async ({ transactionId, forComment }, { transactions, author, allowed, reached }) => {
+    run: async ({ transactionId, forComment }, context) => {
+      const { transactions, author, allowed, witness, reached } = context;
       if (transactions === undefined) return noTransactions();
       reached(transactions.begunOn(transactionId, author));
-      const committed = await transactions.commit(transactionId, author, forComment, allowed);
+      const committed = await transactions.commit(
+        transactionId,
+        author,
+        forComment,
+        allowed,
+        witness,
+      );
       if (!committed.ok) return transactionOutcome(committed);
       const { alreadyCommitted, diff, path } = committed;
       const output = { alreadyCommitted, diff };

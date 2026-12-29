@@ -35,8 +35,8 @@ export function createMcpServer(services: ToolServices, options: McpServerOption
   const { onCall, caller, notes } = options;
   const instructions = [SERVER_INSTRUCTIONS, ...(notes === undefined ? [] : [notes])].join("\n");
   const server = new McpServer(SERVER_INFO, { instructions });
-  const reached = onCall === undefined ? undefined : observeCalls(server, onCall, caller);
-  registerTools(server, services, { reached, caller });
+  const watcherOf = onCall === undefined ? undefined : observeCalls(server, onCall, caller);
+  registerTools(server, services, { watcherOf, caller });
   registerPrompts(server);
   return server;
 }

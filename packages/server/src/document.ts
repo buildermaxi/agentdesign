@@ -33,6 +33,7 @@ import {
   type HostExecuteOptions,
   type HostExecuteResult,
   type HostFailure,
+  type HostWitness,
   hostFailure,
   type HostFailureReason,
   isHostFailureReason,
@@ -42,6 +43,7 @@ import {
 } from "@opendesign/mcp";
 import { randomBytes } from "node:crypto";
 import type { WriteResult } from "./atomic-write.ts";
+import { createDocumentWork, type DocumentWorkLog, type WorkTask } from "./document-work.ts";
 import type { ReadResult } from "./files.ts";
 import { createReservation, HELD } from "./reservation.ts";
 
@@ -152,6 +154,8 @@ export type ServedDocument = OpenDocument &
     assets(): Promise<{ revision: number; references: readonly string[] } | null>;
     /** What there is to know of it beside its text, as of the last change. */
     state(): SyncState;
+    /** What agents changed in it, by request, for who reviews it. */
+    readonly work: DocumentWorkLog;
     /** Which change is the last, among all it ever had: another once anything is changed. */
     readonly change: number;
     /** The agents with working marks in it. */
@@ -256,6 +260,8 @@ export type ServedDocumentOptions = {
   reached?: () => void;
   /** Called when no call is left, running or waiting. */
   rested?: () => void;
+  /** What `work` tells may differ: a change was accepted, or a save ended. It must not throw. */
+  worked?: () => void;
   /** What is selected in the view looked at last, or `null` when nobody has the document in one. */
   selection?: () => readonly NodeId[] | null;
 };
@@ -287,6 +293,7 @@ const OUTCOME_OF: Readonly<Record<HostFailureReason, SyncOutcomeReason>> = {
  */
 export function serveDocument(options: ServedDocumentOptions): ServedDocument {
   const { savesFirst, reached = () => undefined, rested = () => undefined } = options;
+  const { worked = () => undefined } = options;
   const { selection = () => null } = options;
   const { environmentId, documentId, generation } = options.identity;
   const token = `${environmentId}/${documentId}/${generation}`;
@@ -314,8 +321,20 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
   let lastSave: LastSave = null;
   /** The comments the file held when it was opened. */
   const openedWith = new Set(Object.keys(session.document.comments));
+  const time = options.clock ?? Date.now;
   let closed = false;
   let revision = 0;
+  /** The last change the file holds. */
+  let savedRevision = 0;
+  /** The last change a save that failed was to write. */
+  let failedRevision = 0;
+  const workLog = createDocumentWork(session, {
+    saveOf(changed) {
+      if (savesFirst || changed <= savedRevision) return "saved";
+      return changed <= failedRevision ? "failed" : "pending";
+    },
+    now: time,
+  });
   const followers = new Set<DocumentFollower>();
   /** The last changes, the oldest first, and how long each is as text. */
   const kept: { change: DocumentChange; length: number }[] = [];
@@ -356,7 +375,6 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
     return run;
   }
 
-  const time = options.clock ?? Date.now;
   let lastTime = -Infinity;
   /** Never the same twice when each write is its own entry: two at one time would share it. */
   const clock = () => (savesFirst ? (lastTime = Math.max(time(), lastTime + 1)) : time());
@@ -392,7 +410,11 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
   };
 
   /** `told`: given the number of the change, once it is accepted. */
-  type Made = Omit<DocumentChange, "revision"> & { told?: (revision: number) => void };
+  type Made = Omit<DocumentChange, "revision"> & {
+    told?: (revision: number) => void;
+    /** Of an agent's change that is no undo: what it was made for. */
+    task?: WorkTask;
+  };
   /** What the write running did: told once it is accepted. */
   let made: Made | null = null;
   /** The IDs the document held before the write running, while that one may be taken back. */
@@ -431,19 +453,24 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
   /** Writes the document as it is now. One at a time: the caller's to see to. */
   async function writeOut(): Promise<SaveOutcome> {
     const written = changes;
+    const writtenRevision = revision;
     const text = session.serialize();
     if (text !== known) {
       const outcome = await options.save(path, known, text);
       if (!outcome.ok) {
         lastSave = { ok: false, message: outcome.message };
+        failedRevision = writtenRevision;
         stateChanged();
+        worked();
         return outcome;
       }
       lastSave = outcome;
       known = text;
     }
     savedChanges = written;
+    savedRevision = writtenRevision;
     stateChanged();
+    worked();
     return { ok: true };
   }
 
@@ -479,9 +506,10 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
   }
 
   /** Tells those who follow the document, then those who wait for changes, of an accepted write. */
-  function tell({ author, patches, by, told }: Made): void {
+  function tell({ author, patches, by, told, task }: Made): void {
     if (patches.length > 0) {
       revision++;
+      workLog.changed({ revision, author, patches, task });
       const change = { revision, author, ...(by === undefined ? {} : { by }) };
       keep({ ...change, patches: structuredClone(patches) });
       for (const follower of followers) {
@@ -496,7 +524,10 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
       marks.touch(author.id);
     }
     stateChanged();
-    if (patches.length > 0) autosave();
+    if (patches.length > 0) {
+      worked();
+      autosave();
+    }
   }
 
   /** Runs `body`, a write, in turn. Nobody is told of it before it is accepted. */
@@ -702,8 +733,11 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
     return result ?? hostFailure("busy");
   }
 
-  /** The calls of an agent. `allowed`: whether it still may, asked when the turn of each comes. */
-  const hostFor = (allowed: () => boolean): DocumentHost => {
+  /**
+   * The calls of an agent. `allowed`: whether it still may, asked when the turn of each comes.
+   * `witness`: who is told what they read and change.
+   */
+  const hostFor = (allowed: () => boolean, witness?: HostWitness): DocumentHost => {
     const ifAllowed =
       <T>(body: () => Promise<T>) =>
       async (): Promise<T | HostFailure> =>
@@ -712,18 +746,54 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
       forAgent(asked, ifAllowed(body));
     const change = <T extends { ok: boolean }>(asked: string | undefined, body: () => Promise<T>) =>
       writeOfAgent<T | HostFailure>(asked, ifAllowed(body));
+    /** What `body` changes is this call's, and made for `asked`; an undo's is `null`. */
+    const changing =
+      <T>(asked: HostExecuteOptions | null | undefined, body: () => Promise<T>) =>
+      async (): Promise<T> => {
+        const result = await body();
+        if (made !== null) {
+          const { forComment, transactionId } = asked ?? {};
+          made = {
+            ...(made as Made),
+            told: (accepted) => witness?.changed(accepted),
+            ...(asked === null ? {} : { task: { forComment, transactionId, call: witness } }),
+          };
+        }
+        return result;
+      };
     return {
       during: hostFor,
       // Known without waiting: a staged call asks it, and has nothing to do with the writes running.
       current: async () =>
         closed ? hostFailure("document-changed") : { ok: true, document: token },
       execute: (name, input, author, asked) =>
-        change(asked?.document, () => inner.execute(name, input, author, asked)),
-      undoAuthor: (author, to) => change(undefined, () => inner.undoAuthor(author, to)),
-      undoComment: (author, id) => change(undefined, () => inner.undoComment(author, id)),
+        change(
+          asked?.document,
+          changing(asked, () => inner.execute(name, input, author, asked)),
+        ),
+      // Only looked at, it is no write: it waits for no gesture, and nothing is saved for it.
+      undoAuthor: (author, to, preview = false) =>
+        preview
+          ? read(undefined, () => inner.undoAuthor(author, to, true))
+          : change(
+              undefined,
+              changing(null, () => inner.undoAuthor(author, to)),
+            ),
+      undoComment: (author, id) =>
+        change(
+          undefined,
+          changing(null, () => inner.undoComment(author, id)),
+        ),
       applyBlock: (author, base, patches, asked) =>
-        change(asked?.document, () => inner.applyBlock(author, base, patches, asked)),
-      read: (asked) => read(asked?.document, () => inner.read()),
+        change(
+          asked?.document,
+          changing(asked, () => inner.applyBlock(author, base, patches, asked)),
+        ),
+      read: (asked) =>
+        read(asked?.document, () => {
+          witness?.read({ revision });
+          return inner.read();
+        }),
       tree: (nodeId, depth) => read(undefined, () => inner.tree(nodeId, depth)),
       describe: (ids, compact) => read(undefined, () => inner.describe(ids, compact)),
       // Asked of every document, to find the one a call is for: a slow save of one would hold the
@@ -773,6 +843,7 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
     marks.destroy();
     for (const follower of followers) follower.ended();
     followers.clear();
+    worked();
   }
 
   return {
@@ -795,6 +866,7 @@ export function serveDocument(options: ServedDocumentOptions): ServedDocument {
       return revision;
     },
     state,
+    work: workLog,
     get change() {
       return changes;
     },

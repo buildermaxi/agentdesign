@@ -132,6 +132,22 @@ export type HostExecuteOptions = {
    * those that still hold in the document it is about to change: asked as the write runs.
    */
   widths?: (doc: Document) => MeasuredWidths;
+  /** For a transaction's block, its ID: who reviews the change knows it as one. */
+  transactionId?: string;
+};
+
+/** A transaction's copy of the document, after `writes` changes staged on it. */
+export type StagedMoment = { transactionId: string; writes: number };
+
+/**
+ * Told what one call did to the document it reached, for who reviews the agents' work. It must not
+ * throw.
+ */
+export type HostWitness = {
+  /** It read the document as change `revision` left it, or a transaction's copy of it. */
+  read(at: { revision: number } | StagedMoment): void;
+  /** Change `revision` is its own, accepted. `staged`: it is that block, as it was then. */
+  changed(revision: number, staged?: StagedMoment): void;
 };
 
 /**
@@ -144,8 +160,9 @@ export type DocumentHost = {
   /**
    * The same host for a caller whose access may end: each call asks `allowed` once its turn comes,
    * and fails with `access-ended` in place of doing anything. For a host whose calls wait.
+   * `witness` is told what they read and changed.
    */
-  during?(allowed: () => boolean): DocumentHost;
+  during?(allowed: () => boolean, witness?: HostWitness): DocumentHost;
   /** Runs a registered command as `author`. The host stamps the time. */
   execute<N extends CommandName>(
     name: N,
@@ -178,9 +195,9 @@ export type DocumentHost = {
   /**
    * Undoes the changes of `author` still in the history and no one else's, as one history entry
    * (`Session.undoAuthor`); a conflict with a later change of someone else changes nothing. With
-   * `to`, only those after that checkpoint of `author`.
+   * `to`, only those after that checkpoint of `author`. With `preview`, only says what it would do.
    */
-  undoAuthor(author: Author, to?: string): Promise<HostUndoAuthorResult>;
+  undoAuthor(author: Author, to?: string, preview?: boolean): Promise<HostUndoAuthorResult>;
   /**
    * Undoes the changes `author` made for comment `id` (`HostExecuteOptions.forComment`) still in the
    * history, by the same rules (`Session.undoComment`).
@@ -325,8 +342,12 @@ export function createSessionHost(
   { clock, canvas, claims, changed }: SessionHostOptions,
 ): SessionHost {
   /** An undo's outcome as a host gives it: without the patches. */
-  function undone(author: Author, result: UndoAuthorSuccess & { patches: Patch[] }) {
-    changed(author, result.patches);
+  function undone(
+    author: Author,
+    result: UndoAuthorSuccess & { patches: Patch[] },
+    preview = false,
+  ) {
+    if (!preview) changed(author, result.patches);
     const { entries, changes, changeCount, olderDropped } = result;
     return { ok: true as const, entries, changes, changeCount, olderDropped };
   }
@@ -351,13 +372,14 @@ export function createSessionHost(
     async holds(ids) {
       return { ok: true, ids: session.holds(ids) };
     },
-    async undoAuthor(author, to) {
+    async undoAuthor(author, to, preview = false) {
       const result = session.undoAuthor({
         author,
         time: clock(),
+        preview,
         ...(to === undefined ? {} : { to }),
       });
-      return result.ok ? undone(author, result) : result;
+      return result.ok ? undone(author, result, preview) : result;
     },
     async undoComment(author, id) {
       const result = session.undoComment({ author, time: clock(), commentId: id });

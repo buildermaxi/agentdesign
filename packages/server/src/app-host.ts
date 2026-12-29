@@ -197,6 +197,7 @@ export async function startAppHost(
     keepsPaths: "told",
     ignoresCase: process.platform === "darwin" || process.platform === "win32",
     whenFull: "close one first",
+    onWork: () => routes.changed("work"),
     ...tests,
   });
   const { service, transactions } = workspace;
@@ -208,9 +209,10 @@ export async function startAppHost(
     documentOf(on) {
       const document =
         typeof on === "string" ? service.at(on) : service.find((on as ServedDocument).documentId);
-      return document === undefined ? undefined : describe(document);
+      return document === undefined ? undefined : { ...describe(document), served: document };
     },
     onChange: () => routes.changed("agents"),
+    onWork: () => routes.changed("work"),
   });
   const observe: CallObserver = activity.observe;
 
@@ -433,6 +435,7 @@ export async function startAppHost(
         ),
         calls: activity.calls(),
       }),
+      work: async () => activity.work(service.documents.list()),
     },
     page: null,
     host: routes,

@@ -20,6 +20,7 @@ const AGENTS: AgentsReport = {
   client: "codex",
   agents: [],
   calls: [],
+  work: null,
 };
 
 function doc(e: E): Document {

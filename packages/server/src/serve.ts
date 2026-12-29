@@ -67,6 +67,7 @@ export async function serve(
     // The app's own is opened as the app does, whatever its state.
     anyAssets: options.assets === undefined,
     fonts: options.fonts ?? defaultFontsFolder(),
+    onWork: () => routes.changed("work"),
     ...options.files,
   });
   if (!opened.ok) return opened;
@@ -85,9 +86,11 @@ export async function serve(
     documentOf(on) {
       const document =
         typeof on === "string" ? service.at(on) : service.find((on as ServedDocument).documentId);
-      return document === undefined ? undefined : { id: document.documentId, path: document.path };
+      if (document === undefined) return undefined;
+      return { id: document.documentId, path: document.path, served: document };
     },
     onChange: () => routes.changed("agents"),
+    onWork: () => routes.changed("work"),
   });
   const routes = createHostRoutes({
     identity: {
@@ -147,6 +150,7 @@ export async function serve(
           ),
           calls: activity.calls(),
         }),
+        work: async () => activity.work(service.documents.list()),
       },
       page: page?.files ?? null,
       host: routes,

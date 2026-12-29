@@ -145,6 +145,7 @@ import {
   artboardOf,
   clickTarget,
   escapeSelection,
+  pageOf,
   pruneSelection,
   selectable,
   selectAll,
@@ -177,6 +178,14 @@ export type Editor = {
    * (a hidden or locked node, one on another page) is left out.
    */
   select(ids: readonly NodeId[]): void;
+  /**
+   * Shows `ids` where they are, for the person who asked for it: their page, then the camera on
+   * them, selected. Those that cannot be selected are left out: false when none can, and what is
+   * shown stays.
+   */
+  reveal(ids: readonly NodeId[]): boolean;
+  /** Shows the page, the camera and the selection of `was` again: what is left of them. */
+  showView(was: ViewState): void;
   /** Shows page `pageId`; ignored if the document has no such page. */
   showPage(pageId: PageId): void;
   /**
@@ -3364,6 +3373,25 @@ export function createEditor(
       revealing =
         scene.culling() && away.length > 0 ? { ids: [...selection], ifHidden: false } : null;
       if (revealing !== null) requestFrame();
+    },
+    reveal(ids) {
+      const on = ids.map((id) => pageOf(doc, id)).find((each) => each !== null) ?? null;
+      if (on === null || pruneSelection(doc, ids, on).length === 0) return false;
+      if (on !== page) scene.showPage(on);
+      setSelection(union([], pruneSelection(doc, ids, page)));
+      revealing = { ids: [...selection], ifHidden: false };
+      requestFrame();
+      return true;
+    },
+    showView(was) {
+      const back = was.page !== null && Object.hasOwn(doc.pages, was.page) ? was.page : page;
+      if (back !== page && back !== null) scene.showPage(back);
+      // Every page has its camera again, but one it was never shown with.
+      for (const [id, one] of was.cameras) if (Object.hasOwn(doc.pages, id)) cameras.set(id, one);
+      const kept = back === null ? undefined : was.cameras.get(back);
+      revealing = null;
+      if (kept !== undefined && !cameraPending) moveCamera(kept, COMMAND_ZOOM_MS);
+      setSelection(union([], pruneSelection(doc, was.selection, page)));
     },
     showPage: (pageId) => scene.showPage(pageId),
     measure(id) {

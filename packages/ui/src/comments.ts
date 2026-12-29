@@ -17,6 +17,7 @@ import {
   ArrowUp,
   Check,
   MessageCircle,
+  RotateCcw,
   Trash2,
   Undo2,
   User,
@@ -86,9 +87,12 @@ export type ThreadPlace = { element: HTMLElement; shown(open: boolean): void };
  */
 export type CommentWork = CommentChanges & { beforeOpen: boolean };
 
-/** The outcome of undoing a comment's changes, with what stood in the way when that is known. */
+/**
+ * The outcome of undoing a comment's changes, with what stood in the way when that is known.
+ * `undone`: there was something left to undo.
+ */
 export type UndoCommentRun =
-  | { ok: true }
+  | { ok: true; undone: boolean }
   | (CommandRefusal & { conflicts?: readonly UndoConflict[] | undefined });
 
 /** The commands the comments run. */
@@ -128,6 +132,8 @@ export function createCommentLayer(
   const spots = new Map<CommentId, { node: NodeId } | { detached: number }>();
   let page: PageId | null = null;
   let anchor: Anchor | null = null;
+  /** The comment whose changes the person undid here, until they said whether it is asked again. */
+  let offered: CommentId | null = null;
 
   const panel = dom.createElement("section");
   panel.className = "od-comment-panel";
@@ -160,6 +166,16 @@ export function createCommentLayer(
   undoWork.dataset.quiet = "";
   undoWork.title = "Undo what agents changed in the design for this comment, and nothing else";
   undoWork.hidden = true;
+  /** Once its changes are undone, whether a comment still resolved is asked again. */
+  const reopenOffer = dom.createElement("div");
+  reopenOffer.className = "od-comment-reopen";
+  reopenOffer.hidden = true;
+  const reopenNote = dom.createElement("p");
+  reopenNote.setAttribute("role", "status");
+  const reopen = button("Reopen comment", () => answerOffer(true), RotateCcw);
+  const decline = button("Leave it resolved", () => answerOffer(false), Check);
+  decline.dataset.quiet = "";
+  reopenOffer.append(reopenNote, reopen, decline);
   const field = dom.createElement("textarea");
   field.className = "od-comment-field";
   field.rows = 2;
@@ -182,7 +198,7 @@ export function createCommentLayer(
   panel.append(heading, whereabouts, content);
   if (readOnly) panel.tabIndex = -1;
   else {
-    content.append(undoWork, workNote);
+    content.append(undoWork, workNote, reopenOffer);
     panel.append(foot);
   }
   (options.place?.element ?? layer).append(panel);
@@ -258,6 +274,7 @@ export function createCommentLayer(
   function refresh(next: PageId | null): void {
     page = next;
     spots.clear();
+    if (offered !== null && doc.comments[offered]?.resolved !== true) offered = null;
     let detached = 0;
     for (const [id, comment] of commentsInOrder(doc)) {
       if (isDetached(doc, comment)) {
@@ -342,6 +359,30 @@ export function createCommentLayer(
     workNote.hidden = gone === null;
   }
 
+  /** Offers to reopen the comment whose changes were just undone, while it is still resolved. */
+  function showOffer(): void {
+    const id = anchor?.kind === "thread" ? anchor.id : null;
+    // Reopened by someone else meanwhile, it is offered no more (`refresh`).
+    const shows = offered !== null && offered === id;
+    const focused = reopenOffer.contains(dom.activeElement);
+    // Said as it shows, not again at each change of the thread.
+    const note = shows ? "Its changes were undone, and it is still resolved." : "";
+    if (reopenNote.textContent !== note) reopenNote.textContent = note;
+    reopenOffer.hidden = !shows;
+    if (focused && !shows && !panel.hidden) field.focus();
+  }
+
+  function answerOffer(yes: boolean): void {
+    const id = offered;
+    // The command says it is reopened: no reply is written for the person.
+    if (yes && id !== null && doc.comments[id]?.resolved === true) {
+      if (refused(options.runCommand("resolveComment", { commentId: id, resolved: false }))) return;
+    }
+    offered = null;
+    showOffer();
+    if (!panel.hidden) field.focus();
+  }
+
   function stateChanged(): void {
     for (const [id, pin] of pins) showPin(pin, id, "detached" in spots.get(id)!);
     showClaim();
@@ -397,6 +438,7 @@ export function createCommentLayer(
     error.hidden = true;
     showClaim();
     showWork();
+    showOffer();
     const fresh = anchor.kind === "new";
     const comment = anchor.kind === "new" ? null : doc.comments[anchor.id]!;
     const label = fresh ? "New comment" : "Comment";
@@ -525,6 +567,8 @@ export function createCommentLayer(
     undoing = id;
     const result = await options.undoWork(id);
     undoing = null;
+    // Asked where it was undone, once they are back there too.
+    if (result.ok && result.undone && doc.comments[id]?.resolved === true) offered = id;
     // The person went on to another thread, or closed this one: it says nothing there.
     if (anchor?.kind !== "thread" || anchor.id !== id) return;
     if (!result.ok) {
@@ -534,7 +578,8 @@ export function createCommentLayer(
     }
     // Its button is gone: the keys stay in the panel, not on the canvas's selection.
     showWork();
-    if (!panel.hidden) field.focus();
+    showOffer();
+    if (!panel.hidden) (reopenOffer.hidden ? field : reopen).focus();
   }
 
   function send(): void {

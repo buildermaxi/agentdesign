@@ -596,9 +596,7 @@ export {
   AGENT_TOKEN,
   connectSnippet,
   isRemoteServer,
-  MAX_AGENT_CALLS,
   MAX_AGENT_MESSAGE_LENGTH,
-  MAX_AGENT_NAME_LENGTH,
   MAX_AGENTS,
   readAgentsActivity,
   readAgentsReport,
@@ -606,6 +604,25 @@ export {
   SNIPPET_FORMS,
   type SnippetForm,
 } from "./agents.ts";
+export { MAX_AGENT_CALLS, MAX_AGENT_NAME_LENGTH } from "./agent-fields.ts";
+export {
+  type AgentCheck,
+  type AgentFailure,
+  type AgentRequest,
+  type AgentWork,
+  type CheckResult,
+  type CheckTool,
+  type DocumentWork,
+  isCheckTool,
+  MAX_CHECK_TERMS,
+  MAX_WORK_CHECKS,
+  MAX_WORK_DOCUMENTS,
+  MAX_WORK_NODES,
+  MAX_WORK_REQUESTS,
+  readAgentWork,
+  type RequestKey,
+  type WorkSave,
+} from "./agent-work.ts";
 export {
   checkProjectName,
   DESIGN_EXTENSION,
