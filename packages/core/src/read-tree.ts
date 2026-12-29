@@ -35,7 +35,7 @@ export type TreeEntry = {
   /** An artboard's: where its top left corner is on its page's canvas (`Position`). */
   x?: number;
   y?: number;
-  /** An artboard's, in the first token mode: `null` when only a render tells (`artboardSize`). */
+  /** An artboard's, in the token mode read (the first by default): `null` when only a render tells (`artboardSize`). */
   width?: number | null;
   height?: number | null;
   /** A Text node's text, cut at `TREE_TEXT_LIMIT`. */
@@ -225,7 +225,13 @@ function treeEntry(
   return root;
 }
 
-export function entryOf(doc: Document, children: Map<ParentId, NodeId[]>, id: string): TreeEntry {
+/** The entry of `id`, with no children. `mode`: the token mode an artboard's size is read in. */
+export function entryOf(
+  doc: Document,
+  children: Map<ParentId, NodeId[]>,
+  id: string,
+  mode: string = firstMode(doc.tokens),
+): TreeEntry {
   const childCount = children.get(id)?.length ?? 0;
   if (isPage(doc, id)) {
     return {
@@ -240,7 +246,7 @@ export function entryOf(doc: Document, children: Map<ParentId, NodeId[]>, id: st
   const entry: TreeEntry = { id, ...shownName(node, childCount), type, tag, childCount };
   const position = doc.relations[id]?.position;
   if (position !== undefined) {
-    const { width, height } = artboardSize(node, doc.tokens, firstMode(doc.tokens));
+    const { width, height } = artboardSize(node, doc.tokens, mode);
     Object.assign(entry, { x: position.x, y: position.y, width, height });
   }
   if (node.type === "Text") {

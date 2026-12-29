@@ -1,4 +1,6 @@
+import { perfDocument } from "@opendesign/core/testing";
 import { afterEach, describe, expect, test } from "bun:test";
+import { measureTree } from "../src/measured-tree.ts";
 import {
   createMemoryFontService,
   type FontService,
@@ -42,10 +44,12 @@ type Info = {
     fonts: { name: string; status: string | null }[];
     fontsCut?: true;
     tokenCount: number;
-    tokens: { types: Record<string, number>; modes: string[]; modesCut?: true };
+    tokens: { types: Record<string, number>; modeCount: number; modes: string[]; modesCut?: true };
   };
   diagnostics?: Record<string, unknown>[];
 };
+
+const face = (family: string) => ({ family, faces: [{ weight: 400, style: "normal" as const }] });
 
 /** Each element at 80 px from the page's edges, 0.123 px further each: 200.456 × 100.5. */
 const rendered = ({ html, nodeIds }: MeasureRequest): MeasureResult => ({
@@ -204,8 +208,27 @@ describe("get_document_info's bounds", () => {
     });
     expect(document).toMatchObject({ fontCount: many, fontsCut: true });
     expect(document.fonts).toHaveLength(MAX_INFO_ENTRIES);
-    expect(document.tokens).toMatchObject({ types: { color: 1 }, modesCut: true });
+    expect(document.tokens).toMatchObject({ types: { color: 1 }, modeCount: many, modesCut: true });
     expect(document.tokens.modes).toHaveLength(MAX_INFO_ENTRIES);
+    expect(Buffer.byteLength(JSON.stringify(info))).toBeLessThan(24_000);
+  });
+
+  test("many fonts on their way are said once, with how many", async () => {
+    const families = Array.from({ length: 150 }, (_, i) => `Late ${i}`);
+    const fonts = createMemoryFontService([], families.map(face), {
+      download: () => new Promise(() => {}),
+      waitMs: 1,
+    });
+    await fonts.fetch(families);
+    const f = await fixture({ fonts });
+    const texts = families.map((family) => `<p style="font-family: '${family}'">x</p>`).join("");
+    const [id] = f.insert(f.page(), board("width: 100px", "Board", texts));
+    const info = await f.info();
+    expect(info.diagnostics).toEqual([
+      { reason: "font-downloading", message: expect.stringContaining("150"), nodeIds: [id] },
+    ]);
+    // What it was measured at is given all the same.
+    expect(info.document.pages[0]?.artboards[0]).toMatchObject({ height: 100.5 });
     expect(Buffer.byteLength(JSON.stringify(info))).toBeLessThan(24_000);
   });
 
@@ -215,8 +238,6 @@ describe("get_document_info's bounds", () => {
     expect(JSON.stringify(await f.info())).not.toContain('ut":true');
   });
 });
-
-const face = (family: string) => ({ family, faces: [{ weight: 400, style: "normal" as const }] });
 
 describe("get_document_info's fonts and tokens", () => {
   test("each family meant is installed, cached or missing, the missing ones first", async () => {
@@ -238,7 +259,11 @@ describe("get_document_info's fonts and tokens", () => {
       { name: "inter", status: "cached" },
     ]);
     expect(document.fontCount).toBe(3);
-    expect(document.tokens).toEqual({ types: { fontFamily: 1 }, modes: ["default", "brand"] });
+    expect(document.tokens).toEqual({
+      types: { fontFamily: 1 },
+      modeCount: 2,
+      modes: ["default", "brand"],
+    });
     // Reading downloads nothing.
     expect(fonts.fetched).toEqual([]);
   });
@@ -263,6 +288,22 @@ describe("get_document_info's fonts and tokens", () => {
     }
   });
 });
+
+/** How many times `measureTree` lists the relations of a document of `artboards`, too many. */
+const walks = async (artboards: number) => {
+  const doc = perfDocument({ nodes: artboards * 2, artboards, shape: "mixed", seed: 1 });
+  let count = 0;
+  const relations = new Proxy(doc.relations, {
+    ownKeys(target) {
+      count++;
+      return Reflect.ownKeys(target);
+    },
+  });
+  const { renderer } = fakeRenderer();
+  const read = await measureTree({ ...doc, relations }, undefined, 1, renderer, undefined);
+  expect(read).toMatchObject({ ok: false, reason: "too-many-artboards" });
+  return count;
+};
 
 describe("get_tree's sizes", () => {
   type Entry = { id: string; children?: Entry[]; box?: unknown; width?: number | null };
@@ -315,6 +356,22 @@ describe("get_tree's sizes", () => {
     // Pages alone have nothing to render.
     output(await f.call("get_tree", { depth: 0, measure: true }));
     expect(f.measures).toEqual([]);
+  });
+
+  test("too many artboards are refused with no walk of the document for each", async () => {
+    expect(await walks(200)).toBe(await walks(50));
+  });
+
+  test("find_nodes gives an artboard's size in the mode it reads", async () => {
+    const f = await fixture();
+    f.run("setToken", { name: "--w", type: "dimension", value: "390px" });
+    f.run("addMode", { name: "wide" });
+    f.run("setToken", { name: "--w", type: "dimension", value: "1280px", mode: "wide" });
+    f.insert(f.page(), board("width: var(--w); height: 1px"));
+    const widths = async (args: Record<string, unknown>) =>
+      output<{ matches: Entry[] }>(await f.call("find_nodes", args)).matches.map((m) => m.width);
+    expect(await widths({ name: "Board" })).toEqual([390]);
+    expect(await widths({ name: "Board", mode: "wide" })).toEqual([1280]);
   });
 
   test("`measure` fails as a render does, and on an unknown node as a read does", async () => {

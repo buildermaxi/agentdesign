@@ -482,7 +482,7 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
             fontCount: 0,
             fonts: [],
             tokenCount: 0,
-            tokens: { types: {}, modes: ["default"] },
+            tokens: { types: {}, modeCount: 1, modes: ["default"] },
             nodeCount: 2,
             lastSave: null,
           },

@@ -115,7 +115,7 @@ describe("get_document_info", () => {
         fontCount: 0,
         fonts: [],
         tokenCount: 2,
-        tokens: { types: { color: 1, dimension: 1 }, modes: ["default"] },
+        tokens: { types: { color: 1, dimension: 1 }, modeCount: 1, modes: ["default"] },
         nodeCount: 3,
         lastSave: { ok: false, message: "disk full" },
       },

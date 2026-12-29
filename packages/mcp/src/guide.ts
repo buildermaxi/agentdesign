@@ -180,7 +180,8 @@ const WORKFLOW = [
   "1. **Read before you write.** get_document_info first, for a design you do not know: its " +
     "`pages` and their `artboards` (`x` and `y` on the canvas, `width`, `height`), the `fonts` its " +
     "styles mean and its `tokens`. A size left to the content is rendered to be known, and named " +
-    "in `measured`; it is `null` when that fails, and `diagnostics` says why. A font is " +
+    "in `measured`; it is `null` with `display: none`, or when that fails, and `diagnostics` " +
+    "says why. A font is " +
     "`installed`, `cached` (downloaded by the app) or `missing`, one still downloading too; " +
     "`null`, the app cannot tell. It lists at most " +
     `${MAX_INFO_ENTRIES} pages, artboards in all, fonts and modes, beside their counts: ` +

@@ -11,7 +11,7 @@ import {
   type ParentId,
   type TokenType,
 } from "@opendesign/core";
-import { awaitFonts, type FontDiagnostic, type FontService, meantFamilies } from "./fonts.ts";
+import { awaitFonts, type FontService, meantFamilies } from "./fonts.ts";
 import { subtree } from "./lint.ts";
 import { artboardBoxes, asShown, roundedPx } from "./placement.ts";
 import type { CaptureFailure, Renderer } from "./renderer.ts";
@@ -59,6 +59,15 @@ export type SizeDiagnostic = {
   nodeIds: NodeId[];
 };
 
+/** Artboards measured in a fallback font: one for all the families late, however many. */
+export type LateFontsDiagnostic = {
+  reason: "font-downloading";
+  message: string;
+  nodeIds: NodeId[];
+};
+
+export type InfoDiagnostic = SizeDiagnostic | LateFontsDiagnostic;
+
 export type DocumentSummary = {
   pageCount: number;
   pages: InfoPage[];
@@ -68,7 +77,12 @@ export type DocumentSummary = {
   fonts: ({ status: FontStatus } & CutName)[];
   fontsCut?: true;
   tokenCount: number;
-  tokens: { types: Partial<Record<TokenType, number>>; modes: string[]; modesCut?: true };
+  tokens: {
+    types: Partial<Record<TokenType, number>>;
+    modeCount: number;
+    modes: string[];
+    modesCut?: true;
+  };
 };
 
 /**
@@ -79,7 +93,7 @@ export type DocumentSummary = {
 export async function summarizeDocument(
   doc: Document,
   { renderer, fonts }: { renderer: Renderer | undefined; fonts: FontService | undefined },
-): Promise<{ summary: DocumentSummary; diagnostics: (FontDiagnostic | SizeDiagnostic)[] }> {
+): Promise<{ summary: DocumentSummary; diagnostics: InfoDiagnostic[] }> {
   const children = childrenIndex(doc);
   const allPages = getPages(doc);
   const pageIds = allPages.slice(0, MAX_INFO_ENTRIES);
@@ -124,6 +138,7 @@ export async function summarizeDocument(
       tokenCount: tokens.length,
       tokens: {
         types,
+        modeCount: modes.length,
         modes: modes.slice(0, MAX_INFO_ENTRIES),
         ...(modes.length > MAX_INFO_ENTRIES ? { modesCut: true } : {}),
       },
@@ -162,7 +177,7 @@ async function sizesOf(
   children: ReadonlyMap<ParentId, readonly NodeId[]>,
   renderer: Renderer | undefined,
   fonts: FontService | undefined,
-): Promise<{ sizes: Map<NodeId, Size>; diagnostics: (FontDiagnostic | SizeDiagnostic)[] }> {
+): Promise<{ sizes: Map<NodeId, Size>; diagnostics: InfoDiagnostic[] }> {
   const mode = firstMode(doc.tokens);
   const sizes = new Map<NodeId, Size>();
   const untold: NodeId[] = [];
@@ -191,9 +206,9 @@ async function sizesOf(
     return { sizes, diagnostics: [notMeasured(failure)] };
   }
   const nodes = untold.flatMap((id) => subtree(doc, id, children));
-  const late = await awaitFonts(doc, nodes, fonts, mode);
+  const { length: late } = await awaitFonts(doc, nodes, fonts, mode);
   const rendered = await artboardBoxes(asShown(doc, untold), untold, renderer);
-  if (!rendered.ok) return { sizes, diagnostics: [...late, notMeasured(rendered)] };
+  if (!rendered.ok) return { sizes, diagnostics: [notMeasured(rendered)] };
   for (const [id, box] of rendered.boxes) {
     const size = sizes.get(id) as Size;
     // `display: none` in its own styles: it has no size.
@@ -205,7 +220,11 @@ async function sizesOf(
       size.measured.push(axis);
     }
   }
-  return { sizes, diagnostics: late };
+  if (late === 0) return { sizes, diagnostics: [] };
+  const message =
+    `Font families still downloading: ${late}. The artboards in \`nodeIds\` were measured with a ` +
+    "fallback font where they use them. Read again later.";
+  return { sizes, diagnostics: [{ reason: "font-downloading", message, nodeIds: untold }] };
 }
 
 const familyKeys = (known: readonly { family: string }[]) =>

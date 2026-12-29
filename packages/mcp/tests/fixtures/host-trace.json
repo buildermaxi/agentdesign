@@ -87,7 +87,7 @@
               "fontCount": 0,
               "fonts": [],
               "tokenCount": 0,
-              "tokens": { "types": {}, "modes": ["default"] },
+              "tokens": { "types": {}, "modeCount": 1, "modes": ["default"] },
               "nodeCount": 0,
               "lastSave": null
             }
@@ -2150,7 +2150,7 @@
               "fontCount": 0,
               "fonts": [],
               "tokenCount": 2,
-              "tokens": { "types": { "color": 2 }, "modes": ["light", "dark"] },
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
               "nodeCount": 28,
               "lastSave": null
             }
@@ -2454,7 +2454,7 @@
               "fontCount": 0,
               "fonts": [],
               "tokenCount": 2,
-              "tokens": { "types": { "color": 2 }, "modes": ["light", "dark"] },
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
               "nodeCount": 29,
               "lastSave": { "ok": true }
             }
@@ -3529,7 +3529,7 @@
               "fontCount": 0,
               "fonts": [],
               "tokenCount": 2,
-              "tokens": { "types": { "color": 2 }, "modes": ["light", "dark"] },
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
               "nodeCount": 28,
               "lastSave": { "ok": false }
             }
@@ -3722,7 +3722,7 @@
               "fontCount": 0,
               "fonts": [],
               "tokenCount": 2,
-              "tokens": { "types": { "color": 2 }, "modes": ["light", "dark"] },
+              "tokens": { "types": { "color": 2 }, "modeCount": 2, "modes": ["light", "dark"] },
               "nodeCount": 31,
               "lastSave": null
             }
@@ -4249,7 +4249,7 @@
               "fontCount": 0,
               "fonts": [],
               "tokenCount": 0,
-              "tokens": { "types": {}, "modes": ["default"] },
+              "tokens": { "types": {}, "modeCount": 1, "modes": ["default"] },
               "nodeCount": 0,
               "lastSave": null
             }

@@ -226,6 +226,8 @@ const SIZED_DISPLAYS: ReadonlySet<string> = new Set([
 ]);
 /** What makes the box shown another than the one laid out. */
 const TRANSFORMS = ["transform", "rotate", "scale"] as const;
+/** The keywords the size counts on: held by a token, they are left to a render. */
+const READ_KEYWORDS = ["box-sizing", "position"] as const;
 
 /**
  * The size artboard `node` renders at in token mode `mode`, hidden or not, as far as its styles
@@ -243,6 +245,7 @@ export function artboardSize(
     PLAIN_TAGS.has(tag) &&
     SIZED_DISPLAYS.has(styles.display ?? "block") &&
     TRANSFORMS.every((property) => (styles[property] ?? "none") === "none") &&
+    READ_KEYWORDS.every((property) => !styles[property]?.includes("var(")) &&
     // Placed so, a box with a ratio grows with its content, past its `width`.
     (styles.position !== "absolute" || (styles["aspect-ratio"] ?? "auto") === "auto") &&
     // An `em` counts in it.

@@ -58,6 +58,8 @@ describe("the size of an artboard, as its styles tell it", () => {
     ["width: 390px; height: 10px; scale: 2", [null, null]],
     ["width: 390px; height: 10px; transform: rotate(4deg)", [null, null]],
     ["width: 390px; height: 10px; position: absolute; aspect-ratio: 1", [null, null]],
+    ["width: 390px; height: 10px; padding-left: 9px; box-sizing: var(--box)", [null, null]],
+    ["width: 390px; height: 10px; aspect-ratio: 1; position: var(--place)", [null, null]],
     ["width: 39em; height: 10px; font-size: larger", [null, null]],
   ])("only a render tells what is null: %s", (css, size) => {
     expect(sizeOf(css)).toEqual(size);

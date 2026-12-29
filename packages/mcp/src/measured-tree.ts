@@ -58,7 +58,8 @@ export async function measureTree(
     const [entry, above] = item;
     let artboard = above;
     if (entry.type !== "Page") {
-      artboard ??= artboardOf(doc, entry.id);
+      // `artboardOf` walks the whole document: only for a root inside an artboard.
+      artboard ??= entry.x === undefined ? artboardOf(doc, entry.id) : entry.id;
       if (artboard === entry.id) artboards.set(artboard, entry);
       else {
         nodes.set(entry.id, { entry, artboard });

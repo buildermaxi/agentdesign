@@ -131,7 +131,7 @@ export function findNodes(
         if (found.length < query.limit) {
           const path = pathOf(link);
           found.push({
-            ...entryOf(doc, children, id),
+            ...entryOf(doc, children, id, query.mode),
             path,
             location: path.map((each) => each.name).join(LOCATION_SEPARATOR),
             ...(tokens.length > 0 ? { via: tokens.map((token) => `var(${token})`) } : {}),
