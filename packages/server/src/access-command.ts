@@ -46,7 +46,7 @@ at once, in a server that runs too. <project> and <who> are an ID, or a name onl
                                     minutes or \`--expires\` (at most 7d), for \`--days\`. With the
                                     address of the server, a link too.
   token <who> [--days <days>]       A new token, shown once (default ${DEFAULT_CREDENTIAL_DAYS} days, at most ${MAX_CREDENTIAL_DAYS}). For an
-                                    agent, or an app that takes no code.
+                                    agent, or an app of before the codes.
   revoke <ID>                       Ends a device, a token or an invitation, and no other.
   rebuild                           Finds the designs of every project again. No access changes.`;
 
@@ -318,7 +318,8 @@ export function invite(
     origin === undefined
       ? `Open the address of the server, /projects/${project.id} there, and sign in with the code. ` +
         "With `--url <address>`, this gives a link."
-      : "Open the link, and sign in with the code.",
+      : "Open the link and sign in with the code, or give the link to the app: Settings, Servers, " +
+        "“Add server”.",
     `The device then stays signed in for ${counted(lasts.days, "day")}. The code is not shown again: for ` +
       `another device, or once it ended, make another. To take it back, revoke the invitation ${id}.`,
   ].join("\n");

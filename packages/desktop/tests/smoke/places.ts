@@ -22,15 +22,20 @@ export type Shop = {
   saved(name: string): Promise<unknown>;
   /** What the proxy in front of it wants. */
   pass: { id: string; secret: string } | null;
+  /** The link of an invitation of Ann, whose code works once. */
+  invite(): string;
+  /** Takes back what the app was given with one. */
+  endAccess(): void;
 };
 
 const hostOf = ({ origin }: Shop) => new URL(origin).host;
 
-/** Presses what is named `label` in the window's own page, once it may be. */
+/** Presses what is named `label` in the window's own page, or its dialog, once it may be. */
 const press = (page: WebContents, label: string) =>
   waitFor(`“${label}”`, async () =>
     (await page.executeJavaScript(`(() => {
-      const found = [...document.querySelectorAll("button, .od-option")].find(
+      const root = document.querySelector(".od-dialog") ?? document;
+      const found = [...root.querySelectorAll("button, .od-option")].find(
         (one) =>
           (one.getAttribute("aria-label") ?? one.textContent) === ${JSON.stringify(label)} &&
           one.checkVisibility() && !one.disabled,
@@ -156,6 +161,139 @@ export async function switchPlaces(running: RunningApp, shop: Shop, own: string)
   if (shop.pass !== null) await giveAccess(page, shop, shop.pass);
 }
 
+/** Types in the fields of the dialog shown, by their names. */
+async function fill(page: WebContents, values: Record<string, string>): Promise<void> {
+  const missing = await page.executeJavaScript(`(() => {
+    const labels = [...document.querySelectorAll(".od-dialog label")];
+    return Object.entries(${JSON.stringify(values)}).flatMap(([name, value]) => {
+      const field = labels.find((one) => one.textContent === name)?.querySelector("input");
+      if (!field) return [name];
+      field.value = value;
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+      return [];
+    });
+  })()`);
+  assertEqual(missing, [], "the fields of the dialog");
+}
+
+const dialogGone = (page: WebContents) =>
+  waitFor("the dialog to go", async () =>
+    (await textOf(page, ".od-dialog")) === "" ? true : undefined,
+  );
+
+/** No file of the app, nor its page, has a code of these links, or the secret of the proxy. */
+async function nothingTold(page: WebContents, shop: Shop, links: readonly string[]): Promise<void> {
+  const codes = links.map((link) => link.slice(link.indexOf("#code=") + "#code=".length));
+  const secrets = [...codes, ...codes.map((code) => code.replaceAll("-", ""))];
+  if (shop.pass !== null) secrets.push(shop.pass.secret);
+  const html = (await page.executeJavaScript("document.documentElement.outerHTML")) as string;
+  const folder = app.getPath("userData");
+  const files = await readdir(folder, { recursive: true, withFileTypes: true });
+  const texts = await Promise.all(
+    files
+      .filter((file) => file.isFile())
+      .map((file) => readFile(join(file.parentPath, file.name), "latin1").catch(() => "")),
+  );
+  assert(texts.length > 0, "no file of the app was read");
+  for (const secret of secrets) {
+    assert(!html.includes(secret), "a secret is still in the page");
+    assert(!texts.some((text) => text.includes(secret)), "a secret is on the disk");
+  }
+}
+
+/** A server is added with the link its owner gave, on an app that knows none. */
+async function addServer(running: RunningApp, shop: Shop): Promise<void> {
+  const page = running.window.webContents;
+  const link = shop.invite();
+  const { pass } = shop;
+
+  await check("a server is added with its link, which says who it is for first", async () => {
+    await openServers(page);
+    await press(page, "Add server");
+    await fill(page, { Address: link });
+    if (pass !== null) {
+      await says(page, ".od-dialog", "Cloudflare Access is in front of this server");
+      await fill(page, { "Client ID": pass.id, "Client secret": "not-the-secret" });
+      await press(page, "Add server");
+      await says(page, ".od-dialog", "did not let this app in with them");
+      assertEqual(
+        [await kept("servers.json"), await kept("server-headers.json")],
+        ["", ""],
+        "what is kept of a refused one",
+      );
+      await fill(page, { "Client ID": pass.id, "Client secret": pass.secret });
+      await page.executeJavaScript(
+        `document.activeElement.dispatchEvent(new Event("change", { bubbles: true }))`,
+      );
+    }
+    await says(page, ".od-dialog", "as Ann, to edit Shop.");
+    await press(page, "Add server");
+    await dialogGone(page);
+    await says(page, ".od-settings-content", "Connected · Signed in as Ann");
+    await nothingTold(page, shop, [link]);
+  });
+
+  await check("a code used already adds nothing, and the address stays", async () => {
+    await press(page, "Add server");
+    await fill(page, { Address: link });
+    await says(page, '.od-dialog [data-part="code"]', "used");
+    const address = await page.executeJavaScript(
+      `document.querySelector(".od-dialog input").value`,
+    );
+    assertEqual(address, link.slice(0, link.indexOf("#")), "the address");
+    await press(page, "Cancel");
+    await dialogGone(page);
+  });
+
+  await check("the project of a server added opens and is edited", async () => {
+    await press(page, `Open Shop, on ${hostOf(shop)}`);
+    // Asked first only when something of this machine ends.
+    await press(page, "Open Shop");
+    await onIt(running, true);
+    await says(page, ".od-home", "Signed in as Ann");
+    assert(await running.openPath(shop.path), "the design did not open");
+    await shop.rename(running.page, "On a server added");
+    await shop.saved("On a server added");
+  });
+}
+
+/** The fourth run: the server was added in Settings, and never named on a command line. */
+export async function startOnAdded(running: RunningApp, shop: Shop): Promise<void> {
+  const page = running.window.webContents;
+
+  await check("the app starts on the project of the server that was added", async () => {
+    await onIt(running, true);
+    await says(page, ".od-home", "Signed in as Ann");
+    assert(await running.openPath(shop.path), "the design did not open");
+    await shop.rename(running.page, "Added, and back");
+    await shop.saved("Added, and back");
+  });
+
+  await check("an access that ended is had again with a new code, from Settings", async () => {
+    menuAction("home");
+    await press(page, `Place: ${hostOf(shop)}`);
+    await press(page, `This ${process.platform === "darwin" ? "Mac" : "computer"}`);
+    await onIt(running, false);
+    shop.endAccess();
+    await openServers(page);
+    await says(page, ".od-settings-content", "Your access ended.");
+    await press(page, `Sign in to ${hostOf(shop)}`);
+    const link = shop.invite();
+    await fill(page, { Code: link });
+    await says(page, ".od-dialog", "as Ann, to edit Shop.");
+    await press(page, "Sign in");
+    await dialogGone(page);
+    await says(page, ".od-settings-content", "Connected · Signed in as Ann");
+    await press(page, `Open Shop, on ${hostOf(shop)}`);
+    await press(page, "Open Shop");
+    await onIt(running, true);
+    assert(await running.openPath(shop.path), "the design did not open");
+    await shop.rename(running.page, "With a new code");
+    await shop.saved("With a new code");
+    await nothingTold(page, shop, [link]);
+  });
+}
+
 /** What `--join-headers` lent for one start is given for good. */
 async function giveAccess(
   page: WebContents,
@@ -164,27 +302,18 @@ async function giveAccess(
 ): Promise<void> {
   await check("the service token is tried, and kept only once it passes", async () => {
     await openServers(page);
-    const fill = async (id: string, secret: string) => {
-      const fields = [id, secret];
-      await page.executeJavaScript(`(() => {
-        const values = ${JSON.stringify(fields)};
-        for (const [index, field] of document.querySelectorAll(".od-dialog input").entries()) {
-          field.value = values[index];
-          field.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-      })()`);
+    const save = async (id: string, secret: string) => {
+      await fill(page, { "Client ID": id, "Client secret": secret });
       await press(page, "Save");
     };
     await press(page, `Actions on ${hostOf(shop)}`);
     await press(page, "Cloudflare Access…");
     await says(page, ".od-dialog", "service token");
-    await fill("an-id", "not-the-secret");
+    await save("an-id", "not-the-secret");
     await says(page, ".od-dialog", "did not let this app in with them");
     assertEqual(await kept("server-headers.json"), "", "what is kept of a refused one");
-    await fill(pass.id, pass.secret);
-    await waitFor("the dialog to go", async () =>
-      (await textOf(page, ".od-dialog")) === "" ? true : undefined,
-    );
+    await save(pass.id, pass.secret);
+    await dialogGone(page);
     const file = await kept("server-headers.json");
     assert(file.includes(shop.origin) && !file.includes(pass.secret), "what is kept", file);
     const html = (await page.executeJavaScript("document.documentElement.outerHTML")) as string;
@@ -224,4 +353,6 @@ export async function startOnLast(running: RunningApp, shop: Shop, own: string):
     const home = await says(page, ".od-home", "here");
     assert(!home.includes("Ann"), "whose Home it is", home);
   });
+
+  await addServer(running, shop);
 }

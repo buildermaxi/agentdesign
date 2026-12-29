@@ -68,10 +68,14 @@ import {
   type SnippetForm,
 } from "./agents.ts";
 import {
+  type CodeAnswer,
+  type GivenCode,
+  isAccessText,
   isServerOrigin,
-  MAX_ACCESS_LENGTH,
   type PlacesReport,
   type PlaceText,
+  readCodeAnswer,
+  readGivenCode,
   readPlacesReport,
   readPlaceText,
   readRemotePlace,
@@ -208,6 +212,8 @@ export type MainMessage =
   | { type: "places"; report: PlacesReport }
   /** Answers a `server-access`: why it is not kept, or `null` once it is. */
   | { type: "server-access"; origin: string; refused: string | null }
+  /** Answers the `server-code` of the same `ask`. */
+  | { type: "server-code"; ask: number; answer: CodeAnswer }
   /** Answers a `place-copy`: whether the text is in the clipboard. */
   | { type: "place-copied"; what: PlaceText; ok: boolean };
 
@@ -331,7 +337,10 @@ export type RendererMessage =
   | { type: "copy-snippet"; client: AgentClient; form: SnippetForm }
   /** The human picked the client whose snippets the Agents panel shows: the next report has it. */
   | { type: "agents-client"; client: AgentClient }
-  /** The token the person typed. It goes no further than the main process and the server. */
+  /**
+   * What the person typed to sign in where the window is: a one-time code, the link it is in, or a
+   * token. It goes no further than the main process and the server.
+   */
   | { type: "sign-in"; token: string }
   /** Go back to this machine, and forget the token. */
   | { type: "sign-out" }
@@ -349,7 +358,13 @@ export type RendererMessage =
    * What to show the Cloudflare Access in front of the server; two empty texts forget it. It goes no
    * further than the main process and the server, and never comes back. Answered by `server-access`.
    */
-  | { type: "server-access"; origin: string; clientId: string; clientSecret: string };
+  | { type: "server-access"; origin: string; clientId: string; clientSecret: string }
+  /**
+   * What a one-time code is for, or with `use`, sign in with it and keep the server. It goes no
+   * further than the main process and that server, and never comes back: `ask` says which one a
+   * `server-code` answers.
+   */
+  | ({ type: "server-code"; ask: number; use: boolean } & GivenCode);
 
 /** The longest token taken: longer than any there is. */
 export const MAX_TOKEN_LENGTH = 1024;
@@ -364,9 +379,6 @@ function readSignInAsked(value: unknown): SignInAsked | undefined {
   }
   return { place, message, busy };
 }
-
-const isAccess = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= MAX_ACCESS_LENGTH;
 
 function readSignedInAs(value: unknown): SignedInAs | undefined {
   if (!isFields(value) || exactKeys(value, ["name", "project", "writes"]) !== undefined) {
@@ -458,6 +470,16 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
         return invalid("server-access: not a server and why it is refused.");
       }
       return valid({ type: "server-access", origin, refused });
+    }
+    case "server-code": {
+      const shape = exactKeys(fields, ["type", "ask", "answer"]);
+      if (shape !== undefined) return shape;
+      const { ask } = fields;
+      const answer = readCodeAnswer(fields.answer);
+      if (!isId(ask) || answer === undefined) {
+        return invalid("server-code: not what came of a code.");
+      }
+      return valid({ type: "server-code", ask, answer });
     }
     case "place-copied": {
       const shape = exactKeys(fields, ["type", "what", "ok"]);
@@ -866,10 +888,21 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       if (shape !== undefined) return shape;
       const { origin, clientId, clientSecret } = fields;
       // Nothing of it is said: it is a secret.
-      if (!isServerOrigin(origin) || !isAccess(clientId) || !isAccess(clientSecret)) {
+      if (!isServerOrigin(origin) || !isAccessText(clientId) || !isAccessText(clientSecret)) {
         return invalid("server-access: not a server, a client ID and a client secret.");
       }
       return valid({ type: "server-access", origin, clientId, clientSecret });
+    }
+    case "server-code": {
+      const keys = ["type", "ask", "use", "origin", "code", "clientId", "clientSecret"];
+      const shape = exactKeys(fields, keys);
+      if (shape !== undefined) return shape;
+      const { ask, use } = fields;
+      const given = readGivenCode(fields);
+      if (!isId(ask) || typeof use !== "boolean" || given === undefined) {
+        return invalid("server-code: not a code for a server.");
+      }
+      return valid({ type: "server-code", ask, use, ...given });
     }
     case "copy-snippet": {
       const shape = exactKeys(fields, ["type", "client", "form"]);

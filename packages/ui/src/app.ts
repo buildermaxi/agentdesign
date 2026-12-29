@@ -10,10 +10,12 @@ import {
   type ChosenImage,
   type CommandName,
   type CommandOutput,
+  type CodeAnswer,
   type CommentId,
   type ExecuteResult,
   type FontAdded,
   type FontFamilies,
+  type GivenCode,
   type InstalledFonts,
   type LibraryReport,
   type MainActionId,
@@ -25,11 +27,13 @@ import {
   type ProjectsReport,
   parseMainMessage,
   type Patch,
+  readCodeFor,
   readMainAction,
   type RemotePlace,
   type ResolvedImage,
   type RunnableActionId,
   type Session,
+  type SignInAsked,
   TAB_BAR_HEIGHT,
   type TabsReport,
   type Timers,
@@ -48,6 +52,7 @@ import {
 } from "./editor.ts";
 import { actionsFor, APP_CAPABILITIES, type Capabilities, WRITING } from "./capabilities.ts";
 import { fontUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
+import { CodeDialog, type CodeTried } from "./code-dialog.tsx";
 import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
@@ -711,7 +716,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       h(AccessDialog, {
         server,
         tried: accessTried,
-        keeps: report.keeps,
+        keeps: report.keeps === true,
         platform,
         save(clientId, clientSecret) {
           accessTried.value = { busy: true, refused: null };
@@ -722,6 +727,79 @@ export function startRenderer(options: RendererOptions): Renderer {
       dialogs.hide,
       () => (accessOf = null),
     );
+  }
+
+  const codeTried = signal<CodeTried>({ busy: false, answer: null });
+  /** The last code given: what is answered of an earlier one is not of what is typed now. */
+  let codeAsks = 0;
+  function giveCode(given: GivenCode | null, use = false): void {
+    codeAsks++;
+    codeTried.value = { busy: use, answer: null };
+    if (given !== null) bridge.send({ type: "server-code", ask: codeAsks, use, ...given });
+  }
+  /** `origin`: the server to sign in to again; `null`: one to add. */
+  function askCode(origin: string | null): void {
+    giveCode(null);
+    dialogs.show(
+      h(CodeDialog, {
+        origin,
+        tried: codeTried,
+        places: placesReport,
+        platform,
+        look: giveCode,
+        use: (given) => giveCode(given, true),
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+      // One being used is used all the same: its server is in the list once it is.
+      () => giveCode(null),
+    );
+  }
+  function showCodeAnswer(answer: CodeAnswer): void {
+    codeTried.value = { busy: false, answer };
+    if (signInAsked !== null) return showSignIn(signInAsked);
+    if (answer.is !== "in") return;
+    dialogs.hide();
+    // The button that opened it went with the card of who has no server.
+    const lost = dom.activeElement === null || dom.activeElement === dom.body;
+    if (lost) settingsArea.querySelector<HTMLElement>(".od-settings")?.focus();
+  }
+
+  /** What is asked of the person where the window is, while it is. */
+  let signInAsked: SignInAsked | null = null;
+  function showSignIn(ask: SignInAsked | null): void {
+    // The keys are for it, and a dialog would keep them.
+    if (ask !== null && signInAsked === null) dialogs.hide();
+    // The same is asked again each time the server is looked at: what is said of the code typed stays,
+    // until it is sent.
+    const goesOn = ask !== null && ask.place === signInAsked?.place && !ask.busy;
+    if (ask !== signInAsked && !goesOn) giveCode(null);
+    signInAsked = ask;
+    if (ask === null) return gate.hide();
+    const { answer } = codeTried.peek();
+    gate.show(
+      h(SignIn, {
+        ...ask,
+        message: answer?.is === "refused" ? answer.message : ask.message,
+        invitation: answer?.is === "good" ? answer.invitation : null,
+        signIn: (token) => bridge.send({ type: "sign-in", token }),
+        app: { machine: thisMachine(platform), typed: lookAtTyped },
+        leave: { label: `Work on ${thisMachine(platform)}`, run: () => goTo(null) },
+      }),
+    );
+  }
+  function lookAtTyped(text: string): void {
+    if (signInAsked === null) return;
+    const origin = placesReport.peek()?.here?.origin;
+    const code = origin === undefined ? undefined : readCodeFor(origin, text);
+    // What was refused is no longer what is there.
+    signInAsked = { ...signInAsked, message: null };
+    giveCode(
+      origin !== undefined && code?.ok === true
+        ? { origin, code: code.value, clientId: "", clientSecret: "" }
+        : null,
+    );
+    showSignIn(signInAsked);
   }
 
   function showCopiedPlace(copied: CopiedPlace): void {
@@ -781,6 +859,8 @@ export function startRenderer(options: RendererOptions): Renderer {
             open: goTo,
             copy: (what) => bridge.send({ type: "place-copy", what }),
             look: (origin) => bridge.send({ type: "server-look", origin }),
+            add: () => askCode(null),
+            askCode,
             askAccess,
             askRemove,
             readGuide: () => bridge.send({ type: "server-guide" }),
@@ -1541,13 +1621,11 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "agents-status":
         agentsStatus.value = message.status;
         return;
-      case "sign-in": {
-        const { ask } = message;
-        if (ask === null) return gate.hide();
-        const signIn = (token: string) => bridge.send({ type: "sign-in", token });
-        const leave = { label: `Work on ${thisMachine(platform)}`, run: () => goTo(null) };
-        return gate.show(h(SignIn, { ...ask, signIn, leave }));
-      }
+      case "sign-in":
+        return showSignIn(message.ask);
+      case "server-code":
+        if (message.ask === codeAsks) showCodeAnswer(message.answer);
+        return;
       case "settings":
         showSettings(message.settings);
         return;

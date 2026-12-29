@@ -3744,16 +3744,89 @@ body::before {
   gap: 18px;
 }
 
-.od-dialog-field {
+.od-dialog-field label {
   display: flex;
   flex-direction: column;
   gap: 8px;
   font-weight: 600;
 }
 
+/* Under the field, and no room of its own while it says nothing. */
+.od-dialog-field p:not(:empty) {
+  margin-top: 8px;
+}
+
+.od-dialog-field[data-problem] .od-ui-input {
+  border-color: var(--od-ui-danger);
+}
+
+.od-dialog-field[data-problem] .od-ui-input:focus-visible {
+  outline-color: var(--od-ui-danger);
+}
+
+.od-dialog-field .od-dialog-problem {
+  display: flex;
+  gap: 8px;
+}
+
+.od-dialog-field .od-dialog-problem .od-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
 .od-dialog-field .od-ui-input {
   height: 44px;
   padding: 0 14px;
+}
+
+.od-dialog-field .od-ui-input-box[data-icon] .od-ui-input {
+  padding-left: 38px;
+}
+
+.od-dialog-field .od-ui-input-box .od-icon {
+  left: 13px;
+}
+
+/* What few need, a press away, between two lines: the second is the foot's. */
+.od-dialog-more {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  margin-bottom: -24px;
+  padding-bottom: 24px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-dialog-fold {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  height: 56px;
+  margin-bottom: -18px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--od-ui-text-secondary);
+  font: inherit;
+  font-weight: 500;
+}
+
+.od-dialog-fold span {
+  flex: 1;
+  text-align: start;
+}
+
+.od-dialog-fold .od-icon {
+  color: var(--od-ui-icon);
+}
+
+.od-dialog-fold:hover {
+  color: var(--od-ui-text);
+}
+
+.od-dialog-fold:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
 }
 
 .od-dialog-body .od-dialog-problem {
@@ -3957,6 +4030,14 @@ body::before {
   font-weight: 600;
   letter-spacing: -0.02em;
   line-height: 26px;
+}
+
+/* The heading of a section, and what adds to it at the end of its line. */
+.od-settings-head {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  justify-content: space-between;
 }
 
 .od-settings-about {
