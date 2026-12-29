@@ -2758,12 +2758,14 @@ body::before {
   background: transparent;
 }
 
-.od-cell .od-token-chip {
+.od-cell .od-token-chip,
+.od-raw .od-token-chip {
   height: 30px;
   padding-right: 1px;
 }
 
-.od-cell .od-token-bound {
+.od-cell .od-token-bound,
+.od-raw .od-token-bound {
   padding: 0 0 0 5px;
 }
 
