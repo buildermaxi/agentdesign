@@ -4,6 +4,7 @@ import {
   fontFamilyKey,
   type FontFaceStyle,
   fontFamilyValues,
+  nodeFontFamilies,
   type NodeId,
   resolveStyleValue,
 } from "@opendesign/core";
@@ -208,8 +209,8 @@ function missingFontDiagnostic(family: string): FontDiagnostic {
 }
 
 /**
- * The families nodes `ids` of `doc` mean: the first named family of their `font-family` and of
- * their parts of text's, a token's value in `mode` (in every mode when absent), each once (by
+ * The families nodes `ids` of `doc` mean: the first named family of each `font-family` they are
+ * written with (`nodeFontFamilies`), a token's value in `mode` (in every mode when absent), each once (by
  * `fontFamilyKey`).
  */
 export function meantFamilies(doc: Document, ids: Iterable<NodeId>, mode?: string): string[] {
@@ -217,12 +218,7 @@ export function meantFamilies(doc: Document, ids: Iterable<NodeId>, mode?: strin
   for (const id of ids) {
     const node = doc.nodes[id];
     if (node === undefined) continue;
-    const values = [node.styles["font-family"]];
-    if (node.type === "Text") {
-      for (const { styles } of node.ranges ?? []) values.push(styles["font-family"]);
-    }
-    for (const value of values) {
-      if (value === undefined) continue;
+    for (const value of nodeFontFamilies(node)) {
       for (const literal of valuesIn(doc, value, mode)) {
         const family = firstNamedFamily(literal);
         if (family !== undefined && !families.has(fontFamilyKey(family))) {

@@ -44,6 +44,7 @@ const NATIVE: ReadonlySet<string> = new Set([
   "rename",
   "move-to",
   "save-copy",
+  "export",
   "export-bundle",
   "delete-unused-images",
   "empty-image-library",

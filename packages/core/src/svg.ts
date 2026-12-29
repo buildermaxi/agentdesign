@@ -1,6 +1,7 @@
 import { type DefaultTreeAdapterTypes, html as parse5Html, parseFragment } from "parse5";
-import { parseCssValue, readDeclarationList } from "./css-parse.ts";
+import { asciiLowercase, parseCssValue, readDeclarationList } from "./css-parse.ts";
 import { matchesGrammar } from "./css-values.ts";
+import { fontFamilyList } from "./fonts.ts";
 
 /**
  * Sanitized inline SVG, the content of an Svg node. The sanitizer keeps an allowlist of elements
@@ -15,6 +16,10 @@ type ChildNode = DefaultTreeAdapterTypes.ChildNode;
 export const SVG_NAMESPACE = parse5Html.NS.SVG;
 const XMLNS_NAMESPACE = parse5Html.NS.XMLNS;
 const XLINK_NAMESPACE = parse5Html.NS.XLINK;
+/** The namespace of `xml:space`, which the scene sets it in: elsewhere Chrome does not read it. */
+export const XML_NAMESPACE = parse5Html.NS.XML;
+/** The attribute that keeps the white space of a `text` or a `tspan`, as the tree names it. */
+export const XML_SPACE = "xml:space";
 
 export type SvgDiagnosticReason =
   /** An element outside the allowlist (`script`, `foreignObject`, `image`, `a`, `animate`…), dropped with its content. */
@@ -36,7 +41,7 @@ export type SvgDiagnosticReason =
    * `color` style names the token (#113).
    */
   | "unsupported-token"
-  /** Text outside a `title`, dropped: SVG renders none of it. */
+  /** Text outside a `title`, a `text` or a `tspan`, dropped: SVG renders none of it. */
   | "unsupported-text";
 
 /** Something the sanitizer did not keep as written, and why. */
@@ -51,16 +56,16 @@ export type SvgDiagnostic = {
 };
 
 /**
- * An element of sanitized SVG: its attributes sorted by name, its child elements, and, for a
- * `title` only, its text.
+ * An element of sanitized SVG: its attributes sorted by name, and what it holds in order, its
+ * elements and its text. Only a `title`, a `text` and a `tspan` hold text; no string is empty, and
+ * no two follow each other.
  */
 export type SvgElement = {
   name: string;
   attributes: [string, string][];
-  children: SvgElement[];
-  /** A `title`'s text; empty for any other element. */
-  text: string;
+  children: SvgContent[];
 };
+export type SvgContent = SvgElement | string;
 
 export type SanitizedSvg = {
   /** The root `<svg>`, sanitized. */
@@ -94,6 +99,8 @@ export const SVG_ELEMENTS: ReadonlySet<string> = new Set([
   "symbol",
   "pattern",
   "title",
+  "text",
+  "tspan",
   // Filters.
   "filter",
   "feBlend",
@@ -124,7 +131,24 @@ function svgName(element: Element): string {
   return SVG_CASE[element.tagName] ?? element.tagName;
 }
 
-/** Attributes kept, on any element kept: geometry, paint and stroke, gradients, clips, masks, IDs. */
+/**
+ * The elements whose text is drawn. A `tspan` is kept only inside one of them: Chrome draws it
+ * nowhere else.
+ */
+const TEXT_ELEMENTS: ReadonlySet<string> = new Set(["text", "tspan"]);
+
+/** What styles a text, as attributes and in a `style`. Kept on any element: a `text` inherits them. */
+const TEXT_PROPERTIES = [
+  "font-family",
+  "font-size",
+  "font-style",
+  "font-weight",
+  "letter-spacing",
+  "text-anchor",
+  "dominant-baseline",
+] as const;
+
+/** Attributes kept, on any element kept: geometry, paint, stroke, text, gradients, clips, masks, IDs. */
 const ATTRIBUTES: ReadonlySet<string> = new Set([
   // Geometry.
   "x",
@@ -162,6 +186,7 @@ const ATTRIBUTES: ReadonlySet<string> = new Set([
   "clip-rule",
   "clip-path",
   "mask",
+  ...TEXT_PROPERTIES,
   // Gradients, clips and masks.
   "gradientUnits",
   "gradientTransform",
@@ -238,6 +263,28 @@ const STYLE_PROPERTIES: ReadonlySet<string> = new Set([
   "flood-opacity",
   "color-interpolation-filters",
   "filter",
+  ...TEXT_PROPERTIES,
+]);
+
+/**
+ * What the `style` of the root holds that no style of a node does: kept in the markup, where the
+ * texts inherit it. The rest of that `style` is the node's.
+ */
+export const SVG_ROOT_STYLES: ReadonlySet<string> = new Set(["text-anchor", "dominant-baseline"]);
+
+/**
+ * What the values of `white-space` do to the text of a `text` or a `tspan`, as `xml:space`: Chrome
+ * draws both alike, and reads no `white-space` attribute. The text never wraps. `pre-wrap` and
+ * `break-spaces` have no equal: Chrome draws no text that is only white space under them, so what is
+ * kept leaves it out.
+ */
+const XML_SPACE_OF: ReadonlyMap<string, "preserve" | "default" | "pre-wrap"> = new Map([
+  ["pre", "preserve"],
+  ["pre-wrap", "pre-wrap"],
+  ["break-spaces", "pre-wrap"],
+  ["normal", "default"],
+  ["nowrap", "default"],
+  ["pre-line", "default"],
 ]);
 
 /** Namespace declarations HTML ignores: dropped with no diagnostic when they have these values. */
@@ -272,33 +319,40 @@ export function sanitizeSvgElement(
   const diagnostics: SvgDiagnostic[] = [];
   const tree = keptElement(root, true, readByCaller, diagnostics);
   // Iterative, so deeply nested markup cannot overflow the call stack. Items pop in document
-  // order, so the diagnostics are in document order too.
-  const stack: [ChildNode, SvgElement][] = [];
-  const pushChildren = (source: Element, out: SvgElement) => {
+  // order, so the diagnostics are in document order too. `wraps`: under a `pre-wrap` (`XML_SPACE_OF`).
+  const stack: [child: ChildNode, parent: SvgElement, wraps: boolean][] = [];
+  const pushChildren = (source: Element, out: SvgElement, wraps: boolean) => {
     if (out.name === "title") {
-      out.text = titleText(source, diagnostics);
+      addText(out, titleText(source, diagnostics));
       return;
     }
     for (let i = source.childNodes.length - 1; i >= 0; i--) {
-      stack.push([source.childNodes[i] as ChildNode, out]);
+      stack.push([source.childNodes[i] as ChildNode, out, wraps]);
     }
   };
-  pushChildren(root, tree);
+  pushChildren(root, tree, false);
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
-    const [child, parent] = item;
+    const [child, parent, wraps] = item;
     if (child.nodeName === "#comment") continue;
     if (child.nodeName === "#text") {
-      reportText((child as DefaultTreeAdapterTypes.TextNode).value, diagnostics);
+      const { value } = child as DefaultTreeAdapterTypes.TextNode;
+      if (!TEXT_ELEMENTS.has(parent.name)) reportText(value, diagnostics);
+      // As written, its white space too: what Chrome makes of it depends on what is around.
+      else if (!wraps || !WHITESPACE_ONLY.test(value)) addText(parent, value);
       continue;
     }
     if (!("tagName" in child)) continue;
-    if (!isKeptElement(child)) {
+    if (!isKeptElement(child) || (child.tagName === "tspan" && !TEXT_ELEMENTS.has(parent.name))) {
       reportElement(child, diagnostics);
       continue;
     }
     const kept = keptElement(child, false, readByCaller, diagnostics);
     parent.children.push(kept);
-    pushChildren(child, kept);
+    const space = kept.attributes.find((attribute) => attribute[0] === XML_SPACE);
+    const inWrap = space === undefined ? wraps : space[1] === "pre-wrap";
+    // Without the text it does not draw, it is a text that keeps its white space.
+    if (space !== undefined && inWrap) space[1] = "preserve";
+    pushChildren(child, kept, inWrap);
   }
   return { tree, markup: serializeSvg(tree), diagnostics };
 }
@@ -406,12 +460,13 @@ export function isSvgRoot(element: Element): boolean {
 /**
  * The canonical serialization: attributes sorted by name, double-quoted, with `&`, `"`, `<`, `>`
  * and a carriage return (`&#13;`) escaped; an end tag for every element; no whitespace between
- * elements; a `title`'s text with `&`, `<`, `>` and a carriage return escaped. Since `>` is always escaped in a value, the first `>` ends the root's
- * start tag (`splitSvg` relies on it).
+ * elements but a `text`'s own; the text with `&`, `<`, `>` and a carriage return escaped. Since
+ * `<` and `>` are always escaped, in a value too, each one is a tag's (`splitSvg`, `svgTitle` and
+ * `svgFontFamilies` rely on it).
  */
 export function serializeSvg(tree: SvgElement): string {
   const out: string[] = [];
-  // Iterative, so a deep tree cannot overflow the call stack. A string entry is an end tag.
+  // Iterative, so a deep tree cannot overflow the call stack. A string entry is written as it is.
   const stack: (SvgElement | string)[] = [tree];
   for (let entry = stack.pop(); entry !== undefined; entry = stack.pop()) {
     if (typeof entry === "string") {
@@ -420,10 +475,12 @@ export function serializeSvg(tree: SvgElement): string {
     }
     out.push(`<${entry.name}`);
     for (const [name, value] of entry.attributes) out.push(` ${name}="${escapeAttribute(value)}"`);
-    out.push(">", escapeText(entry.text));
+    out.push(">");
     stack.push(`</${entry.name}>`);
-    for (let i = entry.children.length - 1; i >= 0; i--)
-      stack.push(entry.children[i] as SvgElement);
+    for (let i = entry.children.length - 1; i >= 0; i--) {
+      const child = entry.children[i] as SvgContent;
+      stack.push(typeof child === "string" ? escapeText(child) : child);
+    }
   }
   return out.join("");
 }
@@ -457,17 +514,34 @@ export function svgTitle(markup: string): string | undefined {
     }
     if (depth === 1 && tag[2] === "title") {
       const start = tag.index + tag[0].length;
-      const text = markup.slice(start, markup.indexOf("<", start));
-      return text
-        .replaceAll("&#13;", "\r")
-        .replaceAll("&lt;", "<")
-        .replaceAll("&gt;", ">")
-        .replaceAll("&amp;", "&");
+      return unescapeText(markup.slice(start, markup.indexOf("<", start)));
     }
     depth++;
   }
   return undefined;
 }
+
+/**
+ * The `font-family` values canonical markup holds, each once: those its text may be drawn with, as
+ * the styles of a node are. A CSS-wide keyword names no family and is left out. Reads the tags, as
+ * `svgTitle`: a text may read `font-family="…"`, and is no tag.
+ */
+export function svgFontFamilies(markup: string): string[] {
+  // A `<` is a tag's: with no text, none is drawn in the family a path or a group kept.
+  if (!markup.includes("<text") || !markup.includes(FONT_FAMILY_START)) return [];
+  const values = new Set<string>();
+  for (const [tag] of markup.matchAll(/<[^<>]*>/g)) {
+    // A `"` is escaped in a value: this is the attribute, never a part of another's.
+    const at = tag.indexOf(FONT_FAMILY_START);
+    if (at === -1) continue;
+    const start = at + FONT_FAMILY_START.length;
+    const value = unescapeText(tag.slice(start, tag.indexOf('"', start)));
+    if (!CSS_WIDE_KEYWORD.test(value)) values.add(value);
+  }
+  return [...values];
+}
+const FONT_FAMILY_START = ' font-family="';
+const CSS_WIDE_KEYWORD = /^\s*(?:inherit|initial|unset|revert|revert-layer)\s*$/i;
 
 /**
  * A copy of `tree` whose IDs, and the references to them (`href="#id"`, `url(#id)`), start with
@@ -485,7 +559,6 @@ export function scopeSvgIds(tree: SvgElement, prefix: string): SvgElement {
       return [name, value.replaceAll(LOCAL_URL_START, (start) => `${start}${prefix}`)];
     }),
     children: [],
-    text: element.text,
   });
   // Iterative, so a deep tree cannot overflow the call stack.
   const root = copy(tree);
@@ -493,6 +566,10 @@ export function scopeSvgIds(tree: SvgElement, prefix: string): SvgElement {
   for (let item = stack.pop(); item !== undefined; item = stack.pop()) {
     const [source, target] = item;
     for (const child of source.children) {
+      if (typeof child === "string") {
+        target.children.push(child);
+        continue;
+      }
       const childCopy = copy(child);
       target.children.push(childCopy);
       stack.push([child, childCopy]);
@@ -519,7 +596,7 @@ export function svgIds(tree: SvgElement): { defined: Set<string>; used: Set<stri
         }
       }
     }
-    for (const child of element.children) stack.push(child);
+    for (const child of element.children) if (typeof child !== "string") stack.push(child);
   }
   return { defined, used };
 }
@@ -557,15 +634,27 @@ function keptElement(
       xlinkHref = attr.value;
       continue;
     }
+    if (written === XML_SPACE) {
+      // Chrome reads it on a text and its parts alone: anywhere else it changes nothing drawn.
+      if (TEXT_ELEMENTS.has(tag)) {
+        kept.set(XML_SPACE, attr.value === "preserve" ? "preserve" : "default");
+      }
+      continue;
+    }
     if (attr.namespace) {
       drop("unsupported-attribute", `\`${written}\` is not supported in an svg: dropped.`);
       continue;
     }
-    if (isRoot && readByCaller(attr.name)) continue;
-    if (!isRoot && attr.name === "style") {
-      fromStyle = styleAttributes(attr.value, tag, diagnostics);
+    if (attr.name === "style") {
+      let ofNode = false;
+      const leave = isRoot ? () => (ofNode = true) : undefined;
+      fromStyle = styleAttributes(attr.value, tag, diagnostics, leave);
+      if (ofNode && !readByCaller("style")) {
+        drop("unsupported-attribute", unsupportedAttributeMessage("style", isRoot));
+      }
       continue;
     }
+    if (isRoot && readByCaller(attr.name)) continue;
     if (!ATTRIBUTES.has(attr.name)) {
       drop("unsupported-attribute", unsupportedAttributeMessage(attr.name, isRoot));
       continue;
@@ -573,7 +662,9 @@ function keptElement(
     const refused = refusedValue(attr.name, attr.value);
     if (refused !== undefined) drop("unsupported-reference", refused);
     else if (isTokenValue(attr.name, attr.value)) drop("unsupported-token", TOKEN_MESSAGE);
-    else kept.set(attr.name, attr.value);
+    else if (attr.name === "font-family" && !isValidValue(attr.name, attr.value)) {
+      drop("unsupported-attribute", invalidMessage(attr.name, attr.value));
+    } else kept.set(attr.name, attr.value);
   }
   if (xlinkHref !== undefined) {
     const refused = refusedValue("href", xlinkHref);
@@ -590,20 +681,30 @@ function keptElement(
   }
   for (const [name, value] of fromStyle) kept.set(name, value);
   const attributes = [...kept].toSorted(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
-  return { name: tag, attributes, children: [], text: "" };
+  return { name: tag, attributes, children: [] };
+}
+
+/** Adds text at the end of `element`, joined to the text before it, as the next parse reads it. */
+function addText(element: SvgElement, text: string): void {
+  if (text === "") return;
+  const last = element.children.at(-1);
+  if (typeof last === "string") element.children[element.children.length - 1] = last + text;
+  else element.children.push(text);
 }
 
 /**
- * The presentation attributes a `style` inside the svg sets, as CSS picks them: per property, the
+ * The attributes a `style` inside the svg sets, as CSS picks them: per property, the
  * last `!important` declaration, else the last one. Only a declaration of `STYLE_PROPERTIES` whose
  * value passes the checks of an attribute and the property's grammar takes part. Any other one,
  * and what cannot be read, is dropped with a diagnostic, as Chrome ignores an invalid one: the
- * attribute of that name, if any, then stays.
+ * attribute of that name, if any, then stays. On the root, `leave` is called for each declaration
+ * that is the node's (all but `SVG_ROOT_STYLES`), which is neither kept nor reported.
  */
 function styleAttributes(
   style: string,
   tag: string,
   diagnostics: SvgDiagnostic[],
+  leave?: () => void,
 ): [string, string][] {
   const out = new Map<string, { value: string; important: boolean }>();
   const drop = (reason: SvgDiagnosticReason, declaration: string, message: string) => {
@@ -611,13 +712,27 @@ function styleAttributes(
   };
   readDeclarationList(style, {
     declaration: ({ property, value, important }) => {
+      if (leave !== undefined && !SVG_ROOT_STYLES.has(property)) {
+        leave();
+        return;
+      }
       const declaration = `${property}: ${value}`;
+      const set = (name: string, kept: string) => {
+        if (important || out.get(name)?.important !== true)
+          out.set(name, { value: kept, important });
+      };
+      const space = XML_SPACE_OF.get(asciiLowercase(value));
+      if (property === "white-space" && TEXT_ELEMENTS.has(tag) && space !== undefined) {
+        set(XML_SPACE, space);
+        return;
+      }
       if (!STYLE_PROPERTIES.has(property)) {
         drop(
           "unsupported-attribute",
           declaration,
           `\`${property}\` in a \`style\` inside an svg is not kept: only paint, stroke, opacity, ` +
-            "clip, mask and filter properties become attributes. Dropped.",
+            `clip, mask and filter properties, and ${TEXT_PROPERTIES.join(", ")}, become ` +
+            "attributes. Dropped.",
         );
         return;
       }
@@ -625,16 +740,14 @@ function styleAttributes(
       if (refused !== undefined) drop("unsupported-reference", declaration, refused);
       else if (isTokenValue(property, value)) drop("unsupported-token", declaration, TOKEN_MESSAGE);
       else if (!isValidValue(property, value)) {
-        drop(
-          "unsupported-attribute",
-          declaration,
-          `\`${value}\` is not a valid value for \`${property}\`: dropped, as the browser ignores it.`,
-        );
-      } else if (important || out.get(property)?.important !== true) {
-        out.set(property, { value, important });
-      }
+        drop("unsupported-attribute", declaration, invalidMessage(property, value));
+      } else set(property, value);
     },
     diagnostic: ({ property, value, message }) => {
+      if (leave !== undefined && !SVG_ROOT_STYLES.has(property)) {
+        leave();
+        return;
+      }
       drop(
         "unsupported-attribute",
         property === "" ? value : `${property}: ${value}`,
@@ -645,14 +758,28 @@ function styleAttributes(
   return [...out].map(([property, { value }]): [string, string] => [property, value]);
 }
 
+/** Properties whose lengths Chrome reads with no unit in the `style` of an SVG element. */
+const UNITLESS_LENGTHS: ReadonlySet<string> = new Set(["font-size", "letter-spacing"]);
+const CSS_NUMBER = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
+
 /**
- * Whether `property`'s CSS grammar accepts `value`. Not checked for `clip-path`: css-tree 3.2.1
- * refuses its `circle()` and `ellipse()` shapes, which Chrome draws.
+ * Whether `property`'s CSS grammar accepts `value`; a `font-family` is a list of names. Not checked
+ * for `clip-path`: css-tree 3.2.1 refuses its `circle()` and `ellipse()` shapes, which Chrome draws.
  */
 function isValidValue(property: string, value: string): boolean {
   if (property === "clip-path") return true;
+  if (UNITLESS_LENGTHS.has(property) && CSS_NUMBER.test(value)) {
+    return property !== "font-size" || Number(value) >= 0;
+  }
   const ast = parseCssValue(value);
-  return ast !== null && matchesGrammar(property, ast);
+  if (ast === null || !matchesGrammar(property, ast)) return false;
+  return property !== "font-family" || fontFamilyList(value) !== undefined;
+}
+
+function invalidMessage(property: string, value: string): string {
+  const quotes =
+    property === "font-family" ? " A name with a word that starts with a digit takes quotes." : "";
+  return `\`${value}\` is not a valid value for \`${property}\`: dropped, as the browser ignores it.${quotes}`;
 }
 
 function unsupportedAttributeMessage(name: string, isRoot: boolean): string {
@@ -693,6 +820,12 @@ function refusedValue(name: string, value: string): string | undefined {
   if (value.includes("/*")) {
     return "A CSS comment is not accepted in an svg attribute (one could hide what the value holds): dropped.";
   }
+  if (name === "font-family") {
+    // Its quotes are around names: what is no list of names is refused with its grammar.
+    return URL_FUNCTION.test(value)
+      ? "A `font-family` is a name, never a `url()`: dropped."
+      : undefined;
+  }
   const outside = value.replaceAll(LOCAL_URL, "");
   if (URL_FUNCTION.test(outside)) {
     return "Only a `url(#id)` reference to the same svg is kept: dropped.";
@@ -719,7 +852,7 @@ function reportText(value: string, diagnostics: SvgDiagnostic[]): void {
     reason: "unsupported-text",
     tag: "#text",
     value,
-    message: "Text outside a `title` is not rendered in an svg: dropped.",
+    message: "Text outside a `<text>` or a `title` is not rendered in an svg: dropped.",
   });
 }
 
@@ -736,6 +869,9 @@ function elementMessage(element: Element): string {
   if (tag === "feImage") {
     return "`<feImage>` is never kept: it can load an image from outside. Dropped.";
   }
+  if (tag === "tspan") {
+    return "A `<tspan>` is drawn only inside a `<text>` or another `<tspan>`: dropped with its content.";
+  }
   return `\`<${tag}>\` is not supported in an svg: dropped with its content.`;
 }
 
@@ -750,4 +886,14 @@ function escapeText(text: string): string {
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")
     .replaceAll("\r", "&#13;");
+}
+
+/** The text or the value `escapeText` or `escapeAttribute` wrote. */
+function unescapeText(text: string): string {
+  return text
+    .replaceAll("&#13;", "\r")
+    .replaceAll("&quot;", '"')
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
 }

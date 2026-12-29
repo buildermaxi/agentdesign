@@ -4,6 +4,7 @@ import {
   fontFamilyKey,
   fontFamilyList,
   fontFamilyValues,
+  nodeFontFamilies,
   type InstalledFonts,
   isGoogleFamilyName,
   MAX_FONT_NAME_LENGTH,
@@ -153,13 +154,11 @@ export function createFontRegistry(
       if (entry.meant !== undefined) meant.set(fontFamilyKey(entry.meant), entry.meant);
     };
     // A style may name tokens beside families (`var(--body), serif`): read in each mode.
-    const addStyle = (value: string | undefined) => {
-      if (value !== undefined) for (const literal of fontFamilyValues(doc, value)) add(literal);
+    const addStyle = (value: string) => {
+      for (const literal of fontFamilyValues(doc, value)) add(literal);
     };
     for (const node of Object.values(doc.nodes)) {
-      addStyle(node.styles["font-family"]);
-      if (node.type !== "Text") continue;
-      for (const { styles } of node.ranges ?? []) addStyle(styles["font-family"]);
+      for (const value of nodeFontFamilies(node)) addStyle(value);
     }
     for (const token of Object.values(doc.tokens.items)) {
       if (token.type !== "fontFamily") continue;
@@ -188,13 +187,16 @@ export function createFontRegistry(
       register();
     },
     changed(doc, patches) {
-      // A style, a part of a text's, a token, or a node added whole: text and order do not
-      // change the families.
+      // A style, a part of a text's, an icon's markup, a token, or a node added whole: text and
+      // order do not change the families.
       const may = patches.some(
         ({ path }) =>
           path[0] === "tokens" ||
           (path[0] === "nodes" &&
-            (path.length === 2 || path[2] === "styles" || path[2] === "ranges")),
+            (path.length === 2 ||
+              path[2] === "styles" ||
+              path[2] === "ranges" ||
+              path[2] === "markup")),
       );
       if (!may) return;
       read(doc, false);

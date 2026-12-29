@@ -37,6 +37,7 @@ const renderer: ChromiumRenderer = {
   capture: (request) => captured(request),
   measure: async () => ({ ok: true, elements: [] }),
   accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
+  print: async () => ({ ok: true, bytes: new Uint8Array(), pages: [] }),
   close: async () => undefined,
 };
 
@@ -388,6 +389,34 @@ test("create_file never replaces a file, and names one Untitled when asked for n
       ["broken", null],
     ]),
   );
+});
+
+test("export_file writes in the folder served alone, and a failed render leaves no file", async () => {
+  const { pageId } = await call("create_file", { name: "card" });
+  const board = { pageId, name: "B", width: 90, height: 90 };
+  const { nodeId } = await call("create_artboard", board);
+  const bytes = new Uint8Array([1, 2, 3]);
+  captured = async ({ scale }) => {
+    return { ok: true, bytes, type: "image/png", width: 90 * scale, height: 90 * scale, scale };
+  };
+  const nodeIds = [nodeId];
+  const path = join(designs, "out", "b.png");
+  const done = await call("export_file", { nodeIds, path, format: "png", scale: 3 });
+  expect(done).toMatchObject({ path, bytes: 3, width: 270, height: 270 });
+  expect(new Uint8Array(await fs.readFile(path))).toEqual(bytes);
+  for (const there of [join(outside, "b.png"), join(designs, "..", "b.png")]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    const error = await refused("export_file", { nodeIds, path: there, format: "png" });
+    expect(error).toMatchObject({ kind: "file", reason: "invalid-path" });
+  }
+  captured = async () => ({ ok: false, reason: "render-failed", message: "Gone." });
+  const other = join(designs, "out", "c.png");
+  expect(await refused("export_file", { nodeIds, path: other, format: "png" })).toMatchObject({
+    kind: "render",
+    reason: "render-failed",
+  });
+  expect(await fs.readdir(join(designs, "out"))).toEqual(["b.png"]);
+  expect((await fs.readdir(base)).toSorted()).toEqual(["assets", "designs", "outside"]);
 });
 
 test("a render that fails is the screenshot's answer", async () => {

@@ -24,6 +24,7 @@ import {
   writeDesignFile,
 } from "./asset-usage.ts";
 import { createDocumentActions } from "./document-actions.ts";
+import { createExportFiles } from "./export-files.ts";
 import type { ServedDocument } from "./document.ts";
 import type { PausedDocuments } from "./document-service.ts";
 import { readTextFile, resolvePath } from "./files.ts";
@@ -267,6 +268,7 @@ export async function startAppHost(
   function tellEveryPath(): void {
     for (const document of service.documents.list()) document.tellPath();
   }
+  const exportFiles = createExportFiles(anywhere);
   const services: ToolServices = {
     documents: {
       ...workspace.documents,
@@ -279,6 +281,7 @@ export async function startAppHost(
     assets: imageImport,
     renderer: native.renderer,
     fonts: fontService,
+    files: exportFiles,
     app: {
       version,
       open: (path) => toldAgent(workspace.app.open(path)),
@@ -317,6 +320,7 @@ export async function startAppHost(
       library,
       usage,
       images: imageImport,
+      exporting: { files: exportFiles, renderer: native.renderer, fonts: fontService },
       writeFile: files.writeFile,
       owned: true,
       prepareFolder: projects.ensureFolder,

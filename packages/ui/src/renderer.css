@@ -3787,6 +3787,32 @@ body::before {
   left: 13px;
 }
 
+.od-dialog-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.od-dialog-choice .od-segmented {
+  flex: none;
+  height: 38px;
+}
+
+.od-dialog-choice .od-segment {
+  height: 34px;
+}
+
+.od-dialog-fields > .od-dialog-problem {
+  display: flex;
+  gap: 8px;
+}
+
+.od-dialog-fields > .od-dialog-problem .od-icon {
+  flex: none;
+  margin-top: 2px;
+}
+
 /* What few need, a press away, between two lines: the second is the foot's. */
 .od-dialog-more {
   display: flex;

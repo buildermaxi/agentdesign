@@ -12,6 +12,7 @@ import {
   measureNodes,
   pageReady,
   type PageSession,
+  printNodes,
   RENDER_CONTENT_SECURITY_POLICY,
   RENDER_FONT_PATH,
   RenderError,
@@ -25,7 +26,7 @@ import { FONT_STYLESHEET_PATH } from "@opendesign/core";
  * loads a node's render page (`exportRenderPage`) and captures it through CDP. Its page is served
  * on its own scheme with its own CSP, in a session of its own; it has no preload and no IPC, and
  * JavaScript is off. The main process drives it with constant CDP commands only: it captures nodes
- * (`screenshot`), reads what Chrome computed for them (`get_computed_styles`, `lint`) and reads
+ * (`screenshot`, `export_file`), prints them as a PDF, reads what Chrome computed for them (`get_computed_styles`, `lint`) and reads
  * the page's accessibility tree (`get_accessibility_tree`).
  */
 
@@ -181,6 +182,15 @@ export function createRenderWindow(options: RenderWindowOptions): RenderWindow {
     const target: PageSession = {
       send: async (method, params) => (await cdp.sendCommand(method, params)) as unknown,
       alive: () => !contents.isDestroyed() && !contents.isCrashed() && cdp.isAttached(),
+      pdf: async () =>
+        new Uint8Array(
+          await contents.printToPDF({
+            printBackground: true,
+            preferCSSPageSize: true,
+            generateTaggedPDF: true,
+            margins: { top: 0, bottom: 0, left: 0, right: 0 },
+          }),
+        ),
     };
     try {
       // A new window never answers the command until it has loaded something.
@@ -261,6 +271,8 @@ export function createRenderWindow(options: RenderWindowOptions): RenderWindow {
       schedule(() => onPage(request.html, 1, (target) => measureNodes(target, request))),
     accessibility: (request) =>
       schedule(() => onPage(request.html, 1, (target) => accessibilityOf(target, request))),
+    print: (request) =>
+      schedule(() => onPage(request.html, 1, (target) => printNodes(target, request))),
     close() {
       closed = true;
       page = null;

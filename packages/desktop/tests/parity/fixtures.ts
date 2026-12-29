@@ -106,6 +106,22 @@ export function parityFixtures(
       ].join("")}</div>`,
     },
     {
+      name: "svg text",
+      diagnostics: ["missing-font"],
+      findings: ["missing-font"],
+      width: 360,
+      height: 300,
+      html: `<div data-od-name="Lettering" style="${row}">${[
+        SVG_ICONS.text,
+        `<svg width="300" height="50"><text x="150" y="25" text-anchor="middle" dominant-baseline="central" ` +
+          `font-family="${CACHED_FAMILY}, serif" font-size="32">Cached <tspan font-style="italic">font</tspan></text></svg>`,
+        `<svg width="300" height="50"><text y="30" font-family="'${MISSING_FAMILY}', monospace" font-size="20" ` +
+          `letter-spacing="2" font-weight="700">Missing</text></svg>`,
+        `<svg width="300" height="50"><defs><clipPath id="c"><text y="40" font-family="${CACHED_FAMILY}" ` +
+          `font-size="40">Clip</text></clipPath></defs><rect width="300" height="50" fill="#aa00aa" clip-path="url(#c)"/></svg>`,
+      ].join("")}</div>`,
+    },
+    {
       name: "backgrounds",
       findings: ["missing-image"],
       width: 480,

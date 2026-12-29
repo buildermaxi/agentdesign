@@ -13,6 +13,7 @@ import {
 } from "@opendesign/core";
 import {
   createMemoryAssetStore,
+  type ExportFiles,
   type MeasureResult,
   type Renderer,
   type RunningMcpServer,
@@ -97,6 +98,15 @@ const renderer: Renderer = {
   }),
   measure: () => measuring(),
   accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
+  print: async () => ({ ok: true, bytes: new Uint8Array([1]), pages: [{ width: 90, height: 90 }] }),
+};
+/** A disk where only `/there.png` is taken. */
+const files: ExportFiles = {
+  place: async (path) =>
+    path === "/there.png"
+      ? { ok: false, reason: "already-exists", message: "There is a file there." }
+      : { ok: true, path },
+  write: async () => ({ ok: true }),
 };
 
 beforeEach(async () => {
@@ -122,6 +132,7 @@ beforeEach(async () => {
       transactions: service.transactions,
       assets: store,
       renderer,
+      files,
     },
     port: 0,
     onCall: activity.observe,
@@ -510,6 +521,26 @@ describe("calls for one comment on two boards", () => {
     expect(toolsOf(work().requests[0]!)).toEqual(["set_styles"]);
     expect(work().failures).toEqual([{ call: 2, agent: "claude", board: second }]);
   });
+});
+
+test("a file exported is no work and no check, and ends none; one that could not be is told on its board", async () => {
+  await opened();
+  const claude = await agent("claude");
+  await claude("set_text", { nodeId: title, text: "Mine" });
+  await claude("lint", { nodeId: first, rules: ["overflow"] });
+  await until(() => saves()[0] === "saved");
+  const before = work();
+  await claude("export_file", { nodeIds: [first], path: "/new.png", format: "png" });
+  await claude("export_file", { nodeIds: [first, second], path: "/new.pdf", format: "pdf" });
+  expect(activity.calls().map(({ tool, failure }) => [tool, failure])).toEqual([
+    ["export_file", null],
+    ["export_file", null],
+    ["lint", null],
+    ["set_text", null],
+  ]);
+  expect(work()).toEqual(before);
+  await claude("export_file", { nodeIds: [first], path: "/there.png", format: "png" });
+  expect(work()).toEqual({ ...before, failures: [{ call: 5, agent: "claude", board: first }] });
 });
 
 describe("undoing one request", () => {

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { MAX_CAPTURE_SIDE } from "@opendesign/mcp";
+import { MAX_CAPTURE_SIDE, MAX_PRINT_SIDE } from "@opendesign/mcp";
 import {
   borderBox,
   type Box,
@@ -11,6 +11,7 @@ import {
   nodeSelector,
   overhang,
   planCapture,
+  planPrint,
   readAccessibility,
   readCapture,
   readElementId,
@@ -212,6 +213,39 @@ describe("planCapture", () => {
       planCapture(tall, { scale: 1, format: "webp", maxSize: MAX_CAPTURE_SIDE }),
     ).toMatchObject({ ok: true, scale: MAX_WEBP_SIDE / MAX_CAPTURE_SIDE });
     expect(planCapture(tall, { scale: 1, format: "jpeg" })).toMatchObject({ ok: true, scale: 1 });
+  });
+});
+
+test("too-large tells an export, which is never fitted, nothing of `maxSize`", () => {
+  const large = { x: 0, y: 0, width: 5000, height: 5000 };
+  const told = (request: { scale: number; maxSize?: number }) => {
+    const plan = planCapture(large, request);
+    return plan.ok ? "" : plan.message;
+  };
+  expect(told({ scale: 4 })).toEndWith("Use a smaller scale, or export a node inside.");
+  expect(told({ scale: 4, maxSize: 20_000 })).toContain("`maxSize`");
+});
+
+const content = { x: 0, y: 1000, width: 1280, height: 900 };
+const pageOf = (width: number, height: number) => planPrint({ x: 0, y: 0, width, height }, content);
+
+describe("planPrint", () => {
+  test("a page of the node's size, where it is in its content, and paper that holds it", () => {
+    const node = { x: 20.5, y: 1030, width: 390, height: 844.5 };
+    expect(planPrint(node, content)).toEqual({
+      ok: true,
+      x: 20.5,
+      y: 30,
+      width: 390,
+      height: 844.5,
+      paper: { width: 294, height: 635 },
+    });
+  });
+
+  test("none for a node with no area, or past the largest page", () => {
+    expect(pageOf(0, 10)).toMatchObject({ reason: "nothing-to-capture" });
+    expect(pageOf(MAX_PRINT_SIDE, 1)).toMatchObject({ ok: true });
+    expect(pageOf(1, MAX_PRINT_SIDE + 1)).toMatchObject({ reason: "too-large" });
   });
 });
 

@@ -274,6 +274,7 @@ export async function openRemoteProject(
     capture: async (request) => unnamed(await chromium.capture(request)),
     measure: async (request) => unnamed(await chromium.measure(request)),
     accessibility: async (request) => unnamed(await chromium.accessibility(request)),
+    print: async (request) => unnamed(await chromium.print(request)),
   };
 
   const hub = createSyncHub({

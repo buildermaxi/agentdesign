@@ -49,6 +49,7 @@ import {
   expectSchemaRefusal,
   failingHost,
   fakeApp,
+  fakeFiles,
   fakeRenderer,
   memoryFixture,
   output,
@@ -417,6 +418,7 @@ describe("images: add_image and insert_html with the image library", () => {
       app: fakeApp().app,
       fonts: createMemoryFontService([]),
       transactions: createTransactions(),
+      files: fakeFiles().files,
     });
     expect((await all.client.listTools()).tools.map((tool) => tool.name)).toEqual(
       TOOLS.map((tool) => tool.name),
@@ -2308,6 +2310,7 @@ const VALID_ARGS: Record<string, Record<string, unknown>> = {
   get_node: { nodeId: "n" },
   screenshot: { nodeId: "n" },
   export_html: { nodeId: "n" },
+  export_file: { nodeIds: ["n"], path: "/a.png", format: "png" },
   get_jsx: { nodeId: "n" },
   get_tailwind: { nodeId: "n" },
   get_tokens: {},
@@ -2375,6 +2378,7 @@ describe("host failures", () => {
       const { store } = createMemoryAssetStore();
       const { renderer, requests, measures, trees } = fakeRenderer();
       const { app } = fakeApp();
+      const { files, written } = fakeFiles();
       const fonts = createMemoryFontService([], [{ family: "Inter", faces: [] }]);
       const host = failingHost(reason);
       const { call } = await connectTo(host, {
@@ -2383,6 +2387,7 @@ describe("host failures", () => {
         app,
         fonts,
         transactions: createTransactions(),
+        files,
       });
       const needing = TOOLS.filter((tool) => tool.needs.includes("document"));
       const others = TOOLS.filter((tool) => !tool.needs.includes("document"));
@@ -2428,6 +2433,7 @@ describe("host failures", () => {
       expect(requests).toEqual([]);
       expect(measures).toEqual([]);
       expect(trees).toEqual([]);
+      expect(written.size).toBe(0);
     },
   );
 });
@@ -2442,6 +2448,7 @@ describe("annotations", () => {
       app: fakeApp().app,
       fonts: createMemoryFontService([]),
       transactions: createTransactions(),
+      files: fakeFiles().files,
     });
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).toSorted()).toEqual(
@@ -2493,6 +2500,7 @@ describe("annotations", () => {
       "delete_nodes",
       "delete_page",
       "delete_token",
+      "export_file",
       "insert_html",
       "rename_mode",
       "rename_page",
@@ -2527,6 +2535,7 @@ describe("annotations", () => {
       "insert_html",
       "open_file",
       "set_styles",
+      "set_svg",
       "set_text",
       "set_text_styles",
       "set_token",

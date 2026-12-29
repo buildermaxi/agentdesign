@@ -115,7 +115,7 @@ describe("serializeDocument and openDocument", () => {
   });
 
   test("validates the migrated file", () => {
-    // This build's documents are schema 12, so a document migrated to 13 is not valid here.
+    // This build's documents are schema 13, so a document migrated to 14 is not valid here.
     const text = JSON.stringify({ ...createDocument(), schema: 1 });
     const result = openDocument(text, {
       migrations: {
@@ -131,8 +131,9 @@ describe("serializeDocument and openDocument", () => {
         10: (file) => file,
         11: (file) => file,
         12: (file) => file,
+        13: (file) => file,
       },
-      schemaVersion: 13,
+      schemaVersion: 14,
     });
     expect(result).toMatchObject({
       ok: false,
@@ -141,13 +142,13 @@ describe("serializeDocument and openDocument", () => {
     });
   });
 
-  test("this build's migrations take a schema 1 to 11 file to 12: artboards in a row, no comment, nothing else changed", () => {
+  test("this build's migrations take a schema 1 to 12 file to 13: artboards in a row, no comment, nothing else changed", () => {
     // A schema 1 file holds no image, a schema 2 file no Svg, a schema 3 file no second-wave style,
     // no file before 5 an artboard position, and no file before 6 a comment.
     const w = workspace();
     w.text(w.frame(w.page()), "Hello");
     const doc = w.doc;
-    expect(SCHEMA_VERSION).toBe(12);
+    expect(SCHEMA_VERSION).toBe(13);
     const older = (schema: number) => {
       const file = JSON.parse(serializeDocument(doc)) as {
         schema: number;
@@ -173,6 +174,7 @@ describe("serializeDocument and openDocument", () => {
     expect(openDocument(older(9))).toEqual({ ok: true, document: doc, migratedFrom: 9 });
     expect(openDocument(older(10))).toEqual({ ok: true, document: doc, migratedFrom: 10 });
     expect(openDocument(older(11))).toEqual({ ok: true, document: doc, migratedFrom: 11 });
+    expect(openDocument(older(12))).toEqual({ ok: true, document: doc, migratedFrom: 12 });
   });
 
   test("7 → 8 writes each token of an Svg's markup as its value in the first mode", () => {

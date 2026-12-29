@@ -6,6 +6,10 @@ import {
   type AgentServerStatus,
   type CachedFontFace,
   connectSnippet,
+  EXPORT_EXTENSIONS,
+  type ExportFormat,
+  type ExportOutcome,
+  type ExportRequest,
   type InstalledFonts,
   type HostList,
   MAIN_ACTIONS,
@@ -60,6 +64,7 @@ import {
   WebContentsView,
 } from "electron";
 import { readFileSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
@@ -162,6 +167,12 @@ export type AppOptions = {
    */
   chooseBundlePath?: (suggested: string) => Promise<string | null>;
   /**
+   * Picks where Export… writes, `suggested` first, or the folder of several images: the system's
+   * dialogs unless given. `null`: nothing was picked.
+   */
+  chooseExportPath?: (suggested: string, format: ExportFormat) => Promise<string | null>;
+  chooseExportFolder?: (current: string) => Promise<string | null>;
+  /**
    * Picks where an opened bundle's design goes when `suggested`, next to the bundle, is taken
    * (`problem` says why): the system's save dialog unless given. `null`: nothing was picked.
    */
@@ -193,6 +204,14 @@ export type AppOptions = {
 
 /** What a bundle is saved as. */
 const BUNDLE_FILTERS = [{ name: "agentdesign bundle", extensions: ["zip"] }];
+
+/** What a person exports to, by its format. */
+const EXPORT_NAMES: Readonly<Record<ExportFormat, string>> = {
+  png: "PNG image",
+  jpeg: "JPEG image",
+  webp: "WebP image",
+  pdf: "PDF document",
+};
 
 /** The image types the Replace dialog offers: those the library accepts. */
 const IMAGE_FILTERS = [
@@ -477,6 +496,13 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
             page.channel.tell({ type: "document", path: at });
           }
           return onState?.(message);
+        case "export-nodes": {
+          const { id, request } = message;
+          void exportFrom(page, request).then((outcome) =>
+            page.channel.send({ type: "exported", id, outcome }),
+          );
+          return;
+        }
         case "choose-image":
         case "add-image":
         case "resolve-images":
@@ -510,6 +536,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if (!contents.isDestroyed()) contents.close();
       },
     };
+  }
+
+  /** Exports nodes of the document `page` shows. The page is always answered: it waits for it. */
+  async function exportFrom(page: Page, request: ExportRequest): Promise<ExportOutcome> {
+    try {
+      const tab = tabs.list().find((open) => open.page === page);
+      return await fileActions.exportNodes(tab?.id ?? -1, request);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      return { ok: false, reason: "failed", message };
+    }
   }
 
   /** The page of a document's tab. Shown by `onShow`. */
@@ -1166,6 +1203,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const fileActions: FileActions = createFileActions({
     tabs,
     act: requests.act,
+    isThere: (path) =>
+      lstat(path).then(
+        () => true,
+        () => false,
+      ),
     isBundle: isBundlePath,
     choosePath:
       options.chooseFilePath ??
@@ -1180,6 +1222,24 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         saveDialog(suggested, BUNDLE_FILTERS, {
           properties: ["createDirectory", "showOverwriteConfirmation"],
         })),
+    chooseExportPath:
+      options.chooseExportPath ??
+      ((suggested, format) => {
+        const extensions = EXPORT_EXTENSIONS[format].map((extension) => extension.slice(1));
+        return saveDialog(suggested, [{ name: EXPORT_NAMES[format], extensions }], {
+          properties: ["createDirectory", "showOverwriteConfirmation"],
+        });
+      }),
+    chooseExportFolder:
+      options.chooseExportFolder ??
+      (async (current) => {
+        const chosen = await dialog.showOpenDialog(window, {
+          defaultPath: current,
+          buttonLabel: "Export",
+          properties: ["openDirectory", "createDirectory"],
+        });
+        return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+      }),
     chooseDesignPath:
       options.chooseDesignPath ??
       ((suggested) => saveDialog(suggested, design, { properties: ["createDirectory"] })),
@@ -1206,6 +1266,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       unavailable: () => told.unavailable,
       openPath,
       exportBundle: () => fileActions.exportBundle(),
+      askExport: () => tabs.active?.page.channel.send({ type: "export-ask" }),
       newFile: () => void tabs.create(),
       rename() {
         if (tabs.active !== null) editTabName(tabs.active.id);
@@ -1370,6 +1431,8 @@ function setUpMenu(
     unavailable(): readonly MainActionId[];
     openPath(path: string): Promise<boolean>;
     exportBundle(): Promise<void>;
+    /** The document shown asks what to export. */
+    askExport(): void;
     newFile(): void;
     rename(): void;
     /** Opens the Agents panel, or closes it. */
@@ -1410,6 +1473,7 @@ function setUpMenu(
     rename: () => files.rename(),
     "move-to": () => files.moveTo(),
     "save-copy": () => files.saveCopy(),
+    export: () => files.askExport(),
     "export-bundle": () => void files.exportBundle(),
     undo() {
       const page = files.edited();
@@ -1475,6 +1539,7 @@ const FILE_ACTIONS: readonly MainActionId[] = [
   "rename",
   "move-to",
   "save-copy",
+  "export",
   "export-bundle",
 ];
 /** What a field takes, even one that asks to sign in. */

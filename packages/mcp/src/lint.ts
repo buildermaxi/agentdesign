@@ -1,4 +1,5 @@
 import {
+  artboardOf,
   assetHash,
   backgroundAssetReferences,
   childrenIndex,
@@ -10,6 +11,7 @@ import {
   type Node,
   type NodeId,
   type ParentId,
+  nodeFontFamilies,
 } from "@opendesign/core";
 import { over, parseComputedColor, relativeLuminance, type Rgba, sameColor } from "./color.ts";
 import { FILTERING, type MeasuredBox, TRANSFORMING } from "./offset-box.ts";
@@ -186,7 +188,7 @@ export type LintNode = {
   /** The `url(asset://…)` of its `background-image` style, as the document holds them. */
   backgrounds: string[];
   /**
-   * The families its own `font-family` style means, then those of its parts of text (`fontsOf`):
+   * The families its own `font-family` style means, those of its parts of text or of its markup (`fontsOf`):
    * none when it sets none, or only generic families.
    */
   fonts: string[];
@@ -1185,16 +1187,12 @@ export function fontOf(doc: Document, node: Node): string | null {
 }
 
 /**
- * The families a node means, by its own `font-family` then by its parts of text's, each once (by
- * `fontFamilyKey`), in that order.
+ * The families a node means, by each `font-family` it is written with (`nodeFontFamilies`), each
+ * once (by `fontFamilyKey`), in that order.
  */
 export function fontsOf(doc: Document, node: Node): string[] {
-  const values = [node.styles["font-family"]];
-  if (node.type === "Text") {
-    for (const { styles } of node.ranges ?? []) values.push(styles["font-family"]);
-  }
   const families = new Map<string, string>();
-  for (const value of values) {
+  for (const value of nodeFontFamilies(node)) {
     const family = familyOf(doc, value);
     if (family !== null && !families.has(fontFamilyKey(family))) {
       families.set(fontFamilyKey(family), family);
@@ -1319,6 +1317,15 @@ export function subtree(
     for (let i = own.length - 1; i >= 0; i--) stack.push(own[i] as NodeId);
   }
   return ids;
+}
+
+/** Every node of the artboards holding those of `ids` that `doc` has: what a capture renders. */
+export function artboardNodes(doc: Document, ids: readonly string[]): string[] {
+  const boards = new Set(
+    ids.filter((each) => Object.hasOwn(doc.nodes, each)).map((each) => artboardOf(doc, each)),
+  );
+  const children = childrenIndex(doc);
+  return [...boards].flatMap((board) => subtree(doc, board, children));
 }
 
 /** What may paint the glyphs of a part of a text, whatever the color of its node. */

@@ -92,6 +92,12 @@ export {
   type FileResult,
   type LastSave,
 } from "./app.ts";
+export {
+  type ExportDiagnostic,
+  type ExportFiles,
+  type ExportServices,
+  exportToFile,
+} from "./export-file.ts";
 export { type AccessibilityEntry, cutAccessibilityTree } from "./accessibility.ts";
 export { contrastRatio, parseComputedColor, type Rgba, toHex, relativeLuminance } from "./color.ts";
 export { type Bitmap, decodePng } from "./png.ts";
@@ -216,10 +222,13 @@ export {
   DEFAULT_CAPTURE_QUALITY,
   DEFAULT_CAPTURE_SIZE,
   MAX_CAPTURE_SIDE,
+  MAX_PRINT_SIDE,
   MAX_SCREENSHOT_NODES,
   type MeasuredElement,
   type MeasureRequest,
   type MeasureResult,
+  type PrintRequest,
+  type PrintResult,
   type Renderer,
   type RenderPage,
 } from "./renderer.ts";

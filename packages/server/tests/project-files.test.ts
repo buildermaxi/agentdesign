@@ -73,6 +73,13 @@ beforeEach(async () => {
 });
 afterEach(() => fs.rm(base, { recursive: true, force: true }));
 
+test("a font only an svg's markup names is taken too (#7)", async () => {
+  const lettered = `<svg><text font-family="Nowhere, &quot;Karla&quot;">Logo</text></svg>`;
+  await fs.writeFile(join(designs, "c.opendesign"), designWith([], [], lettered));
+  const { text } = await run("project", "import", "Shop", "--fonts", app.fonts);
+  expect(text).toContain("fonts Redacted, Karla");
+});
+
 test("a project takes the images and fonts its designs use, no other, and says what is missing", async () => {
   const own = at("data/projects", project);
   const asked = ["project", "import", "Shop", "--assets", app.assets, "--fonts", app.fonts];

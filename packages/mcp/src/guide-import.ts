@@ -116,12 +116,15 @@ const inserting = (addsImages: boolean) => [
       "any other `url()` loses its declaration (`unsupported-value`).",
   "- **Icons**: an inline `<svg>` is one Svg node. Its root's `style` and `data-od-*` attributes " +
     "are the node's; the rest is its markup, sanitized, as set_svg does too. Kept: " +
-    `${[...SVG_ELEMENTS].join(", ")}, with geometry, paint, stroke, gradient, filter and \`id\` ` +
-    "attributes. A `style` inside it becomes presentation attributes. Dropped, each with a " +
+    `${[...SVG_ELEMENTS].join(", ")}, with geometry, paint, stroke, gradient, filter, text (\`font-family\`, \`font-size\`, ` +
+    "`font-weight`, `font-style`, `letter-spacing`, `text-anchor`, `dominant-baseline`, " +
+    "`xml:space`) and `id` attributes. A `style` inside it becomes these presentation attributes " +
+    "(`white-space` becomes `xml:space`; write the longhands of `font`). A family it names counts " +
+    "as one of a style: put quotes around a name with a word that starts with a digit. Dropped, each with a " +
     "diagnostic: any other element with its content (`script`, `style`, `foreignObject`, " +
-    "`image`, `a`, `feImage`, animations), `on*` attributes, an `href` but to an `#id` of the " +
+    "`image`, `a`, `textPath`, `feImage`, animations), `on*` attributes, an `href` but to an `#id` of the " +
     "same svg, a `url()` but `url(#id)` (quoted or not), a value with a backslash, a CSS comment " +
-    "or any other quoted string, and any token. Draw with `currentColor`, and put the token in the node's `color`.",
+    "or any other quoted string but a family's name, and any token. Draw with `currentColor`, and put the token in the node's `color`.",
 ];
 
 export function importTopic({ references, services }: Connection): string[] {

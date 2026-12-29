@@ -17,7 +17,8 @@ type Props = Record<string, unknown> | null;
 
 /** SVG attributes React writes in camel case: the others keep their name (`viewBox`). */
 const HYPHENATED =
-  /^(?:(?:fill|stroke|stop|flood)[A-Z]|clip(?:Path|Rule)$|colorInterpolationFilters$)/;
+  /^(?:(?:fill|stroke|stop|flood|font)[A-Z]|clip(?:Path|Rule)$|(?:colorInterpolationFilters|letterSpacing|textAnchor|dominantBaseline)$)/;
+const RENAMED: Readonly<Record<string, string>> = { className: "class", xmlSpace: "xml:space" };
 const hyphens = (name: string) => name.replaceAll(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 const escape = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
@@ -36,7 +37,7 @@ function createElement(tag: string, props: Props, ...children: Child[]): Rendere
     }
     if (typeof value !== "string") throw new Error(`${name} is no string.`);
     if (name.includes("-") || name === "class") throw new Error(`React takes no \`${name}\`.`);
-    const written = name === "className" ? "class" : HYPHENATED.test(name) ? hyphens(name) : name;
+    const written = RENAMED[name] ?? (HYPHENATED.test(name) ? hyphens(name) : name);
     html += ` ${written}="${escape(value)}"`;
   }
   const content = children.map((child) =>

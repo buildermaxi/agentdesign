@@ -1,3 +1,5 @@
+import type { PrintSheet } from "@opendesign/core";
+
 /**
  * The service `screenshot` captures and `get_computed_styles` measures through: in the app, the
  * hidden render window of the main process; in `agentdesign serve`, a headless Chromium; in the
@@ -113,7 +115,27 @@ export type Renderer = {
    * whole (`timeout`, `unknown-node`, `render-failed`).
    */
   accessibility(request: AccessibilityRequest): Promise<AccessibilityResult>;
+  /**
+   * Renders `request.html` as `capture` does, in the same queue and time limit, and prints it as a
+   * PDF: a page for each sheet, of the size of its node's box. Fails only as a whole.
+   */
+  print(request: PrintRequest): Promise<PrintResult>;
 };
+
+/** The most CSS pixels on a side of a page: 14,400 points, past which PDF readers show none. */
+export const MAX_PRINT_SIDE = 19_200;
+
+/** What `export_file` asks of a page of `exportPrintPage`, with the sheets it gave. */
+export type PrintRequest = RenderPage & { sheets: readonly PrintSheet[] };
+
+export type PrintResult =
+  | {
+      ok: true;
+      bytes: Uint8Array;
+      /** The size of each page, in order, in CSS pixels: 96 of them make an inch. */
+      pages: { width: number; height: number }[];
+    }
+  | CaptureFailure;
 
 /** What `get_accessibility_tree` asks of one render page. */
 export type AccessibilityRequest = RenderPage & {

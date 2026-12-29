@@ -860,6 +860,35 @@ describe("the files of the machine", () => {
     }
   });
 
+  test("no agent has a file exported there, whatever its access", async () => {
+    const { shop } = remote.projects;
+    await sameDesign(remote);
+    const folder = remote.folder("shop");
+    /** The server's own data is not where one would be asked for. */
+    const files = async () =>
+      (await fs.readdir(remote.base, { recursive: true }))
+        .filter((each) => !each.startsWith("data"))
+        .toSorted();
+    const before = await files();
+    for (const role of ["write", "read"] as const) {
+      const { token } = remote.token("agent", role, { shop: role });
+      // oxlint-disable-next-line no-await-in-loop -- one access after the other
+      const agent = await remote.agent(token, shop);
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      const { tools } = await agent.client.listTools();
+      expect(JSON.stringify(tools)).not.toContain("export_file");
+      expect(agent.client.getInstructions()).toContain("No image or PDF file is written here");
+      for (const path of [join(folder, "a.png"), join(remote.base, "a.png"), "a.png"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const error = await refused(agent, "export_file", { nodeIds: ["n"], path, format: "png" });
+        expect(error).toMatchObject({ kind: "host", reason: "not-served" });
+        expect(error.message).toContain("No image or PDF file is written here");
+        expect(error.message).not.toContain(remote.base);
+      }
+    }
+    expect(await files()).toEqual(before);
+  });
+
   test("a design whose file became a link is opened no more", async () => {
     const { shop } = remote.projects;
     await sameDesign(remote);

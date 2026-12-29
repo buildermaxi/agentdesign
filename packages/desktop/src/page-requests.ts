@@ -101,6 +101,7 @@ const ABSENT: Partial<Record<HostAction, string>> = {
   "delete-images": "delete images",
   "empty-library": "delete images",
   "add-font": "download fonts",
+  "export-nodes": "export images and PDFs",
   "add-images": "download images",
   "font-families": "download fonts",
 };

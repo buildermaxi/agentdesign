@@ -153,6 +153,35 @@ describe("exportJsx", () => {
     });
   });
 
+  test("the text of an icon keeps its parts, its order and its white space", () => {
+    const { w, ids } = design(
+      `<svg><text font-family="'Open Sans', serif" style="white-space: pre">Pay <tspan dy="4">{now}</tspan>` +
+        `later</text><text text-anchor="middle">One</text></svg>`,
+    );
+    expect(done(exportJsx(w.doc, ids[0])).code).toBe(`export function Icon() {
+  return (
+    <svg>
+      <text fontFamily="'Open Sans', serif" xmlSpace="preserve">
+        {"Pay "}
+        <tspan dy="4">{"{now}"}</tspan>
+        later
+      </text>
+      <text textAnchor="middle">One</text>
+    </svg>
+  );
+}
+`);
+  });
+
+  test("the family of an icon's own root is not reset in Tailwind", () => {
+    const [plain, named] = ["", ` font-family="monospace"`].map((attributes) => {
+      const { w, ids } = design(`<svg${attributes}><text>a</text></svg>`);
+      return done(exportTailwind(w.doc, ids[0])).code;
+    });
+    expect(plain).toContain("[font-family:initial]");
+    expect(named).not.toContain("[font-family:");
+  });
+
   test("a text comes back as it is, whatever JSX reads in it", () => {
     const texts = [
       "{braces} <b>&amp;</b> \"quotes\" 'and' \\n",
