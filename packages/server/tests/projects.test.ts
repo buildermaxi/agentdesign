@@ -24,11 +24,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { writeFileAtomic } from "../src/atomic-write.ts";
 import { backupBeforeMigration, readTextFile } from "../src/files.ts";
-import { openProjects, type ProjectsOptions } from "../src/projects.ts";
+import { openProjects, type Projects, type ProjectsOptions } from "../src/projects.ts";
 import { openThumbnails } from "../src/thumbnails.ts";
 
 const folders: string[] = [];
+const openedProjects: Projects[] = [];
 afterEach(async () => {
+  // A listing or an opening saves the record without waiting for it: a folder being removed must
+  // not get its file (#54).
+  await Promise.all(openedProjects.splice(0).map((projects) => projects.settled()));
   await Promise.all(
     folders.splice(0).map((folder) => rm(folder, { recursive: true, force: true })),
   );
@@ -39,6 +43,13 @@ async function temporary(): Promise<string> {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "opendesign-projects-")));
   folders.push(folder);
   return folder;
+}
+
+/** `openProjects`, its record's writes waited for before the test's folders go. */
+async function openTestProjects(options: ProjectsOptions): Promise<Projects> {
+  const projects = await openProjects(options);
+  openedProjects.push(projects);
+  return projects;
 }
 
 /** A document of `pages` pages, the first holding an artboard when `artboard`. */
@@ -82,7 +93,7 @@ async function setUp(options: Partial<ProjectsOptions> = {}) {
   const trashed: string[] = [];
   const recorded: string[] = [];
   let clock = Date.parse("2026-12-14T10:00:00.000Z");
-  const projects = await openProjects({
+  const projects = await openTestProjects({
     recordPath: join(root, "projects.json"),
     defaultFolder: folder,
     knownFiles: () => knownFiles,
@@ -174,7 +185,7 @@ describe("the projects Home lists", () => {
     s.projects.opened(join(s.folder, "Ciel.opendesign"));
     await s.projects.setFolder(s.elsewhere);
     await s.projects.settled();
-    const again = await openProjects({
+    const again = await openTestProjects({
       recordPath: join(s.root, "projects.json"),
       defaultFolder: s.folder,
       knownFiles: () => [join(s.folder, "Ciel.opendesign")],
@@ -489,7 +500,7 @@ describe("review of #166: what Home lists and acts on", () => {
     expect(listed.find((entry) => entry.name === "Change")?.missing).toBe(true);
     // Across a restart too: the app quits once the record's writes ended.
     await s.projects.settled();
-    const again = await openProjects({
+    const again = await openTestProjects({
       recordPath: join(s.root, "projects.json"),
       defaultFolder: s.folder,
       knownFiles: () => s.knownFiles,
