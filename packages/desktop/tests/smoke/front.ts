@@ -6,6 +6,7 @@
 // after the window went away says it did.
 
 import { app, type BrowserWindow } from "electron";
+import type { FrontState } from "../../../../scripts/smoke-report.ts";
 import type { RunningApp } from "../driver.ts";
 
 /** How long the window may take to show before the run ends: nothing could be checked. */
@@ -41,6 +42,14 @@ export function keepInFront(running: RunningApp): void {
 /** Whether the window manager refuses the window the focus. */
 export function focusRefused(): boolean {
   return focusGiven === false;
+}
+
+/** Where the window is now, for the report of a failure: `undefined` once it closed. */
+export function frontState(): FrontState | undefined {
+  const window = openWindow();
+  if (window === undefined) return undefined;
+  const visible = window.isVisible() && !window.isMinimized();
+  return { visible, focused: window.isFocused(), focusRefused: focusRefused() };
 }
 
 /** The window watched, or `undefined` once it closed (the last check of a run closes it). */

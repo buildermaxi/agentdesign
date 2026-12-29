@@ -31,7 +31,6 @@ import {
   isRejection,
   fontFamilyKey,
   isAssetReference,
-  getPages,
   HISTORY_LIMIT,
   MAX_BATCH_ENTRIES,
   MAX_COMMENT_LENGTH,
@@ -64,6 +63,7 @@ import {
   FILE_EXTENSION,
   type FileResult,
 } from "./app.ts";
+import { type DocumentSummary, summarizeDocument } from "./document-info.ts";
 import {
   type AssetStore,
   type ImageFailure,
@@ -135,6 +135,7 @@ import {
   subtree,
   withArtboardWidth,
 } from "./lint.ts";
+import { MAX_MEASURED_ARTBOARDS, measureTree } from "./measured-tree.ts";
 import { checkProperties, MAX_MEASURE_NODES, type MeasuredNode, measureNodes } from "./measure.ts";
 import {
   CAPTURE_FORMATS,
@@ -176,7 +177,7 @@ export const FALLBACK_AGENT_ID = "unnamed-agent";
 export const SERVER_INSTRUCTIONS = [
   "agentdesign edits a design document: pages hold artboards, which hold HTML-like nodes with inline styles. The user sees every change on their canvas.",
   "Call get_guide once before your first write: how to work here, and the exact CSS subset. Its other topics: `review` (how to check a design), `lint` (what its rules check), `devices` (artboard sizes, status bar), `import` (porting HTML or JSX from another tool).",
-  'Read before you write: get_tree gives pages, artboards and node IDs, find_nodes searches, get_node gives styles. When the user says "this" or "the selection", call get_selection.',
+  'Read before you write: get_document_info gives pages, artboards, fonts and tokens, get_tree goes deeper, find_nodes searches, get_node gives styles. When the user says "this" or "the selection", call get_selection.',
   `Write in small pieces: insert one section with insert_html, check it, then go on. Reuse what exists: <${CLONE_TAG} node="ID"></${CLONE_TAG}> in the HTML copies a subtree. Use tokens (get_tokens, set_tokens) as var(--name) for colors and sizes that repeat.`,
   "Always read the `diagnostics` a write returns: what the document does not support is listed there, never silently dropped. Fix it or tell the user.",
   "Check each section before the next: screenshot it and look at the image, then run lint, and fix what they show with small writes, never by starting over.",
@@ -1366,7 +1367,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       "subtree of `nodeId`. An entry has `id`, `name` (`named: false`: derived), " +
       "`type`, `tag`, `childCount`, a " +
       `Text's \`text\` (past ${TREE_TEXT_LIMIT} characters, cut with \`textCut: true\`), and ` +
-      "`children` down to `depth`.",
+      "`children` down to `depth`; an artboard, `x`, `y`, `width` and `height` (`null`: left to " +
+      "its content, `measure` tells).",
     inputSchema: z.strictObject({
       nodeId: id("A page or a node. Default: every page.").optional(),
       depth: z
@@ -1375,9 +1377,27 @@ export const TOOLS: readonly ToolDefinition[] = [
         .max(MAX_TREE_DEPTH)
         .optional()
         .describe(`Levels of children. Default ${DEFAULT_TREE_DEPTH}.`),
+      measure: z
+        .boolean()
+        .optional()
+        .describe(
+          "Adds each node's `box` as rendered, from its artboard's corner (`null`: hidden). At " +
+            `most ${MAX_MEASURED_ARTBOARDS} artboards.`,
+        ),
     }),
-    run: async ({ nodeId, depth }, { host }) => {
-      const tree = await host.tree(nodeId, depth ?? DEFAULT_TREE_DEPTH);
+    run: async ({ nodeId, depth = DEFAULT_TREE_DEPTH, measure = false }, context) => {
+      const { host, renderer, fonts } = context;
+      if (measure) {
+        if (renderer === undefined) return noRenderWindow();
+        const read = await host.read();
+        if (!read.ok) return hostError(read);
+        const measured = await measureTree(read.document, nodeId, depth, renderer, fonts);
+        if (measured.ok) {
+          return { ok: true, output: withDiagnostics(measured.tree, measured.diagnostics) };
+        }
+        return measured.kind === "read" ? readError(measured) : renderError(measured);
+      }
+      const tree = await host.tree(nodeId, depth);
       if (!tree.ok) return tree.reason === "unknown-node" ? readError(tree) : hostError(tree);
       return { ok: true, output: "pages" in tree ? { pages: tree.pages } : { node: tree.node } };
     },
@@ -2109,11 +2129,12 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       "Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), " +
       "and `document`: `file`, else the only open file, else the active one " +
-      "(or null), with `name`, `path`, `schema`, `pages`, `nodeCount`, `tokenCount` and " +
-      "`lastSave` (`ok: false`: last changes not on disk). Headless: also " +
-      `\`session\` and \`drafts\` (${see("workflow")}).`,
+      "(or null): `name`, `path`, `schema`, `pages` with their `artboards` (place, size), " +
+      "`fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and " +
+      "`lastSave` (`ok: false`: last changes not on disk). Long lists are cut and flagged. " +
+      `Headless: also \`session\` and \`drafts\`. In full: ${see("workflow")}.`,
     inputSchema: z.strictObject({}),
-    run: async (_, { host, document, documents, app, author }) => {
+    run: async (_, { host, document, documents, app, author, renderer, fonts }) => {
       if (app === undefined) return fileError({ reason: "read-failed", message: NO_APP });
       const file = (await document?.file()) ?? null;
       if (document !== null && document.path !== null && file === null) {
@@ -2125,6 +2146,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (read?.ok === false) return hostError(read);
       const points = file?.session === undefined ? null : await host.checkpoints(author);
       if (points?.ok === false) return hostError(points);
+      const about =
+        read === null ? null : await summarizeDocument(read.document, { renderer, fonts });
       const active = documents.active();
       const tabs = documents
         .list()
@@ -2135,14 +2158,17 @@ export const TOOLS: readonly ToolDefinition[] = [
         );
       return {
         ok: true,
-        output: {
-          appVersion: app.version,
-          tabs,
-          document:
-            file === null || read === null
-              ? null
-              : documentInfo(file, read.document, points?.checkpoints.length ?? 0),
-        },
+        output: withDiagnostics(
+          {
+            appVersion: app.version,
+            tabs,
+            document:
+              file === null || read === null || about === null
+                ? null
+                : documentInfo(file, read.document, about.summary, points?.checkpoints.length ?? 0),
+          },
+          about?.diagnostics ?? [],
+        ),
       };
     },
   }),
@@ -2660,20 +2686,14 @@ const nameOf = ({ path, name }: { path: string | null; name?: string }) =>
   name ?? basename(path ?? "");
 
 /** `checkpoints`: how many the caller has in this session of the file. */
-function documentInfo(file: AppFile, doc: Document, checkpoints: number) {
+function documentInfo(file: AppFile, doc: Document, summary: DocumentSummary, checkpoints: number) {
   const { session, drafts = [] } = file;
-  const children = childrenIndex(doc);
   return {
     name: nameOf(file),
     path: file.path,
     schema: doc.schema,
-    pages: getPages(doc).map((pageId) => ({
-      id: pageId,
-      name: doc.pages[pageId]?.name ?? "",
-      artboards: children.get(pageId)?.length ?? 0,
-    })),
+    ...summary,
     nodeCount: Object.keys(doc.nodes).length,
-    tokenCount: Object.keys(doc.tokens.items).length,
     lastSave: file.lastSave,
     ...(session === undefined ? {} : { session: { ...session, checkpoints } }),
     ...(drafts.length === 0 ? {} : { drafts }),
@@ -3310,12 +3330,12 @@ function firstModeOf(doc: Document): string | undefined {
   return doc.tokens.modes[0];
 }
 
-/** `output` with the font diagnostics of a capture, when there are. */
-function withDiagnostics<T extends object>(
+/** `output` with the diagnostics of what it rendered, when there are. */
+function withDiagnostics<T extends object, D>(
   output: T,
-  late: readonly FontDiagnostic[],
-): T | (T & { diagnostics: FontDiagnostic[] }) {
-  return late.length === 0 ? output : { ...output, diagnostics: [...late] };
+  diagnostics: readonly D[],
+): T | (T & { diagnostics: D[] }) {
+  return diagnostics.length === 0 ? output : { ...output, diagnostics: [...diagnostics] };
 }
 
 /**

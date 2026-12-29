@@ -61,12 +61,17 @@ function document() {
     width: 10,
     height: 10,
   }).nodeId;
-  run("createArtboard", { pageId: home, name: "B", width: 10, height: 10 });
+  const other = run<{ nodeId: string }>("createArtboard", {
+    pageId: home,
+    name: "B",
+    width: 10,
+    height: 10,
+  }).nodeId;
   run("insertHtml", { parent: board, html: "<p>x</p>" });
   const empty = run<{ pageId: string }>("createPage", { name: "Empty" }).pageId;
   run("setToken", { name: "--a", type: "color", value: "red" });
   run("setToken", { name: "--b", type: "dimension", value: "8px" });
-  return { host, home, empty };
+  return { host, home, empty, a: board, b: other };
 }
 
 /** `host` as the only open document, at `FILE`. */
@@ -76,7 +81,7 @@ describe("get_document_info", () => {
   const TABS = [{ path: "/work/Wallet.opendesign", name: "Wallet.opendesign", active: true }];
 
   test("the open file and its document: pages with their artboards, counts, schema, last save", async () => {
-    const { host: inner, home, empty } = document();
+    const { host: inner, home, empty, a, b } = document();
     // Read in the opening the app says.
     const reads: unknown[] = [];
     const host: DocumentHost = {
@@ -94,12 +99,24 @@ describe("get_document_info", () => {
         name: "Wallet.opendesign",
         path: "/work/Wallet.opendesign",
         schema: SCHEMA_VERSION,
+        pageCount: 2,
         pages: [
-          { id: home, name: "Home", artboards: 2 },
-          { id: empty, name: "Empty", artboards: 0 },
+          {
+            id: home,
+            name: "Home",
+            artboardCount: 2,
+            artboards: [
+              { id: a, name: "A", x: 0, y: 0, width: 10, height: 10 },
+              { id: b, name: "B", x: 90, y: 0, width: 10, height: 10 },
+            ],
+          },
+          { id: empty, name: "Empty", artboardCount: 0, artboards: [] },
         ],
-        nodeCount: 3,
+        fontCount: 0,
+        fonts: [],
         tokenCount: 2,
+        tokens: { types: { color: 1, dimension: 1 }, modeCount: 1, modes: ["default"] },
+        nodeCount: 3,
         lastSave: { ok: false, message: "disk full" },
       },
     });

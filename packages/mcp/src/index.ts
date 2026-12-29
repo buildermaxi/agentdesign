@@ -118,6 +118,8 @@ export {
   runLint,
   withArtboardWidth,
 } from "./lint.ts";
+export { INFO_NAME_LIMIT, MAX_INFO_ENTRIES } from "./document-info.ts";
+export { MAX_MEASURED_ARTBOARDS } from "./measured-tree.ts";
 export {
   INHERITED_TEXT_PROPERTIES,
   RARE_TEXT_PROPERTIES,

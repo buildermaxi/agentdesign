@@ -7,7 +7,9 @@
 // `--remote=<run> --port=<port> --folder=<folder>`, one on a server of another machine. Google
 // Fonts families come from `--font-server=<origin>`, a local stand-in `scripts/smoke.ts` runs, into the cache `--fonts-dir=<folder>`; with
 // `--fonts-offline=<folder>`, it checks an app started on that cache once the stand-in is gone.
-// With `--only=<group>,<group>`, the main run is that of these groups of checks alone.
+// With `--only=<group>,<group>`, the main run is that of these groups of checks alone. Each run writes
+// what it ran to `--report=<file>`: `scripts/smoke.ts` compares it with `scripts/smoke-plan.ts`, where a
+// new group is to be written too.
 
 import {
   createDocument,
@@ -48,6 +50,7 @@ import {
   type Box,
   check,
   closeAll,
+  endReport,
   execute,
   inBlockFlow,
   live,
@@ -56,10 +59,11 @@ import {
   newFile,
   openedDocument,
   openFile,
-  results,
+  reportTo,
   sameBox,
   skipChecks,
   snapshot,
+  startGroup,
   typed,
   waitFor,
   waitForCamera,
@@ -75,6 +79,7 @@ import { editorChecks } from "./editor.ts";
 import { fileChecks, pickPath } from "./files.ts";
 import { frontChecks } from "./front-checks.ts";
 import { keepInFront, paintWhenCovered } from "./front.ts";
+import { writeGeometry } from "./geometry.ts";
 import { gestureChecks } from "./gestures.ts";
 import { tabChecks } from "./tabs.ts";
 import { textChecks } from "./text.ts";
@@ -132,8 +137,6 @@ const PHOTO = join(DIST, "../packages/core/tests/fixtures/images/photo.png");
 const EXTRA_IMAGE = join(DIST, "../packages/core/tests/fixtures/images/image.gif");
 /** The record of the shared trace on the memory host. */
 const HOST_TRACE = join(DIST, "../packages/mcp/tests/fixtures/host-trace.json");
-/** An image the library does not hold. */
-const MISSING_ASSET = `asset://${"0f".repeat(32)}`;
 
 /** The value of switch `--<name>=<value>`, or `undefined`. */
 function argument(name: string): string | undefined {
@@ -144,6 +147,7 @@ function argument(name: string): string | undefined {
 /** The groups of checks of `--only=<name>,<name>`, or every one of them. */
 const wanted = (name: string): boolean => argument("only")?.split(",").includes(name) ?? true;
 const group = async (name: string, checks: () => Promise<void>): Promise<void> => {
+  startGroup(name, wanted(name));
   if (wanted(name)) await checks();
 };
 
@@ -282,6 +286,7 @@ async function run(): Promise<void> {
   await openedDocument(running);
 
   try {
+    startGroup("start", wanted("start"));
     skipChecks(!wanted("start"));
     await check(
       "the window is sandboxed, context-isolated, without Node, at run time",
@@ -438,52 +443,7 @@ async function run(): Promise<void> {
       "geometry: each box relative to its artboard is the same as in the exported HTML alone",
       async () => {
         const path = join(folder, "geometry.opendesign");
-        const doc = await writeDocument(path, (exec) => {
-          const { pageId } = exec("createPage", { name: "Geometry" });
-          const first = exec("createArtboard", { pageId, name: "A", width: 390, height: 300 })
-            .nodeId as string;
-          exec("insertHtml", {
-            parent: first,
-            html:
-              `<div style="width: 50%; height: 25%; background-color: #ff0000"></div>` +
-              `<div style="position: relative; padding: 10px; height: 60px">` +
-              `<div style="position: absolute; top: 5px; right: 10px; width: 40px; height: 20px"></div>` +
-              `<p style="margin: 0">Text in a relative box that wraps over a few lines, maybe.</p></div>` +
-              `<div style="width: 600px; height: 40px; background-color: #00ff00">Overflowing</div>` +
-              `<div style="display: flex; column-gap: 8px; padding: 4px">` +
-              `<div style="flex-grow: 1; height: 10px"></div><div style="flex-grow: 2; height: 10px"></div></div>`,
-          });
-          const second = exec("createArtboard", { pageId, name: "B", width: 200, height: 200 })
-            .nodeId as string;
-          exec("setStyles", {
-            nodeIds: [second],
-            declarations: [
-              { property: "position", value: "relative" },
-              { property: "overflow", value: "hidden" },
-            ],
-          });
-          exec("insertHtml", {
-            parent: second,
-            html:
-              `<div style="position: absolute; left: 20px; bottom: 10px; width: 30%; height: 50%"></div>` +
-              `<div style="height: 400px; width: 120%"><span>Clipped</span></div>`,
-          });
-          // A sized Image between two frames, its source missing from the library.
-          const third = exec("createArtboard", { pageId, name: "C", width: 300, height: 200 })
-            .nodeId as string;
-          exec("insertHtml", {
-            parent: third,
-            html:
-              `<div style="height: 30px; background-color: #0000ff"></div>` +
-              `<img src="${MISSING_ASSET}" style="width: 120px; height: 80px; margin-left: 10px; ` +
-              `object-fit: cover">` +
-              `<div style="height: 20px; background-color: #ff00ff"></div>` +
-              // Two sized images in a flex row too narrow for them: they shrink as in the export.
-              `<div style="display: flex; column-gap: 8px; width: 150px">` +
-              `<img src="${MISSING_ASSET}" style="width: 100px; height: 60px">` +
-              `<img src="${MISSING_ASSET}" style="width: 100px; height: 60px"></div>`,
-          });
-        });
+        const doc = await writeGeometry(path);
         assert(await openFile(running, path), "open was refused");
         await actualSize(running);
         // Measured once the missing image is marked, so the placeholder's styles apply.
@@ -852,24 +812,50 @@ async function run(): Promise<void> {
         const doc = await openedDocument(running);
         for (const id of Object.keys(doc.nodes)) names[nodeNameIn(doc, id)] = id;
         assertSceneMatches(doc, await snapshot(running), getPages(doc)[0] as string);
-        const colorOf = async (name: string) => {
+        const centerOf = async (name: string) => {
           const center = (await svgCenters(running))[names[name] as string];
           assert(center !== undefined, `${name} is not in the scene`);
-          return pixelAt(running, center);
+          return center;
+        };
+        /**
+         * Waits for the center of the icon `at`, or the point `at`, to have the color `expected`. A
+         * busy machine may capture the frame before the change that was just made (#59).
+         */
+        const colorIs = async (
+          at: string | readonly number[],
+          expected: readonly number[],
+          what: string,
+        ) => {
+          let last: number[] = [];
+          try {
+            await waitFor(what, async () => {
+              last = [];
+              last = await pixelAt(running, typeof at === "string" ? await centerOf(at) : at);
+              return last.join() === expected.join() ? true : undefined;
+            });
+          } catch (error) {
+            // The last try gave no color: why, rather than the color of one before.
+            if (last.length === 0) throw error;
+            assertEqual(last, expected, what);
+          }
         };
         const RED = [255, 0, 0];
-        assertEqual(await colorOf("color"), RED, "the icon's color before");
+        const BLUE = [0, 0, 255];
+        await colorIs("color", RED, "the icon's color before");
         await execute(running, "setStyles", {
           nodeIds: [names.color],
           declarations: [{ property: "color", value: "#00ff00" }],
         });
-        assertEqual(await colorOf("color"), [0, 255, 0], "the icon's color after `color` changed");
-        assertEqual(await colorOf("visible copy"), RED, "the visible copy of a hidden icon");
-        assertEqual(await colorOf("same id"), [0, 0, 255], "an icon that reuses another's ID");
-        assertEqual(await colorOf("dangling"), RED, "an icon with references to nothing");
+        await colorIs("color", [0, 255, 0], "the icon's color after `color` changed");
+        await colorIs("visible copy", RED, "the visible copy of a hidden icon");
+        await colorIs("same id", BLUE, "an icon that reuses another's ID");
+        await colorIs("dangling", RED, "an icon with references to nothing");
+        const place = await centerOf("visible copy");
         await execute(running, "setNodeProps", { nodeIds: [names["visible copy"]], hidden: true });
+        // Seen before the other copy takes this place, in the same color: its own is then what shows.
+        await colorIs(place, BLUE, "the next icon, in the place of the copy just hidden");
         await execute(running, "setNodeProps", { nodeIds: [names["hidden copy"]], hidden: false });
-        assertEqual(await colorOf("hidden copy"), RED, "the copy shown once the other is hidden");
+        await colorIs("hidden copy", RED, "the copy shown once the other is hidden");
       },
     );
 
@@ -1083,11 +1069,11 @@ async function run(): Promise<void> {
     await group("agents", () => agentsChecks(running, folder));
     await group("files", () => fileChecks(running, folder));
 
-    await check("agentdesign serve finds the app's image library (#263)", async () => {
-      const library = join(app.getPath("userData"), "assets");
-      assertEqual(defaultAssetsFolder(), library, "The two libraries differ.");
-    });
     await group("images", async () => {
+      await check("agentdesign serve finds the app's image library (#263)", async () => {
+        const library = join(app.getPath("userData"), "assets");
+        assertEqual(defaultAssetsFolder(), library, "The two libraries differ.");
+      });
       await imageChecks(running, folder, assetsDir, PHOTO);
       const photos = join(folder, "photos.opendesign");
       await libraryChecks(running, photos, PHOTO, EXTRA_IMAGE, assetsDir);
@@ -1110,11 +1096,23 @@ async function run(): Promise<void> {
     await group("server", () =>
       serverChecks(running, folder, { distDir: DIST, assetsDir, fontsDir }, PHOTO),
     );
+    // `--only=forced-failure`, never a part of the test: to see what a failure leaves.
+    if (argument("only")?.split(",").includes("forced-failure") === true) {
+      await group("forced-failure", () =>
+        check("a check that fails, asked for", async () => {
+          assert(false, "Forced, with a made-up secret", {
+            authorization: "Bearer made-up-token-0123456789",
+            file: join(folder, "sample.opendesign"),
+          });
+        }),
+      );
+    }
     // The last check closes the window on an open file.
     assert(await openFile(running, samplePath), "the sample did not open again");
     await openedDocument(running);
 
-    // Last: closing the window ends the app.
+    // Last: closing the window ends the app. Part of every main run, whatever its groups.
+    startGroup("close");
     await check(
       "after closing the window, the last change is on disk, the port is free, no window is left",
       async () => {
@@ -1350,12 +1348,25 @@ async function main(): Promise<void> {
     console.error("The app quit before the checks ended.");
     process.exit(1);
   });
+  reportTo(argument("report"));
   try {
     console.log("Smoke test, Electron", process.versions.electron);
     const taken = argument("port-taken");
     const offline = argument("fonts-offline");
     const served = argument("joins");
     const remote = argument("remote");
+    const alone =
+      taken !== undefined
+        ? "port-taken"
+        : served !== undefined
+          ? "joined"
+          : offline !== undefined
+            ? "offline"
+            : remote !== undefined
+              ? `remote-${remote}`
+              : undefined;
+    // One group each, but for the main run.
+    if (alone !== undefined) startGroup(alone);
     await (taken !== undefined
       ? runWithPortTaken(
           Number(taken),
@@ -1368,10 +1379,9 @@ async function main(): Promise<void> {
           : remote !== undefined
             ? runRemote(remote, Number(argument("port")), argument("folder") ?? "")
             : run());
-    const failed = results.filter((result) => result.error !== undefined);
-    console.log(`\n${results.length - failed.length} passed, ${failed.length} failed`);
-    code = failed.length === 0 && results.length > 0 ? 0 : 1;
+    code = endReport() ? 0 : 1;
   } catch (error) {
+    endReport(error);
     console.error(error);
   }
   code ??= 1;

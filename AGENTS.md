@@ -46,12 +46,16 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   `smoke` also run on macOS, which `main` does not require: read a failure there all the same.
 - `bun run lint:unused`, part of `lint`: Knip refuses a file, an export or a dependency nothing uses. Delete it; a new
   entry point (a script, a smoke test) goes in `knip.jsonc`.
+- `bun run lint:focused`, part of `lint`: refuses a test registered with `.only`, by its file and line.
 - `bun run smoke`: builds the app and runs the smoke test in real Electron (under `xvfb-run` on Linux with no
   display). When `packages/desktop` or `packages/ui` change, it is a gate too, and CI runs it. Never with
   `--no-sandbox`: if the OS blocks Chromium's sandbox, change the OS setting (see `.github/workflows/ci.yml`).
   It shows a real window and takes the focus: leave the machine alone meanwhile. A failure that says the window
   was hidden or lost the focus may be only that: run it again before you look further. `-- --only=<group>,<group>` runs
-  some of its groups (`smoke/main.ts`) while you work; the gate is the whole of it. It needs `install-browser` once.
+  some of its groups while you work; the gate is the whole of it, which CI runs in two (`--shard`). A new group goes in
+  `scripts/smoke-plan.ts` and in `smoke/main.ts`: they are compared, and one that did not run fails. A group needs no
+  other to have run before it. A failure ends with what to type to see it again, and leaves `out/smoke/*.json`, without
+  paths or secrets, which CI keeps. It needs `install-browser` once.
 - `bun run serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]`: the MCP server with no Electron, on Node,
   and the editor for a browser at its address.
   `bun run install-browser`, once per machine, downloads the headless Chromium of its screenshots.
@@ -63,8 +67,9 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   command. `scripts/smoke-install.sh out/release` runs it all, on a machine to throw away: CI does.
 - `bun run verify-release <version> [--install]`: a published version as anyone gets it, read only. `verify-release.yml` runs it
   after a release, on x64 and arm64: never a check of a pull request.
-- `bun run smoke:serve`: that server end to end, with a real MCP client and that Chromium, the page included. A gate when
-  `packages/server`, `packages/ui` or `packages/mcp/evals` changes, and CI runs it.
+- `bun run smoke:serve [<file>] [-t <test>]`: that server end to end, with a real MCP client and that Chromium, the page
+  included. A gate when `packages/server`, `packages/ui` or `packages/mcp/evals` changes, and CI runs it. A new file goes in
+  `ENTRIES` of `scripts/smoke-serve.ts`: `bun run test` fails on one with tests that nothing runs.
 - `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a
   change to a tool's description, the instructions or the guide: it calls a model and costs. `packages/mcp/evals/README.md`.
 - `bun run parity [--only=<fixture>]`: the six rendering tools on that Chromium and on the app's render window, within
