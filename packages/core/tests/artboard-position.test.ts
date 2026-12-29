@@ -3,11 +3,13 @@ import {
   ARTBOARD_FALLBACK_WIDTH_PX,
   ARTBOARD_GAP_PX,
   artboardPosition,
+  createIdGenerator,
   createSession,
   executeCommand,
   getChildren,
   isArtboard,
   MAX_COORDINATE,
+  type MeasuredWidths,
   serializeDocument,
 } from "../src/index.ts";
 import { workspace } from "./helpers.ts";
@@ -470,5 +472,73 @@ describe("explicit positions: createNode, moveNodes and duplicateNodes (review o
       "invalid-input",
       "one per listed node",
     );
+  });
+});
+
+const measured = (
+  nodes: Record<string, number | null> = {},
+  added: (number | null)[] = [],
+): MeasuredWidths => ({
+  nodes: new Map(Object.entries(nodes)),
+  added: new Map(added.entries()),
+});
+
+/** A page with an artboard of automatic width, and what a command run with `widths` gives. */
+function untold() {
+  const w = workspace();
+  const pageId = w.page();
+  const auto = w.frame(pageId);
+  const ids = createIdGenerator("m");
+  const run = (name: string, input: unknown, widths?: MeasuredWidths) =>
+    executeCommand(w.doc, name, input, { ids, widths });
+  return { w, pageId, auto, run };
+}
+
+describe("measured widths", () => {
+  const html = "<div></div><div></div><div></div>";
+
+  test("a width a placement lacks refuses the command: every one at once, and no ID is used", () => {
+    const { w, pageId, auto, run } = untold();
+    const before = serializeDocument(w.doc);
+    expect(run("insertHtml", { parent: pageId, html }, measured())).toMatchObject({
+      ok: false,
+      reason: "rejected",
+      // Nothing goes after the last one: its width is not asked for.
+      unmeasured: { nodes: [auto], added: [0, 1] },
+    });
+    expect(serializeDocument(w.doc)).toBe(before);
+    const placed = run(
+      "insertHtml",
+      { parent: pageId, html },
+      measured({ [auto]: 800 }, [600, 50]),
+    );
+    if (!placed.ok) throw new Error(placed.message);
+    const { nodeIds } = placed.output as { nodeIds: string[] };
+    expect(nodeIds).toEqual(["1-m", "2-m", "3-m"]);
+    expect(nodeIds.map((id) => artboardPosition(w.doc, id)?.x)).toEqual([880, 1560, 1690]);
+  });
+
+  test("`null`, or no widths at all, counts the fallback width", () => {
+    for (const none of [true, false]) {
+      const { w, auto, run } = untold();
+      const given = none ? undefined : measured({ [auto]: null });
+      const copied = run("createVariants", { artboardId: auto, count: 1 }, given);
+      if (!copied.ok) throw new Error(copied.message);
+      const [variant = ""] = (copied.output as { nodeIds: string[] }).nodeIds;
+      expect(artboardPosition(w.doc, variant)?.x).toBe(
+        ARTBOARD_FALLBACK_WIDTH_PX + ARTBOARD_GAP_PX,
+      );
+    }
+  });
+
+  test("a position given, or a width in the styles, asks for nothing", () => {
+    const { w, pageId, auto, run } = untold();
+    const positions = [{ x: 5, y: 5 }];
+    expect(run("duplicateNodes", { nodeIds: [auto], positions }, measured()).ok).toBe(true);
+    const other = w.page();
+    const board = artboard(w, other, 300);
+    expect(run("createVariants", { artboardId: board, count: 2 }, measured()).ok).toBe(true);
+    // Its order on the page changes, not its place.
+    expect(run("moveNodes", { nodeIds: [auto], parent: pageId }, measured()).ok).toBe(true);
   });
 });

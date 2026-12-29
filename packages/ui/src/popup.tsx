@@ -86,6 +86,10 @@ export type Option = {
   disabled?: boolean;
   /** It starts a group: a line sets it apart from the one before. */
   starts?: boolean;
+  /** It is the first of a group of this name, which shows above it. */
+  group?: string;
+  /** It takes something away. */
+  danger?: boolean;
 };
 
 /** How long after a letter the next one goes on with the same word. */
@@ -124,7 +128,7 @@ export function OptionList(props: {
   }, []);
   useLayoutEffect(() => {
     if (!reveals.current) return;
-    const row = list.current?.children[active] as HTMLElement | undefined;
+    const row = list.current?.querySelectorAll<HTMLElement>('[role="option"]')[active];
     row?.scrollIntoView?.({ block: "nearest" });
   }, [active]);
 
@@ -179,7 +183,17 @@ export function OptionList(props: {
       tabIndex={-1}
       onKeyDown={onKeyDown}
     >
-      {options.map((option, index) => (
+      {options.map((option, index) => [
+        option.group === undefined ? null : (
+          <li
+            key={`group ${option.value}`}
+            class="od-option-group"
+            role="presentation"
+            data-starts={option.starts === true ? "" : undefined}
+          >
+            {option.group}
+          </li>
+        ),
         <li
           key={option.value}
           id={`${id}-${index}`}
@@ -187,7 +201,8 @@ export function OptionList(props: {
           role="option"
           data-value={option.value}
           data-active={index === active && option.disabled !== true ? "" : undefined}
-          data-starts={option.starts === true ? "" : undefined}
+          data-starts={option.starts === true && option.group === undefined ? "" : undefined}
+          data-danger={option.danger === true ? "" : undefined}
           aria-disabled={option.disabled === true ? "true" : undefined}
           aria-selected={option.value === props.selected}
           // The focus stays in the list.
@@ -203,13 +218,13 @@ export function OptionList(props: {
               {option.value === props.selected ? <Icon of={Check} size={14} /> : null}
             </span>
           ) : null}
-          {option.icon === undefined ? null : <Icon of={option.icon} size={14} />}
+          {option.icon === undefined ? null : <Icon of={option.icon} />}
           <span class={option.code === true ? "od-token-name" : "od-option-label"}>
             {option.label}
           </span>
           {option.hint === undefined ? null : <span class="od-option-hint">{option.hint}</span>}
-        </li>
-      ))}
+        </li>,
+      ])}
     </ul>
   );
 }

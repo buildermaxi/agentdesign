@@ -1,7 +1,9 @@
 import {
   actionById,
+  type AgentClient,
   type AgentsReport,
   type AgentsStatus,
+  type AppSettings,
   type Author,
   type BridgeApi,
   type CachedFontFace,
@@ -19,13 +21,16 @@ import {
   MAX_LIBRARY_PATH_LENGTH,
   type NodeId,
   type PageId,
+  type PlacesReport,
   type ProjectsReport,
   parseMainMessage,
   type Patch,
   readMainAction,
+  type RemotePlace,
   type ResolvedImage,
   type RunnableActionId,
   type Session,
+  TAB_BAR_HEIGHT,
   type TabsReport,
   type Timers,
 } from "@opendesign/core";
@@ -47,12 +52,14 @@ import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
 import { type Actions, createActions } from "./actions.ts";
-import { type Signal, signal } from "@preact/signals";
+import { computed, effect, type Signal, signal } from "@preact/signals";
 import { h, render } from "preact";
 import { CULLING_HOOK, CULLING_MIN_NODES } from "./culling.ts";
 import { type PendingField, pendingFields, settleDrafts } from "./drafts.ts";
 import {
+  canvasInsets,
   createPanelLayout,
+  leftEnd,
   type PanelFonts,
   type PanelGesture,
   type PanelHost,
@@ -60,10 +67,27 @@ import {
 import { createPanelStore, type PanelStore } from "./panel-store.ts";
 import { Shell } from "./panels.tsx";
 import type { ToolbarHost } from "./toolbar.tsx";
-import { AgentsItem, AgentsPanel, type CopiedSnippet, focusAgents } from "./agents-panel.tsx";
+import {
+  AgentsItem,
+  AgentsPanel,
+  ConnectDialog,
+  type CopiedSnippet,
+  focusAgents,
+} from "./agents-panel.tsx";
+import { createDialogs } from "./dialog.tsx";
+import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
+import {
+  AccessDialog,
+  type AccessTried,
+  type CopiedPlace,
+  isOnThisMachine,
+  OpenPlaceDialog,
+  RemoveServerDialog,
+} from "./servers.tsx";
+import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
-import { TabBar } from "./tabs.tsx";
+import { PaletteItem, TabBar } from "./tabs.tsx";
 import {
   createFontRegistry,
   type FontSet,
@@ -95,7 +119,7 @@ export type RendererOptions = {
   /** Milliseconds, for the session's history merging. */
   now?: () => number;
   /** What the editor measures and times with; the DOM's and the window's by default. */
-  editor?: Pick<EditorOptions, "measure" | "timers" | "isMac" | "metrics">;
+  editor?: Pick<EditorOptions, "measure" | "imageSize" | "timers" | "isMac" | "metrics">;
   /** The gestures' idle timer; the window's by default. */
   timers?: Timers;
   /**
@@ -285,6 +309,10 @@ export function startRenderer(options: RendererOptions): Renderer {
   const empty = dom.createElement("div");
   empty.className = "od-empty";
   empty.hidden = !inWindow;
+  // Settings: in the place of Home, or of a document whose page the main process hides.
+  const settingsArea = dom.createElement("div");
+  settingsArea.className = "od-settings-area";
+  settingsArea.hidden = true;
   const tabBar = dom.createElement("div");
   const documentArea = dom.createElement("div");
   documentArea.className = "od-document";
@@ -300,7 +328,11 @@ export function startRenderer(options: RendererOptions): Renderer {
   const agentsArea = dom.createElement("div");
   agentsArea.className = "od-agents-area";
   agentsArea.hidden = true;
-  stage.append(empty, documentArea, libraryArea, agentsArea);
+  // A comment's thread: in the place of the right panel, of the design's own.
+  const threadArea = dom.createElement("div");
+  threadArea.className = "od-thread-area";
+  threadArea.hidden = true;
+  stage.append(empty, settingsArea, documentArea, threadArea, libraryArea, agentsArea);
   if (inWindow) container.append(tabBar);
   container.append(notice, status, stage);
   // The canvas sits between the panels; the editor of each document draws into it.
@@ -309,7 +341,44 @@ export function startRenderer(options: RendererOptions): Renderer {
   // The panels' layout is the page's: it outlives its editor.
   const layout = createPanelLayout();
   const panels = signal<PanelHost | null>(null);
+  // What takes the place of the right panel takes its width too.
+  effect(() => {
+    for (const area of [agentsArea, threadArea]) area.style.width = `${layout.right.width.value}px`;
+  });
+  // What stands at the edge of the canvas stands beside the panel over it.
+  effect(() => canvas.style.setProperty("--od-canvas-left", `${leftEnd(layout)}px`));
+  /** What the canvas's bars take of its bottom: more in a small window, where they take several lines. */
+  const barsHeight = (): number => {
+    const bars = documentArea.querySelector(".od-bars");
+    return bars === null
+      ? 0
+      : canvas.getBoundingClientRect().bottom - bars.getBoundingClientRect().top;
+  };
+  // One of the two at a time: the thread is kept, what is written in it too, under the Agents panel.
+  effect(() => {
+    threadArea.hidden = !layout.thread.value || layout.agents.value;
+  });
+  /** The Agents panel was closed here, and the main process does not say so yet. */
+  let agentsClosing = false;
+  /**
+   * Set at once, not in the next render: the thread's field takes the focus as it opens. The Agents
+   * panel gives it its place.
+   */
+  const thread = {
+    element: threadArea,
+    shown(shows: boolean) {
+      if (shows && layout.agents.peek()) {
+        showAgents(null, false);
+        agentsClosing = true;
+        toggleAgents();
+      }
+      layout.thread.value = shows;
+    },
+  };
   const isMac = options.editor?.isMac ?? /Mac/.test(dom.defaultView?.navigator.platform ?? "");
+  // The bar at the top of the window stays in use.
+  const aboveOverlays = inWindow ? TAB_BAR_HEIGHT : 0;
+  const dialogs = createDialogs(container, aboveOverlays, () => actions.changed());
   /** The main process's actions it cannot run now (`unavailable`). */
   let mainUnavailable: ReadonlySet<MainActionId> = new Set();
   const actions: Actions = createActions(container, {
@@ -317,6 +386,8 @@ export function startRenderer(options: RendererOptions): Renderer {
     actions: thereActions,
     menu: native,
     available: (id, focus) => available(id, focus),
+    covered: () => dialogs.shown,
+    clear: aboveOverlays,
     run: (id) => runAction(id),
     sendAvailability: (ids) => bridge.send({ type: "availability", available: ids }),
   });
@@ -337,7 +408,17 @@ export function startRenderer(options: RendererOptions): Renderer {
     run: (id) => actions.run(id),
     dismiss: () => (canvasMessage.value = null),
   };
-  render(h(Shell, { layout, host: panels, canvas, toolbar, isMac }), documentArea);
+  render(
+    h(Shell, {
+      layout,
+      host: panels,
+      canvas,
+      toolbar,
+      isMac,
+      start: native ? { connectAgent: () => homeFiles.connectAgent() } : {},
+    }),
+    documentArea,
+  );
 
   const view = dom.defaultView;
   const fontRegistry = createFontRegistry(
@@ -380,6 +461,14 @@ export function startRenderer(options: RendererOptions): Renderer {
   const tabsReport = signal<TabsReport | null>(null);
   /** The tab whose name is a field in the bar (#168). */
   const tabEditing = signal<number | null>(null);
+  /** What the Settings screen shows, while it does. */
+  const settings = signal<AppSettings | null>(null);
+  const settingsShown = computed(() => settings.value !== null);
+  const settingsSection = signal<SettingsSectionId>("general");
+  /** Where the window is, in the app, and the servers it may go to. */
+  const placesReport = signal<PlacesReport | null>(null);
+  const copiedPlace = signal<CopiedPlace | null>(null);
+  let copiedPlaceTimer: unknown = null;
   const agentsStatus = signal<AgentsStatus | null>(null);
   const agentsReport = signal<AgentsReport | null>(null);
   const copiedSnippet = signal<CopiedSnippet | null>(null);
@@ -389,8 +478,26 @@ export function startRenderer(options: RendererOptions): Renderer {
   function drawTabBar(makes: boolean): void {
     render(
       h(TabBar, {
-        ...(native ? { end: h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }) } : {}),
+        end: [
+          h(PaletteItem, {
+            platform: isMac ? "mac" : "other",
+            open: () =>
+              native ? bridge.send({ type: "open-palette" }) : actions.run("command-palette"),
+          }),
+          ...(native
+            ? [
+                h(SettingsItem, {
+                  settings,
+                  platform: isMac ? "mac" : "other",
+                  toggle: () => bridge.send({ type: "run-action", action: "settings" }),
+                }),
+                h("span", { class: "od-tabs-line", "aria-hidden": "true" }),
+                h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }),
+              ]
+            : []),
+        ],
         report: tabsReport,
+        covered: settingsShown,
         // The app's bar is its window's title bar: a browser has its own.
         isMac: isMac && native,
         activate(id) {
@@ -452,7 +559,10 @@ export function startRenderer(options: RendererOptions): Renderer {
     newFile: () => bridge.send({ type: "run-action", action: "new" }),
     openPicker: () => bridge.send({ type: "run-action", action: "open" }),
     connectAgent() {
-      if (agentsStatus.peek()?.open !== true) toggleAgents();
+      connecting = true;
+      // The panel has what the dialog shows: opened first, it is behind it once one is connected.
+      if (agentsReport.peek() === null) toggleAgents();
+      else showConnect();
     },
     chooseFolder: () => bridge.send({ type: "projects-folder" }),
     pathForFile: (file) => bridge.pathForFile?.(file) ?? "",
@@ -461,9 +571,14 @@ export function startRenderer(options: RendererOptions): Renderer {
   /** Who signed in, to a server elsewhere: the page's, or the window's once its main process says. */
   const account = signal<PageAccount | null>(options.account ?? null);
   const gate = createGate(container);
-  function drawHome(elsewhere: boolean): void {
+  const isElsewhere = () =>
+    !isOnThisMachine(placesReport.peek()) || (native && account.peek() !== null);
+  /** Another at each place: what was typed and selected in Home was about the files of the former. */
+  let homeKey = "";
+  function drawHome(): void {
     render(
       h(HomeView, {
+        key: homeKey,
         report: projectsReport,
         message: projectsMessage,
         pending: projectsPending,
@@ -474,14 +589,23 @@ export function startRenderer(options: RendererOptions): Renderer {
         thumbnailUrl: (hash) => resources.thumbnail(hash),
         copyMcpUrl: () => actions.run("copy-mcp-url"),
         // Those of a server elsewhere are not files of this machine.
-        files: native && !elsewhere ? homeFiles : null,
+        files: native && !isElsewhere() ? homeFiles : null,
         account,
+        ...(native
+          ? {
+              places: {
+                report: placesReport,
+                go: { open: goTo, settings: showServers },
+                hasOpen: () => (tabsReport.peek()?.tabs.length ?? 0) > 0,
+              },
+            }
+          : {}),
       }),
       empty,
     );
   }
   if (inWindow) {
-    drawHome(false);
+    drawHome();
     // Back to the window: files may have changed on disk meanwhile.
     view?.addEventListener("focus", () => {
       if (!empty.hidden) readProjects();
@@ -491,11 +615,180 @@ export function startRenderer(options: RendererOptions): Renderer {
   const homeSearch = () => empty.querySelector<HTMLInputElement>(".od-home-search input");
   /** Home shows while neither a document nor, in the window, another tab does. */
   function showHome(): void {
-    const shown = inWindow && open === null && (tabsReport.peek()?.active ?? null) === null;
+    const shown =
+      inWindow &&
+      open === null &&
+      (tabsReport.peek()?.active ?? null) === null &&
+      !settingsShown.peek();
     // Shown again, it starts without the message of its last action.
     if (shown && empty.hidden) projectsMessage.value = null;
     empty.hidden = !shown;
   }
+
+  // --- The place the window is in -----------------------------------------------------------------
+
+  /** This machine's own folder, kept while the window is elsewhere. */
+  const localFolder = signal<{ label: string; path: string } | null>(null);
+  const platform = isMac ? "mac" : "other";
+
+  function showPlaces(report: PlacesReport): void {
+    const before = placesReport.peek();
+    placesReport.value = report;
+    const { here } = report;
+    const key = here === null ? "" : `${here.origin} ${here.project}`;
+    const moved = key !== homeKey || isOnThisMachine(before) !== isOnThisMachine(report);
+    if (!moved) return;
+    homeKey = key;
+    projectsReport.value = null;
+    projectsMessage.value = null;
+    projectsPending.value = false;
+    drawHome();
+    drawTabBar(!isElsewhere() || account.peek()?.newFile !== undefined);
+  }
+
+  function goTo(place: RemotePlace | null): void {
+    const report = placesReport.peek();
+    if (report === null || report.leaving) return;
+    const go = () => {
+      dialogs.hide();
+      bridge.send({ type: "place-open", place });
+    };
+    const tabs = tabsReport.peek()?.tabs ?? [];
+    // Leaving a server ends nothing there: only this machine's own is asked about.
+    if (place === null || !isOnThisMachine(report) || (tabs.length === 0 && !report.ends)) {
+      return go();
+    }
+    const project = report.servers
+      .find(({ origin }) => origin === place.origin)
+      ?.projects.find(({ id }) => id === place.project);
+    dialogs.show(
+      h(OpenPlaceDialog, {
+        project: project?.name ?? hostOf(place.origin),
+        open: tabs.map(({ name }) => name),
+        ends: report.ends,
+        platform,
+        confirm: go,
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+    );
+  }
+
+  function showServers(): void {
+    settingsSection.value = "servers";
+    if (!settingsShown.peek()) bridge.send({ type: "run-action", action: "settings" });
+  }
+
+  function askRemove(origin: string): void {
+    dialogs.show(
+      h(RemoveServerDialog, {
+        origin,
+        here: placesReport.peek()?.here?.origin === origin,
+        platform,
+        confirm() {
+          dialogs.hide();
+          bridge.send({ type: "server-remove", origin });
+        },
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+    );
+  }
+
+  /** The server whose access is asked for in the dialog shown. */
+  let accessOf: string | null = null;
+  const accessTried = signal<AccessTried>({ busy: false, refused: null });
+  function askAccess(origin: string): void {
+    const report = placesReport.peek();
+    const server = report?.servers.find((one) => one.origin === origin);
+    if (report === null || server === undefined) return;
+    accessOf = origin;
+    accessTried.value = { busy: false, refused: null };
+    dialogs.show(
+      h(AccessDialog, {
+        server,
+        tried: accessTried,
+        keeps: report.keeps,
+        platform,
+        save(clientId, clientSecret) {
+          accessTried.value = { busy: true, refused: null };
+          bridge.send({ type: "server-access", origin, clientId, clientSecret });
+        },
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+      () => (accessOf = null),
+    );
+  }
+
+  function showCopiedPlace(copied: CopiedPlace): void {
+    if (copiedPlaceTimer !== null) timers.clearTimeout(copiedPlaceTimer);
+    copiedPlace.value = copied;
+    copiedPlaceTimer = timers.setTimeout(() => {
+      copiedPlaceTimer = null;
+      copiedPlace.value = null;
+    }, COPIED_MS);
+  }
+
+  /** Escape leaves Settings, wherever the focus is: what is over them takes its own first. */
+  const settingsKeys = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(dom.activeElement))
+      return;
+    event.preventDefault();
+    bridge.send({ type: "settings-close" });
+  };
+
+  /** Shows the Settings screen with `shows`, or takes it away for what the window shows. */
+  function showSettings(shows: AppSettings | null): void {
+    const shown = settingsShown.peek();
+    settings.value = shows;
+    if (shown === (shows !== null)) return;
+    settingsArea.hidden = shows === null;
+    if (shows === null) {
+      // Its dialogs go with it.
+      dialogs.hide();
+      const focused = settingsArea.contains(dom.activeElement) || dom.activeElement === dom.body;
+      view?.removeEventListener("keydown", settingsKeys);
+      render(null, settingsArea);
+      settingsSection.value = "general";
+      showHome();
+      if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
+    } else {
+      closeLibrary();
+      actions.close();
+      dialogs.hide();
+      projectsMessage.value = null;
+      view?.addEventListener("keydown", settingsKeys);
+      showHome();
+      render(
+        h(SettingsView, {
+          section: settingsSection,
+          settings,
+          report: projectsReport,
+          message: projectsMessage,
+          platform,
+          setAppearance: (appearance) => bridge.send({ type: "appearance", appearance }),
+          chooseFolder: homeFiles.chooseFolder,
+          showShortcuts: () => actions.run("keyboard-shortcuts"),
+          servers: {
+            places: placesReport,
+            folder: localFolder,
+            copied: copiedPlace,
+            open: goTo,
+            copy: (what) => bridge.send({ type: "place-copy", what }),
+            look: (origin) => bridge.send({ type: "server-look", origin }),
+            askAccess,
+            askRemove,
+            readGuide: () => bridge.send({ type: "server-guide" }),
+          },
+        }),
+        settingsArea,
+      );
+    }
+    actions.changed();
+  }
+
   /** Tells the panels' signals apart per document: a new one renders new panels. */
   let panelKey = 0;
   const libraryReport = signal<LibraryReport | null>(null);
@@ -509,7 +802,7 @@ export function startRenderer(options: RendererOptions): Renderer {
    * the window, never gets them. Escape closes it. The palette, over it, keeps its own keys.
    */
   const libraryKeys = (event: KeyboardEvent) => {
-    if (actions.mode() !== null) return;
+    if (actions.mode() !== null || dialogs.shown) return;
     // Immediate: a key sent to the window itself reaches its other listeners otherwise.
     event.stopImmediatePropagation();
     if (event.key === "Escape") {
@@ -520,15 +813,37 @@ export function startRenderer(options: RendererOptions): Renderer {
     }
   };
 
+  /** What connects an agent shows once the Agents panel's report comes. */
+  let connecting = false;
+  const pickClient = (client: AgentClient) => bridge.send({ type: "agents-client", client });
+
+  function showConnect(): void {
+    connecting = false;
+    dialogs.show(
+      h(ConnectDialog, {
+        report: agentsReport,
+        copied: copiedSnippet,
+        pick: pickClient,
+        copy: (client, form) => bridge.send({ type: "copy-snippet", client, form }),
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+    );
+  }
+
   /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
   function showAgents(content: AgentsReport | null, focus: boolean): void {
+    if (content === null) agentsClosing = false;
+    else if (agentsClosing) return;
     const shown = !agentsArea.hidden;
     agentsReport.value = content;
     if (content === null) {
       if (!shown) return;
+      dialogs.hide();
       const focused = agentsArea.contains(dom.activeElement);
       render(null, agentsArea);
       agentsArea.hidden = true;
+      layout.agents.value = false;
       copiedSnippet.value = null;
       // Home's keys are its own, not the window's as the canvas's: they go back to it.
       if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
@@ -536,22 +851,23 @@ export function startRenderer(options: RendererOptions): Renderer {
     }
     if (!shown) {
       agentsArea.hidden = false;
+      layout.agents.value = true;
       render(
         h(AgentsPanel, {
           report: agentsReport,
-          copied: copiedSnippet,
           now,
-          pick: (client) => bridge.send({ type: "agents-client", client }),
-          copy: (client, form) => bridge.send({ type: "copy-snippet", client, form }),
+          connect: showConnect,
           close: toggleAgents,
         }),
         agentsArea,
       );
     }
-    if (!focus) return;
-    // The human is done with what they were typing or dragging.
-    if (open !== null) settleHuman(open);
-    focusAgents(agentsArea);
+    if (focus) {
+      // The human is done with what they were typing or dragging.
+      if (open !== null) settleHuman(open);
+      focusAgents(agentsArea);
+    }
+    if (connecting) showConnect();
   }
 
   /** Says for a moment that a snippet was copied, or could not be. */
@@ -662,7 +978,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     const focus = dom.activeElement;
     if (open?.writable === false) return;
     if (clipboardData === null || defaultPrevented || open === null) return;
-    if (actions.mode() !== null || libraryShown || isTyping(focus)) return;
+    if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(focus)) return;
     if (agentsArea.contains(focus)) return;
     event.preventDefault();
     void inserter.paste(clipboardData);
@@ -704,7 +1020,8 @@ export function startRenderer(options: RendererOptions): Renderer {
   function possible(id: RunnableActionId, focus: Element | null): boolean {
     const field = textField(focus);
     // The Library screen covers the canvas: only what does not act on it runs.
-    if (libraryShown && !OVER_LIBRARY.has(id))
+    // A dialog covers everything.
+    if (dialogs.shown || (libraryShown && !OVER_LIBRARY.has(id)))
       return id === "undo" || id === "redo" || id === "select-all" ? field !== null : false;
     const current = open;
     if (current?.writable === false && WRITING.has(id) && field === null) return false;
@@ -717,6 +1034,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "delete-unused-images":
       case "empty-image-library":
       case "agents":
+      case "settings":
         return true;
       case "search-files":
         // The list, not the field, which is drawn a moment after the list arrives.
@@ -725,8 +1043,10 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "move-to":
       case "save-copy":
       case "export-bundle":
-      case "home":
         return current !== null;
+      case "home":
+        // From Settings too, which are over it.
+        return current !== null || settingsShown.peek();
       case "copy-mcp-url":
       case "next-tab":
       case "previous-tab":
@@ -888,6 +1208,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         target.shownMode.value = target.editor.shownMode();
       },
       run: (name, input) => (open === target ? runHuman(target, name, input) : NO_DOCUMENT),
+      moveNodes: (input) => (open === target ? target.editor.moveNodes(input) : NO_DOCUMENT),
       gesture: gestureHost(session, () => (open === target ? target : undefined)),
       measure: (id) => (open === target ? target.editor.measure(id) : null),
       computed: (id) => (open === target ? target.editor.computed(id) : null),
@@ -908,6 +1229,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     return createEditor(canvas, session.document, {
       ...options.editor,
       readOnly: !session.writable,
+      insets: () => canvasInsets(layout, barsHeight()),
+      thread,
+      now,
       resources,
       ...(seen === undefined ? {} : { view: seen }),
       runCommand(name: CommandName, input: unknown): CommandRun {
@@ -1165,7 +1489,12 @@ export function startRenderer(options: RendererOptions): Renderer {
         return;
       case "tabs":
         // In the app each tab is a page, with its own Library screen; here they share this one.
-        if (!native && message.report.active !== tabsReport.peek()?.active) closeLibrary();
+        if (message.report.active !== tabsReport.peek()?.active) {
+          if (!native) closeLibrary();
+          // Of what was shown, and the bar stays in use above them.
+          actions.close();
+          dialogs.hide();
+        }
         tabsReport.value = message.report;
         if (!message.report.tabs.some((tab) => tab.id === tabEditing.value))
           tabEditing.value = null;
@@ -1180,17 +1509,32 @@ export function startRenderer(options: RendererOptions): Renderer {
         const { ask } = message;
         if (ask === null) return gate.hide();
         const signIn = (token: string) => bridge.send({ type: "sign-in", token });
-        return gate.show(h(SignIn, { ...ask, signIn }));
+        const leave = { label: `Work on ${thisMachine(platform)}`, run: () => goTo(null) };
+        return gate.show(h(SignIn, { ...ask, signIn, leave }));
       }
+      case "settings":
+        showSettings(message.settings);
+        return;
       case "account":
-        account.value = {
-          name: message.name,
-          project: message.project,
-          ...(message.writes ? { newFile: homeFiles.newFile } : {}),
+        account.value = message.account && {
+          name: message.account.name,
+          project: message.account.project,
+          ...(message.account.writes ? { newFile: homeFiles.newFile } : {}),
           signOut: () => bridge.send({ type: "sign-out" }),
         };
-        drawHome(true);
-        drawTabBar(message.writes);
+        drawHome();
+        drawTabBar(message.account?.writes ?? !isElsewhere());
+        return;
+      case "places":
+        showPlaces(message.report);
+        return;
+      case "server-access":
+        if (message.origin !== accessOf || !accessTried.peek().busy) return;
+        accessTried.value = { busy: false, refused: message.refused };
+        if (message.refused === null) dialogs.hide();
+        return;
+      case "place-copied":
+        showCopiedPlace({ what: message.what, ok: message.ok });
         return;
       case "agents":
         showAgents(message.report, message.focus);
@@ -1232,6 +1576,10 @@ export function startRenderer(options: RendererOptions): Renderer {
       }
       case "projects":
         projectsReport.value = message.report;
+        if (native && !isElsewhere()) {
+          const { folder: path, home } = message.report;
+          localFolder.value = { path, label: folderLabel(path, home) };
+        }
         // A list that answers no action (a thumbnail rendered) keeps the message, and the action
         // sent still waits for its answer.
         if (message.message !== null) {
@@ -1345,6 +1693,7 @@ const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
   "command-palette",
   "keyboard-shortcuts",
   "agents",
+  "settings",
   "copy-mcp-url",
   "image-library",
   "delete-unused-images",
@@ -1362,9 +1711,9 @@ const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
   "tab-9",
 ]);
 
-/** Whether `focus` is in the comments (a pin, a popover): not the canvas either. */
+/** Whether `focus` is in the comments (a pin, a thread): not the canvas either. */
 function inComments(focus: Element | null): boolean {
-  return (focus?.closest(".od-comments") ?? null) !== null;
+  return (focus?.closest(".od-comments, .od-thread-area") ?? null) !== null;
 }
 
 /** True when two working views name the same agents on the same artboards. */

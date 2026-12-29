@@ -11,10 +11,11 @@ import {
 } from "@opendesign/core";
 import { ASSETS, CSS_EXAMPLES } from "@opendesign/core/testing";
 import { signal } from "@preact/signals";
-import { h, render } from "preact";
+import { Fragment, h, render } from "preact";
 import { KEEPS_TEXT_ATTRIBUTE } from "../src/editor.ts";
 import { Properties } from "../src/properties.tsx";
 import { SECTIONS } from "../src/properties-model.ts";
+import { TokensPanel } from "../src/tokens-panel.tsx";
 import { page, panelHost, settle } from "./helpers.ts";
 
 type Panels = ReturnType<typeof panelHost>;
@@ -43,10 +44,12 @@ function setup() {
   return { ...p, pageId, a, f, g, t };
 }
 
+/** Both tabs of the right panel, one after the other: the window shows one at a time. */
 function mount(p: Panels) {
   const { window, container } = page();
   const folded = signal<ReadonlySet<string>>(new Set());
-  render(h(Properties, { host: p.host, folded }), container);
+  const tabs = [h(Properties, { host: p.host, folded }), h(TokensPanel, { host: p.host, folded })];
+  render(h(Fragment, null, ...tabs), container);
   const q = <T extends Element = HTMLElement>(selector: string) =>
     container.querySelector(selector) as T | null;
   const field = (label: string) => q<HTMLInputElement>(`[aria-label="${label}"]`);
@@ -79,6 +82,19 @@ function mount(p: Panels) {
     button.dispatchEvent(new window.MouseEvent("click", { bubbles: true }) as unknown as Event);
     await settle();
   };
+  /** Presses the button whose text is `text`. */
+  const press = async (text: string) => {
+    const button = [...container.querySelectorAll("button")].find((b) => b.textContent === text);
+    if (button === undefined) throw new Error(`no button ${text}`);
+    button.click();
+    await settle();
+  };
+  /** Picks `value` in the menu that the button labeled `label` opens. */
+  const pick = async (label: string, value: string) => {
+    await click(label);
+    q(`.od-popup .od-option[data-value="${value}"]`)!.click();
+    await settle();
+  };
   const pointer = (kind: string, target: Element, clientX: number, init: object = {}) =>
     target.dispatchEvent(
       new window.PointerEvent(kind, {
@@ -101,7 +117,21 @@ function mount(p: Panels) {
         (one.getAttribute("data-properties") ?? "").split(" "),
       ),
     );
-  return { window, container, folded, q, field, type, choose, click, pointer, messages, shown };
+  return {
+    window,
+    container,
+    folded,
+    q,
+    field,
+    type,
+    choose,
+    click,
+    press,
+    pick,
+    pointer,
+    messages,
+    shown,
+  };
 }
 
 const styles = (p: Panels, id: string) => p.doc.nodes[id]!.styles;
@@ -147,12 +177,11 @@ const panelOf = async (declarations: Record<string, string> = {}) => {
 };
 
 describe("properties panel", () => {
-  test("nothing selected: the page, renamed in place, and the tokens", async () => {
+  test("nothing selected: the page, renamed in place", async () => {
     const p = setup();
     p.host.showPage(p.pageId);
     const m = mount(p);
     await settle();
-    expect(m.q('[data-section="tokens"]')).not.toBeNull();
     expect(m.q('[data-section="node"]')).toBeNull();
     expect(m.field("Page name")?.value).toBe("Page");
     await m.type("Page name", "Home");
@@ -866,10 +895,12 @@ describe("properties panel", () => {
       input.value = value;
       input.dispatchEvent(new m.window.Event("input", { bubbles: true }) as unknown as Event);
     };
-    draft("New token name", "--brand");
+    await m.press("New token");
+    // The dashes of a CSS name may be left out: the panel does not show them.
+    draft("New token name", "brand");
     draft("New token value", "red");
     await settle();
-    await m.click("Add the token");
+    await m.press("Add token");
     expect(p.doc.tokens.items["--brand"]).toEqual({ type: "color", values: { default: "red" } });
     await m.type("Token --brand value", "#00ff00");
     expect(p.doc.tokens.items["--brand"]?.values.default).toBe("#00ff00");
@@ -877,6 +908,7 @@ describe("properties panel", () => {
       nodeIds: [p.f],
       declarations: [{ property: "color", value: "var(--brand)" }],
     });
+    expect(m.field("Token --brand name")?.value).toBe("brand");
     await m.type("Token --brand name", "--primary");
     expect(Object.keys(p.doc.tokens.items)).toEqual(["--primary"]);
     expect(styles(p, p.f).color).toBe("var(--primary)");
@@ -893,11 +925,15 @@ describe("properties panel", () => {
     p.execute("setToken", { name: "--accent", type: "color", value: "var(--brand)" });
     const m = mount(p);
     await settle();
-    await m.click("Add a mode");
+    await m.pick("Mode options", "add");
     expect(p.doc.tokens.modes).toEqual(["default", "Mode 2"]);
-    await m.type("Mode Mode 2 name", "dark");
+    // Shown at once: the values listed are those of the mode shown.
+    expect(p.shownMode.value).toBe("Mode 2");
+    await m.pick("Mode options", "rename");
+    await m.type("Name", "dark");
     expect(p.doc.tokens.modes).toEqual(["default", "dark"]);
-    // One field per mode: a value set in one mode only.
+    await m.click("Mode shown on the canvas: dark");
+    // A value set in one mode only.
     await m.type("Token --brand value in dark", "#000");
     expect(p.doc.tokens.items["--brand"]?.values).toEqual({ default: "red", dark: "#000" });
     expect(p.runs.at(-1)?.input).toEqual({
@@ -908,11 +944,11 @@ describe("properties panel", () => {
     });
     // An alias shows as written; its swatch shows what it resolves to in each mode.
     expect(m.field("Token --accent value in dark")?.value).toBe("var(--brand)");
-    const swatch = (mode: string) =>
-      m
-        .q(`[data-token="--accent"] [data-mode="${mode}"] .od-swatch`)
-        ?.style.getPropertyValue("--od-swatch");
-    expect([swatch("default"), swatch("dark")]).toEqual(["red", "#000"]);
+    const swatch = () =>
+      m.q('[data-token="--accent"] .od-swatch')?.style.getPropertyValue("--od-swatch");
+    expect(swatch()).toBe("#000");
+    await m.click("Mode shown on the canvas: default");
+    expect([swatch(), m.field("Token --brand value in default")?.value]).toEqual(["red", "red"]);
     // The canvas mode is the window's: controls read the tokens as it shows them.
     p.execute("setStyles", {
       nodeIds: [p.f],
@@ -929,8 +965,12 @@ describe("properties panel", () => {
     expect(chipValue()).toBe("#000");
     expect(serializeDocument(p.doc)).toBe(before);
     // The first mode is never deleted from the panel; another is, and the canvas falls back.
-    expect(m.q('[aria-label="Delete mode default"]')).toBeNull();
-    await m.click("Delete mode dark");
+    await m.click("Mode shown on the canvas: default");
+    await m.click("Mode options");
+    expect(m.q('.od-popup [data-value="delete"]')?.getAttribute("aria-disabled")).toBe("true");
+    await m.click("Mode options");
+    await m.click("Mode shown on the canvas: dark");
+    await m.pick("Mode options", "delete");
     expect(p.doc.tokens.modes).toEqual(["default"]);
     expect(p.shownMode.value).toBe("default");
     expect(m.field("Token --brand value")?.value).toBe("red");
@@ -956,8 +996,12 @@ describe("properties panel", () => {
     expect(serializeDocument(p.doc)).toBe(before);
     expect(m.messages()[0]).toContain("cannot become a `p`");
     expect(inner).toBeDefined();
-    await m.click("Hidden");
-    expect(p.doc.nodes[p.f]?.hidden).toBe(true);
+    await m.pick("Layer options", "locked");
+    expect(p.doc.nodes[p.f]?.locked).toBe(true);
+    p.host.select([p.g]);
+    await settle();
+    await m.pick("Layer options", "hidden");
+    expect(p.doc.nodes[p.g]?.hidden).toBe(true);
   });
 
   test("a layer with no name shows the derived one as a placeholder: typing gives the first", async () => {
@@ -974,7 +1018,7 @@ describe("properties panel", () => {
     // With one that has a name, their names differ: neither is shown.
     p.host.select([id, p.g]);
     await settle();
-    expect([field().value, field().placeholder]).toEqual(["", "Mixed"]);
+    expect([field().value, field().placeholder]).toEqual(["", "2 layers"]);
   });
 
   test("a tag change on several nodes is all or nothing", async () => {
@@ -1592,7 +1636,7 @@ describe("properties panel", () => {
       }
     }
     expect([...seen].toSorted()).toEqual(
-      [...SECTIONS, "page", "raw", "tokens"].toSorted() as string[],
+      [...SECTIONS, "color", "mode", "page", "raw", "tokens-color"].toSorted() as string[],
     );
   });
 
@@ -1787,7 +1831,7 @@ describe("properties panel", () => {
       true,
     ]);
     // A scrub starts from it.
-    const size = m.q('[data-properties="font-size"] .od-label')!;
+    const size = m.q('[data-properties="font-size"] .od-cell-icon')!;
     m.pointer("pointerdown", size, 0);
     m.pointer("pointermove", size, 4);
     m.pointer("pointerup", size, 4);
@@ -1882,7 +1926,7 @@ describe("properties panel", () => {
     await settle();
     expect(m.field("Max width")?.value).toBe("320px");
     expect(m.field("Min width")).toBeNull();
-    await m.click("Add a minimum or maximum size");
+    await m.click("Add a limit or a side");
     const offered = Array.from(m.container.querySelectorAll(".od-popup .od-option"), (one) =>
       one.getAttribute("data-value"),
     );
@@ -1947,7 +1991,7 @@ describe("properties panel", () => {
     p.execute("addMode", { name: "dark" });
     const m = mount(p);
     await settle();
-    const groups = Array.from(m.container.querySelectorAll(".od-tokens [data-type]"), (group) => [
+    const groups = Array.from(m.container.querySelectorAll(".od-tokens[data-type]"), (group) => [
       group.getAttribute("aria-label"),
       ...Array.from(group.querySelectorAll("[data-token]"), (row) =>
         row.getAttribute("data-token"),
@@ -1957,6 +2001,7 @@ describe("properties panel", () => {
       ["Colors", "--brand", "--ink"],
       ["Dimensions", "--space"],
     ]);
+    await m.click("Mode shown on the canvas: dark");
     await m.click("Token --brand value in dark: pick a color");
     const hue = m.q('[aria-label="Hue"]')!;
     m.pointer("pointerdown", hue, 10);
@@ -2040,12 +2085,16 @@ describe("properties panel", () => {
     p.execute("setToken", { name: "--brand", type: "color", value: "#ff0000" });
     const m = mount(p);
     await settle();
+    await m.click("Mode shown on the canvas: dark");
     await m.click("Token --brand value in dark: pick a color");
     const offered = () =>
       m
         .q('[aria-label="Color tokens"] [aria-label="--ink"]')
         ?.style.getPropertyValue("--od-swatch");
     expect(offered()).toBe("#000000");
+    // Another mode is another value: its picker opens for it alone.
+    await m.click("Mode shown on the canvas: default");
+    expect(offered()).toBeUndefined();
     await m.click("Token --brand value in default: pick a color");
     expect(offered()).toBe("#ffffff");
   });

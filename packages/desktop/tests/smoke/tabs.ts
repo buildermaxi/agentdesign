@@ -405,8 +405,13 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
       await press("[", [PLATFORM, "shift"], "gamma");
       await press("[", [PLATFORM, "shift"], "alpha");
       // Shift+1 fits the page, in the document shown.
+      const opened = await waitForCamera(running, "at rest");
       menuAction("zoom-in");
-      const zoomed = await waitForCamera(running, "zoomed in");
+      const zoomed = await waitForCamera(
+        running,
+        "zoomed in",
+        (state) => state.zoom !== opened.zoom,
+      );
       await key(running.page, "1", ["shift"]);
       await waitForCamera(running, "fitted", (state) => state.zoom !== zoomed.zoom);
       await press("w", [PLATFORM], "gamma");

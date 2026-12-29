@@ -18,6 +18,7 @@ const FONT = join(import.meta.dir, "../fixtures/fonts/Redacted-Regular.ttf");
 /** One color each, so that a capture tells which one shows. */
 const RED = encodePng({ width: 1, height: 1, data: new Uint8Array([255, 0, 0, 255]) });
 const BLUE = encodePng({ width: 1, height: 1, data: new Uint8Array([0, 0, 255, 255]) });
+const BANNER = encodePng({ width: 700, height: 10, data: new Uint8Array(700 * 10 * 4).fill(255) });
 /** Named by a design, and nowhere. */
 const LOST = "0a".repeat(32);
 /** In the library, of a design of another folder. */
@@ -57,7 +58,9 @@ beforeEach(async () => {
   base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-browser-")));
   await Promise.all(["designs", "assets", "fonts"].map((name) => fs.mkdir(join(base, name))));
   await Promise.all(
-    [RED, BLUE, PRIVATE].map((bytes) => fs.writeFile(join(base, "assets", sha256(bytes)), bytes)),
+    [RED, BLUE, BANNER, PRIVATE].map((bytes) =>
+      fs.writeFile(join(base, "assets", sha256(bytes)), bytes),
+    ),
   );
   const font = new Uint8Array(await fs.readFile(FONT));
   const hash = sha256(font);
@@ -296,18 +299,17 @@ test("the interface is in the font the page brings, and its labels on the canvas
   await layer(page, "Hello").last().waitFor();
   const labels = () => page.evaluate<[string, string, boolean][]>("window.labels");
   await until(async () => (await labels()).length > 0);
-  for (const [text, font, loaded] of await labels()) {
-    expect([text, loaded]).toEqual(["card board", true]);
-    expect(font).toStartWith('11px "opendesign UI"');
+  const shown = await labels();
+  expect(shown.map(([text]) => text)).toContain("card board");
+  for (const [text, font, loaded] of shown) {
+    expect([text, loaded]).toEqual([text, true]);
+    expect(font).toMatch(/^(600 )?13px "opendesign UI"/);
   }
   await press(page, "Hello");
   await page.getByLabel("Font", { exact: true }).waitFor();
   for (const selector of [".od-tab-label", ".od-layer-row", ".od-label"]) {
     // oxlint-disable-next-line no-await-in-loop -- one after the other
-    expect([selector, ...(await drawnWith(page, selector))]).toEqual([
-      selector,
-      ["Inter Variable", true],
-    ]);
+    expect([selector, ...(await drawnWith(page, selector))]).toEqual([selector, ["Geist", true]]);
   }
   // Preloaded, and used from there.
   expect(asked).toBe(1);
@@ -573,6 +575,123 @@ test("what a person does shows with no word from the server, and is one step for
     // oxlint-enable no-await-in-loop
   }
   expect(await page.locator(".od-sharing-row").count()).toBe(0);
+  expect(said).toEqual([]);
+}, 60_000);
+
+/** An artboard with no width of its own, `width` px wide once laid out. */
+const wide = (text: string, width: number) =>
+  `<div><p style="margin: 0; width: ${width}px; height: 60px">${text}</p></div>`;
+
+test("artboards a person adds do not overlap when only the canvas tells their width", async () => {
+  const { pageId = "" } = await call("create_file", { path: file("card") });
+  await call("insert_html", { parent: pageId, html: wide("First", 800) });
+  await call("insert_html", {
+    parent: pageId,
+    html: `<div data-od-name="Holder" style="width: 300px">${wide("Inner one", 700)}${wide("Inner two", 650)}</div>`,
+  });
+  await design("other", `<img src="asset://${sha256(BANNER)}">`);
+  await context.route(/\/sync\/documents\/.*\/images\//, async (route) => {
+    await Bun.sleep(1000);
+    await route.continue();
+  });
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "First").last().waitFor();
+
+  type Placed = { relations: Record<string, { position?: { x: number } }> };
+  /** The space between each artboard and the next, as the file places them and the page draws them. */
+  const gaps = async () => {
+    const { relations } = JSON.parse(await saved()) as Placed;
+    const widths = await page
+      .locator(".od-canvas [data-od-id]")
+      .evaluateAll((all) =>
+        all.map((each) => [
+          each.getAttribute("data-od-id") ?? "",
+          (each as unknown as { offsetWidth: number }).offsetWidth,
+        ]),
+      );
+    const width = new Map(widths as [string, number][]);
+    const boxes = Object.entries(relations)
+      .flatMap(([id, { position }]) => (position === undefined ? [] : [{ id, x: position.x }]))
+      .toSorted((a, b) => a.x - b.x);
+    return boxes
+      .slice(1)
+      .map(({ x }, i) => x - (boxes[i]?.x ?? 0) - (width.get(boxes[i]?.id ?? "") ?? 0));
+  };
+  /** Until the page draws the artboards of the file, which is then as `there` says. */
+  const settled = (there: (text: string) => boolean) =>
+    until(async () => {
+      const text = await saved();
+      const placed = Object.values((JSON.parse(text) as Placed).relations).filter(
+        ({ position }) => position !== undefined,
+      );
+      return there(text) && (await drawn(page)).length === placed.length;
+    });
+  const images = page.locator(".od-canvas img");
+  /** Whether every image shows: until then, it takes no room. */
+  const loaded = () =>
+    images.evaluateAll((all) =>
+      all.every((each) => (each as unknown as { naturalWidth: number }).naturalWidth > 0),
+    );
+  /** Does `act`, one step for Undo, which adds `count` artboards. */
+  const step = async (count: number, act: () => Promise<unknown>) => {
+    const before = await saved();
+    const spaces = (await gaps()).length + count;
+    await act();
+    await settled((text) => text !== before);
+    await until(loaded);
+    expect(await gaps()).toEqual(Array.from({ length: spaces }, () => 80));
+    const after = await saved();
+    await page.keyboard.press("Control+z");
+    await settled((text) => text === before);
+    // Asked again until the page is told that there is something to redo: it comes after the undo.
+    await until(async () => {
+      await page.keyboard.press("Control+y");
+      return (await saved()) === after;
+    });
+    await settled((text) => text === after);
+  };
+
+  await page.keyboard.press("Escape");
+  const paste = (html: string) =>
+    page.evaluate(
+      `((html) => {
+        const clipboardData = new DataTransfer();
+        clipboardData.setData("text/html", html);
+        const init = { clipboardData, bubbles: true, cancelable: true };
+        document.body.dispatchEvent(new ClipboardEvent("paste", init));
+      })(${JSON.stringify(html)})`,
+    );
+  await step(2, () => paste(wide("Pasted one", 900) + wide("Pasted two", 500)));
+  // As wide as an image that loads long after they are placed.
+  const banner = `<img src="asset://${sha256(BANNER)}">`;
+  const before = await saved();
+  await paste(`<div>${banner}</div>${banner}<div>${banner}</div>`);
+  await settled((text) => text !== before);
+  expect(await images.count()).toBe(3);
+  await until(loaded);
+  expect(await gaps()).toEqual(Array.from({ length: 6 }, () => 80));
+  const rows = page.locator('.od-layers-tree [role="treeitem"]');
+  await step(1, async () => {
+    await rows.last().click();
+    await page.keyboard.press("Control+k");
+    await page.keyboard.type("Duplicate");
+    await page.keyboard.press("Enter");
+  });
+  // Out of their frame, onto the page, dragged in the layers.
+  await step(2, async () => {
+    const holder = rows.filter({ hasText: "Holder" });
+    await holder.click();
+    await page.keyboard.press("ArrowRight");
+    const inner = page.locator('.od-layers-tree [role="treeitem"][aria-level="2"]');
+    await inner.first().click();
+    await inner.last().click({ modifiers: ["Shift"] });
+    const from = (await inner.first().boundingBox())!;
+    const to = (await holder.boundingBox())!;
+    await page.mouse.move(from.x + 60, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + 60, to.y + 1, { steps: 6 });
+    await page.mouse.up();
+  });
   expect(said).toEqual([]);
 }, 60_000);
 

@@ -4,6 +4,7 @@ import {
   type AgentCall,
   type AgentClient,
   type AgentEntry,
+  type AgentServerStatus,
   type AgentsReport,
   type AgentsStatus,
   connectSnippet,
@@ -11,24 +12,35 @@ import {
   type SnippetForm,
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
-import { Copy, X } from "lucide-preact";
+import { Check, ChevronDown, CircleCheck, CircleX, Copy, Plus, X } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
+import { AgentAvatar, AgentMark } from "./agent-mark.tsx";
+import { toolWords } from "./agent-words.ts";
 import { Button } from "./controls.tsx";
-import { timeAgo } from "./home.tsx";
-import { Section } from "./panel-section.tsx";
+import { Dialog } from "./dialog.tsx";
+import { Dropdown } from "./dropdown.tsx";
+import { Icon } from "./icon.tsx";
 import { Segmented } from "./segmented.tsx";
+import { timeAgo } from "./time-ago.ts";
 
 /**
- * The Agents panel (#172): the MCP server, how to connect a client to
- * it, the clients that called a tool and their last calls. The main process says what it shows; it
- * floats at the right of what the window shows, which stays in use behind it.
+ * The Agents panel (#172): the clients that called a tool, their last calls, and the MCP server. The
+ * main process says what it shows; it floats at the right of what the window shows, which stays in
+ * use behind it. How to connect a client is a dialog of its own (`ConnectDialog`).
  */
 export type AgentsPanelProps = {
   report: ReadonlySignal<AgentsReport | null>;
-  /** The last snippet copied, or that could not be; `null` a moment after. */
-  copied: ReadonlySignal<CopiedSnippet | null>;
   /** Milliseconds: "5 min ago" counts from it. */
   now(): number;
+  /** Opens the dialog that connects one more. */
+  connect(): void;
+  close(): void;
+};
+
+export type ConnectDialogProps = {
+  report: ReadonlySignal<AgentsReport | null>;
+  /** The last snippet copied, or that could not be; `null` a moment after. */
+  copied: ReadonlySignal<CopiedSnippet | null>;
   /** Picks the client whose snippets show: the next report has it. */
   pick(client: AgentClient): void;
   copy(client: AgentClient, form: SnippetForm): void;
@@ -51,9 +63,9 @@ const FORMS: Readonly<Record<SnippetForm, string>> = { http: "HTTP", stdio: "std
 
 /** What to do with each client's snippets. */
 const INSTRUCTIONS: Readonly<Record<AgentClient, string>> = {
-  "claude-code": "Run one of these in a terminal, in the folder you work in.",
-  codex: "Run one of these in a terminal.",
-  cursor: "Add one of these to ~/.cursor/mcp.json.",
+  "claude-code": "Run in your terminal, in the folder you work in",
+  codex: "Run in your terminal",
+  cursor: "Add to ~/.cursor/mcp.json",
   other: "Give your client the address, or, if it only takes a command, the bridge.",
 };
 
@@ -77,9 +89,11 @@ export function AgentsItem(props: { status: ReadonlySignal<AgentsStatus | null>;
       title={server.state === "on" ? `MCP server on at ${server.url}` : server.message}
       onClick={props.toggle}
     >
-      <span class="od-agents-dot" data-state={server.state} aria-hidden="true" />
+      <AgentMark size={18} />
       Agents
       {problem === null ? null : <span class="od-agents-problem">· {problem}</span>}
+      <span class="od-agents-dot" data-state={server.state} aria-hidden="true" />
+      <Icon of={ChevronDown} size={14} />
     </button>
   );
 }
@@ -93,6 +107,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
   }, []);
   if (report === null) return null;
   const { server, agents, calls } = report;
+  const several = new Set(calls.map(({ agent }) => agent)).size > 1;
   return (
     <aside
       class="od-agents"
@@ -113,162 +128,217 @@ export function AgentsPanel(props: AgentsPanelProps) {
         <Button quiet icon={X} aria-label="Close Agents" title="Close" onClick={props.close} />
       </div>
       <div class="od-agents-content">
-        {server.state === "on" ? (
-          <p class="od-agents-server">
-            <span class="od-agents-dot" data-state="on" aria-hidden="true" />
-            <span>
-              The MCP server is on at <code>{server.url}</code>
-            </span>
+        {agents.length === 0 ? (
+          <p class="od-agents-note">
+            {server.state === "on"
+              ? "No agent has called a tool since the app started. Connect one, then ask it to look at your design."
+              : "No agent can connect while the server is off."}
           </p>
         ) : (
-          <p class="od-agents-server od-agents-off" role="status">
-            {server.message}
-          </p>
+          <ul class="od-agents-seen" aria-label="Connected agents">
+            {agents.map((agent) => (
+              <AgentRow key={agent.name} agent={agent} now={props.now()} />
+            ))}
+          </ul>
         )}
-        {server.state === "on" ? (
-          <Connect
-            at={{ url: server.url, bridge: report.bridge }}
-            client={report.client}
-            pick={props.pick}
-            copied={props.copied.value}
-            copy={props.copy}
-          />
-        ) : null}
-        <Section id="agents-seen" title="Connected agents">
-          {agents.length === 0 ? (
-            <p class="od-agents-note">
-              {server.state === "on"
-                ? "No agent has called a tool since the app started. Connect one, then ask it to look at your design."
-                : "No agent can connect while the server is off."}
-            </p>
-          ) : (
-            <ul class="od-agents-list" aria-label="Connected agents">
-              {agents.map((agent) => (
-                <AgentRow key={agent.name} agent={agent} now={props.now()} />
-              ))}
-            </ul>
-          )}
-        </Section>
-        <Section id="agents-activity" title="Activity">
+        <section class="od-agents-activity">
+          <h3>Activity</h3>
           {calls.length === 0 ? (
             <p class="od-agents-note">The agents' tool calls show here, the newest first.</p>
           ) : (
-            <ol class="od-agents-list" aria-label="Tool calls, the newest first">
+            <ol class="od-agents-calls" aria-label="Tool calls, the newest first">
               {calls.map((call) => (
-                <CallRow key={call.id} call={call} />
+                <CallRow key={call.id} call={call} named={several} />
               ))}
             </ol>
           )}
-        </Section>
+        </section>
       </div>
+      <footer class="od-agents-foot">
+        <ServerLine server={server} />
+        {server.state === "on" ? (
+          <Button icon={Plus} onClick={props.connect}>
+            Connect an agent
+          </Button>
+        ) : null}
+      </footer>
     </aside>
   );
 }
 
-function Connect(props: {
-  at: { url: string; bridge: string };
-  client: AgentClient;
-  pick(client: AgentClient): void;
-  copied: CopiedSnippet | null;
-  copy(client: AgentClient, form: SnippetForm): void;
-}) {
-  const { at, client, copied } = props;
+/** Whether the MCP server runs, and where; or why not, and what to do. */
+function ServerLine({ server }: { server: AgentServerStatus }) {
+  if (server.state === "off") {
+    return (
+      <p class="od-agents-server od-agents-off" role="status">
+        {server.message}
+      </p>
+    );
+  }
   return (
-    <Section id="agents-connect" title="Connect a client">
-      <div class="od-agents-connect">
-        <Segmented
-          label="Client"
-          value={client}
-          segments={AGENT_CLIENTS.map((value) => ({ value, label: CLIENTS[value] }))}
-          onPick={(value) => {
-            const picked = AGENT_CLIENTS.find((each) => each === value);
-            if (picked !== undefined) props.pick(picked);
-          }}
-        />
-        <p class="od-agents-note">{INSTRUCTIONS[client]}</p>
-        {SNIPPET_FORMS.map((form) => {
-          const done = copied?.client === client && copied.form === form ? copied : null;
-          return (
-            <div key={form} class="od-agents-snippet" data-form={form}>
-              <div class="od-agents-snippet-head">
-                <span>{FORMS[form]}</span>
-                <Button
-                  quiet
-                  icon={Copy}
-                  aria-label={`Copy for ${CLIENTS[client]}, ${FORMS[form]}`}
-                  onClick={() => props.copy(client, form)}
-                >
-                  {done === null ? "Copy" : done.ok ? "Copied" : "Not copied"}
-                </Button>
-              </div>
-              <pre>{connectSnippet(client, form, at)}</pre>
-            </div>
-          );
-        })}
-        {/* Said aloud too: the button keeps its own name. */}
-        <span class="od-icon-word" role="status">
-          {copied === null ? "" : copied.ok ? "Copied" : "Could not copy"}
-        </span>
-      </div>
-    </Section>
+    <p class="od-agents-server">
+      <span class="od-agents-online">
+        <span class="od-agents-dot" data-state="on" aria-hidden="true" />
+        MCP server online
+      </span>
+      <span class="od-agents-url">{server.url}</span>
+    </p>
+  );
+}
+
+/**
+ * What a client needs to reach the app's MCP server, to copy: a dialog, from the Agents panel, Home
+ * or an empty page.
+ */
+export function ConnectDialog(props: ConnectDialogProps) {
+  const report = props.report.value;
+  const [form, setForm] = useState<SnippetForm>("http");
+  if (report === null) return null;
+  const { server, client, bridge } = report;
+  const copied = props.copied.value;
+  const done = copied?.client === client && copied.form === form ? copied : null;
+  return (
+    <Dialog
+      title="Connect an agent"
+      picture={<AgentAvatar size={38} />}
+      width={560}
+      foot={
+        server.state === "on" ? (
+          <span class="od-agents-online">
+            <span class="od-agents-dot" data-state="on" aria-hidden="true" />
+            MCP server online
+          </span>
+        ) : null
+      }
+      buttons={
+        <Button data-autofocus variant="primary" onClick={props.close}>
+          Done
+        </Button>
+      }
+      close={props.close}
+    >
+      {server.state === "off" ? (
+        <ServerLine server={server} />
+      ) : (
+        <div class="od-connect">
+          <Segmented
+            label="Client"
+            value={client}
+            segments={AGENT_CLIENTS.map((value) => ({ value, label: CLIENTS[value] }))}
+            onPick={(value) => {
+              const picked = AGENT_CLIENTS.find((each) => each === value);
+              if (picked !== undefined) props.pick(picked);
+            }}
+          />
+          <div class="od-connect-head">
+            <span>{INSTRUCTIONS[client]}</span>
+            <Dropdown
+              label="How it connects"
+              value={form}
+              options={SNIPPET_FORMS.map((value) => ({ value, label: FORMS[value] }))}
+              onPick={(value) => {
+                const picked = SNIPPET_FORMS.find((each) => each === value);
+                if (picked !== undefined) setForm(picked);
+              }}
+            />
+          </div>
+          <div class="od-connect-snippet" data-form={form}>
+            <pre>{connectSnippet(client, form, { url: server.url, bridge })}</pre>
+            <Button
+              quiet
+              icon={done?.ok === true ? Check : Copy}
+              aria-label={`Copy for ${CLIENTS[client]}, ${FORMS[form]}`}
+              onClick={() => props.copy(client, form)}
+            >
+              {done === null ? "Copy" : done.ok ? "Copied" : "Not copied"}
+            </Button>
+          </div>
+          <p class="od-agents-note">
+            {`Keep agentdesign open. ${client === "other" ? "The agent" : CLIENTS[client]} will appear in Agents after its first tool call.`}
+          </p>
+          {/* Said aloud too: the button keeps its own name. */}
+          <span class="od-icon-word" role="status">
+            {copied === null ? "" : copied.ok ? "Copied" : "Could not copy"}
+          </span>
+        </div>
+      )}
+    </Dialog>
   );
 }
 
 function AgentRow({ agent, now }: { agent: AgentEntry; now: number }) {
   const { name, lastCall, document, working } = agent;
+  const doing =
+    working.length > 0
+      ? `Editing ${working.map((each) => each.name).join(", ")}`
+      : document === null
+        ? null
+        : `Last in ${document.name}`;
+  const where = working.length > 0 ? working : document === null ? [] : [document];
   return (
     <li class="od-agents-row">
-      <div class="od-agents-line">
+      <AgentAvatar size={34} />
+      <div class="od-agents-who">
         <span class="od-agents-name" title={name}>
           {name}
         </span>
-        <time dateTime={lastCall} title={new Date(lastCall).toLocaleString()}>
-          {timeAgo(lastCall, now)}
-        </time>
+        {doing === null ? null : (
+          <span
+            class="od-agents-detail"
+            data-working={working.length > 0 ? "" : undefined}
+            title={where.map(({ path }) => path).join("\n")}
+          >
+            {doing}
+          </span>
+        )}
       </div>
-      {document === null ? null : (
-        <div class="od-agents-detail" title={document.path}>
-          Last in {document.name}
-        </div>
-      )}
-      {working.length === 0 ? null : (
-        <div class="od-agents-detail" title={working.map(({ path }) => path).join("\n")}>
-          <span class="od-agents-working" aria-hidden="true" />
-          Working on {working.map((each) => each.name).join(", ")}
-        </div>
-      )}
+      <time dateTime={lastCall} title={new Date(lastCall).toLocaleString()}>
+        {timeAgo(lastCall, now)}
+      </time>
     </li>
   );
 }
 
-function CallRow({ call }: { call: AgentCall }) {
+/** `named`: several agents made the calls listed, so each says whose it is. */
+function CallRow({ call, named }: { call: AgentCall; named: boolean }) {
   const { tool, agent, time, duration, failure } = call;
   const state = duration === null ? "running" : failure === null ? "ok" : "failed";
+  const words = toolWords(tool, duration === null);
+  const name = tool === "" ? "(no tool named)" : tool;
   return (
-    <li class="od-agents-row" data-state={state}>
-      <div class="od-agents-line">
-        <code class="od-agents-name" title={tool}>
-          {tool === "" ? "(no tool named)" : tool}
-        </code>
-        <span class="od-agents-outcome">
-          {duration === null
-            ? "running…"
-            : `${failure === null ? "ok" : "failed"} · ${formatDuration(duration)}`}
-        </span>
-      </div>
-      <div class="od-agents-line od-agents-detail">
-        <span class="od-agents-name" title={agent}>
-          {agent}
-        </span>
-        <time dateTime={time} title={new Date(time).toLocaleString()}>
-          {new Date(time).toLocaleTimeString()}
-        </time>
-      </div>
-      {failure === null ? null : (
-        <div class="od-agents-failure" title={failure.message}>
-          {failure.reason === null ? null : <code>{failure.reason}</code>} {failure.message}
+    <li
+      class="od-agents-call"
+      data-state={state}
+      title={`${agent}, ${new Date(time).toLocaleTimeString()}`}
+    >
+      <span class="od-agents-state">
+        {state === "running" ? (
+          <span class="od-agents-running" />
+        ) : (
+          <Icon of={state === "ok" ? CircleCheck : CircleX} />
+        )}
+      </span>
+      <div class="od-agents-what">
+        <div class="od-agents-line">
+          {words === null ? <code>{name}</code> : <span class="od-agents-words">{words}</span>}
+          <span class="od-agents-outcome">
+            {duration === null
+              ? "Running"
+              : `${failure === null ? "" : "Failed · "}${formatDuration(duration)}`}
+          </span>
         </div>
-      )}
+        {words === null && !named ? null : (
+          <div class="od-agents-line od-agents-detail">
+            {words === null ? null : <code>{name}</code>}
+            {named ? <span class="od-agents-by">{agent}</span> : null}
+          </div>
+        )}
+        {failure === null ? null : (
+          <div class="od-agents-failure" title={failure.message}>
+            {failure.reason === null ? null : <code>{failure.reason}</code>} {failure.message}
+          </div>
+        )}
+      </div>
     </li>
   );
 }

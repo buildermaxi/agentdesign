@@ -1,5 +1,7 @@
 import {
   artboardPlacer,
+  ArtboardWidths,
+  isArtboard,
   isCoordinate,
   MAX_COORDINATE,
   noRoomForArtboards,
@@ -173,7 +175,7 @@ export const createNode: Command<CreateNodeInput, CreateNodeOutput> = {
       },
     };
   },
-  compute(doc, input, { ids }) {
+  compute(doc, input, { ids, widths: measured }) {
     const { parent, type, tag, name } = input;
     const missing = missingNodes(doc, [parentRef(parent)]);
     if (missing !== undefined) return missing;
@@ -206,7 +208,10 @@ export const createNode: Command<CreateNodeInput, CreateNodeOutput> = {
     }
     let relation: Relation = { parent, sortKey };
     if (hasPage(doc, parent)) {
-      const position = input.position ?? artboardPlacer(doc, parent).next(node.styles);
+      const widths = new ArtboardWidths(doc.tokens, measured);
+      const position = input.position ?? artboardPlacer(doc, parent, widths).next(node.styles, 0);
+      const unmeasured = widths.refusal();
+      if (unmeasured !== undefined) return unmeasured;
       if (position === null) return invalid(noRoomForArtboards(parent));
       relation = { parent, sortKey, position };
     } else if (input.position !== undefined) {
@@ -297,7 +302,7 @@ export const createArtboard: Command<CreateArtboardInput, CreateArtboardOutput> 
       },
     };
   },
-  compute(doc, { pageId, name, width, height, style, position: asked }, { ids }) {
+  compute(doc, { pageId, name, width, height, style, position: asked }, { ids, widths: measured }) {
     const missing = missingPage(doc, pageId);
     if (missing !== undefined) return missing;
     const siblings = getChildren(doc, pageId);
@@ -316,7 +321,10 @@ export const createArtboard: Command<CreateArtboardInput, CreateArtboardOutput> 
       hidden: false,
       locked: false,
     };
-    const position = asked ?? artboardPlacer(doc, pageId).next(node.styles);
+    const widths = new ArtboardWidths(doc.tokens, measured);
+    const position = asked ?? artboardPlacer(doc, pageId, widths).next(node.styles, 0);
+    const unmeasured = widths.refusal();
+    if (unmeasured !== undefined) return unmeasured;
     if (position === null) return invalid(noRoomForArtboards(pageId));
     // Only once nothing can refuse: a refused command uses no ID.
     const nodeId = ids.next(doc);
@@ -478,13 +486,14 @@ export const duplicateNodes: Command<DuplicateNodesInput, DuplicateNodesOutput> 
       value: { nodeIds: nodeIds.value, parent, index: index.value, positions: positions.value },
     };
   },
-  compute(doc, { nodeIds, parent, index: requestedIndex, positions }, { ids }) {
+  compute(doc, { nodeIds, parent, index: requestedIndex, positions }, { ids, widths: measured }) {
     const missing = missingNodes(doc, [
       ...nodeIds.map((id) => ({ id })),
       ...(parent === undefined ? [] : [parentRef(parent)]),
     ]);
     if (missing !== undefined) return missing;
     const children = childrenIndex(doc);
+    const widths = new ArtboardWidths(doc.tokens, measured);
     const tracker = new CopyTracker(doc, children, ids);
     const copies = nodeIds.map((id) => tracker.copy(id));
 
@@ -520,14 +529,19 @@ export const duplicateNodes: Command<DuplicateNodesInput, DuplicateNodesOutput> 
       );
       copies.forEach((node, i) => placements.push({ node, parent, sortKey: keys[i] as SortKey }));
     }
+    // The copy of an artboard is as wide as it; that of a node inside one may not be as wide as there.
+    for (const [i, placement] of placements.entries()) {
+      const source = nodeIds[i] as NodeId;
+      if (isArtboard(doc, source)) placement.copyOf = source;
+    }
     if (positions !== undefined) {
       for (const [i, placement] of placements.entries()) {
         if (!hasPage(doc, placement.parent)) return invalid(POSITION_OFF_PAGE);
         placement.position = positions[i] as Position;
       }
     }
-    const added = addSubtrees(doc, placements, ids, (node, id) => tracker.added(node, id));
-    if (!added.ok) return invalid(added.message);
+    const added = addSubtrees(doc, placements, ids, widths, (node, id) => tracker.added(node, id));
+    if (!added.ok) return added;
     return {
       ok: true,
       patches: added.patches,
@@ -590,7 +604,7 @@ export const createVariants: Command<CreateVariantsInput, CreateVariantsOutput> 
     }
     return { ok: true, value: { artboardId, count, names: list } };
   },
-  compute(doc, { artboardId, count, names }, { ids }) {
+  compute(doc, { artboardId, count, names }, { ids, widths: measured }) {
     const missing = missingNodes(doc, [{ id: artboardId }]);
     if (missing !== undefined) return missing;
     const relation = doc.relations[artboardId] as Relation;
@@ -604,7 +618,10 @@ export const createVariants: Command<CreateVariantsInput, CreateVariantsOutput> 
       sortKeyAt(doc, siblings, siblings.indexOf(artboardId) + 1),
       count,
     );
-    const positions = placeBeside(doc, artboardId, count);
+    const widths = new ArtboardWidths(doc.tokens, measured);
+    const positions = placeBeside(doc, artboardId, count, widths);
+    const unmeasured = widths.refusal();
+    if (unmeasured !== undefined) return unmeasured;
     if (positions === null) {
       return invalid(
         `There is no room for ${count} variants right of \`${artboardId}\` within ` +
@@ -624,8 +641,8 @@ export const createVariants: Command<CreateVariantsInput, CreateVariantsOutput> 
         position: positions[i] as Position,
       });
     }
-    const added = addSubtrees(doc, placements, ids, (node, id) => tracker.added(node, id));
-    if (!added.ok) return invalid(added.message);
+    const added = addSubtrees(doc, placements, ids, widths, (node, id) => tracker.added(node, id));
+    if (!added.ok) return added;
     const output = { nodeIds: added.nodeIds, ...tracker.output() };
     return { ok: true, patches: added.patches, output };
   },
@@ -684,7 +701,7 @@ export const moveNodes: Command<MoveNodesInput, MoveNodesOutput> = {
       value: { nodeIds: nodeIds.value, parent, index: index.value, positions: positions.value },
     };
   },
-  compute(doc, { nodeIds, parent, index: requestedIndex, positions }) {
+  compute(doc, { nodeIds, parent, index: requestedIndex, positions }, { widths: measured }) {
     const missing = missingNodes(doc, [...nodeIds.map((id) => ({ id })), parentRef(parent)]);
     if (missing !== undefined) return missing;
     if (positions !== undefined && !hasPage(doc, parent)) return invalid(POSITION_OFF_PAGE);
@@ -721,7 +738,8 @@ export const moveNodes: Command<MoveNodesInput, MoveNodesOutput> = {
     const keys = inPlace ? null : keysBetween(before, after, nodeIds.length);
     const patches: Patch[] = [];
     // Every artboard already on `parent` stays there, moved ones included: all count.
-    const placer = hasPage(doc, parent) ? artboardPlacer(doc, parent) : null;
+    const widths = new ArtboardWidths(doc.tokens, measured);
+    const placer = hasPage(doc, parent) ? artboardPlacer(doc, parent, widths) : null;
     for (let i = 0; i < nodeIds.length; i++) {
       const id = nodeIds[i] as NodeId;
       const relation = doc.relations[id] as Relation;
@@ -737,8 +755,8 @@ export const moveNodes: Command<MoveNodesInput, MoveNodesOutput> = {
         const path = ["relations", id, "position"];
         if (placer !== null) {
           const position =
-            given === undefined ? placer.next((doc.nodes[id] as Node).styles) : { ...given };
-          if (position === null) return invalid(noRoomForArtboards(parent));
+            given === undefined ? placer.next((doc.nodes[id] as Node).styles, id) : { ...given };
+          if (position === null) return widths.refusal() ?? invalid(noRoomForArtboards(parent));
           patches.push(
             relation.position === undefined
               ? { op: "add", path, value: position }
@@ -753,6 +771,8 @@ export const moveNodes: Command<MoveNodesInput, MoveNodesOutput> = {
         patches.push({ op: "update", path: ["relations", id, "sortKey"], value: sortKey });
       }
     }
+    const unmeasured = widths.refusal();
+    if (unmeasured !== undefined) return unmeasured;
     return { ok: true, patches, output };
   },
 };

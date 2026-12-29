@@ -77,7 +77,7 @@ const fontOrigin = `http://127.0.0.1:${fontServer.port}`;
 const fontsDir = await mkdtemp(join(tmpdir(), "opendesign-smoke-fonts-"));
 
 /**
- * The app on a project of a server of another machine, twice: it is left, then found again. It needs
+ * The app on a project of a server of another machine: it is left, found again, then left for this machine and found once more. It needs
  * the Chromium of `bun run install-browser`: an agent looks at its work there with no window.
  */
 async function onRemote(): Promise<number> {
@@ -104,7 +104,7 @@ async function onRemote(): Promise<number> {
   try {
     const run = (which: string) =>
       runElectron("smoke.mjs", [`--remote=${which}`, ...place, `--folder=${folder}`]);
-    return (await run("first")) || (await run("again"));
+    return (await run("first")) || (await run("again")) || (await run("last"));
   } finally {
     await proxy.close();
     await rm(folder, { recursive: true, force: true });

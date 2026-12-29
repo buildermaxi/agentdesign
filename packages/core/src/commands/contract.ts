@@ -1,3 +1,4 @@
+import type { MeasuredWidths, Unmeasured } from "../artboards.ts";
 import type { Document, NodeId } from "../document.ts";
 import type { IdGenerator } from "../ids.ts";
 import type { Patch } from "../patch.ts";
@@ -6,15 +7,22 @@ import type { Author } from "../session.ts";
 /**
  * What a command may use besides the document. A session gives every command the `author` who runs
  * it and the `time` (milliseconds since the epoch, from the caller: `core` reads no clock); only the
- * commands that record them (the comments) need them, and refuse to run without them.
+ * commands that record them (the comments) need them, and refuse to run without them. `widths`: the
+ * rendered widths the caller measured, for the commands that place artboards; with it, one that needs
+ * a width it lacks refuses and says which (`unmeasured`), so the caller measures it and asks again.
  */
-export type CommandContext = { ids: IdGenerator; author?: Author; time?: number };
+export type CommandContext = {
+  ids: IdGenerator;
+  author?: Author;
+  time?: number;
+  widths?: MeasuredWidths | undefined;
+};
 
 export type InputResult<I> = { ok: true; value: I } | { ok: false; message: string };
 
 export type ComputeOutcome<O> =
   | { ok: true; patches: Patch[]; output: O }
-  | { ok: false; message: string; unknownIds?: string[] };
+  | { ok: false; message: string; unknownIds?: string[]; unmeasured?: Unmeasured };
 
 /**
  * A registered change to the document. Every change goes through one.

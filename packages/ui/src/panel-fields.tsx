@@ -365,11 +365,15 @@ export function BoundField(
   );
 }
 
-/** One property, set on every selected node: its label, its field and what went wrong. */
+/**
+ * One property, set on every selected node: its label, its field and what went wrong. `bare` leaves
+ * the label out, where the values say what they are: it is still the field's name.
+ */
 export function ValueControl(props: {
   ctx: Ctx;
   property: string;
   label: string;
+  bare?: boolean;
   kind?: Kind;
   /** The label scrubs the number. */
   scrub?: boolean;
@@ -379,7 +383,7 @@ export function ValueControl(props: {
   return (
     <div class="od-control" data-properties={property}>
       <div class="od-row">
-        {props.scrub === true ? (
+        {props.bare === true ? null : props.scrub === true ? (
           <ScrubLabel ctx={ctx} properties={[property]} report={report}>
             {label}
           </ScrubLabel>
@@ -401,22 +405,29 @@ export function ValueControl(props: {
 
 /**
  * One of the fields that share a row (a side of the padding, a corner of the radius, a gap): the
- * icon that says which, and scrubs it, then the field, in one box.
+ * icon or the letter that says which, and scrubs it, then the field, in one box, and `end` after it.
  */
 export function Cell(
   props: TokenTarget & {
     name: string;
-    icon: LucideIcon;
-    /** The field's accessible name. */ label: string;
+    icon: LucideIcon | string;
+    /** The field's accessible name. */
+    label: string;
+    end?: ComponentChildren;
   },
 ) {
   const { ctx, properties, report, name } = props;
   return (
     <span class="od-cell" data-properties={properties.join(" ")}>
       <ScrubLabel ctx={ctx} properties={properties} report={report} icon title={name}>
-        <Icon of={props.icon} size={14} label={name} />
+        {typeof props.icon === "string" ? (
+          props.icon
+        ) : (
+          <Icon of={props.icon} size={15} label={name} />
+        )}
       </ScrubLabel>
       <BoundField ctx={ctx} properties={properties} label={props.label} report={report} />
+      {props.end}
     </span>
   );
 }
@@ -573,7 +584,7 @@ export function PartField(props: {
         valueAt={number === null ? null : (delta, big) => scrubPart(number, delta, big, props.min)}
         onLive={(value) => props.onSet(value, true)}
       >
-        <Icon of={props.icon} size={14} label={props.name} />
+        <Icon of={props.icon} size={15} label={props.name} />
       </ScrubHandle>
       <TextField
         label={props.label}
@@ -600,12 +611,12 @@ export function swatchProps(value: string | null) {
 export function ColorControl(props: {
   ctx: Ctx;
   properties: readonly string[];
-  /** In the labels' column: nothing when the row above says it. */
-  label: string;
+  /** In the labels' column: none (`null`) when the section or the row above says it. */
+  label: string | null;
   /** The field's accessible name: the label by default. */
   name?: string;
 }) {
-  const { ctx, properties, label, name = label } = props;
+  const { ctx, properties, label, name = label ?? "" } = props;
   const field = fieldOf(ctx, properties[0] ?? "");
   const open = useSignal(false);
   const [message, report] = useMessage();
@@ -617,7 +628,7 @@ export function ColorControl(props: {
   return (
     <div class="od-control" data-properties={properties.join(" ")}>
       <div class="od-row">
-        <span class="od-label">{label}</span>
+        {label === null ? null : <span class="od-label">{label}</span>}
         <span class="od-cell">
           {partial ? null : (
             <button

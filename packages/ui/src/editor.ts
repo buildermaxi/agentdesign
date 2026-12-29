@@ -1,5 +1,8 @@
 import {
   ARTBOARD_GAP_PX,
+  artboardPlacer,
+  ArtboardWidths,
+  assetHash,
   checkNesting,
   childrenIndex,
   clampSize,
@@ -12,7 +15,9 @@ import {
   flowOf,
   formatPx,
   getChildren,
+  getDescendants,
   type InsertHtmlOutput,
+  layoutModes,
   type LayoutNode,
   ACTIONS,
   type ActionDefinition,
@@ -24,6 +29,7 @@ import {
   type NodeId,
   type NodeTag,
   nodeNamer,
+  noRoomForArtboards,
   type PageId,
   type ParentId,
   type Patch,
@@ -34,15 +40,19 @@ import {
   type Tag as TextTag,
   type TagTree,
   type Timers,
+  widthNeedsRender,
 } from "@opendesign/core";
 import { type ArrangeActionId, arrangeDeltas, leastBoxes } from "./arrange.ts";
 import { shownAlong } from "./axes.ts";
-import { type BoxCache, createBoxCache, type Measure } from "./boxes.ts";
+import { type BoxCache, createBoxCache, type Measure, measureElements } from "./boxes.ts";
 import {
   type Camera,
   contains,
   FIT_PADDING_PX,
   fitRect,
+  containsRect,
+  freeRect,
+  type Insets,
   IDENTITY,
   MAX_ZOOM,
   panBy,
@@ -65,6 +75,7 @@ import {
   type CommentLayer,
   type CommentWork,
   createCommentLayer,
+  type ThreadPlace,
   type UndoCommentRun,
 } from "./comments.ts";
 import { estimateBox, FILTERS_OFF_ZOOM, lodLevel, planCulling, REST_MS } from "./culling.ts";
@@ -114,7 +125,14 @@ import {
   type NodeMetrics,
 } from "./metrics.ts";
 import { OVERLAY_ATTRIBUTE } from "./palette.tsx";
-import type { ResourceUrls } from "./resources.ts";
+import { type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
+import {
+  createImageSizes,
+  domImageSize,
+  type ImageSize,
+  imageStandIn,
+  type ReadImageSize,
+} from "./image-sizes.ts";
 import { createScene, type Scene } from "./scene.ts";
 import {
   createTextEditor,
@@ -212,6 +230,17 @@ export type Editor = {
   insertImages(place: InsertPlace, images: readonly InsertedImage[]): CommandRun;
   /** Imports HTML or SVG at `place` (`insertHtml`), as `insertImages`. */
   insertMarkup(place: InsertPlace, markup: InsertedMarkup): InsertedMarkupRun;
+  /**
+   * Reads, for an insertion to come at `place`, the sizes of the images that make an artboard wide
+   * and did not load yet: those of the page and of the HTML `pasted`, whose sources became `added`.
+   * `null` when it needs none.
+   */
+  readImageSizes(
+    place: InsertPlace,
+    pasted?: { html: string; added: ReadonlyMap<string, string> },
+  ): Promise<void> | null;
+  /** Runs `moveNodes` for a panel, as one history entry: what becomes an artboard overlaps none. */
+  moveNodes(input: { nodeIds: readonly NodeId[]; parent: ParentId; index: number }): CommandRun;
   /** Asks again for the images that did not load. */
   reloadImages(): void;
   /**
@@ -299,6 +328,8 @@ export type EditorOptions = {
   runCommand(name: CommandName, input: unknown): CommandRun;
   /** Measures the mounted elements; the DOM's by default. Tests give boxes of their own. */
   measure?: Measure;
+  /** Reads the natural size of an image; as the DOM loads it by default. */
+  imageSize?: ReadImageSize;
   /** For the caret and what waits for the canvas to rest; the window's by default. */
   timers?: Timers;
   /** The platform modifier is ⌘ on a Mac, Ctrl elsewhere. Read from the browser by default. */
@@ -328,6 +359,10 @@ export type EditorOptions = {
    * (a caret, or no text edited).
    */
   onTextSelection?: (selection: SelectedText | null) => void;
+  /** Where a comment's thread opens, beside the canvas. */
+  thread?: ThreadPlace;
+  /** Milliseconds, for the times of the comments. */
+  now?: () => number;
   /** Called after the tool changed (`Editor.tool`). */
   onTool?: (tool: CanvasTool) => void;
   /** Called after the zoom changed (`Editor.zoom`). */
@@ -341,6 +376,11 @@ export type EditorOptions = {
   readOnly?: boolean;
   /** Where the scene loads its images from; the app's schemes by default. */
   resources?: ResourceUrls;
+  /**
+   * What floats over the edges of the canvas now (the side panels, the bars): a fit, a zoom from a
+   * key and what is shown to the person use the space between. Nothing by default.
+   */
+  insets?: () => Insets;
   /** What to show first: `Editor.viewState` of an editor of this document, now gone. */
   view?: ViewState;
   /** Nodes on the shown page from which culling is on: `CULLING_MIN_NODES` by default. */
@@ -390,8 +430,15 @@ export const OPEN_MAX_ZOOM = 1;
 export const CLICK_TOLERANCE_PX = 3;
 /** How long the caret of the text being edited stays shown, then hidden, while nothing is typed. */
 export const CARET_BLINK_MS = 530;
+/** The distance between two dots of the canvas (`.od-dots`), in pixels of the screen. */
+const DOTS_PX = 20;
+/** How far `offset` is past the last dot before it. */
+const pastDot = (offset: number) => ((offset % DOTS_PX) + DOTS_PX) % DOTS_PX;
+const NO_INSETS: Insets = { left: 0, right: 0, top: 0, bottom: 0 };
 /** A wheel line, in pixels. */
 const LINE_PX = 16;
+/** The library image an `img` of pasted HTML shows. */
+const IMAGE_SOURCE = /\bsrc\s*=\s*["']?(asset:\/\/[0-9a-f]{64})/gi;
 
 type Drag =
   | { kind: "pan"; pointerId: number; last: Point }
@@ -539,7 +586,7 @@ const READING_ACTIONS: ReadonlySet<CanvasActionId> = new Set<CanvasActionId>([
   "hand-tool",
 ]);
 
-/** Moves shorter than this, in pixels, are the rounding of a box already in its place. */
+/** Shorter than this, in pixels, a move or a part of a size is the rounding of a measured box. */
 const ARRANGE_EPSILON_PX = 0.05;
 
 /** The place of a new node under the pointer: see `placeAt`. */
@@ -578,6 +625,11 @@ export function createEditor(
     setTimeout: (callback, ms) => setTimeout(callback, ms),
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   };
+
+  const imageSizes = createImageSizes(
+    timers,
+    options.imageSize ?? domImageSize(container.ownerDocument),
+  );
 
   let selection: NodeId[] = [];
   /** The selection last reported to `onSelection`. */
@@ -677,10 +729,12 @@ export function createEditor(
       height: rect.height / zoom,
     };
   }
+  const measure = options.measure ?? measureElements;
+  const resources = options.resources ?? SERVER_RESOURCES;
   const boxes: BoxCache = createBoxCache({
     layer,
     scene,
-    ...(options.measure === undefined ? {} : { measure: options.measure }),
+    measure,
     onStale: () => {
       paint = null;
       // An element resized under a still pointer: what it hovers may have changed.
@@ -697,6 +751,9 @@ export function createEditor(
   canvas.className = "od-hud";
   canvas.setAttribute("aria-hidden", "true");
   viewport.append(canvas);
+  const dots = dom.createElement("div");
+  dots.className = "od-dots";
+  viewport.prepend(dots);
   const hud = hudContext(canvas);
   let hudScale = 0;
   /** Read again once the system's appearance changes, with no input: the HUD is then drawn again. */
@@ -708,13 +765,15 @@ export function createEditor(
     requestFrame();
   };
   darkAppearance?.addEventListener("change", onAppearance);
-  // Over the HUD: its pins and popover take the pointer.
+  // Over the HUD: its pins take the pointer.
   const comments: CommentLayer = createCommentLayer(viewport, doc, {
     runCommand: (name, input) => options.runCommand(name, input),
     claimedBy: options.claimedBy,
     work: options.commentWork,
     undoWork: options.undoComment,
     readOnly,
+    place: options.thread,
+    now: options.now,
   });
   comments.refresh(page);
 
@@ -754,6 +813,7 @@ export function createEditor(
     showPageCamera();
     cull(size);
     if (revealing !== null) reveal(size);
+    placeDots();
     placeText();
     scene.placePlates(boxes.get());
     comments.place(camera.current(), boxes.get());
@@ -767,6 +827,13 @@ export function createEditor(
     // At every frame: the layout or the camera may have changed under a still pointer.
     if (drag === null) updateHoverHandles(pointer);
     draw(size);
+  }
+
+  /** The dots go with the page as it pans; on a zoom they keep their size and their distance. */
+  function placeDots(): void {
+    const { x, y } = camera.current();
+    const next = `translate(${pastDot(x)}px, ${pastDot(y)}px)`;
+    if (dots.style.transform !== next) dots.style.transform = next;
   }
 
   function draw(size: Size): void {
@@ -800,7 +867,7 @@ export function createEditor(
       size,
       devicePixelRatio: view?.devicePixelRatio ?? 1,
       artboards,
-      working: workingView(measured),
+      working: Array.from(workingArtboards(), ([id, agents]) => ({ id, agents })),
       hover: hover === null || selected.has(hover) ? null : (measured.get(hover) ?? null),
       selection: selectionRects,
       selectionBounds: unionRect(selectionRects),
@@ -862,26 +929,25 @@ export function createEditor(
     return shown;
   }
 
-  /** The artboards of the shown page some agent works on, each with the agents' names. */
-  function workingView(measured: ReadonlyMap<NodeId, Rect>) {
-    return Array.from(workingArtboards()).flatMap(([id, agents]) => {
-      const box = doc.relations[id]?.parent === page ? measured.get(id) : undefined;
-      return box === undefined || doc.nodes[id]?.hidden === true ? [] : [{ box, agents }];
-    });
-  }
-
   function viewportSize(): Size {
     return { width: viewport.clientWidth, height: viewport.clientHeight };
   }
 
+  /** The part of the canvas that nothing floats over. */
+  function freeArea(size = viewportSize()): Rect {
+    return freeRect(size, options.insets?.() ?? NO_INSETS);
+  }
+
   /**
-   * The view that shows every node of the page, or 100% at the origin for an empty page. A culled
-   * artboard never measured counts where it should be (`estimateBox`).
+   * The view that shows every node of the page, or 100% for an empty page, its origin at the start of
+   * the free space, where the first artboard goes. A culled artboard never measured counts where it should be (`estimateBox`).
    */
   function fitView(maxZoom: number, size = viewportSize()): Camera {
     const known = boxes.get();
     const all = unionRect([...known.values(), ...unmeasured().map(estimated)]);
-    return all === null ? IDENTITY : fitRect(all, size, { maxZoom });
+    const area = freeArea(size);
+    if (all !== null) return fitRect(all, area, { maxZoom });
+    return area.x === 0 ? IDENTITY : { x: area.x + FIT_PADDING_PX.x, y: area.y, zoom: 1 };
   }
 
   /** The artboards of a culled page that were never measured, or went stale unmounted. */
@@ -1006,23 +1072,15 @@ export function createEditor(
     const measured = boxes.get();
     const bounds = unionRect(ids.flatMap((id) => measured.get(id) ?? []));
     if (bounds === null) return;
-    const shown = rectToScreen(exact, bounds);
-    if (
-      ifHidden &&
-      shown.x >= 0 &&
-      shown.y >= 0 &&
-      shown.x + shown.width <= size.width &&
-      shown.y + shown.height <= size.height
-    ) {
-      return;
-    }
+    const area = freeArea(size);
+    if (ifHidden && containsRect(area, rectToScreen(exact, bounds))) return;
     const room = {
-      width: size.width - 2 * FIT_PADDING_PX.x,
-      height: size.height - 2 * FIT_PADDING_PX.y,
+      width: area.width - 2 * FIT_PADDING_PX.x,
+      height: area.height - 2 * FIT_PADDING_PX.y,
     };
     const fits =
       bounds.width * exact.zoom <= room.width && bounds.height * exact.zoom <= room.height;
-    moveCamera(fitRect(bounds, size, fits ? { maxZoom: exact.zoom } : {}), COMMAND_ZOOM_MS);
+    moveCamera(fitRect(bounds, area, fits ? { maxZoom: exact.zoom } : {}), COMMAND_ZOOM_MS);
   }
 
   /**
@@ -2085,7 +2143,7 @@ export function createEditor(
 
   /**
    * A press anywhere else in the window than the canvas leaves the text editor too, and so does one
-   * on a comment pin or popover: they are over the canvas, and keep their presses from it.
+   * on a comment pin or in its thread: they keep their presses from the canvas.
    */
   function onOutsidePress(event: PointerEvent): void {
     if (text === null) return;
@@ -2534,9 +2592,185 @@ export function createEditor(
         nodeIds.push(id);
         x += size.width + ARTBOARD_GAP_PX;
       }
-      return { ok: true, nodeIds };
+      const refused = at === undefined ? spaceArtboards(nodeIds) : null;
+      return refused ?? { ok: true, nodeIds };
     });
     return inserted.ok ? { ok: true, output: { nodeIds: inserted.nodeIds } } : inserted;
+  }
+
+  /** True for a node whose width only its box tells (`widthNeedsRender`). */
+  function widthUntold(id: NodeId): boolean {
+    return widthNeedsRender(doc.nodes[id]?.styles ?? {}, doc.tokens);
+  }
+
+  /** True for an Image node whose element shows no image yet. */
+  function imageAwaited(id: NodeId): boolean {
+    const element = scene.element(id) as HTMLImageElement | undefined;
+    return !((element?.naturalWidth ?? 0) > 0);
+  }
+
+  /** The natural sizes of the images the canvas shows, by address: another of one loads as large. */
+  function loadedSizes(): Map<string, ImageSize> {
+    const sizes = new Map<string, ImageSize>();
+    for (const { src, naturalWidth: width, naturalHeight: height } of layer.querySelectorAll(
+      "img",
+    )) {
+      if (width > 0 && height > 0) sizes.set(src, { width, height });
+    }
+    return sizes;
+  }
+
+  /** The Image nodes artboard `id` holds, itself included. */
+  function imagesIn(
+    id: NodeId,
+    children: ReadonlyMap<ParentId, readonly NodeId[]>,
+  ): { id: NodeId; src: string }[] {
+    return [id, ...getDescendants(doc, id, children)].flatMap((each) => {
+      const node = doc.nodes[each];
+      return node?.type === "Image" ? [{ id: each, src: node.src }] : [];
+    });
+  }
+
+  function readImageSizes(
+    place: InsertPlace,
+    pasted?: { html: string; added: ReadonlyMap<string, string> },
+  ): Promise<void> | null {
+    // Dropped, an artboard goes where the pointer is; in a frame, nothing is spaced.
+    if (place.at !== undefined || place.parent !== page) return null;
+    const images = new Map<string, string[]>();
+    const want = (src: string, ...own: string[]) => {
+      const hash = assetHash(src);
+      if (hash === undefined || imageSizes.get(src) !== undefined || images.has(src)) return;
+      images.set(src, [...own, resources.libraryImage(hash)]);
+    };
+    // One just added is in no design: a server may not give it before it is.
+    for (const [source, src] of pasted?.added ?? []) {
+      want(src, ...(/^data:/i.test(source) ? [source] : []));
+    }
+    for (const [, src = ""] of pasted?.html.matchAll(IMAGE_SOURCE) ?? []) want(src);
+    const children = childrenIndex(doc);
+    for (const id of artboardsToMeasure(scene.artboards().filter(widthUntold))) {
+      for (const image of imagesIn(id, children)) if (imageAwaited(image.id)) want(image.src);
+    }
+    return images.size === 0 ? null : imageSizes.read(images);
+  }
+
+  /** Of artboards `ids`, those whose width must be measured: a culled one keeps its box, in one mode. */
+  function artboardsToMeasure(ids: readonly NodeId[]): NodeId[] {
+    if (layoutModes(doc.tokens).length > 1) return [...ids];
+    return ids.filter((id) => scene.isMounted(id) || !boxes.known(id));
+  }
+
+  /**
+   * How far right of its position each of artboards `ids` of the shown page reaches, in the token
+   * mode where it is the widest and with its images loaded; `null` for one with no box or an empty
+   * one: hidden, or nothing in it yet.
+   */
+  function measuredWidths(ids: readonly NodeId[]): Map<NodeId, number | null> {
+    boxes.get();
+    const measured = artboardsToMeasure(ids);
+    const culled = measured.filter((id) => !scene.isMounted(id));
+    if (culled.length > 0) {
+      // Mounted for their boxes, then culled again.
+      for (const id of culled) scene.mount(id);
+      boxes.mounted(culled);
+      paint = null;
+      hoverStale = true;
+      requestFrame();
+    }
+    const widest = new Map<NodeId, number>();
+    const note = (id: NodeId, box: Rect | undefined) => {
+      if (box === undefined || box.width <= 0) return;
+      const right = box.x + box.width - (doc.relations[id]?.position?.x ?? 0);
+      const width = Math.ceil(right - ARRANGE_EPSILON_PX);
+      widest.set(id, Math.max(widest.get(id) ?? 0, width));
+    };
+    const known = boxes.get();
+    const now = new Set(measured);
+    for (const id of ids) if (!now.has(id)) note(id, known.get(id));
+
+    const elements = new Map<NodeId, Element>();
+    const standIns: [image: Element, standIn: Element][] = [];
+    let loaded: Map<string, ImageSize> | undefined;
+    const children = childrenIndex(doc);
+    for (const id of measured) {
+      for (const image of imagesIn(id, children)) {
+        const element = scene.element(image.id) as HTMLImageElement | undefined;
+        if (element === undefined || !imageAwaited(image.id)) continue;
+        const size = imageSizes.get(image.src) ?? (loaded ??= loadedSizes()).get(element.src);
+        if (size === undefined) continue;
+        const standIn = imageStandIn(element, size);
+        element.replaceWith(standIn);
+        standIns.push([element, standIn]);
+        if (image.id === id) elements.set(id, standIn);
+      }
+      const element = scene.element(id);
+      if (element !== undefined && !elements.has(id)) elements.set(id, element);
+    }
+    // All before the next frame: nothing of it shows.
+    const shown = scene.shownMode();
+    for (const mode of layoutModes(doc.tokens)) {
+      scene.showMode(mode);
+      for (const [id, box] of measure(layer, elements)) note(id, box);
+    }
+    scene.showMode(shown);
+    for (const [image, standIn] of standIns) standIn.replaceWith(image);
+    return new Map(ids.map((id) => [id, widest.get(id) || null]));
+  }
+
+  /**
+   * Of `ids`, which a command just placed, puts the artboards of the shown page where they go once
+   * their widths and those of the page's others are measured (#8): the command counted
+   * `ARTBOARD_FALLBACK_WIDTH_PX` for each one whose styles do not tell. In the gesture of the
+   * command, as a change of its own: the host that runs it again measures nothing. The refusal, when
+   * there is no room for them: the gesture is then to be cancelled.
+   */
+  function spaceArtboards(ids: readonly NodeId[]): CommandRefusal | null {
+    const placed = ids.filter((id) => doc.relations[id]?.parent === page);
+    const untold = scene.artboards().filter(widthUntold);
+    if (page === null || placed.length === 0 || untold.length === 0) return null;
+    const widths = new ArtboardWidths(doc.tokens, {
+      nodes: measuredWidths(untold),
+      added: new Map(),
+    });
+    const placer = artboardPlacer(doc, page, widths, new Set(placed));
+    const positions: { nodeId: NodeId; x: number; y: number }[] = [];
+    for (const id of placed) {
+      const to = placer.next(doc.nodes[id]?.styles ?? {}, id);
+      if (to === null) return { ok: false, reason: "rejected", message: noRoomForArtboards(page) };
+      const at = doc.relations[id]?.position;
+      if (at?.x !== to.x || at.y !== to.y) positions.push({ nodeId: id, ...to });
+    }
+    if (positions.length === 0) return null;
+    const moved = gesture.run("setArtboardPositions", { positions });
+    return moved.ok ? null : moved;
+  }
+
+  /** Runs a command that places artboards, then spaces those of `placed`: one history entry. */
+  function runSpaced(
+    name: "duplicateNodes" | "moveNodes",
+    input: unknown,
+    placed: (output: unknown) => readonly NodeId[],
+  ): CommandRun {
+    if (gesture.active()) gesture.end(keepsGesture());
+    gesture.begin();
+    const ran = gesture.run(name, input);
+    const result = ran.ok ? (spaceArtboards(placed(ran.output)) ?? ran) : ran;
+    gesture.end(result.ok);
+    return result;
+  }
+
+  function moveNodes(input: {
+    nodeIds: readonly NodeId[];
+    parent: ParentId;
+    index: number;
+  }): CommandRun {
+    const arriving = input.nodeIds.filter((id) => doc.relations[id]?.parent !== input.parent);
+    const untold = [...scene.artboards(), ...arriving].some(widthUntold);
+    if (input.parent !== page || arriving.length === 0 || !untold) {
+      return options.runCommand("moveNodes", input);
+    }
+    return runSpaced("moveNodes", input, () => arriving);
   }
 
   /** The width inside the artboard that holds node `id`: an image in it is no wider. */
@@ -2558,7 +2792,7 @@ export function createEditor(
       });
       if (!result.ok) return result;
       const { nodeIds, diagnostics } = result.output as InsertHtmlOutput;
-      return { ok: true, nodeIds, diagnostics };
+      return spaceArtboards(nodeIds) ?? { ok: true, nodeIds, diagnostics };
     });
     if (!inserted.ok) return inserted;
     return {
@@ -2958,13 +3192,18 @@ export function createEditor(
 
   function duplicateSelection(): void {
     if (selection.length === 0) return;
-    const result = options.runCommand("duplicateNodes", { nodeIds: selection });
-    if (result.ok) setSelection([...(result.output as { nodeIds: NodeId[] }).nodeIds]);
+    const input = { nodeIds: selection };
+    const onPage = selection.some((id) => doc.relations[id]?.parent === page);
+    const result =
+      onPage && scene.artboards().some(widthUntold)
+        ? runSpaced("duplicateNodes", input, copiesOf)
+        : options.runCommand("duplicateNodes", input);
+    if (result.ok) setSelection([...copiesOf(result.output)]);
   }
 
   function center(): Point {
-    const size = viewportSize();
-    return { x: size.width / 2, y: size.height / 2 };
+    const area = freeArea();
+    return { x: area.x + area.width / 2, y: area.y + area.height / 2 };
   }
 
   function run(action: CanvasActionId): boolean {
@@ -2991,7 +3230,7 @@ export function createEditor(
         const measured = boxes.get();
         const bounds = unionRect(selection.flatMap((id) => measured.get(id) ?? []));
         moveCamera(
-          bounds === null ? fitView(MAX_ZOOM) : fitRect(bounds, viewportSize()),
+          bounds === null ? fitView(MAX_ZOOM) : fitRect(bounds, freeArea()),
           COMMAND_ZOOM_MS,
         );
         return true;
@@ -3157,7 +3396,7 @@ export function createEditor(
     working: workingArtboards,
     stateChanged() {
       comments.stateChanged();
-      // The popover may have grown past the viewport's edge.
+      // The HUD says who works on an artboard.
       requestFrame();
       options.onWorking?.();
     },
@@ -3169,6 +3408,8 @@ export function createEditor(
     insertPlace,
     insertImages,
     insertMarkup,
+    readImageSizes,
+    moveNodes,
     interrupt() {
       dropGestureDrag();
       nudging.clear();
@@ -3312,6 +3553,9 @@ function drawnFrame(origin: Point, to: Point): Rect {
   const box = roundBox(rectBetween(origin, to));
   return { ...box, width: Math.max(1, box.width), height: Math.max(1, box.height) };
 }
+
+/** The copies `duplicateNodes` says it made. */
+const copiesOf = (output: unknown) => (output as { nodeIds: NodeId[] }).nodeIds;
 
 /** `shift`, or none for one so short that the box is in its place already. */
 function settled(shift: number): number {

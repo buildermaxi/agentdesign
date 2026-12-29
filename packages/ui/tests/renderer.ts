@@ -62,6 +62,8 @@ export function editorOn(
     editor: {
       isMac: false,
       timers: clock.timers,
+      // happy-dom loads no image.
+      imageSize: async () => null,
       // happy-dom computes no style: each node has none, unless the test gives some by name. A
       // node given a containing block (its padding box in the scene, unscaled) is placed in it
       // where `layout` shows it.
@@ -179,8 +181,10 @@ export function editorOn(
     run,
     sent,
     pointer,
-    /** Shows token mode `mode` on the canvas, from the panel's buttons. */
+    /** Shows token mode `mode` on the canvas, from the buttons of the Tokens tab. */
     async showMode(mode: string) {
+      await settle();
+      container.querySelector<HTMLElement>('.od-panel-tab[data-panel-tab="tokens"]')!.click();
       await settle();
       container
         .querySelector<HTMLElement>(`[aria-label="Mode shown on the canvas: ${mode}"]`)!

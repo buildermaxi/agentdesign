@@ -46,6 +46,19 @@ export {
   validateStyle,
 } from "./css-styles.ts";
 export { compactStyles } from "./css-compact.ts";
+export {
+  isServerOrigin,
+  MAX_SERVERS,
+  type PlacesReport,
+  type PlaceText,
+  readRemotePlace,
+  readServerProjects,
+  type RemotePlace,
+  SERVER_COMMANDS,
+  type ServerEntry,
+  type ServerProject,
+  type ServerState,
+} from "./places.ts";
 export { formatHex, NAMED_COLORS, parseColor, type Rgba, rgbToHsl } from "./color.ts";
 export { colorKey, colorsIn, type HeldColor, holdsColors } from "./color-search.ts";
 export {
@@ -217,9 +230,12 @@ export {
   artboardsOf,
   CANVAS_ROOT_STYLE,
   canvasSlotStyle,
+  artboardMarkups,
+  exportArtboardsPage,
   exportRenderPage,
   FONT_STYLESHEET_PATH,
   NODE_ID_ATTRIBUTE,
+  slotId,
   renderedStyle,
   type RenderPageResult,
   SCENE_ROOT_STYLE,
@@ -254,11 +270,18 @@ export {
   ARTBOARD_FALLBACK_WIDTH_PX,
   ARTBOARD_GAP_PX,
   type ArtboardPlacer,
+  artboardPlacer,
   artboardPosition,
+  ArtboardWidths,
   isArtboard,
+  layoutModes,
   MAX_COORDINATE,
+  type MeasuredWidths,
+  noRoomForArtboards,
   placementHeight,
   placementWidth,
+  type Unmeasured,
+  widthNeedsRender,
 } from "./artboards.ts";
 export {
   type Command,
@@ -580,6 +603,7 @@ export {
   type TabsReport,
   WINDOW_COLORS,
 } from "./tabs.ts";
+export { type Appearance, type AppSettings, readAppearance } from "./app-settings.ts";
 export {
   type CachedFontFace,
   type FontAdded,

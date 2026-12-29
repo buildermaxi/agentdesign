@@ -1,3 +1,4 @@
+import type { Unmeasured } from "../artboards.ts";
 import type { Document } from "../document.ts";
 import { applyPatches, type Patch } from "../patch.ts";
 import { addComment, deleteComment, replyToComment, resolveComment } from "./comments.ts";
@@ -75,6 +76,8 @@ export type CommandFailure = {
   message: string;
   /** With `rejected`, the IDs the document has nothing for (`UnknownIdsFailure`), if any. */
   unknownIds?: string[];
+  /** With `rejected`, the artboards whose rendered width the command needs (`CommandContext.widths`). */
+  unmeasured?: Unmeasured;
 };
 
 export type ComputeResult<O> = { ok: true; output: O; patches: Patch[] } | CommandFailure;
@@ -117,9 +120,14 @@ export function computeCommand<N extends string>(
   if (!parsed.ok) return { ok: false, reason: "invalid-input", message: parsed.message };
   const computed = command.compute(doc, parsed.value, context);
   if (!computed.ok) {
-    const { message, unknownIds } = computed;
-    const failure = { ok: false, reason: "rejected", message } as const;
-    return unknownIds === undefined ? failure : { ...failure, unknownIds };
+    const { message, unknownIds, unmeasured } = computed;
+    return {
+      ok: false,
+      reason: "rejected",
+      message,
+      ...(unknownIds === undefined ? {} : { unknownIds }),
+      ...(unmeasured === undefined ? {} : { unmeasured }),
+    };
   }
   return { ok: true, output: computed.output as CommandOutput<N>, patches: computed.patches };
 }

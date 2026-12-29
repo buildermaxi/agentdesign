@@ -12,13 +12,13 @@ export const MAX_TABS = 50;
  * The tab bar's height, in CSS pixels: the page of the window draws it, and the main process lays
  * the open document's page out below it.
  */
-export const TAB_BAR_HEIGHT = 40;
+export const TAB_BAR_HEIGHT = 52;
 
 /**
  * The color of the window and of a document's page before they paint, in each appearance of the
  * system: the canvas's color in the stylesheet (`--od-ui-canvas`), so that neither flashes white.
  */
-export const WINDOW_COLORS = { light: "#e8e8e8", dark: "#1e1e1e" } as const;
+export const WINDOW_COLORS = { light: "#f0f3f6", dark: "#181a1d" } as const;
 
 /** A tab: an open document. */
 export type TabEntry = {

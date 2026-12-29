@@ -5,6 +5,7 @@ import {
   MAX_CHECKPOINTS,
 } from "./checkpoints.ts";
 import { type CommandOutput, executeCommand, type ExecuteResult } from "./commands/registry.ts";
+import type { MeasuredWidths } from "./artboards.ts";
 import type { CommentId } from "./comments.ts";
 import type { Document, Relation } from "./document.ts";
 import { createDocumentText } from "./document-text.ts";
@@ -135,7 +136,7 @@ export type Session = {
    * that throws.
    *
    * `ids` gives the IDs it creates in place of the session's own: those of an operation that ran
-   * somewhere else first (`runEdit`), which must be the same here.
+   * somewhere else first (`runEdit`), which must be the same here. `widths`: see `CommandContext`.
    */
   execute<N extends string>(
     name: N,
@@ -146,6 +147,7 @@ export type Session = {
       forComment?: CommentId | undefined;
       stillWanted?: () => boolean;
       ids?: IdGenerator;
+      widths?: MeasuredWidths | undefined;
     },
   ): ExecuteResult<CommandOutput<N>>;
   /**
@@ -692,7 +694,7 @@ export function createSession(options: SessionOptions): Session {
 
   return {
     document,
-    execute(name, input, { author, time, forComment, stillWanted, ids = context.ids }) {
+    execute(name, input, { author, time, forComment, stillWanted, ids = context.ids, widths }) {
       // Checked before the command runs: a throw after it would leave a change outside the history.
       if (!isAuthor(author)) throw new TypeError("execute: `author` is not a valid Author.");
       if (!Number.isFinite(time)) throw new TypeError("execute: `time` must be a finite number.");
@@ -709,7 +711,7 @@ export function createSession(options: SessionOptions): Session {
         return { ok: false, reason: "invalid-input", message: `forComment: ${refused.message}` };
       }
       // The command learns who runs it and when: a comment records both.
-      const signed = { ids, author: copyAuthor(author), time };
+      const signed = { ids, author: copyAuthor(author), time, widths };
       const result = executeCommand(document, name, input, signed, () => {
         if (stillWanted !== undefined && !stillWanted()) throw new CommandExpired(name);
       });

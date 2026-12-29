@@ -281,6 +281,7 @@ export function panelHost(doc: Document = createDocument()) {
       if (session.gesture !== null) endGesture(true);
       return run(name, input);
     },
+    moveNodes: (input) => host.run("moveNodes", input),
     gesture: {
       run(name, input) {
         if (session.gesture === null) {

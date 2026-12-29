@@ -18,22 +18,24 @@ type Native<Tag extends "button" | "input" | "select"> = Omit<
   "class" | "className" | "type" | "list" | "role" | "icon"
 >;
 
-/** The side of an icon in a button, in pixels. */
-const BUTTON_ICON_PX = 15;
+/** The side of an icon in a button, in pixels: `iconSize` for a larger button. */
+const BUTTON_ICON_PX = 16;
 
 /**
- * A button; `primary` is the one a screen wants pressed, `danger` one that takes something away.
+ * A button; `primary` is the one a screen wants pressed, `danger` one that takes something away, and
+ * `danger-fill` that one where it is what a dialog is about.
  * `icon` goes before its text; with no text, the button is a square that needs an `aria-label` and
  * a `title`.
  */
 export function Button(
   props: Native<"button"> & {
-    variant?: "normal" | "primary" | "danger";
+    variant?: "normal" | "primary" | "danger" | "danger-fill";
     quiet?: boolean;
     icon?: LucideIcon;
+    iconSize?: number;
   },
 ) {
-  const { variant = "normal", quiet = false, icon, children, ...rest } = props;
+  const { variant = "normal", quiet = false, icon, iconSize, children, ...rest } = props;
   return (
     <button
       {...rest}
@@ -47,7 +49,7 @@ export function Button(
         children
       ) : (
         <>
-          <Icon of={icon} size={BUTTON_ICON_PX} />
+          <Icon of={icon} size={iconSize ?? BUTTON_ICON_PX} />
           {children === undefined ? null : <span class="od-ui-button-label">{children}</span>}
         </>
       )}

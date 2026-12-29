@@ -1,6 +1,6 @@
 /** @jsxImportSource preact */
 import { type Signal, signal } from "@preact/signals";
-import { ChevronDown, ChevronRight } from "lucide-preact";
+import { ChevronDown, ChevronRight, type LucideIcon } from "lucide-preact";
 import { type ComponentChildren, createContext } from "preact";
 import { useContext } from "preact/hooks";
 import { KEEPS_TEXT_ATTRIBUTE } from "./editor.ts";
@@ -37,6 +37,8 @@ export function Section(props: {
   mixed?: boolean;
   /** A press in it leaves the text editor open (`KEEPS_TEXT_ATTRIBUTE`). */
   keepsText?: boolean;
+  /** Before its title, for the one that closes the panel. */
+  icon?: LucideIcon;
   children: ComponentChildren;
 }) {
   const { id, title } = props;
@@ -64,8 +66,11 @@ export function Section(props: {
           title={closed ? `Show ${title}` : `Hide ${title}`}
           onClick={toggle}
         >
+          {props.icon === undefined ? null : <Icon of={props.icon} />}
           <span class="od-section-title">{title}</span>
-          <Icon of={closed ? ChevronRight : ChevronDown} size={12} />
+          <span class="od-section-arrow">
+            <Icon of={closed ? ChevronRight : ChevronDown} size={14} />
+          </span>
         </button>
         {closed || !writable ? null : props.action}
       </div>
