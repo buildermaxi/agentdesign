@@ -1,4 +1,4 @@
-// How a test entry of Electron ends (`parity`, `smoke`, `perf`, `latency`): every one goes through
+// How a test entry of Electron ends (`parity`, `smoke`, `perf`, `latency`, `dev:fixture`): every one goes through
 // `runEntry`, so that none can say 0 for a result nobody had (#73).
 
 /** What an entry needs of Electron's `app`. */
