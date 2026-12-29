@@ -225,12 +225,17 @@ async function run(
     }
     case "revoke": {
       const [id] = take(rest, 1);
-      const device = store.credentials().find((c) => c.id === id)?.device ?? null;
-      const invited = store.invitations().some((each) => each.id === id);
       if (!store.revoke(id)) {
         throw new Mistake(`No device, token or invitation ${id} is valid: see \`list\`.`);
       }
-      return `The ${invited ? "invitation" : device === null ? "token" : "device"} ${id} is revoked.`;
+      const credentials = store.credentials();
+      const given = credentials.find(({ invitationId }) => invitationId === id);
+      if (given !== undefined) {
+        return `The invitation ${id} was used already: the device ${given.id} it signed in is revoked.`;
+      }
+      const ended = credentials.find((credential) => credential.id === id);
+      const what = ended === undefined ? "invitation" : ended.device === null ? "token" : "device";
+      return `The ${what} ${id} is revoked.`;
     }
     case "rebuild": {
       take(rest, 0);

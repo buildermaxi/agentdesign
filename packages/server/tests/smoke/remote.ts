@@ -287,6 +287,7 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     const field = tablet.getByLabel("Token");
     await field.waitFor();
     expect(tablet.url()).toBe(origin);
+    await tablet.getByText("signs this browser in as Ann, to edit Guarded.").waitFor();
     expect(await owner("list")).toContain("not used yet");
     await tablet.getByRole("button", { name: "Sign in" }).click();
     await tablet.locator(".od-gate").waitFor({ state: "detached" });

@@ -192,6 +192,20 @@ describe("invitations", () => {
     expect(store.roleOf(other.identity, project.id)).toBe("write");
   });
 
+  test("one taken back after it was used takes back the device it gave", () => {
+    const { person, project, id, code } = invited();
+    const lasts = { lifeMs: INVITATION_MS, days: 30 };
+    const other = store.accept(store.invite(person.id, project.id, lasts).code, ATTEMPT, "app");
+    const one = store.accept(code, ATTEMPT, "browser");
+    if (!one.ok || !other.ok) throw new Error("A code was refused.");
+    // Long after the code ended, too.
+    now += DAY;
+    expect(store.revoke(id)).toBe(true);
+    expect(store.roleOf(one.identity, project.id)).toBeNull();
+    expect(store.roleOf(other.identity, project.id)).toBe("write");
+    expect(store.revoke(id)).toBe(false);
+  });
+
   test("one that expired, was revoked, or leads nowhere any more gives nothing", () => {
     const { person, project, id, code } = invited();
     const again = () => store.invite(person.id, project.id, { lifeMs: 2 * MINUTE, days: 1 });
@@ -402,6 +416,17 @@ describe("agentdesign access", () => {
     const id = store.invitations()[0]?.id ?? "";
     expect((await run("revoke", id)).text).toBe(`The invitation ${id} is revoked.`);
     expect(store.invitations()).toEqual([]);
+
+    // One that someone used meanwhile: what it gave ends, and is named.
+    const third = store.invite(accepted.identity.principal.id, project, { lifeMs: DAY, days: 5 });
+    const used = store.accept(third.code, null, "app");
+    if (!used.ok) throw new Error(used.reason);
+    const device = used.identity.credentialId;
+    expect((await run("revoke", third.id)).text).toBe(
+      `The invitation ${third.id} was used already: the device ${device} it signed in is revoked.`,
+    );
+    expect(store.authenticate(used.token)).toBeNull();
+    expect(await run("revoke", third.id)).toMatchObject({ code: 2 });
   });
 
   test("no project's folder holds another's, or the server's own", async () => {

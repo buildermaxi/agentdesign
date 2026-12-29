@@ -65,7 +65,7 @@ Being in your tailnet gives no right: everyone signs in. To see and take back wh
 
 ```sh
 agentdesign access list
-agentdesign access revoke <ID>         # one device, one token, or a code not used yet
+agentdesign access revoke <ID>         # one device, one token, or a code
 agentdesign access remove Ann          # everything they have
 ```
 
@@ -79,7 +79,7 @@ agentdesign access remove Ann          # everything they have
 | It expired, or was not copied whole | `agentdesign invite Ann` again. The former needs nothing: it ends by itself |
 | "This code was used already", and it was not Ann | `agentdesign access list` has each device with when it signed in: revoke that one, then invite Ann again |
 | The server did not answer when it was sent | Press "Sign in" again, in the same page: it gets the same access. A page loaded again needs another code |
-| It was sent to the wrong person | `agentdesign access revoke <ID>`, the one `invite` gave |
+| It was sent to the wrong person | `agentdesign access revoke <ID>`, the one `invite` gave. If they used it, the device it signed in ends too |
 | A device is lost | `agentdesign access revoke <ID>` of that device. The others go on |
 
 ## Cloudflare Tunnel, or your own proxy

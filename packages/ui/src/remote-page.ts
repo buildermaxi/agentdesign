@@ -1,10 +1,13 @@
 import {
   type Account,
   formatCode,
+  INVITATION_PATH,
+  type InvitationView,
   projectPath,
   readAccount,
   readCode,
   readInvitationRefusal,
+  readInvitationView,
   SESSION_PATH,
   takeInvitationCode,
   type Timers,
@@ -40,10 +43,14 @@ export type RemotePageOptions = Pick<
   reload?: () => void;
 };
 
-/** What the server answers to one request about the session; `null` when it does not. */
+/**
+ * What the server answers to one request about the session, or about a code at `INVITATION_PATH`;
+ * `null` when it does not.
+ */
 export type Ask = (
   method: "GET" | "POST" | "DELETE",
   body?: string,
+  path?: typeof INVITATION_PATH,
 ) => Promise<{ status: number; text: string } | null>;
 
 /** How often a server that does not answer is asked again. */
@@ -90,6 +97,10 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   let again: unknown = null;
   /** The code of the link that was opened. It is nowhere else: the address loses it at once. */
   let code = takeInvitationCode(view);
+  /** What the server says that code is for: `null` until it does. */
+  let invitation: InvitationView | null = null;
+  /** The code it was asked about: each is, once, as it is shown. */
+  let askedAbout: string | null = null;
   /** What makes a code sent again, with no answer the first time, give the same access (`DEVICE_PATH`). */
   const attempts = new Map<string, string>();
   // Before `startBrowserView` listens, which has the name of a design there.
@@ -99,6 +110,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     if (view.location.hash === hash) return;
     event.stopImmediatePropagation();
     code = given;
+    [invitation, askedAbout] = [null, null];
     if (askingToken && !signingIn) askToken(null);
   });
 
@@ -176,8 +188,22 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
         busy,
         signIn: (typed) => void signIn(typed),
         code: given,
+        invitation,
       }),
     );
+    if (code !== null && code !== askedAbout) void askAbout(code, message);
+  }
+
+  /** Shows what `asked` is for, which does not use it. With no answer, it may be used all the same. */
+  async function askAbout(asked: string, message: string | null): Promise<void> {
+    askedAbout = asked;
+    const body = JSON.stringify({ code: asked });
+    const answer = await ask("POST", body, INVITATION_PATH).catch(() => null);
+    // Used meanwhile, what that says is what counts.
+    if (code !== asked || !askingToken || signingIn || attempts.has(asked)) return;
+    const said = parsed(answer?.text ?? "");
+    invitation = (answer?.status === 200 ? readInvitationView(said) : undefined) ?? null;
+    askToken(readInvitationRefusal(said)?.message ?? message);
   }
 
   function attemptOf(typed: string): string {
@@ -272,7 +298,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
 }
 
 const WHY_NOT: Readonly<Record<number, string>> = {
-  401: "This token is not valid: it was not copied whole, or it ended. The owner of the server can give you another.",
+  401: "This is not valid: it was not copied whole, or it ended. The owner of the server can give you another.",
   403: "This token is an agent's. Sign in with the one you were given for yourself.",
   413: "This is no token: it is too long.",
   429: "Too many requests: wait a moment, then try again.",
@@ -288,7 +314,7 @@ function parsed(text: string): unknown {
 
 const askPage =
   (origin: string): Ask =>
-  async (method, body) => {
+  async (method, body, path) => {
     const init = { method, ...(body === undefined ? {} : { body }) };
-    return fetchPage(origin + SESSION_PATH, init);
+    return fetchPage(origin + (path ?? SESSION_PATH), init);
   };

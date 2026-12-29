@@ -33,7 +33,10 @@ export type AccessStore = {
   credentials(): Credential[];
   /** A new credential. Its token is given here once: only its hash is kept. */
   issue(principalId: string, days: number): { id: string; token: string; expiresAt: number };
-  /** Ends a credential, or an invitation no one used: `false` when neither of that ID could be used. */
+  /**
+   * Ends a credential, or an invitation: with the device it gave, when it was used. `false` when
+   * nothing of that ID could be used.
+   */
   revoke(id: string): boolean;
 
   invitations(): Invitation[];
@@ -107,6 +110,8 @@ export type Credential = {
   revokedAt: number | null;
   /** What used an invitation to get it; `null` for a token the owner gave. */
   device: Device | null;
+  /** The ID of that invitation. */
+  invitationId: string | null;
 };
 export type Device = "browser" | "app";
 /** One that may still be used. */
@@ -383,7 +388,7 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
   const isBrowser = (credentialId: string) =>
     one("SELECT device FROM invitations WHERE credential_id = ?", credentialId)?.device ===
     "browser";
-  const revokeCredential = (id: string) =>
+  const revokeCredential = (id: string | null) =>
     run("UPDATE credentials SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL", clock(), id) >
     0;
 
@@ -429,7 +434,8 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     credentials: () =>
       all(
         "SELECT credentials.id AS id, credentials.principal_id AS principal_id, created_at, " +
-          "credentials.expires_at AS expires_at, credentials.revoked_at AS revoked_at, device " +
+          "credentials.expires_at AS expires_at, credentials.revoked_at AS revoked_at, " +
+          "device, invitations.id AS invitation_id " +
           "FROM credentials LEFT JOIN invitations ON credential_id = credentials.id " +
           "ORDER BY created_at, credentials.id",
       ).map((row) => ({
@@ -439,6 +445,7 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
         expiresAt: row.expires_at as number,
         revokedAt: row.revoked_at as number | null,
         device: row.device as Device | null,
+        invitationId: row.invitation_id as string | null,
       })),
     issue(principalId, days) {
       const kind = one("SELECT kind FROM principals WHERE id = ?", principalId)?.kind;
@@ -454,7 +461,13 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
         clock(),
         id,
         clock(),
-      ) > 0,
+      ) > 0 ||
+      // Last: it may be used while this runs.
+      revokeCredential(
+        (one("SELECT credential_id FROM invitations WHERE id = ?", id)?.credential_id ?? null) as
+          | string
+          | null,
+      ),
 
     invitations: () =>
       all(

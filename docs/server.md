@@ -123,7 +123,8 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
 
 - **A code is for one person and one project**, 5 minutes unless `--expires` says otherwise. It gives one device, which then is
   that person everywhere they have an access, for `--days`. `POST /auth/invitation` says who and what it is for, and uses nothing:
-  a client shows it before the exchange. No `GET` takes a code.
+  a client shows it before the exchange, as the page does. No `GET` takes a code. Revoking the invitation ends the code, or the
+  device it gave.
 - **The exchange is one transaction**: of two at once, one has a device. The project's grant is looked at in it. A project removed
   or taken back gives no device, and the code is not used.
 - **An answer may be lost.** The client makes an `attempt`, random and in memory alone, and sends the code again with it: for 10

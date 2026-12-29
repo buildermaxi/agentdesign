@@ -1,12 +1,12 @@
 /** @jsxImportSource preact */
-import type { Account } from "@opendesign/core";
+import type { Account, InvitationView } from "@opendesign/core";
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Button, TextInput } from "./controls.tsx";
 
 /**
- * Asks a person for the token they were given on the server of `place`, which only `signIn` gets: it
- * is kept nowhere here. For a page of that server, and for the app.
+ * Asks a person for what they were given on the server of `place`, which only `signIn` gets: it is
+ * kept nowhere here. For a page of that server, and for the app.
  */
 export function SignIn(props: {
   /** Whose server it is: a host name. */
@@ -16,13 +16,18 @@ export function SignIn(props: {
   /** The server is being asked. */
   busy: boolean;
   signIn(token: string): void;
-  /** The code of the link that was opened: it is filled in, and used once the person says so. */
+  /**
+   * The code of the link that was opened: it is filled in, and used once the person says so. `null`:
+   * there is none, and one may be typed. Not given: only a token signs in here.
+   */
   code?: string | null;
+  /** What that code is for, once it is known. */
+  invitation?: InvitationView | null;
   /** Leaves without signing in, where there is somewhere to go. */
   leave?: { label: string; run(): void };
 }) {
-  const { place, message, busy, leave } = props;
-  const [token, setToken] = useState(props.code ?? "");
+  const { place, message, busy, code, invitation, leave } = props;
+  const [token, setToken] = useState(code ?? "");
   const field = useRef<HTMLFormElement>(null);
   useEffect(() => {
     if (!busy) field.current?.querySelector("input")?.focus();
@@ -34,9 +39,13 @@ export function SignIn(props: {
   return (
     <GateCard title={`Sign in to ${place}`}>
       <p class="od-gate-text">
-        {props.code
-          ? "The code of your link is filled in. It signs in this browser, once."
-          : "Paste the token the owner of this server gave you."}
+        {invitation
+          ? whatFor(invitation)
+          : code
+            ? "The code of your link is filled in. It signs in this browser, once."
+            : code === null
+              ? "Type the code or paste the token the owner of this server gave you."
+              : "Paste the token the owner of this server gave you."}
       </p>
       <form
         ref={field}
@@ -49,7 +58,7 @@ export function SignIn(props: {
         <TextInput
           type="password"
           class="od-gate-field"
-          aria-label="Token"
+          aria-label={code === undefined ? "Token" : "Code or token"}
           autocomplete="current-password"
           spellcheck={false}
           disabled={busy}
@@ -70,6 +79,17 @@ export function SignIn(props: {
         </Button>
       )}
     </GateCard>
+  );
+}
+
+function whatFor({ name, project, expiresAt }: InvitationView): string {
+  const until = new Date(expiresAt).toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  return (
+    `The code of your link signs this browser in as ${name}, to ${project.writes ? "edit" : "view"} ` +
+    `${project.name}. It works once, until ${until}.`
   );
 }
 

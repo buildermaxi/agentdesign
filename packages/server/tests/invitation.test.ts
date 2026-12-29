@@ -156,8 +156,7 @@ test("an answer that is lost costs no other code: the same client asks again", a
   let lost = false;
   const between = createServer((req, res) => {
     const { method, url = "", headers } = req;
-    const target = new URL(url, remote.service.local);
-    const onward = request(target, { method, headers }, (answer) => {
+    const onward = request(remote.service.local, { path: url, method, headers }, (answer) => {
       if (lost) return void answer.pipe(res.writeHead(answer.statusCode ?? 500, answer.headers));
       lost = true;
       answer.resume().on("end", () => res.destroy());
@@ -227,9 +226,15 @@ test("no other site uses a code, and no page gets a token", async () => {
     send(DEVICE_PATH, { ...body, more: "x".repeat(5000) }),
     send(DEVICE_PATH, { ...body, code: 1 }),
     send(DEVICE_PATH, { ...body, code: code.slice(1) }),
+    // What JSON can hold and no text can be made of.
+    send(DEVICE_PATH, { ...body, code: { toString: 1, valueOf: 1 } }),
+    send(INVITATION_PATH, { code: { toString: 1, valueOf: 1 } }),
+    send(DEVICE_PATH, { code, attempt: { toString: 1, valueOf: 1 } }),
+    send(DEVICE_PATH, { code: [code], attempt: ATTEMPT }),
   ]);
+  expect(logged).not.toHaveBeenCalled();
   expect(answers.map(({ status }) => status)).toEqual([
-    403, 403, 403, 403, 403, 403, 403, 400, 400, 400, 413, 401, 401,
+    403, 403, 403, 403, 403, 403, 403, 400, 400, 400, 413, 401, 401, 401, 401, 400, 401,
   ]);
   expect(devices()).toEqual([]);
   expect((await app(code).look()).ok).toBe(true);

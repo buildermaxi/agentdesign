@@ -804,8 +804,8 @@ function signInOf(body: Uint8Array): SignIn {
   return {
     ...(typeof token === "string" ? { token } : {}),
     // One that is not a code gives nothing, as one never given.
-    ...(code === undefined ? {} : { code: readCode(String(code)) ?? "" }),
-    ...(attempt === undefined ? {} : { attempt: String(attempt) }),
+    ...(code === undefined ? {} : { code: (typeof code === "string" && readCode(code)) || "" }),
+    ...(attempt === undefined ? {} : { attempt: typeof attempt === "string" ? attempt : "" }),
   };
 }
 
