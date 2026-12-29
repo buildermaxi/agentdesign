@@ -118,7 +118,8 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
   list of files, a refused call, a write, a transaction's copy and an empty answer (no selection, no match) are none.
 - **Who is being connected is known by the window alone** (`desktop/src/agent-setup.ts`), from the copy of a snippet, in memory. A name
   proves nothing: one read ends it by itself only on this machine, by the name of the client picked, unheard before the copy. Otherwise the person says
-  whose read it is. Nothing of it moves the canvas, is sent, or is kept.
+  whose read it is. What counts is since the copy, or since the design before this one closed: by the clock, which a server of this
+  machine shares, or by the last call a server elsewhere had told. Nothing of it moves the canvas, is sent, or is kept.
 - **No text to copy has a token**: a snippet names the variable or the file the client reads, and `invite` prints the token once, apart.
 - A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
 

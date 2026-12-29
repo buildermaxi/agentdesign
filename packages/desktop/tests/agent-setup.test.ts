@@ -8,7 +8,7 @@ import {
 } from "@opendesign/core";
 import { createAgentSetups } from "../src/agent-setup.ts";
 
-const TIME = "2026-12-29T10:00:00.000Z";
+const START = Date.parse("2026-12-29T10:00:00.000Z");
 
 /** A window with tabs "card" (document `d-card`) and "home", the first in front, on a server. */
 function setups() {
@@ -24,15 +24,20 @@ function setups() {
   const calls: AgentCall[] = [];
   const reads = new Map<string, AgentRead[]>();
   let id = 0;
+  /** One clock for the app and its server: each thing that is done takes a moment. */
+  let clock = START;
+  const tick = () => new Date(++clock).toISOString();
   const all = createAgentSetups({
     tabs: () => at.tabs,
     front: () => at.front,
     environment: () => at.environment,
     place: () => at.place,
+    now: () => ++clock,
   });
   const activity = (): AgentsActivity => ({
     agents: [...new Set(calls.map(({ agent }) => agent))].map((name) => {
-      return { name, lastCall: TIME, document: null, working: [] };
+      const { time } = calls.findLast((each) => each.agent === name)!;
+      return { name, lastCall: time, document: null, working: [] };
     }),
     calls: calls.toReversed(),
   });
@@ -56,10 +61,11 @@ function setups() {
       const { read, failure } = how;
       const failed = failure === undefined ? null : { reason: "x", message: failure };
       const tool = read === undefined ? "list_files" : "get_tree";
-      calls.push({ id: ++id, tool, agent, time: TIME, duration: 1, failure: failed });
+      const time = tick();
+      calls.push({ id: ++id, tool, agent, time, duration: 1, failure: failed });
       if (read === undefined) return id;
       const others = (reads.get(read) ?? []).filter((each) => each.agent !== agent);
-      reads.set(read, [{ call: id, agent, tool, time: TIME }, ...others]);
+      reads.set(read, [{ call: id, agent, tool, time: tick() }, ...others]);
       return id;
     },
     /** The server starts again: it knows nothing, and counts from 1. */
@@ -94,7 +100,7 @@ describe("the first read of a client being connected", () => {
       project: "This computer",
       design: { name: "Card", path: "/d/Card.opendesign" },
       tells: true,
-      read: { call, agent: "claude-code", tool: "get_tree", time: TIME },
+      read: { call, agent: "claude-code", tool: "get_tree", time: expect.any(String) },
       candidates: [],
       missed: null,
     });
@@ -241,6 +247,51 @@ describe("while it waits", () => {
     s.at.tabs.shift();
     s.at.front = 2;
     expect(s.all.report()?.design?.name).toBe("Home");
+  });
+
+  test("what was read of another design before the first was closed is not its first read", () => {
+    const s = begun();
+    s.call("claude-code", { read: "d-home" });
+    s.tell();
+    // Told only after: it was made while the other was asked for.
+    s.call("claude-code", { read: "d-home" });
+    s.at.tabs.shift();
+    s.at.front = 2;
+    s.all.follow();
+    s.tell();
+    expect(s.all.report()).toMatchObject({ design: { name: "Home" }, read: null, candidates: [] });
+    s.call("claude-code", { read: "d-home" });
+    s.tell();
+    expect(s.all.report()).toMatchObject({ design: { name: "Home" }, read: { call: 3 } });
+  });
+
+  test("who read the design closed is not said of the one that takes its place", () => {
+    const s = begun("other");
+    s.call("one", { read: "d-card" });
+    s.tell();
+    s.at.tabs.shift();
+    s.at.front = 2;
+    s.all.end("one");
+    expect(s.all.report()).toMatchObject({ design: { name: "Home" }, read: null, candidates: [] });
+  });
+
+  test("a read made before the server first answered counts, on this machine and elsewhere", () => {
+    const here = setups();
+    here.call("codex-mcp-client", { read: "d-card" });
+    here.all.begin("claude-code");
+    here.call("claude-code", { read: "d-card" });
+    here.tell();
+    expect(here.all.report()).toMatchObject({ read: { agent: "claude-code" } });
+
+    const away = setups();
+    away.at.place = { project: "Shop, on design.example.com", remote: true };
+    away.call("codex", { read: "d-card" });
+    // The panel was open: what it had says what came before, whatever the clock of the server.
+    away.tell();
+    away.all.begin("claude-code");
+    away.call("claude", { read: "d-card" });
+    away.tell();
+    expect(away.all.report()?.candidates.map(({ agent }) => agent)).toEqual(["claude"]);
   });
 
   test("a server that starts again counts its calls from 1, and names the design anew", () => {

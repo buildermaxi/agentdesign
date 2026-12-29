@@ -1069,6 +1069,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     else reportTabs();
     barSent = bar;
     sendUnavailable();
+    setups.follow();
     // Who works in a document shows in the panel too, and a tab closed takes its marks with it.
     reportAgentsSoon();
   }
@@ -1110,6 +1111,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       const project = remote ? `${serves}, on ${new URL(now!.client.address).host}` : serves;
       return { project, remote };
     },
+    now: () => Date.now(),
   });
   let agentsTimer: ReturnType<typeof setTimeout> | undefined;
   /** The absolute path of the stdio bridge (`scripts/build.ts`). */

@@ -267,7 +267,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
               {done === null ? "Copy" : done.ok ? "Copied" : "Not copied"}
             </Button>
           </div>
-          {remote ? <TokenNote form={form} /> : null}
+          {remote ? <TokenNote {...{ client, form }} /> : null}
           {setup?.client === client ? (
             <SetupCard setup={setup} copied={copied} actions={props.setup} />
           ) : (
@@ -289,7 +289,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
 }
 
 /** Where the token of a server elsewhere comes from, and where it goes: never in what is copied. */
-function TokenNote({ form }: { form: SnippetForm }) {
+function TokenNote({ client, form }: { client: AgentClient; form: SnippetForm }) {
   return (
     <p class="od-agents-note">
       The agent has a token of its own, which the server's owner gives once, with{" "}
@@ -297,6 +297,13 @@ function TokenNote({ form }: { form: SnippetForm }) {
       {form === "http" ? (
         <>
           the variable <code>{TOKEN_VARIABLE}</code>
+          {client === "other" ? (
+            <>
+              , and have the client send the header <code>Authorization: Bearer &lt;token&gt;</code>
+              , the token read from it as that client writes a variable: often{" "}
+              <code>{`\${${TOKEN_VARIABLE}}`}</code>
+            </>
+          ) : null}
         </>
       ) : (
         <>

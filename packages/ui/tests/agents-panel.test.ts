@@ -433,6 +433,12 @@ describe("an agent being connected (#32)", () => {
     expect(a.dialog()?.textContent).toContain("agentdesign invite <name> --agent");
     expect(a.dialog()?.textContent).toContain("A person's link or code is not for an agent.");
     expect(a.snippet()).toContain("${AGENTDESIGN_TOKEN}");
+    expect(a.dialog()?.textContent).not.toContain("have the client send the header");
+    // The bare address says nothing of the token: the note does.
+    await a.show({ server: { state: "on", url }, client: "other" });
+    expect(a.snippet()).toBe(url);
+    expect(a.dialog()?.textContent).toContain("send the header Authorization: Bearer <token>");
+    expect(a.dialog()?.textContent).toContain("often ${AGENTDESIGN_TOKEN}");
     await a.pickForm("stdio");
     expect(a.dialog()?.textContent).toContain("a file only you can read");
     await a.show({});

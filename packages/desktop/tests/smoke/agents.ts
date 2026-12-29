@@ -248,10 +248,8 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
           output(await claude.call("list_files"));
           failure(await claude.call("get_tree", { file: join(inside, "none.opendesign") }));
           output(await claude.call("get_tree", { file: first }));
-          await panelShows(
-            running,
-            "a read of the other design, and no end",
-            ({ calls }) => calls[0]?.text.includes("get_tree") === true && calls[0].state === "ok",
+          await panelShows(running, "a read of the other design, and no end", ({ agents }) =>
+            agents.some((row) => row.includes("claude-code") && row.includes("Last in first")),
           );
           assertEqual((await readPanel(running.page))?.setup?.state, "waiting", "the connection");
           output(await claude.call("get_document_info", { file: second }));

@@ -166,11 +166,13 @@ or by none (`unnamed-agent`), and you say whether it is the one. [T3 Code's own 
 | The app | The change is on the canvas, and saved right after. `lastSave`, in `get_document_info`, says how that went: `ok: false`, the last changes are not on the disk |
 | `agentdesign serve`, a project of a server | The change **is on the disk**. If it could not be, the call fails and nothing changed |
 
-When a save fails on `serve` or a server, the version with the change is kept as a draft in `.opendesign-recovery`, beside the design.
-Two answers are not the same:
+When a save fails on `serve` or a server, the version with the change is kept as a draft in `.opendesign-recovery`, beside the design, and the
+answer says where. **Read that answer**: when the disk refuses the draft too, it is in the memory of the server alone until it can be written,
+and a restart before that loses it. Past 20 drafts of one design, no other is kept. Two answers are not the same:
 
 - **`save-failed`**: the file does not have the change.
-- **`save-unknown`**, `outcome-unknown`, or no answer at all: it may have it. **Read the design before doing it again**, or it may be there twice.
+- **`save-unknown`**, `outcome-unknown`, or no answer at all: it may have it. **Read the design before doing it again**, or it may be there twice: after a
+  `save-unknown`, `open_file` first, which reads the file.
 
 A restart ends the undo history, the checkpoints and the transactions that were not committed. Every change that was saved stays. The agent opens its file again and
 reads it before it goes on.

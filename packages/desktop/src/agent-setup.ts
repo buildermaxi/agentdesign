@@ -24,6 +24,8 @@ export type AgentSetups = {
   /** One is followed, and not at its end: the server's lists are of use, whatever shows. */
   readonly active: boolean;
   begin(client: AgentClient): void;
+  /** The tabs changed: when the design closes, only what is read from then on is of the next one. */
+  follow(): void;
   /** The lists are asked now. What it gives takes the answer; `null`: there is none. */
   ask(): (activity: AgentsActivity | null, work: AgentWork | null) => void;
   /** `agent`, which read the design, is the one, or with `null`, nothing is followed any more. */
@@ -40,16 +42,24 @@ export type AgentSetupDeps = {
   environment(): string | null;
   /** Where the server is, in words, and whether its agents' names are verified. */
   place(): { project: string; remote: boolean };
+  now(): number;
 };
+
+/** Where what counts starts. */
+type Since = { time: number; call: number };
+/** What a server said last: its last call, and who called. */
+type Known = { environment: string | null; call: number; agents: ReadonlySet<string> };
 
 type Setup = {
   client: AgentClient;
   place: ReturnType<AgentSetupDeps["place"]>;
   /** The tab of the design; `null` until one shows. */
   tab: number | null;
-  /** What was called before the copy, as the first answer after it says. `null`: not known yet. */
-  before: { call: number; agents: ReadonlySet<string> } | null;
-  /** The server `before` is of: a new one counts its calls from 1. */
+  /** What counts was done since the copy, or since the design before this one closed. */
+  since: Since;
+  /** Who called before the copy. `null`: not known yet. */
+  before: ReadonlySet<string> | null;
+  /** The server `since` is of: a new one counts its calls from 1. */
   environment: string | null;
   tells: boolean;
   /** The last read of the design by each agent, the first to come first: a new read moves none. */
@@ -61,12 +71,27 @@ type Setup = {
 
 export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
   let setup: Setup | null = null;
+  let known: Known | null = null;
+
+  /**
+   * From now on. The servers of this machine have its clock, so nothing need be asked of them first. One
+   * elsewhere has its own: there it is what it said last, which the panel had open to be copied from.
+   */
+  function fromNow({ remote }: Setup["place"]): Since {
+    if (!remote) return { time: deps.now(), call: 0 };
+    const call = known?.environment === deps.environment() ? known.call : 0;
+    return { time: -Infinity, call };
+  }
 
   /** The tab of the design to read: that of the copy, else the first one shown since. */
   function target(of: Setup) {
     const tabs = deps.tabs();
-    const known = tabs.find(({ id }) => id === of.tab);
-    if (known !== undefined) return known;
+    const same = tabs.find(({ id }) => id === of.tab);
+    if (same !== undefined) return same;
+    if (of.tab !== null) {
+      of.since = fromNow(of.place);
+      of.reads = [];
+    }
     of.tab = deps.front();
     return tabs.find(({ id }) => id === of.tab);
   }
@@ -78,23 +103,27 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
 
   function hear(of: Setup, { agents, calls }: AgentsActivity, work: AgentWork | null): void {
     of.tells = work !== null;
-    if (of.before === null) {
-      const call = Math.max(0, ...calls.map(({ id }) => id));
-      of.before = { call, agents: new Set(agents.map(({ name }) => name)) };
-    }
-    const { before, client } = of;
     const design = target(of);
-    const since = <T extends { call: number }>(all: readonly T[]) =>
-      all.filter(({ call }) => call > before.call);
-    const reads = (work ?? []).map((each) => ({ of: each.document, reads: since(each.reads) }));
+    const { since, client } = of;
+    const counts = (call: number, time: string) =>
+      call > since.call && Date.parse(time) >= since.time;
+    of.before ??= new Set([
+      ...agents.filter(({ lastCall }) => Date.parse(lastCall) < since.time).map(({ name }) => name),
+      ...calls.filter(({ id, time }) => !counts(id, time)).map(({ agent }) => agent),
+    ]);
+    const { before } = of;
+    const reads = (work ?? []).map((each) => ({
+      of: each.document,
+      reads: each.reads.filter(({ call, time }) => counts(call, time)),
+    }));
     const now = reads.flatMap((each) => (each.of === design?.document ? each.reads : []));
-    const known = of.reads.map(({ agent }) => agent);
+    const listed = of.reads.map(({ agent }) => agent);
     of.reads = [
-      ...known.flatMap((agent) => now.find((each) => each.agent === agent) ?? []),
-      ...now.filter(({ agent }) => !known.includes(agent)).toSorted((a, b) => a.call - b.call),
+      ...listed.flatMap((agent) => now.find((each) => each.agent === agent) ?? []),
+      ...now.filter(({ agent }) => !listed.includes(agent)).toSorted((a, b) => a.call - b.call),
     ];
 
-    const isNew = (agent: string) => !before.agents.has(agent);
+    const isNew = (agent: string) => !before.has(agent);
     const own = of.place.remote
       ? undefined
       : of.reads.find(({ agent }) => isNameOf(client, agent) && isNew(agent));
@@ -102,7 +131,7 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
 
     // What others do meanwhile is theirs: only one that may be the new agent is told of.
     const isIt = (agent: string) => isNew(agent) || isNameOf(client, agent);
-    const made = calls.filter((each) => each.id > before.call && isIt(each.agent));
+    const made = calls.filter((each) => counts(each.id, each.time) && isIt(each.agent));
     const failed = made.find(({ failure }) => failure !== null);
     const [elsewhere] = reads
       .filter((each) => each.of !== design?.document)
@@ -128,29 +157,37 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
       return setup !== null && setup.done === null;
     },
     begin(client) {
+      const [place, environment] = [deps.place(), deps.environment()];
       setup = {
         client,
-        place: deps.place(),
+        place,
         tab: deps.front(),
-        before: null,
-        environment: deps.environment(),
+        since: fromNow(place),
+        before: place.remote && known?.environment === environment ? known.agents : null,
+        environment,
         tells: true,
         reads: [],
         missed: null,
         done: null,
       };
     },
+    follow() {
+      if (setup?.done === null) target(setup);
+    },
     ask() {
       const asked = setup;
       const environment = deps.environment();
       return (activity, work) => {
-        // The answer to what was asked before the copy, or of a server that is no more.
-        if (asked === null || asked !== setup || asked.done !== null) return;
         if (activity === null || environment !== deps.environment()) return;
+        const { agents, calls } = activity;
+        const call = Math.max(0, ...calls.map(({ id }) => id));
+        known = { environment, call, agents: new Set(agents.map(({ name }) => name)) };
+        // Asked before the copy, it may lack what was done since.
+        if (asked === null || asked !== setup || asked.done !== null) return;
         if (asked.environment !== environment) {
           asked.environment = environment;
-          // It started since the copy: all it was called for came after.
-          if (asked.before !== null) asked.before = { ...asked.before, call: 0 };
+          // It started since: all it was called for came after.
+          asked.since = { ...asked.since, call: 0 };
         }
         hear(asked, activity, work);
       };
@@ -158,16 +195,19 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
     end(agent) {
       if (agent === null) setup = null;
       if (setup === null || setup.done !== null) return;
+      // Its reads go with the design they are of.
+      target(setup);
       const found = setup.reads.find((read) => read.agent === agent);
       if (found !== undefined) finish(setup, found);
     },
     report() {
       if (setup === null) return null;
+      const design = setup.done === null ? designOf(setup) : null;
       const { client, tells, reads, missed, done } = setup;
       const { project } = setup.place;
       if (done !== null) return { client, project, tells, candidates: [], missed: null, ...done };
       const candidates = reads.slice(-MAX_SETUP_CANDIDATES);
-      return { client, project, design: designOf(setup), tells, read: null, candidates, missed };
+      return { client, project, design, tells, read: null, candidates, missed };
     },
   };
 }
