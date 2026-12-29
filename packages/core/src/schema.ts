@@ -5,10 +5,10 @@
  * breaks, preserved whitespace), 8 no token inside an Svg's markup, 9 `symbol`, `pattern`, filters
  * and converted `style` declarations in an Svg's markup, 10 tokens inside a value, 11 the
  * third wave of the CSS subset (properties, values, `color-mix()`), 12 a name only on the nodes that
- * were given one, 13 `text` and `tspan` in an Svg's markup: an older build refuses such a
- * file as too new rather than as an invalid document.
+ * were given one, 13 `text` and `tspan` in an Svg's markup, 14 the project notes: an older build
+ * refuses such a file as too new rather than as an invalid document.
  */
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export type SchemaVersionResult =
   | { ok: true; version: number }

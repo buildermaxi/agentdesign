@@ -34,6 +34,7 @@ const touched = (id: string): ChangeSummary => ({
   tokens: [],
   modes: false,
   comments: [],
+  notes: false,
 });
 
 function request(partial: Partial<WaitForChangesRequest> = {}): WaitForChangesRequest {

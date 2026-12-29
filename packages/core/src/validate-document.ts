@@ -14,6 +14,7 @@ import {
   TAGS,
 } from "./document.ts";
 import { checkInvariants, type InvariantReason } from "./invariants.ts";
+import { isNotes, MAX_NOTES_LENGTH } from "./notes.ts";
 import { FORBIDDEN_SEGMENTS } from "./patch.ts";
 import {
   PRESERVING_WHITE_SPACE,
@@ -62,6 +63,8 @@ export type DocumentErrorReason =
   | "text-not-normalized"
   /** A Text node's `ranges` that are not canonical (`rangesProblem`), or a range with a style no range takes. */
   | "invalid-ranges"
+  /** Project notes that `readNotes` would not store as they are, or empty ones. */
+  | "invalid-notes"
   /** `white-space: pre` or `pre-wrap` on a node that is not a Text: only a Text keeps its whitespace. */
   | "preserved-whitespace-not-on-text"
   /** An Image `src` that is not `asset://` followed by a SHA-256 (64 lowercase hex characters). */
@@ -139,7 +142,7 @@ const COMMENT_KEYS = ["node", "text", "author", "time", "resolved", "replies"];
 const COMMENT_KEY_SET: ReadonlySet<string> = new Set(COMMENT_KEYS);
 const REPLY_KEYS = ["text", "author", "time"];
 const REPLY_KEY_SET: ReadonlySet<string> = new Set(REPLY_KEYS);
-const EMPTY_KEY_SET: ReadonlySet<string> = new Set();
+const META_KEY_SET: ReadonlySet<string> = new Set(["notes"]);
 const ID_PATTERN = /^[0-9a-z]+-[0-9a-z]+$/;
 
 /**
@@ -421,7 +424,18 @@ function checkDocument(
   const meta = expectDict(doc.meta, path, "`meta`", errors);
   if (meta) {
     markObject(meta, path, seen, treeErrors);
-    checkKeys(meta, [], EMPTY_KEY_SET, path, errors);
+    checkKeys(meta, [], META_KEY_SET, path, errors);
+    if (Object.hasOwn(meta, "notes") && !isNotes(meta.notes)) {
+      errors.push(
+        error(
+          [...path, "notes"],
+          "invalid-notes",
+          `\`notes\` must be 1 to ${MAX_NOTES_LENGTH} characters, not only spaces, with line ` +
+            "breaks as `\\n` and no control character other than a tab or a line break. It is " +
+            "absent when there are none.",
+        ),
+      );
+    }
   }
   path.pop();
 }

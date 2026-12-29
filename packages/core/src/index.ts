@@ -401,6 +401,8 @@ export {
   type ReplyId,
   repliesInOrder,
 } from "./comments.ts";
+export { type SetNotesInput, type SetNotesOutput } from "./commands/notes.ts";
+export { MAX_NOTES_LENGTH, type NotesResult, readNotes, withoutControls } from "./notes.ts";
 export {
   type Checkpoint,
   type CheckpointFailure,

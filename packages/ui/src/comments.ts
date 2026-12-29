@@ -620,6 +620,8 @@ function targetName(doc: Document, target: UndoConflict): string {
       return "a comment";
     case "modes":
       return "the token modes";
+    case "notes":
+      return "the project notes";
     case "document":
       return "the document";
   }

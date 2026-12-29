@@ -1018,6 +1018,8 @@ function describeTarget(target: UndoTarget): string {
       return `comment \`${target.id}\``;
     case "modes":
       return "the token modes";
+    case "notes":
+      return "the project notes";
     case "document":
       return "the document";
   }
@@ -1034,6 +1036,8 @@ function exists(doc: Document, target: UndoTarget): boolean {
       return Object.hasOwn(doc.tokens.items, target.id);
     case "comment":
       return Object.hasOwn(doc.comments, target.id);
+    case "notes":
+      return doc.meta.notes !== undefined;
     default:
       return true;
   }

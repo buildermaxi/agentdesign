@@ -9,7 +9,14 @@ import {
 } from "../src/index.ts";
 import { workspace } from "./helpers.ts";
 
-const NONE: ChangeSummary = { nodes: [], pages: [], tokens: [], modes: false, comments: [] };
+const NONE: ChangeSummary = {
+  nodes: [],
+  pages: [],
+  tokens: [],
+  modes: false,
+  comments: [],
+  notes: false,
+};
 
 /** What a commit did to comments. */
 function commentsOf(patches: readonly Patch[]) {
@@ -87,6 +94,15 @@ describe("summarizeChanges", () => {
       { op: "add", path: ["nodes", "1-a"], value: {} },
     ];
     expect(summarizeChanges(patches).nodes).toEqual([{ id: "1-a", changes: ["updated"] }]);
+  });
+
+  test("the project notes, whether set, changed or removed", () => {
+    const w = workspace();
+    for (const text of ["Calm.", "Bold.", ""]) {
+      const { patches } = w.ok("setNotes", { text });
+      expect(summarizeChanges(patches)).toEqual(summary({ notes: true }));
+      expect(isEmptySummary(summarizeChanges(patches))).toBe(false);
+    }
   });
 
   test("pages, tokens and modes", () => {

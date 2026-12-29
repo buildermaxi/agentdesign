@@ -679,4 +679,5 @@ const EMPTY_DIFF: DocumentDiff = {
   modes: null,
   tokens: { added: [], removed: [], changed: [] },
   comments: { added: [], removed: [], changed: [] },
+  notes: null,
 };
