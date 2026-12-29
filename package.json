@@ -22,6 +22,7 @@
     "release": "bun scripts/release.ts",
     "verify-release": "bun scripts/verify-release.ts",
     "dev": "bun scripts/dev.ts",
+    "dev:fixture": "bun scripts/fixture.ts",
     "mcp": "bun packages/mcp/src/stdio-main.ts",
     "serve": "bun scripts/serve.ts serve",
     "access": "bun scripts/serve.ts access",

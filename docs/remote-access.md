@@ -1,10 +1,8 @@
 # agentdesign on a server, from your other devices
 
-> **Pending: no version is published yet.** What installs it below answers 404 until
-> [one is](https://github.com/buildermaxi/agentdesign/releases). Set the server up from source meanwhile, on the same machine and
-> with the same addresses: **[self-hosting.md](self-hosting.md)**.
-
-The same designs from any browser and by agents, on a machine that is always on. A few commands set it up.
+The same designs from any browser and by agents, on a machine that is always on. A few commands set it up, with a
+[published version](https://github.com/buildermaxi/agentdesign/releases). To run it from a clone instead, on the same machine and with the
+same addresses: [self-hosting.md](self-hosting.md).
 
 - [Set it up](#set-it-up)
 - [Add people and agents](#add-people-and-agents)
@@ -236,7 +234,7 @@ checks run, and gives the command that repairs each. The log is `journalctl --us
 
 | What shows | What to do |
 |---|---|
-| `curl: (22) … error: 404`, and nothing more | No version is published yet, or not that one: [from source](self-hosting.md) |
+| `curl: (22) … error: 404`, and nothing more | That version is not [published](https://github.com/buildermaxi/agentdesign/releases), or GitHub does not give it now: check the version, then try again |
 | `agentdesign: command not found` | `export PATH="$HOME/.local/bin:$PATH"`, or a new terminal |
 | A visual check answers `render-failed` | `agentdesign setup-browser`. What was drawn is saved |
 | An update "does not read what it wrote" | [Put a backup back](#put-a-backup-back), or wait for the next version: the server stays stopped |

@@ -27,9 +27,7 @@ import {
   mostUsedColors,
   NEW_GRADIENT,
   PADDING,
-  quadFields,
   quadFits,
-  quadFromFields,
   quadTargets,
   quadMode,
   rawProperties,
@@ -37,7 +35,6 @@ import {
   readField,
   readNumeric,
   readPart,
-  readSection,
   readSizing,
   removeStop,
   reshapeGradient,
@@ -48,13 +45,12 @@ import {
   SECTIONS,
   type SelectedNode,
   sharedContainer,
-  shownProperties,
   shownSections,
   TRACKS,
   unsetText,
   unsetValue,
-  writeSection,
 } from "../src/properties-model.ts";
+import { readSection, writeSection } from "./section-state.ts";
 
 const TOKENS: Tokens = {
   modes: ["default"],
@@ -86,6 +82,13 @@ function node(
     context: layoutContext({ tag, styles }, parent, TOKENS),
   };
 }
+
+/** Every property the panel shows for `one`: in a section's control or as a raw declaration. */
+const shownProperties = (one: SelectedNode) =>
+  new Set([
+    ...rawProperties([one]),
+    ...shownSections([one]).flatMap((section) => SECTION_PROPERTIES[section]),
+  ]);
 
 const gradientOf = (value: string) => parseGradient(value)!;
 const angleOf = (value: string) => gradientAngle(gradientOf(value));
@@ -143,7 +146,7 @@ describe("section state", () => {
         ) {
           structured++;
         }
-        expect(writeSection(section, state)).toEqual(own);
+        expect(writeSection(state)).toEqual(own);
       }
     }
     expect(structured).toBeGreaterThan(1000);
@@ -234,20 +237,6 @@ describe("section state", () => {
     // Unset everywhere is one value, unset.
     expect(quadMode([null, null, null, null])).toBe("one");
     expect(quadMode([null, "4px", null, "4px"])).toBe("two");
-    expect(quadFields(["8px", "4px", "8px", "4px"], "two")).toEqual(["8px", "4px"]);
-    expect(quadFromFields(["8px", "4px"], "two")).toEqual(["8px", "4px", "8px", "4px"]);
-    expect(quadFromFields(["1px"], "one")).toEqual(["1px", "1px", "1px", "1px"]);
-    expect(quadFromFields([null], "one")).toEqual([null, null, null, null]);
-    for (const quad of [
-      ["1px", "1px", "1px", "1px"],
-      ["1px", "2px", "1px", "2px"],
-      ["1px", null, "3px", "4px"],
-      [null, null, null, null],
-      [null, "2px", null, "2px"],
-    ] as const) {
-      const mode = quadMode(quad);
-      expect(quadFromFields(quadFields(quad, mode), mode)).toEqual([...quad]);
-    }
   });
 
   test("a quad's field writes only the values it stands for", () => {
@@ -362,7 +351,7 @@ describe("sections", () => {
       expect(value).toBeDefined();
       expect(validateDeclaration(property, value!).ok).toBe(true);
       for (const [type, tag] of types) {
-        const shown = shownProperties([node({ [property]: value! }, type, tag)]);
+        const shown = shownProperties(node({ [property]: value! }, type, tag));
         if (!shown.has(property)) missing.push(`${type} ${property}`);
       }
     }

@@ -20,6 +20,7 @@ const ENTRIES = [
   "packages/server/tests/smoke/code.ts",
   "packages/server/tests/smoke/svg-text.ts",
   "packages/mcp/evals/smoke.ts",
+  "packages/desktop/tests/fixture/smoke.ts",
 ];
 
 /** The files of `root` with tests that neither `bun run test` finds nor `entries` has, and the reverse. */
