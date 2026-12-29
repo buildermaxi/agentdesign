@@ -36,7 +36,8 @@ export type ExportRequest = {
 
 /** `canceled`: the person closed the system's dialog. `failed`: `message` says why, a sentence. */
 export type ExportOutcome =
-  | { ok: true }
+  /** `notice`: what the file could not hold, a sentence. */
+  | { ok: true; notice: string | null }
   | { ok: false; reason: "canceled" | "failed"; message: string };
 
 export const isExportFormat = (value: unknown): value is ExportFormat =>
@@ -64,7 +65,11 @@ export function readExportRequest(value: unknown): ExportRequest | undefined {
 /** The same of what came of it. */
 export function readExportOutcome(value: unknown): ExportOutcome | undefined {
   if (!isFields(value)) return undefined;
-  if (value.ok === true) return exactKeys(value, ["ok"]) === undefined ? { ok: true } : undefined;
+  if (value.ok === true) {
+    const { notice } = value;
+    if (exactKeys(value, ["ok", "notice"]) !== undefined) return undefined;
+    return notice === null || typeof notice === "string" ? { ok: true, notice } : undefined;
+  }
   const { ok, reason, message } = value;
   if (ok !== false || exactKeys(value, ["ok", "reason", "message"]) !== undefined) return undefined;
   return (reason === "canceled" || reason === "failed") && typeof message === "string"

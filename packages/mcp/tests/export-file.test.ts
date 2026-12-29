@@ -51,7 +51,7 @@ async function fixture({
     (id) => session.document.nodes[id]?.type === "Text",
   ) as string;
   const exported = (args: Record<string, unknown>) => call("export_file", args);
-  return { ...renderer, written: disk.written, exported, phone, tablet, title, session };
+  return { ...renderer, written: disk.written, call, exported, phone, tablet, title, session };
 }
 
 describe("an image", () => {
@@ -112,6 +112,22 @@ describe("a PDF", () => {
     expect(f.prints[0]?.html).toContain("<title>A &amp; B</title>");
     expect(f.requests).toEqual([]);
   });
+});
+
+test("what a PDF cannot hold is said, with its nodes, and an image holds it", async () => {
+  const f = await fixture();
+  const styled = await f.call("set_styles", {
+    nodeIds: [f.title],
+    declarations: [{ property: "backdrop-filter", value: "blur(8px)" }],
+  });
+  expect(styled.isError).not.toBe(true);
+  const nodeIds = [f.phone];
+  const pdf = await f.exported({ nodeIds, path: "/work/a.pdf", format: "pdf" });
+  expect(output<{ diagnostics: unknown }>(pdf).diagnostics).toMatchObject([
+    { reason: "not-in-pdf", property: "backdrop-filter", nodeIds: [f.title] },
+  ]);
+  const png = await f.exported({ nodeIds, path: "/work/a.png", format: "png" });
+  expect(output(png)).not.toHaveProperty("diagnostics");
 });
 
 describe("what is refused writes nothing, and renders nothing", () => {

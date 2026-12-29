@@ -69,7 +69,7 @@ describe("File › Export…", () => {
     expect(asked?.request.nodes.map(({ name }) => name)).toEqual(["A", "D"]);
     expect(asked?.request).toMatchObject({ format: "pdf", mode: "default" });
     expect(e.go().disabled).toBe(true);
-    await e.answer({ ok: true });
+    await e.answer({ ok: true, notice: null });
     expect(e.dialog()).toBeNull();
     expect(e.status().hidden).toBe(true);
   });
@@ -93,13 +93,30 @@ describe("File › Export…", () => {
     expect(new Set(e.asked().map(({ id }) => id)).size).toBe(3);
     expect(e.asked().at(-1)?.request).toMatchObject({ format: "jpeg", scale: 3 });
     // What was chosen is there the next time.
-    await e.answer({ ok: true });
+    await e.answer({ ok: true, notice: null });
     await e.ask();
     const pressed = [...e.dialog()!.querySelectorAll('[aria-pressed="true"]')];
     expect(pressed.map((each) => each.getAttribute("aria-label"))).toEqual([
       "Format: JPEG",
       "Scale: 3×",
     ]);
+  });
+
+  test("what the file could not hold is said once it is written", async () => {
+    const e = exporting();
+    await e.ask();
+    e.go().click();
+    await settle();
+    await e.answer({ ok: true, notice: "Not all of it." });
+    expect(e.dialog()).toBeNull();
+    expect(e.status().textContent).toBe("Not all of it.");
+    // Its dialog closed before: the same.
+    await e.ask();
+    e.go().click();
+    await settle();
+    await e.press("Close");
+    await e.answer({ ok: true, notice: "Nor this." });
+    expect(e.status().textContent).toBe("Nor this.");
   });
 
   test("closed while it is written, a failure is said all the same, and no other dialog hears it", async () => {

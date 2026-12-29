@@ -240,6 +240,7 @@ export {
   artboardMarkups,
   exportArtboardsPage,
   exportPrintPage,
+  notInPdf,
   exportRenderPage,
   FONT_STYLESHEET_PATH,
   NODE_ID_ATTRIBUTE,

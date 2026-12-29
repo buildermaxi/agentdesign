@@ -1079,6 +1079,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       if (outcome.ok) dialogs.hide();
       // Its dialog is gone: it is said all the same.
     } else if (problem !== null) showStatus(`Could not export: ${problem}`);
+    if (outcome.ok && outcome.notice !== null) showStatus(outcome.notice);
   }
 
   const inserter: Inserter = createInserter({

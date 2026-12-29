@@ -21,7 +21,11 @@ function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
   const suggestions: string[] = [];
   let status: string | null = null;
   /** What the page would lose, and what the dialogs give. */
-  const person = { lost: null as string | null, picked: null as string | null };
+  const person = {
+    lost: null as string | null,
+    picked: null as string | null,
+    there: [] as string[],
+  };
   return Object.assign(person, {
     asked,
     opened,
@@ -61,6 +65,7 @@ function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
         suggestions.push(suggested);
         return person.picked;
       },
+      isThere: async (path) => person.there.includes(path),
       isBundle: (path) => path.endsWith(".zip"),
       report(message) {
         status = message;
@@ -211,12 +216,34 @@ describe("Export…", () => {
   const png: ExportRequest = { nodes: [home], format: "png", scale: 2, mode: "dark" };
 
   test("one node goes where the dialog says, over a file it asked about", async () => {
-    const h = harness();
+    const h = harness({ "export-nodes": [{ ok: true, notice: null }] });
     h.picked = "/e/x.PNG";
-    expect(await h.actions.exportNodes(1, png)).toEqual({ ok: true });
+    h.there = ["/e/x.PNG"];
+    expect(await h.actions.exportNodes(1, png)).toEqual({ ok: true, notice: null });
     expect(h.suggestions).toEqual(["png: /d/Home.png"]);
     const input = { document: "doc", nodes: ["n1"], to: "/e/x.PNG", format: "png", scale: 2 };
-    expect(h.asked).toEqual([["export-nodes", { ...input, mode: "dark", replace: true }]]);
+    const whole = { ...input, names: [], mode: "dark", replace: true };
+    expect(h.asked).toEqual([["export-nodes", whole]]);
+  });
+
+  test("a file that was not there when the dialog closed is not replaced: nobody was asked", async () => {
+    const h = harness({ "export-nodes": [taken] });
+    h.picked = "/e/x.png";
+    expect(await h.actions.exportNodes(1, png)).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "x.png already exists.",
+    });
+    expect(sent(h)).toEqual([["n1", "/e/x.png", false]]);
+  });
+
+  test("what the file lacks is passed on", async () => {
+    const h = harness({ "export-nodes": [{ ok: true, notice: "Not all of it." }] });
+    h.picked = "/e/x.pdf";
+    expect(await h.actions.exportNodes(1, { ...png, format: "pdf" })).toEqual({
+      ok: true,
+      notice: "Not all of it.",
+    });
   });
 
   test("the name suggested is one a file may have, and several pages take the design's", async () => {
@@ -238,30 +265,19 @@ describe("Export…", () => {
     expect(sent(h)).toEqual([["n1,n2,n3", "/e/v1.0.pdf", false]]);
   });
 
-  test("several images go in a folder, each to a name that is free", async () => {
-    const h = harness({ "export-nodes": [taken, { ok: true }, { ok: true }, taken, taken] });
-    h.picked = "/e";
-    expect(await h.actions.exportNodes(1, { ...png, nodes })).toEqual({ ok: true });
-    expect(h.suggestions).toEqual(["folder: /d"]);
-    expect(sent(h)).toEqual([
-      ["n1", "/e/Home.png", false],
-      ["n1", "/e/Home 2.png", false],
-      ["n2", "/e/a-b- c.png", false],
-      ["n3", "/e/Home.png", false],
-      ["n3", "/e/Home 2.png", false],
-      ["n3", "/e/Home 3.png", false],
-    ]);
-  });
-
-  test("one of several that fails ends it, and says how many were written", async () => {
-    const h = harness({ "export-nodes": [{ ok: true }, failed("The disk is full.")] });
-    h.picked = "/e";
-    expect(await h.actions.exportNodes(1, { ...png, nodes })).toEqual({
-      ok: false,
-      reason: "failed",
-      message: "“a/b: c” was not exported: The disk is full. 1 of 3 were exported before it.",
+  test("several images are asked at once, of one state of the design, each with its name", async () => {
+    const h = harness({
+      "export-nodes": [{ ok: true, notice: null }, failed("The disk is full.")],
     });
-    expect(h.asked).toHaveLength(2);
+    h.picked = "/e";
+    expect(await h.actions.exportNodes(1, { ...png, nodes })).toEqual({ ok: true, notice: null });
+    expect(h.suggestions).toEqual(["folder: /d"]);
+    expect(sent(h)).toEqual([["n1,n2,n3", "/e", false]]);
+    expect(h.asked[0]?.[1]).toMatchObject({ names: ["Home.png", "a-b- c.png", "Home.png"] });
+    expect(await h.actions.exportNodes(1, { ...png, nodes })).toMatchObject({
+      reason: "failed",
+      message: "The disk is full.",
+    });
   });
 
   test("nothing is written when it is canceled, or when a change of the person is not there", async () => {

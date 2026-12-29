@@ -32,12 +32,14 @@ export function createExportFiles(folder: ServedFolder): ExportFiles {
       return (await inTheWay(resolved.path, overwrite)) ?? resolved;
     },
     async write(path, bytes, overwrite) {
+      const linked = async () => ((await folder.stillLeadsTo(path)) ? null : LINKED);
+      // Before a folder is created too: a link put there during the render would lead it elsewhere.
+      const led = await linked();
+      if (led !== null) return notWritten(path, led);
       const parent = await createFolder(dirname(path));
       if (!parent.ok) {
         return notWritten(path, `its folder could not be created: ${parent.message}`);
       }
-      // Asked again now that its folders are there: none of them is a link put there meanwhile.
-      const linked = async () => ((await folder.stillLeadsTo(path)) ? null : LINKED);
       if (overwrite) {
         const refused = (await linked()) ?? (await inTheWay(path, true));
         if (typeof refused === "string") return notWritten(path, refused);

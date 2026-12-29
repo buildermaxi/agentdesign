@@ -90,7 +90,12 @@ export {
   type FileResult,
   type LastSave,
 } from "./app.ts";
-export { type ExportFiles, type ExportServices, exportToFile } from "./export-file.ts";
+export {
+  type ExportDiagnostic,
+  type ExportFiles,
+  type ExportServices,
+  exportToFile,
+} from "./export-file.ts";
 export { type AccessibilityEntry, cutAccessibilityTree } from "./accessibility.ts";
 export { contrastRatio, parseComputedColor, type Rgba, toHex, relativeLuminance } from "./color.ts";
 export { type Bitmap, decodePng } from "./png.ts";

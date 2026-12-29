@@ -3,10 +3,17 @@ import {
   DESIGN_EXTENSION,
   isExportFormat,
   isExportScale,
+  MAX_EXPORT_NODES,
   type ResolvedImage,
 } from "@opendesign/core";
-import { addImages, type AssetStore, type ExportServices, exportToFile } from "@opendesign/mcp";
-import { basename, dirname, join } from "node:path";
+import {
+  addImages,
+  type AssetStore,
+  type ExportDiagnostic,
+  type ExportServices,
+  exportToFile,
+} from "@opendesign/mcp";
+import { basename, dirname, join, parse } from "node:path";
 import type { AssetUsage } from "./asset-usage.ts";
 import { createFileAtomic, type CreateResult, type WriteResult } from "./atomic-write.ts";
 import { bundleTarget, exportBundle, openBundle } from "./bundle.ts";
@@ -66,6 +73,22 @@ const failed = (message: string, reason = "failed"): ActionFailure => ({
   reason,
   message,
 });
+/** What is answered for a file that is there, and was not to be replaced. */
+const isTaken = (outcome: object) => "reason" in outcome && outcome.reason === "already-exists";
+/** The most files of one name side by side: `Home.png`, `Home 2.png`… */
+const MAX_SAME_NAME = 1000;
+
+/** What a person is told of a PDF that lacks some of what the canvas shows. */
+function noticeOf(diagnostics: readonly ExportDiagnostic[]): string | null {
+  const nodes = new Set(diagnostics.flatMap((d) => (d.reason === "not-in-pdf" ? d.nodeIds : [])));
+  if (nodes.size === 0) return null;
+  const layers = nodes.size === 1 ? "1 layer" : `${nodes.size} layers`;
+  return (
+    `Exported, but a PDF cannot hold the background blur or the blend mode of ${layers}: ` +
+    "export an image to keep it."
+  );
+}
+
 const CLOSED = failed("it is closed.", "closed");
 const describe = ({ documentId: id, path }: ServedDocument): HostDocument => ({ id, path });
 
@@ -213,15 +236,46 @@ export function createDocumentActions(
         ? { ok: true, path: outcome.path, missing: outcome.missing }
         : failed(outcome.message);
     },
-    async "export-nodes"({ document: id, nodes, to, format, scale, mode, replace }) {
+    async "export-nodes"({ document: id, nodes, to, names, format, scale, mode, replace }) {
       if (!isExportFormat(format) || !isExportScale(scale)) return failed("it is no known format.");
+      if (nodes.length === 0 || nodes.length > MAX_EXPORT_NODES) {
+        return failed(`from 1 to ${MAX_EXPORT_NODES} nodes are exported at once.`);
+      }
+      if (names.length > 0 && names.length !== nodes.length) return failed("each node has a name.");
       const now = await service.find(id)?.host.read();
       if (now === undefined) return CLOSED;
       if (!now.ok) return failed(now.message, now.reason);
+      // Read once: what is changed while the files are rendered is in none of them.
       const { document } = now;
-      const asked = { document, nodeIds: nodes, path: to, format, scale, mode, overwrite: replace };
-      const outcome = await exportToFile(asked, options.exporting);
-      return outcome.ok ? { ok: true } : failed(outcome.message, outcome.reason);
+      const write = (nodeIds: string[], path: string, overwrite: boolean) =>
+        exportToFile(
+          { document, nodeIds, path, format, scale, mode, overwrite },
+          options.exporting,
+        );
+      if (names.length === 0) {
+        const outcome = await write(nodes, to, replace);
+        if (!outcome.ok) return failed(outcome.message, outcome.reason);
+        return { ok: true, notice: noticeOf(outcome.diagnostics) };
+      }
+      for (const [done, name] of names.entries()) {
+        const { name: stem, ext } = parse(name);
+        const node = nodes[done] as string;
+        let outcome: Awaited<ReturnType<typeof write>> | undefined;
+        for (let n = 1; n <= MAX_SAME_NAME && (outcome === undefined || isTaken(outcome)); n++) {
+          const path = join(to, n === 1 ? name : `${stem} ${n}${ext}`);
+          // oxlint-disable-next-line no-await-in-loop -- each name once the last is taken
+          outcome = await write([node], path, false);
+        }
+        if (outcome?.ok !== true) {
+          const why =
+            outcome === undefined || isTaken(outcome)
+              ? "every name for it is taken."
+              : outcome.message;
+          const before = done === 0 ? "" : ` ${done} of ${names.length} were exported before it.`;
+          return failed(`“${name}” was not exported: ${why}${before}`, outcome?.reason);
+        }
+      }
+      return { ok: true, notice: null };
     },
     async extract({ bundle, to }) {
       // Before anything is written: nothing is created that could not be opened.

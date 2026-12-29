@@ -119,16 +119,22 @@ export type HostActions = {
     document: string;
     to: string;
   }): { ok: true; path: string; missing: string[] } | ActionFailure;
-  /** Writes nodes to one file, an image or a PDF (#5). `replace`: as for `move`. */
+  /**
+   * Writes nodes to files (#5), all of one state of the document. With no `names`, to the one file
+   * `to`, an image or a PDF; `replace`: as for `move`. Else each node to the file of its name in the
+   * folder `to`, or to the first free one after it (`Home 2.png`). `notice`: what the files could not
+   * hold, for the person.
+   */
   "export-nodes"(input: {
     document: string;
     nodes: string[];
     to: string;
+    names: string[];
     format: string;
     scale: number;
     mode: string;
     replace: boolean;
-  }): Done;
+  }): { ok: true; notice: string | null } | ActionFailure;
   /**
    * Extracts a bundle, its images into the library, and gives the design's file, to open. `taken`:
    * nothing was put anywhere, as the place, next to the bundle or `to`, is not free: `problem` says
@@ -201,6 +207,7 @@ const SHAPES: Readonly<Record<HostAction, Shape>> = {
     document: "text",
     nodes: "texts",
     to: "text",
+    names: "texts",
     format: "text",
     scale: "number",
     mode: "text",

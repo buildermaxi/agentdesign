@@ -8,6 +8,7 @@ import {
   exportRenderPage,
   getChildren,
   hasExportExtension,
+  notInPdf,
   parseMainMessage,
   parseRendererMessage,
 } from "../src/index.ts";
@@ -69,7 +70,10 @@ describe("the messages of an export", () => {
   });
 
   test("so is what came of it", () => {
-    expect(told({ ok: true })).toBe(true);
+    expect(told({ ok: true, notice: null })).toBe(true);
+    expect(told({ ok: true, notice: "Not all of it." })).toBe(true);
+    expect(told({ ok: true, notice: 1 })).toBe(false);
+    expect(told({ ok: true })).toBe(false);
     expect(told({ ok: false, reason: "canceled", message: "" })).toBe(true);
     expect(told({ ok: false, reason: "failed", message: "Full." })).toBe(true);
     expect(told({ ok: false, reason: "other", message: "Full." })).toBe(false);
@@ -82,6 +86,10 @@ describe("the messages of an export", () => {
 
 const styleOf = (html: string, id: string) =>
   new RegExp(`data-od-id="${id}"[^>]* style="([^"]*)"`).exec(html)?.[1];
+
+const icon = (id: string) =>
+  `<svg viewBox="0 0 9 9"><defs><clipPath id="${id}"><rect width="4" height="9"/></clipPath></defs>` +
+  `<rect width="9" height="9" clip-path="url(#${id})"/></svg>`;
 
 describe("exportPrintPage", () => {
   const session = createSession({ document: createDocument(), sessionSuffix: "p" });
@@ -109,6 +117,23 @@ describe("exportPrintPage", () => {
     expect(page.html.split(`data-od-id="${b}"`)).toHaveLength(3);
     expect(page.html).toContain("<title>&lt;/title&gt;</title>");
     expect(page.html.match(/<div/g)).toHaveLength(page.html.match(/<\/div>/g)?.length ?? 0);
+  });
+
+  test("what an SVG refers to is in its own sheet, not in that of another node", () => {
+    const parent = board("Icons");
+    run("insertHtml", { parent, html: `<div></div>${icon("c")}${icon("d")}` });
+    const page = print([...getChildren(session.document, parent), parent]);
+    if (!page.ok) throw new Error(page.message);
+    const sheets = page.html.split('data-od-id="sheet:').slice(1);
+    expect(sheets).toHaveLength(4);
+    for (const html of sheets) {
+      const ids = Array.from(html.matchAll(/ id="([^"]*)"/g), ([, id]) => id);
+      const used = Array.from(html.matchAll(/url\(#([^)]*)\)/g), ([, id]) => id);
+      expect(ids).toHaveLength(2);
+      expect(used).toEqual(ids);
+    }
+    const all = Array.from(page.html.matchAll(/ id="([^"]*)"/g), ([, id]) => id);
+    expect(new Set(all).size).toBe(all.length);
   });
 
   test("a node is painted alone, where it is", () => {
@@ -146,5 +171,41 @@ describe("exportPrintPage", () => {
   test("a node or a mode that is not there is said", () => {
     expect(print([a, "nope"])).toMatchObject({ ok: false, reason: "unknown-node" });
     expect(print([a], "nope")).toMatchObject({ ok: false, reason: "unknown-mode" });
+  });
+});
+
+describe("notInPdf", () => {
+  const session = createSession({ document: createDocument(), sessionSuffix: "n" });
+  const run = (name: string, input: unknown) => {
+    const done = session.execute(name, input, { author: { kind: "human" }, time: 0 });
+    if (!done.ok) throw new Error(done.message);
+    return done.output as { pageId: string; nodeId: string };
+  };
+  const { pageId } = run("createPage", { name: "P" });
+  const board = run("createArtboard", { pageId, name: "A", width: 90, height: 90 }).nodeId;
+  const add = (style: string, parent = board) => {
+    run("insertHtml", { parent, html: `<div style="${style}"></div>` });
+    return getChildren(session.document, parent).at(-1) as string;
+  };
+  const glass = add("backdrop-filter: blur(8px)");
+  const light = add("mix-blend-mode: plus-lighter");
+  add("backdrop-filter: none; mix-blend-mode: multiply; filter: blur(2px)");
+  const gray = add("backdrop-filter: grayscale(1)");
+  add("backdrop-filter: initial");
+  const hidden = add("width: 9px");
+  add("backdrop-filter: blur(8px)", hidden);
+  run("setNodeProps", { nodeIds: [hidden], hidden: true });
+
+  test("names the nodes a PDF paints otherwise, and what they have, each once", () => {
+    const said = [
+      { property: "backdrop-filter", nodeIds: [glass, gray] },
+      { property: "mix-blend-mode", nodeIds: [light] },
+    ];
+    expect(notInPdf(session.document, [board])).toEqual(said);
+    expect(notInPdf(session.document, [board, glass, board])).toEqual(said);
+  });
+
+  test("not the node exported itself: nothing is behind it", () => {
+    expect(notInPdf(session.document, [glass, light])).toEqual([]);
   });
 });

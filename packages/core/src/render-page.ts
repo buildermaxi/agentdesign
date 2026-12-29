@@ -271,6 +271,7 @@ export function exportPrintPage(
         boards[i] as NodeId,
         false,
         children,
+        `s${i}-`,
       ),
     );
     return (
@@ -279,6 +280,42 @@ export function exportPrintPage(
     );
   });
   return { ok: true, html: pageOf(body.join(""), title), sheets, assets: [...assets].toSorted() };
+}
+
+/** What Chrome leaves out of a PDF, or paints as if it were not set, without a word. */
+const NOT_IN_PDF: readonly { property: string; lost(value: string): boolean }[] = [
+  {
+    property: "backdrop-filter",
+    lost: (value) => !["none", "initial", "unset", "revert", "revert-layer"].includes(value),
+  },
+  { property: "mix-blend-mode", lost: (value) => value === "plus-lighter" },
+];
+
+/**
+ * The nodes that a PDF of `nodeIds` does not paint as the canvas does, by the property it lacks. All
+ * these properties are about what is behind a node: of those exported themselves, nothing is.
+ */
+export function notInPdf(
+  doc: Document,
+  nodeIds: readonly NodeId[],
+): { property: string; nodeIds: NodeId[] }[] {
+  const children = childrenIndex(doc);
+  const painted = new Set<NodeId>();
+  const collect = (id: NodeId) => {
+    for (const child of children.get(id) ?? []) {
+      if (doc.nodes[child]?.hidden === true) continue;
+      painted.add(child);
+      collect(child);
+    }
+  };
+  for (const id of new Set(nodeIds)) collect(id);
+  return NOT_IN_PDF.flatMap(({ property, lost }) => {
+    const having = [...painted].filter((id) => {
+      const value = doc.nodes[id]?.styles[property];
+      return value !== undefined && lost(value);
+    });
+    return having.length === 0 ? [] : [{ property, nodeIds: having }];
+  });
 }
 
 /**
@@ -320,11 +357,13 @@ function pageOf(body: string, title?: string): string {
 /** The children of every node of a document (`childrenIndex`), read once for several artboards. */
 type Children = ReadonlyMap<ParentId, readonly NodeId[]>;
 
+/** `sheetPrefix`: before the IDs of an Svg, for a page that shows the artboard more than once. */
 function renderArtboard(
   doc: Document,
   artboardId: NodeId,
   resolve: boolean,
   children: Children,
+  sheetPrefix = "",
 ): string {
   const writer: ElementWriter = {
     openTag: (id, node, markupAttributes) => renderTag(doc, id, node, resolve, markupAttributes),
@@ -334,7 +373,7 @@ function renderArtboard(
       // not, the element is left empty, as the scene leaves it.
       const tree = parseSvg(node.markup);
       if (tree === undefined) return { attributes: "", content: "" };
-      return splitSvg(serializeSvg(scopeSvgIds(tree, svgIdPrefix(id))));
+      return splitSvg(serializeSvg(scopeSvgIds(tree, sheetPrefix + svgIdPrefix(id))));
     },
   };
   return writeSubtree(doc, artboardId, writer, children);

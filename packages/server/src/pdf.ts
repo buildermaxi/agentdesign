@@ -45,7 +45,7 @@ function openPdf(bytes: Uint8Array): Pdf | undefined {
 /** Adds to `objects` those of the table at `at` it lacks, and gives the trailer that follows. */
 function readTable(text: string, at: number, objects: Map<number, number>): string | undefined {
   if (!text.startsWith("xref\n", at)) return undefined;
-  const section = /(\d+) (\d+)\s*\n/y;
+  const section = /(\d{1,10}) (\d{1,10}) ?\n/y;
   section.lastIndex = at + "xref\n".length;
   for (let found = section.exec(text); found !== null; found = section.exec(text)) {
     const [first, count] = [Number(found[1]), Number(found[2])];
@@ -59,9 +59,10 @@ function readTable(text: string, at: number, objects: Map<number, number>): stri
     }
     section.lastIndex = start + count * ENTRY_LENGTH;
   }
-  const ending = /trailer\s*<<([^>]*)>>/g;
-  ending.lastIndex = text.indexOf("trailer", at);
-  return ending.lastIndex < at ? undefined : ending.exec(text)?.[1];
+  const trailer = text.indexOf("trailer", at);
+  const start = text.indexOf("<<", trailer);
+  const end = text.indexOf(">>", start);
+  return trailer === -1 || start === -1 || end === -1 ? undefined : text.slice(start + 2, end);
 }
 
 /** The pages, in order, or `undefined` for a file that is not as Chrome writes one. */

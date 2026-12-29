@@ -3,6 +3,7 @@ import { buildGuide, decodePng, type Renderer, SERVER_INSTRUCTIONS } from "@open
 import {
   getPages,
   type HostList,
+  MAX_EXPORT_NODES,
   MAX_TABS,
   openDocument,
   SCHEMA_VERSION,
@@ -40,11 +41,17 @@ const services: RunningService[] = [];
 
 const png = async () => (await image("image.png")).bytes;
 const renderer: Renderer = {
-  capture: async () => ({ ok: true, bytes: await png(), width: 1, height: 1, scale: 1 }) as never,
+  async capture({ html }) {
+    rendering.html.push(html);
+    await rendering.during();
+    return { ok: true, bytes: await png(), width: 1, height: 1, scale: 1 } as never;
+  },
   measure: async () => ({ ok: true, elements: [] }),
   accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
   print: async () => ({ ok: true, bytes: new Uint8Array(), pages: [] }),
 };
+/** What renders next, and what is done meanwhile. */
+const rendering = { html: [] as string[], during: async (): Promise<unknown> => undefined };
 const native: NativeSide = {
   renderer,
   shrink: async (bytes) => bytes,
@@ -358,21 +365,27 @@ describe("what a person does to files", () => {
       (await call(bot, "create_artboard", { pageId, name, ...size, file: path })).nodeId as string;
     const nodes = [await board("A"), await board("B")];
     const { id } = shown[0] as HostDocument;
-    const asked = { document: id, scale: 1, mode: "default", replace: false };
+    const asked = { document: id, names: [], scale: 1, mode: "default", replace: false };
     const to = join(base, "out", "a.pdf");
     const pdf = { ...asked, nodes, to, format: "pdf" };
-    expect(await client.act("export-nodes", pdf)).toEqual({ ok: true });
+    expect(await client.act("export-nodes", pdf)).toEqual({ ok: true, notice: null });
     expect(await fs.readdir(join(base, "out"))).toEqual(["a.pdf"]);
     await fs.writeFile(to, "theirs");
     expect(await client.act("export-nodes", pdf)).toMatchObject({ reason: "already-exists" });
     expect(await read(to)).toBe("theirs");
-    expect(await client.act("export-nodes", { ...pdf, replace: true })).toEqual({ ok: true });
+    expect(await client.act("export-nodes", { ...pdf, replace: true })).toEqual({
+      ok: true,
+      notice: null,
+    });
     expect(await read(to)).not.toBe("theirs");
     for (const wrong of [
       { format: "svg" },
       { scale: 100 },
       { mode: "nope" },
       { nodes: ["nope"] },
+      { nodes: [] },
+      { nodes: Array.from({ length: MAX_EXPORT_NODES + 1 }, () => nodes[0] as string) },
+      { names: ["a.pdf"] },
       { document: "nope" },
       { to: join(base, "out", "a.png") },
     ]) {
@@ -382,6 +395,47 @@ describe("what a person does to files", () => {
       });
     }
     expect(await fs.readdir(join(base, "out"))).toEqual(["a.pdf"]);
+  });
+
+  test("several images are of one state of the design, each at the first name that is free", async () => {
+    const bot = await agent();
+    const { path } = await call(bot, "create_file", { path: file("a") });
+    const { pageId } = await call(bot, "create_page", { name: "P", file: path });
+    const nodes: string[] = [];
+    for (const name of ["A", "B", "C"]) {
+      const board = { pageId, name, width: 90, height: 90, file: path };
+      // oxlint-disable-next-line no-await-in-loop -- one after the other, in order
+      nodes.push((await call(bot, "create_artboard", board)).nodeId as string);
+    }
+    const out = join(base, "out");
+    await fs.mkdir(out);
+    await fs.writeFile(join(out, "A.png"), "theirs");
+    const { id } = shown[0] as HostDocument;
+    const names = ["A.png", "B.png", "A.png"];
+    const same = { document: id, names, scale: 1, mode: "default", replace: false };
+    const asked = { ...same, nodes, to: out, format: "png" };
+    // An agent works on, while the first image renders.
+    rendering.html = [];
+    const declarations = [{ property: "background-color", value: "#123456" }];
+    rendering.during = async () => {
+      rendering.during = async () => undefined;
+      await call(bot, "set_styles", { nodeIds: nodes, declarations, file: path });
+    };
+    expect(await client.act("export-nodes", asked)).toEqual({ ok: true, notice: null });
+    expect(rendering.html).toHaveLength(3);
+    expect(rendering.html.join("")).not.toContain("#123456");
+    expect((await fs.readdir(out)).toSorted()).toEqual(["A 2.png", "A 3.png", "A.png", "B.png"]);
+    expect(await read(join(out, "A.png"))).toBe("theirs");
+
+    // One that fails ends it, and says how many are there.
+    const wrong = { ...asked, nodes: [nodes[0]!, "nope", nodes[2]!] };
+    expect(await client.act("export-nodes", wrong)).toMatchObject({
+      ok: false,
+      message: expect.stringMatching(
+        /^“B\.png” was not exported: .+ 1 of 3 were exported before it\.$/,
+      ),
+    });
+    expect(await fs.readdir(out)).toHaveLength(5);
   });
 
   test("Home's actions leave an open design alone", async () => {

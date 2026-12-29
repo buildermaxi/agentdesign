@@ -63,6 +63,7 @@ import {
   WebContentsView,
 } from "electron";
 import { readFileSync } from "node:fs";
+import { lstat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
@@ -1184,6 +1185,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const fileActions: FileActions = createFileActions({
     tabs,
     act: requests.act,
+    isThere: (path) =>
+      lstat(path).then(
+        () => true,
+        () => false,
+      ),
     isBundle: isBundlePath,
     choosePath:
       options.chooseFilePath ??

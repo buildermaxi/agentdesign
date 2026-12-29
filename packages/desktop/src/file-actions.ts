@@ -65,6 +65,8 @@ export type FileActionsDeps = {
   chooseExportFolder(current: string): Promise<string | null>;
   /** Where the design of a bundle goes, `suggested` being taken (`problem`). `null`: canceled. */
   chooseDesignPath(suggested: string, problem: string): Promise<string | null>;
+  /** Whether something is at `path`, be it a link that leads nowhere. */
+  isThere(path: string): Promise<boolean>;
   isBundle(path: string): boolean;
   /** Shows `message` in the window. Gives what takes it away, if it still shows. */
   report(message: string): () => void;
@@ -150,16 +152,20 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
       const tab = tabs.list().find((open) => open.id === id);
       const [first] = nodes;
       if (tab === undefined || first === undefined) return failure("The design is closed.");
-      const write = (ids: string[], to: string, replace: boolean) =>
-        act("export-nodes", {
-          document: tab.document,
-          nodes: ids,
-          to,
-          format,
-          scale,
-          mode,
-          replace,
-        });
+      const ids = nodes.map((node) => node.id);
+      const write = (to: string, names: string[], replace: boolean) =>
+        withLastChanges(tab, () =>
+          act("export-nodes", {
+            document: tab.document,
+            nodes: ids,
+            to,
+            names,
+            format,
+            scale,
+            mode,
+            replace,
+          }),
+        );
       const [extension = ""] = EXPORT_EXTENSIONS[format];
       const near = dirname(tab.path);
 
@@ -167,34 +173,21 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
         const name = nodes.length === 1 ? exportFileName(first.name) : projectName(tab.path);
         const picked = await deps.chooseExportPath(join(near, `${name}${extension}`), format);
         if (picked === null) return CANCELED;
-        // As `designPath`: only the name typed was asked about.
+        // As `designPath`: only the name typed was asked about. And only for a file that was there: one
+        // that comes during the render is not replaced, and the dialog asks about it the next time.
         const typed = hasExportExtension(picked, format);
         const to = typed ? picked : `${picked}${extension}`;
-        const ids = nodes.map((node) => node.id);
-        const written = await withLastChanges(tab, () => write(ids, to, typed));
-        if (written.ok) return { ok: true };
+        const written = await write(to, [], typed && (await deps.isThere(to)));
+        if (written.ok) return { ok: true, notice: written.notice };
         return failure(isTaken(written) ? `${basename(to)} already exists.` : written.message);
       }
 
       const folder = await deps.chooseExportFolder(near);
       if (folder === null) return CANCELED;
-      const lost = await tabs.settled(tab.id);
-      if (lost !== null) return failure(`${lost}.`);
-      for (const [done, { id: node, name }] of nodes.entries()) {
-        const file = exportFileName(name);
-        let written: ActionOutput<"export-nodes"> = { ok: false, reason: TAKEN, message: "" };
-        for (let n = 1; !written.ok && isTaken(written) && n <= MAX_SAME_NAME; n++) {
-          const to = join(folder, `${file}${n === 1 ? "" : ` ${n}`}${extension}`);
-          // oxlint-disable-next-line no-await-in-loop -- each name once the last is taken
-          written = await write([node], to, false);
-        }
-        if (!written.ok) {
-          const why = isTaken(written) ? "every name for it is taken." : written.message;
-          const before = done === 0 ? "" : ` ${done} of ${nodes.length} were exported before it.`;
-          return failure(`“${name}” was not exported: ${why}${before}`);
-        }
-      }
-      return { ok: true };
+      // In one go: they are all of one state of the design, whatever is changed meanwhile.
+      const names = nodes.map((node) => `${exportFileName(node.name)}${extension}`);
+      const written = await write(folder, names, false);
+      return written.ok ? { ok: true, notice: written.notice } : failure(written.message);
     },
 
     async open(path) {
@@ -227,8 +220,6 @@ const failure = (message: string): ExportOutcome => ({ ok: false, reason: "faile
 /** What the server answers for a file that is there, and was not to be replaced. */
 const TAKEN = "already-exists";
 const isTaken = (outcome: object) => "reason" in outcome && outcome.reason === TAKEN;
-/** The most files of one name side by side: `Home.png`, `Home 2.png`… */
-const MAX_SAME_NAME = 1000;
 
 /**
  * The design a save dialog's answer names. One typed without the extension gets it, and that file

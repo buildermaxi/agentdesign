@@ -106,15 +106,21 @@ describe("what cannot be written says why, and leaves nothing", () => {
     await fs.mkdir(outside);
     await fs.mkdir(join(root, "out"));
     const files = createExportFiles(folder);
-    const path = join(root, "out", "a.png");
-    expect(await files.place(path, true)).toEqual({ ok: true, path });
+    const paths = [join(root, "out", "a.png"), join(root, "out", "deep", "a.png")];
+    for (const path of paths) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      expect(await files.place(path, true)).toEqual({ ok: true, path });
+    }
     await fs.rmdir(join(root, "out"));
     await fs.symlink(outside, join(root, "out"));
-    for (const overwrite of [false, true]) {
-      // oxlint-disable-next-line no-await-in-loop -- one after the other
-      const refused = await files.write(path, BYTES, overwrite);
-      expect(refused).toMatchObject({ ok: false, reason: "write-failed" });
+    for (const path of paths) {
+      for (const overwrite of [false, true]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const refused = await files.write(path, BYTES, overwrite);
+        expect(refused).toMatchObject({ ok: false, reason: "write-failed" });
+      }
     }
+    // Not even a folder.
     expect(await fs.readdir(outside)).toEqual([]);
   });
 });

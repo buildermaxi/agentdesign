@@ -6,6 +6,8 @@ import {
   exportRenderPage,
   firstMode,
   hasExportExtension,
+  type NodeId,
+  notInPdf,
 } from "@opendesign/core";
 import { parse } from "node:path";
 import { checkAbsolute, type FileFailure, fileFailure } from "./app.ts";
@@ -53,11 +55,21 @@ export type ExportServices = {
   fonts: FontService | undefined;
 };
 
+/** Nodes a PDF does not show as the canvas does: Chrome leaves `property` out of it. */
+export type PdfDiagnostic = {
+  reason: "not-in-pdf";
+  property: string;
+  nodeIds: NodeId[];
+  message: string;
+};
+
+export type ExportDiagnostic = FontDiagnostic | PdfDiagnostic;
+
 /** The file written, with the size of the image in pixels, or that of each page in CSS pixels. */
 export type ExportedFile = {
   path: string;
   bytes: number;
-  diagnostics: FontDiagnostic[];
+  diagnostics: ExportDiagnostic[];
 } & ({ width: number; height: number } | { pages: { width: number; height: number }[] });
 
 export type ExportFailure =
@@ -102,8 +114,18 @@ type Rendered = {
   ok: true;
   bytes: Uint8Array;
   size: { width: number; height: number } | { pages: { width: number; height: number }[] };
-  diagnostics: FontDiagnostic[];
+  diagnostics: ExportDiagnostic[];
 };
+
+const pdfDiagnostics = (document: Document, exported: readonly NodeId[]): PdfDiagnostic[] =>
+  notInPdf(document, exported).map(({ property, nodeIds }) => ({
+    reason: "not-in-pdf",
+    property,
+    nodeIds,
+    message:
+      `Chrome leaves \`${property}\` out of a PDF: what is behind these nodes shows as if they had ` +
+      "none. An image of the node keeps it.",
+  }));
 
 /** The name of a file, without its ending. */
 const titleOf = (path: string) => parse(path).name;
@@ -119,7 +141,7 @@ async function render(
   if (format === "pdf") {
     const page = exportPrintPage(document, nodeIds, { ...options, title: titleOf(path) });
     if (!page.ok) return { kind: "read", ...page };
-    const diagnostics = await fontsReady();
+    const diagnostics = [...(await fontsReady()), ...pdfDiagnostics(document, nodeIds)];
     const { html, assets, sheets } = page;
     const printed = await renderer.print({ html, assets, sheets });
     if (!printed.ok) return { kind: "render", ...printed };
