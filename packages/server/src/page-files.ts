@@ -1,12 +1,19 @@
 import { INVITATION_PATH, SESSION_PATH, SYNC_PATH } from "@opendesign/core";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants } from "node:zlib";
 
 /**
  * The page a browser opens (#266): the app's own renderer, as `scripts/build.ts` made it, read once
  * so that a build made since never mixes with what is open.
  */
-export type PageFile = { type: string; bytes: Uint8Array };
+export type PageFile = {
+  type: string;
+  bytes: Uint8Array;
+  /** The same bytes in Brotli, for who takes it. Only on a host that others reach. */
+  brotli?: Uint8Array;
+};
 export type PageFiles = ReadonlyMap<string, PageFile>;
 
 /** What is handed out, by its address. Nothing else of the folder is. */
@@ -47,6 +54,46 @@ export function withSignIn(files: PageFiles): PageFiles {
     // The same page is at the address of each project too.
     .replaceAll(/(href|src)="(?=renderer\.)/g, '$1="/');
   return new Map([...files, ["/", { ...page, bytes: Buffer.from(html) }]]);
+}
+
+/** Of 11. The next ones take seconds at each start of the server for a tenth less. */
+const BROTLI_QUALITY = 9;
+
+/**
+ * `files`, with what is text in Brotli too: a host far away gives the page in a fifth of its bytes. The
+ * font and the icon are compressed already, and the source map is for who has the tools open.
+ *
+ * These files alone, as they are the same for everyone. Nothing about a design or a person is ever
+ * compressed: the size of an answer that holds both a secret and what a caller chose tells the secret.
+ */
+export async function withBrotli(files: PageFiles): Promise<PageFiles> {
+  const compress = promisify(brotliCompress);
+  const params = { [constants.BROTLI_PARAM_QUALITY]: BROTLI_QUALITY };
+  return new Map(
+    await Promise.all(
+      [...files].map(async ([path, file]): Promise<[string, PageFile]> => {
+        if (!file.type.startsWith("text/")) return [path, file];
+        return [path, { ...file, brotli: await compress(file.bytes, { params }) }];
+      }),
+    ),
+  );
+}
+
+/**
+ * Whether a request with this `Accept-Encoding` is answered in Brotli: when it names it, or `*`, and does
+ * not prefer the bytes as they are. No header, or one that cannot be read, gets them as they are.
+ */
+export function takesBrotli(accepted: string | undefined): boolean {
+  const weights = new Map<string, number>();
+  for (const part of (accepted ?? "").toLowerCase().split(",")) {
+    const [coding = "", ...params] = part.split(";").map((text) => text.trim());
+    const [weight, ...more] = params;
+    const given =
+      weight === undefined ? "1" : /^q=(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)$/.exec(weight)?.[1];
+    weights.set(coding, given === undefined || more.length > 0 ? 0 : Number(given));
+  }
+  const brotli = weights.get("br") ?? weights.get("*") ?? 0;
+  return brotli > 0 && brotli >= (weights.get("identity") ?? 0);
 }
 
 /** The headers of the page and of each of its files, beside its type. `policy`: what it may load. */

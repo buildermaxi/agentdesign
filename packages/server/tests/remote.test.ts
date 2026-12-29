@@ -29,10 +29,12 @@ import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 import { refusedRemoteAddress } from "../src/address-rule.ts";
 import { withDesignLock } from "../src/file-lock.ts";
 import { IMAGE_BYTES_ACTION } from "../src/host-protocol.ts";
 import { newDocument } from "../src/new-document.ts";
+import { takesBrotli } from "../src/page-files.ts";
 import { catalogueProject } from "../src/project-folder.ts";
 import { createRemoteClient, readRemoteAddress } from "../src/remote-client.ts";
 import { serveRemote } from "../src/serve-remote.ts";
@@ -1505,6 +1507,120 @@ describe("the browser and the proxy", () => {
     }
   });
 
+  test("the page's own text is given in Brotli to who takes it, and nothing else is", async () => {
+    await remote.close();
+    const page = await fs.mkdtemp(join(tmpdir(), "opendesign-page-"));
+    try {
+      await fs.writeFile(join(page, "index.html"), "<html><head></head></html>");
+      await fs.writeFile(join(page, "renderer.js"), script(1));
+      await fs.writeFile(join(page, "renderer.css"), "a{color:red}".repeat(500));
+      await fs.writeFile(join(page, "renderer.woff2"), "font".repeat(500));
+      await fs.writeFile(join(page, "renderer.js.map"), "{}".repeat(500));
+      remote = await startRemote({ page });
+      const { shop } = remote.projects;
+      /** As it comes, which \`fetch\` would decode. */
+      const ask = (path: string, accept?: string, method = "GET", headers = {}) =>
+        new Promise<{ headers: Record<string, unknown>; body: Buffer }>((resolve, reject) => {
+          const encoding = accept === undefined ? {} : { "accept-encoding": accept };
+          const asked = request(
+            remote.url + path,
+            { method, headers: { ...headers, ...encoding } },
+            (answer) => {
+              const parts: Buffer[] = [];
+              answer.on("data", (part: Buffer) => parts.push(part));
+              answer.on("end", () =>
+                resolve({ headers: answer.headers, body: Buffer.concat(parts) }),
+              );
+            },
+          );
+          asked.on("error", reject);
+          asked.end();
+        });
+
+      for (const path of ["/", `/projects/${shop}`, "/renderer.js", "/renderer.css"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const [plain, packed, head, plainHead] = await Promise.all([
+          ask(path),
+          ask(path, "gzip, deflate, br, zstd"),
+          ask(path, "gzip, deflate, br, zstd", "HEAD"),
+          ask(path, undefined, "HEAD"),
+        ]);
+        expect(packed.headers["content-encoding"]).toBe("br");
+        expect(brotliDecompressSync(packed.body).equals(plain.body)).toBe(true);
+        expect(plain.headers["content-encoding"]).toBeUndefined();
+        for (const { headers, body } of [plain, packed]) {
+          expect(headers["content-length"]).toBe(String(body.byteLength));
+          expect(headers["vary"]).toBe("Accept-Encoding");
+          expect(headers["cache-control"]).toBe("no-store, no-transform");
+        }
+        expect(packed.headers["content-type"]).toBe(plain.headers["content-type"]);
+        expect(packed.headers["content-security-policy"]).toBe(
+          plain.headers["content-security-policy"],
+        );
+        expect([head.body.byteLength, plainHead.body.byteLength]).toEqual([0, 0]);
+        expect(dated(head.headers)).toEqual(dated(packed.headers));
+        expect(dated(plainHead.headers)).toEqual(dated(plain.headers));
+      }
+
+      // What is compressed already, what is about a design, and who someone is.
+      const { token } = remote.token("person", "Ann", { shop: "write" });
+      const bearer = { authorization: `Bearer ${token}` };
+      for (const path of [
+        "/renderer.woff2",
+        "/renderer.js.map",
+        "/auth/session",
+        `/projects/${shop}/sync/files`,
+        "/nothing",
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const { headers, body } = await ask(path, "br", "GET", bearer);
+        expect([path, headers["content-encoding"], headers["vary"]]).toEqual([
+          path,
+          undefined,
+          undefined,
+        ]);
+        expect(body.byteLength).toBeGreaterThan(0);
+      }
+
+      // Another build is another page: at the next start, in both forms.
+      await fs.writeFile(join(page, "renderer.js"), script(2));
+      const decoded = async () =>
+        String(brotliDecompressSync((await ask("/renderer.js", "br")).body));
+      expect(await decoded()).toBe(script(1));
+      await remote.restart();
+      expect(await decoded()).toBe(script(2));
+      expect(String((await ask("/renderer.js", "identity")).body)).toBe(script(2));
+    } finally {
+      await fs.rm(page, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [undefined, false],
+    ["", false],
+    ["gzip, deflate", false],
+    ["identity", false],
+    ["br", true],
+    ["BR", true],
+    ["gzip, deflate, br, zstd", true],
+    ["gzip;q=1.0, br;q=0.5", true],
+    ["br;q=0", false],
+    ["br;q=0.000, *", false],
+    ["br ; q=0.001", true],
+    ["*", true],
+    ["*;q=0", false],
+    ["gzip, *;q=0", false],
+    ["identity;q=1, br;q=0.5", false],
+    ["identity;q=0.5, br", true],
+    ["br;q=2", false],
+    ["br;q=", false],
+    ["br;level=4", false],
+    ["brotli", false],
+    [",,;", false],
+  ])("Accept-Encoding: %p takes Brotli: %p", (accepted, takes) => {
+    expect(takesBrotli(accepted)).toBe(takes);
+  });
+
   test("an address with no TLS, or with a path, is not one to serve", async () => {
     const results = await Promise.all(
       [["http://design.example.com"], ["https://design.example.com/app"], ["design"], []].map(
@@ -1518,6 +1634,11 @@ describe("the browser and the proxy", () => {
     expect(await fs.readdir(remote.base)).not.toContain("access.sqlite");
   });
 });
+
+/** A script of that build, long enough to be worth compressing. */
+const script = (build: number) => `const build = ${build};\n`.repeat(500);
+/** `headers` as another answer has them, a second later or not. */
+const dated = (headers: Record<string, unknown>) => ({ ...headers, date: null });
 
 /** The message of a `create_file` for "N1", "N2"… */
 const create = (id: number) => ({

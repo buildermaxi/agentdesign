@@ -48,6 +48,8 @@ import {
   type PageFiles,
   pageSecurityPolicy,
   readPageFiles,
+  takesBrotli,
+  withBrotli,
   withSignIn,
 } from "./page-files.ts";
 import { readPublicUrl } from "./public-url.ts";
@@ -211,7 +213,7 @@ export async function serveRemote(
   if (options.page !== undefined) {
     const read = await readPageFiles(options.page);
     if (!read.ok) return read;
-    page = withSignIn(read.files);
+    page = await withBrotli(withSignIn(read.files));
   }
 
   let data: string;
@@ -493,14 +495,18 @@ export async function serveRemote(
     const about = PAGE_ROUTE.exec(path);
     const file = page.get(about === null ? path : "/");
     if (file === undefined) return false;
+    const brotli = takesBrotli(req.headers["accept-encoding"]) ? file.brotli : undefined;
+    const bytes = brotli ?? file.bytes;
     res.writeHead(200, {
       ...pageHeaders(pageSecurityPolicy(address, { project: about?.[1] ?? null })),
       "content-type": file.type,
-      "content-length": file.bytes.byteLength,
+      "content-length": bytes.byteLength,
+      ...(file.brotli === undefined ? {} : { vary: "Accept-Encoding" }),
+      ...(brotli === undefined ? {} : { "content-encoding": "br" }),
       // Another version of the server gives another page. No proxy may change it.
       "cache-control": "no-store, no-transform",
     });
-    res.end(req.method === "HEAD" ? undefined : file.bytes);
+    res.end(req.method === "HEAD" ? undefined : bytes);
     return true;
   }
 
