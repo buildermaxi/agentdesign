@@ -227,6 +227,10 @@ describe.each(ERAS)("a %s client over stdio", (era) => {
     output(await agent.call("create_page", { name: "P" }));
 
     await app.close();
+    // Sent before the bridge saw its connection close, a call may have been made for all it knows.
+    expect(["app-not-running", "outcome-unknown"]).toContain(
+      toolError(await agent.call("create_page", { name: "Q" })).reason,
+    );
     expect(toolError(await agent.call("create_page", { name: "Q" })).reason).toBe(
       "app-not-running",
     );
@@ -286,8 +290,10 @@ describe.each(ERAS)("a %s client over stdio", (era) => {
     const { host } = memoryFixture();
     await serve({ documents: singleDocument(host) }, port);
     expect((await agent.client.listTools()).tools.length).toBeGreaterThan(0);
+    // Once, when the bridge saw the app first, as it may on a busy machine: never after the list.
+    const told = agent.listChanged();
     await Bun.sleep(APP_RETRY_MS * 2);
-    expect(agent.listChanged()).toBe(0);
+    expect(agent.listChanged()).toBe(told);
   });
 });
 
@@ -520,9 +526,10 @@ describe("an app that goes away while it answers (#263)", () => {
 
 /**
  * What stands before an app elsewhere: it answers `status` while there is one, and else hands the
- * request on to `app`. `cut` has it answer that status once the app made the call.
+ * request on to `app`. `cut` has it answer that status once the app made the call. Without `keeps`, no
+ * connection outlives its answer.
  */
-function gateway(status: number | null) {
+function gateway(status: number | null, { keeps = true } = {}) {
   const state: {
     status: number | null;
     said: string;
@@ -547,13 +554,16 @@ function gateway(status: number | null) {
       headers.set("host", new URL(state.app).host);
       const { method } = request;
       const answer = await fetch(state.app, { method, headers, ...(body === "" ? {} : { body }) });
-      if (state.cut === null) return answer;
+      if (state.cut === null) {
+        if (!keeps) answer.headers.set("connection", "close");
+        return answer;
+      }
       await answer.text();
       return new Response("Gone.", { status: state.cut });
     },
   });
   cleanup.push(() => door.stop(true));
-  return { url: `http://127.0.0.1:${door.port}/mcp`, state };
+  return { url: `http://127.0.0.1:${door.port}/mcp`, state, stop: () => door.stop(true) };
 }
 
 describe("a bridge to a server behind a proxy (#20)", () => {
@@ -607,6 +617,16 @@ describe("a bridge to a server behind a proxy (#20)", () => {
       expect(Object.values(session.document.pages).map((page) => page.name)).toEqual(["Once"]);
     },
   );
+});
+
+test("a call to an app that is gone, its connection too, was not made: not unknown", async () => {
+  const { url, state, stop } = gateway(null, { keeps: false });
+  state.app = (await serve({ documents: singleDocument(memoryFixture().host) })).url;
+  const agent = await bridged(url, "stdio-agent", "modern");
+  output(await agent.call("create_page", { name: "P" }));
+  await stop();
+  const down = toolError(await agent.call("create_page", { name: "Q" }));
+  expect(down).toMatchObject({ kind: "host", reason: "app-not-running" });
 });
 
 test("a call the server itself says it did not make, as it stops, is refused and not unknown", async () => {

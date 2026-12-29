@@ -201,6 +201,16 @@ function walk(source: SourceFile, visit: (node: Node) => void): void {
   each(source);
 }
 
+/** Whether `source` has a name of a global of a test file, the key of something else apart (`a.test`). */
+function namesGlobal(source: SourceFile): boolean {
+  let found = false;
+  walk(source, (node) => {
+    if (!isIdentifier(node) || !REGISTRARS.has(node.text)) return;
+    if (!(isPropertyAccessExpression(node.parent) && node.parent.name === node)) found = true;
+  });
+  return found;
+}
+
 /** What `use` gives for each of `names`, files of `sources`, parsed. */
 function inFiles<T>(
   sources: Sources,
@@ -287,6 +297,8 @@ export async function filesWithTests(
     (name) => reached.has(name) || /\b(?:test|it|describe)\s*[.(]/.test(sources[name]!),
   );
   const found = await inFiles(sources, suspects, async (file, source, names) => {
+    // Most only have `/a/.test(b)`: to ask the checker of each of their calls is most of the time.
+    if (!reached.has(file) && !namesGlobal(source)) return [];
     const calls: Promise<Origin>[] = [];
     walk(source, (node) => {
       // Not `import("bun:test")`, which is the module.

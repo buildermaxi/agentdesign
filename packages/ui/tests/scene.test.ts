@@ -794,9 +794,10 @@ describe("svg", () => {
     expect(found.querySelector("linearGradient")?.getAttribute("id")).toBe(`${svgIdPrefix(icon)}g`);
   });
 
-  test("markup a million elements wide mounts without overflowing the call stack", () => {
+  test("markup 400 000 elements wide mounts without overflowing the call stack", () => {
     const { s, icon } = withIcon();
-    const count = 1_000_000;
+    // Given as arguments, 250 000 overflow it. A million took 3 GB of memory (#77).
+    const count = 400_000;
     s.run("setSvg", { nodeId: icon, markup: `<svg>${"<g></g>".repeat(count)}</svg>` });
     expect(element(s.container, icon).childNodes).toHaveLength(count);
   }, 60_000);

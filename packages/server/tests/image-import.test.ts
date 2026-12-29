@@ -8,7 +8,11 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { refusedAddress, refusedRemoteAddress } from "../src/address-rule.ts";
-import { createImageImport, type ImageImportOptions } from "../src/image-import.ts";
+import {
+  createImageImport,
+  DOWNLOAD_TIMEOUT_MS,
+  type ImageImportOptions,
+} from "../src/image-import.ts";
 import { type ImageLibrary, openImageLibrary } from "../src/image-library.ts";
 
 const VERSION = "1.2.3";
@@ -211,12 +215,12 @@ describe("sources from the network", () => {
 
   test("a server that does not answer in time is a timeout", async () => {
     routes["/slow"] = () => {};
-    const started = Date.now();
-    expect(await store({ timeoutMs: 200 }).add(`${base}/slow`, { origin: "html" })).toMatchObject({
-      ok: false,
-      reason: "timeout",
-    });
-    expect(Date.now() - started).toBeLessThan(5000);
+    // Ended by its own limit, not by the app's.
+    const ended = await Promise.race([
+      store({ timeoutMs: 200 }).add(`${base}/slow`, { origin: "html" }),
+      Bun.sleep(DOWNLOAD_TIMEOUT_MS / 2).then(() => "still waiting"),
+    ]);
+    expect(ended).toMatchObject({ ok: false, reason: "timeout" });
   });
 
   test("a body that stops coming is a timeout", async () => {

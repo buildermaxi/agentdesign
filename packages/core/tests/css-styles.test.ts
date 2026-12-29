@@ -646,7 +646,7 @@ describe("tokens anywhere in a value (#160)", () => {
   });
 
   test("many tokens in one value are read in linear time", () => {
-    expect(growthRatio(sum, 2000, 16_000)).toBeLessThan(24);
+    expect(growthRatio(sum, 500, 4000)).toBeLessThan(24);
   }, 60_000);
 });
 

@@ -1640,163 +1640,159 @@ describe("properties panel", () => {
     );
   });
 
-  test("every control round-trips the CSS examples, on one node and over mixed values (acceptance)", async () => {
-    const problems: string[] = [];
-    const p = setup();
-    const pair = { Frame: [p.f, p.g], Text: [p.t, ""], Image: ["", ""] };
-    const create = (type: string, tag: string, extra: object) =>
-      p.execute("createNode", { parent: p.a, type, tag, name: type, ...extra }).nodeId!;
-    pair.Text[1] = create("Text", "p", { text: "y" });
-    pair.Image = [0, 1].map(() => create("Image", "img", { src: ASSETS[0] }));
-    const m = mount(p);
-    /** What the control of `property` shows: a list, pressed buttons or a text. */
-    const read = (property: string) => {
-      const box = m.q(`[data-properties="${property}"]`);
-      const control = box?.querySelector(".od-dropdown, .od-segmented, input.od-field");
-      if (control === null || control === undefined) return { control: null, value: null };
-      if (control instanceof m.window.HTMLInputElement) {
-        const input = control as unknown as HTMLInputElement;
-        return { control: "text", value: input.value || null, empty: input.placeholder };
-      }
-      if (control.classList.contains("od-segmented")) {
-        const pressed = control.querySelectorAll('[aria-pressed="true"]');
+  // Those with an enumerated control, and the font: shown and edited as one value. A test for each:
+  // together, they passed the 60 s of one on a busy machine (#77).
+  test.each([
+    ["Frame", "display"],
+    ["Frame", "flex-direction"],
+    ["Frame", "flex-wrap"],
+    ["Frame", "justify-content"],
+    ["Frame", "align-items"],
+    ["Frame", "align-content"],
+    ["Frame", "grid-auto-flow"],
+    ["Frame", "grid-auto-columns"],
+    ["Frame", "grid-auto-rows"],
+    ["Frame", "justify-items"],
+    ["Frame", "justify-self"],
+    ["Frame", "align-self"],
+    ["Frame", "position"],
+    ["Frame", "transform-origin"],
+    ["Text", "font-weight"],
+    ["Text", "font-style"],
+    ["Text", "text-align"],
+    ["Text", "line-height"],
+    ["Text", "letter-spacing"],
+    ["Image", "object-fit"],
+    ["Image", "object-position"],
+  ] as const)(
+    "%s, %s: the control round-trips the CSS examples, on one node and over mixed values (acceptance)",
+    async (type, property) => {
+      const problems: string[] = [];
+      const p = setup();
+      const pair = { Frame: [p.f, p.g], Text: [p.t, ""], Image: ["", ""] };
+      const create = (made: string, tag: string, extra: object) =>
+        p.execute("createNode", { parent: p.a, type: made, tag, name: made, ...extra }).nodeId!;
+      pair.Text[1] = create("Text", "p", { text: "y" });
+      pair.Image = [0, 1].map(() => create("Image", "img", { src: ASSETS[0] }));
+      const m = mount(p);
+      /** What the control shows: a list, pressed buttons or a text. */
+      const read = () => {
+        const box = m.q(`[data-properties="${property}"]`);
+        const control = box?.querySelector(".od-dropdown, .od-segmented, input.od-field");
+        if (control === null || control === undefined) return { control: null, value: null };
+        if (control instanceof m.window.HTMLInputElement) {
+          const input = control as unknown as HTMLInputElement;
+          return { control: "text", value: input.value || null, empty: input.placeholder };
+        }
+        if (control.classList.contains("od-segmented")) {
+          const pressed = control.querySelectorAll('[aria-pressed="true"]');
+          return {
+            control: "segments",
+            value: pressed.length === 1 ? pressed[0]!.getAttribute("data-value") : null,
+          };
+        }
         return {
-          control: "segments",
-          value: pressed.length === 1 ? pressed[0]!.getAttribute("data-value") : null,
+          control: "list",
+          value: control.getAttribute("data-value"),
+          empty: control.textContent,
         };
-      }
-      return {
-        control: "list",
-        value: control.getAttribute("data-value"),
-        empty: control.textContent,
       };
-    };
-    /** Sets `value` through the control: picked, pressed or typed. */
-    const write = async (property: string, value: string) => {
-      const box = m.q(`[data-properties="${property}"]`)!;
-      const { control } = read(property);
-      if (control === "list") {
-        await m.choose(box.querySelector(".od-dropdown")!.getAttribute("aria-label")!, value);
-      } else if (control === "segments") {
-        const segment = box.querySelector<HTMLElement>(`.od-segment[data-value="${value}"]`);
-        if (segment === null) throw new Error(`no segment ${value}`);
-        segment.click();
+      /** Sets `value` through the control: picked, pressed or typed. */
+      const write = async (value: string) => {
+        const box = m.q(`[data-properties="${property}"]`)!;
+        const { control } = read();
+        if (control === "list") {
+          await m.choose(box.querySelector(".od-dropdown")!.getAttribute("aria-label")!, value);
+        } else if (control === "segments") {
+          const segment = box.querySelector<HTMLElement>(`.od-segment[data-value="${value}"]`);
+          if (segment === null) throw new Error(`no segment ${value}`);
+          segment.click();
+          await settle();
+        } else await m.type(box.querySelector("input")!.getAttribute("aria-label")!, value);
+      };
+      /** The values the control has a button or a line for. */
+      const lines = async (): Promise<string[]> => {
+        const box = m.q(`[data-properties="${property}"]`)!;
+        const { control } = read();
+        if (control === "text") return [];
+        const button = box.querySelector<HTMLElement>(".od-dropdown");
+        button?.click();
         await settle();
-      } else await m.type(box.querySelector("input")!.getAttribute("aria-label")!, value);
-    };
-    /** The values the control has a button or a line for. */
-    const lines = async (property: string): Promise<string[]> => {
-      const box = m.q(`[data-properties="${property}"]`)!;
-      const { control } = read(property);
-      if (control === "text") return [];
-      const button = box.querySelector<HTMLElement>(".od-dropdown");
-      button?.click();
-      await settle();
-      const found = box.querySelectorAll(".od-segment, .od-popup .od-option");
-      const values = Array.from(found, (one) => one.getAttribute("data-value") ?? "");
-      button?.click();
-      await settle();
-      return values.filter((value) => value !== "");
-    };
-    // Those with an enumerated control, and the font: shown and edited as one value.
-    const properties = {
-      Frame: [
-        "display",
-        "flex-direction",
-        "flex-wrap",
-        "justify-content",
-        "align-items",
-        "align-content",
-        "grid-auto-flow",
-        "grid-auto-columns",
-        "grid-auto-rows",
-        "justify-items",
-        "justify-self",
-        "align-self",
-        "position",
-        "transform-origin",
-      ],
-      Text: ["font-weight", "font-style", "text-align", "line-height", "letter-spacing"],
-      Image: ["object-fit", "object-position"],
-    };
-    const base = [
-      { property: "display", value: "flex" },
-      { property: "flex-wrap", value: "wrap" },
-    ];
-    let count = 0;
-    const unlisted: string[] = [];
-    /* oxlint-disable no-await-in-loop -- one panel, one value at a time */
-    for (const type of ["Frame", "Text", "Image"] as const) {
+        const found = box.querySelectorAll(".od-segment, .od-popup .od-option");
+        const values = Array.from(found, (one) => one.getAttribute("data-value") ?? "");
+        button?.click();
+        await settle();
+        return values.filter((value) => value !== "");
+      };
+      const base = [
+        { property: "display", value: "flex" },
+        { property: "flex-wrap", value: "wrap" },
+      ];
+      const unlisted: string[] = [];
+      /* oxlint-disable no-await-in-loop -- one panel, one value at a time */
       const [one, two] = pair[type] as [string, string];
-      for (const property of properties[type]) {
-        // Set, so a control that shows only where it applies does.
-        const [example] = CSS_EXAMPLES[property]!.accepted;
-        p.execute("setStyles", {
-          nodeIds: [one],
-          declarations: [...(type === "Frame" ? base : []), { property, value: example![1] }],
-        });
+      // Set, so a control that shows only where it applies does.
+      const [example] = CSS_EXAMPLES[property]!.accepted;
+      p.execute("setStyles", {
+        nodeIds: [one],
+        declarations: [...(type === "Frame" ? base : []), { property, value: example![1] }],
+      });
+      p.host.select([one]);
+      await settle();
+      const values = [
+        ...new Set([
+          ...CSS_EXAMPLES[property]!.accepted.map(([, value]) => value),
+          ...(await lines()),
+        ]),
+      ];
+      expect(values).not.toEqual([]);
+      for (const value of values) {
+        const set = (nodeId: string, next: string | null) =>
+          p.execute("setStyles", {
+            nodeIds: [nodeId],
+            declarations: [
+              ...(type === "Frame" && next !== null ? base : []),
+              { property, value: next },
+            ],
+          });
+        const bad = (what: string, got: unknown) =>
+          problems.push(`${value}: ${what}: ${JSON.stringify(got)}`);
+        set(one, value);
+        set(two, null);
         p.host.select([one]);
         await settle();
-        const values = [
-          ...new Set([
-            ...CSS_EXAMPLES[property]!.accepted.map(([, value]) => value),
-            ...(await lines(property)),
-          ]),
-        ];
-        for (const value of values) {
-          const set = (nodeId: string, next: string | null) =>
-            p.execute("setStyles", {
-              nodeIds: [nodeId],
-              declarations: [
-                ...(type === "Frame" && next !== null ? base : []),
-                { property, value: next },
-              ],
-            });
-          const bad = (what: string, got: unknown) =>
-            problems.push(`${property}: ${value}: ${what}: ${JSON.stringify(got)}`);
-          count++;
-          set(one, value);
-          set(two, null);
-          p.host.select([one]);
-          await settle();
-          const shown = read(property);
-          if (shown.value !== value) bad("shows", shown);
-          // Mixed: shown as such, and the value picked is written to both.
-          p.host.select([one, two]);
-          await settle();
-          const mixed = read(property);
-          if (mixed.value !== null || (mixed.empty ?? "Mixed") !== "Mixed") bad("mixed", mixed);
-          // Set elsewhere to something else, so the control has no line of its own for the value.
-          set(two, values.find((candidate) => candidate !== value) ?? null);
-          await settle();
-          if (mixed.control !== "text" && !(await lines(property)).includes(value)) {
-            unlisted.push(`${property}: ${value}`);
-            continue;
-          }
-          await write(property, value);
-          for (const id of [one, two]) {
-            if (styles(p, id)[property] !== value) bad("writes", styles(p, id)[property]);
-          }
+        const shown = read();
+        if (shown.value !== value) bad("shows", shown);
+        // Mixed: shown as such, and the value picked is written to both.
+        p.host.select([one, two]);
+        await settle();
+        const mixed = read();
+        if (mixed.value !== null || (mixed.empty ?? "Mixed") !== "Mixed") bad("mixed", mixed);
+        // Set elsewhere to something else, so the control has no line of its own for the value.
+        set(two, values.find((candidate) => candidate !== value) ?? null);
+        await settle();
+        if (mixed.control !== "text" && !(await lines()).includes(value)) {
+          unlisted.push(value);
+          continue;
         }
+        await write(value);
         for (const id of [one, two]) {
-          p.execute("setStyles", { nodeIds: [id], declarations: [{ property, value: null }] });
+          if (styles(p, id)[property] !== value) bad("writes", styles(p, id)[property]);
         }
       }
-    }
-    /* oxlint-enable no-await-in-loop */
-    expect(problems).toEqual([]);
-    // The ones with no button or line of their own: shown on a node that sets them (above), set
-    // elsewhere from the Declarations field.
-    expect(unlisted).toEqual([
-      "display: -webkit-box",
-      "font-weight: bold",
-      "font-style: oblique 10deg",
-      "font-style: oblique -90deg",
-      "font-style: oblique 0.25turn",
-      "font-style: oblique 2rad",
-    ]);
-    expect(count).toBeGreaterThan(60);
-  }, 60_000);
+      /* oxlint-enable no-await-in-loop */
+      expect(problems).toEqual([]);
+      // The ones with no button or line of their own: shown on a node that sets them (above), set
+      // elsewhere from the Declarations field.
+      const without: Readonly<Record<string, readonly string[]>> = {
+        display: ["-webkit-box"],
+        "font-weight": ["bold"],
+        "font-style": ["oblique 10deg", "oblique -90deg", "oblique 0.25turn", "oblique 2rad"],
+      };
+      expect(unlisted).toEqual([...(without[property] ?? [])]);
+    },
+    60_000,
+  );
 
   test("an unset value shows the one the canvas does, muted; nodes that differ show Mixed", async () => {
     const p = setup();

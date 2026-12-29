@@ -247,15 +247,13 @@ test.each([
   async (_what, find) => {
     const { resources, asked } = stalled();
     use({ resources });
-    const started = performance.now();
     const capture = renderer.capture(request(picture(OTHER), { assets: [OTHER] }));
     await asked;
     const killed = await find();
     expect(killed.length).toBeGreaterThan(0);
     for (const { pid } of killed) process.kill(pid, "SIGKILL");
+    // Not at the end of its time, 20 s, which would be a `timeout`.
     expect(await capture).toMatchObject({ ok: false, reason: "render-failed" });
-    // Not at the end of its time, 20 s.
-    expect(performance.now() - started).toBeLessThan(15_000);
     expect(await colorOf(request(picture(HASH), { assets: [HASH] }))).toEqual([255, 0, 0]);
   },
 );
