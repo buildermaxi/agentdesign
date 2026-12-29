@@ -1,7 +1,13 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
-type Job = { if?: string; needs?: string[]; steps: { run?: string; env?: object }[] };
+type Step = { if?: string; uses?: string; run?: string; env?: object };
+type Job = {
+  if?: string;
+  needs?: string[];
+  strategy?: { matrix: { run: string[] } };
+  steps: Step[];
+};
 
 const file = Bun.file(join(import.meta.dir, "../.github/workflows/ci.yml"));
 const { jobs } = Bun.YAML.parse(await file.text()) as { jobs: Record<string, Job> };
@@ -31,4 +37,31 @@ test.skipIf(Bun.which("jq") === null).each([
     env: { ...process.env, RESULTS },
   });
   expect(exitCode).toBe(code);
+});
+
+/** What a step of `job` does for `run`, one of its matrix, in order. */
+function stepsOf(job: Job, run: string): string[] {
+  const applies = ({ if: condition }: Step) => {
+    const [, is, value] = /^matrix\.run (==|!=) '(.+)'$/.exec(condition ?? "") ?? [];
+    return is === undefined || (run === value) === (is === "==");
+  };
+  return job.steps
+    .filter(applies)
+    .map((step) => step.uses ?? step.run!.replace("${{ matrix.run }}", run));
+}
+
+test("what runs Electron has it downloaded by a step of its own before", () => {
+  const runs = [jobs.browser!, jobs.macos!].flatMap((job) =>
+    job.strategy!.matrix.run.map((run) => ({ run, steps: stepsOf(job, run) })),
+  );
+  const downloading = runs.filter(({ run, steps }) => {
+    const download = steps.indexOf("./.github/actions/electron");
+    return download !== -1 && download < steps.indexOf(`bun run ${run}`);
+  });
+  expect(downloading.map(({ run }) => run)).toEqual([
+    "smoke --shard=editing",
+    "smoke --shard=rest",
+    "parity",
+    "smoke",
+  ]);
 });

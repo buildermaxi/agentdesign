@@ -69,6 +69,7 @@ export {
 export { type ReadResult } from "./files.ts";
 export { openFontLibrary } from "./font-library.ts";
 export { createFontService, createInstalledFonts } from "./fonts.ts";
+export { createInvitationClient } from "./invitation-client.ts";
 export { createHostClient, type HostClient, type NotThere } from "./host-client.ts";
 export {
   createRemoteClient,

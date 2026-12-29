@@ -69,8 +69,8 @@ agentdesign access revoke <ID>         # one device, one token, or a code
 agentdesign access remove Ann          # everything they have
 ```
 
-**The app** joins a project by its link too, then lists the server in Settings, Servers. It takes no code yet:
-`agentdesign access token Ann` gives a token to paste there. [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
+**The app** takes the same link in Settings, Servers, "Add server", or the address and the code. It says who the code is for before it
+uses it. A code signs in one device: for a browser and the app, invite twice. [Connect: browser, app, agents](self-hosting.md#connect-browser-app-agents).
 
 ### When a code does not work
 
@@ -126,7 +126,7 @@ agentdesign update 0.1.0               # that one. The version before stays on t
 A version that does not start is left for the one before, by itself.
 
 Tokens given before the codes stay good until they end. A version from before the codes takes none, but the devices they signed in
-go on there.
+go on there. In the app, a project opened there with `--join` still takes a token where it asks for a code.
 
 What was not committed in an agent's transaction, and the undo history, end with a restart; no saved change is lost.
 

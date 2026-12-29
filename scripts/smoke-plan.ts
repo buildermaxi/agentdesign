@@ -40,7 +40,8 @@ export const FORCED_FAILURE = "forced-failure";
 
 /**
  * The other runs of Electron, by the group of checks each reports. Those of a list depend on one another
- * and stay together, in this order: `remote` leaves a server, finds it again, then with no address given.
+ * and stay together, in this order: `remote` leaves a server, finds it again, then starts
+ * with no address given, twice: the second time on the server added in Settings.
  */
 export const OTHER_RUNS = {
   offline: [{ run: "offline", group: "offline" }],
@@ -51,6 +52,7 @@ export const OTHER_RUNS = {
     { run: "remote-first", group: "remote-first" },
     { run: "remote-again", group: "remote-again" },
     { run: "remote-last", group: "remote-last" },
+    { run: "remote-added", group: "remote-added" },
   ],
 } as const;
 export type OtherRun = keyof typeof OTHER_RUNS;

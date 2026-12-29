@@ -26,6 +26,7 @@
     "access": "bun scripts/serve.ts access",
     "rehearse": "bun packages/server/tests/rehearse.ts",
     "install-browser": "bun run --cwd packages/server install-browser",
+    "install-electron": "bun scripts/electron.ts",
     "smoke": "bun scripts/smoke.ts",
     "smoke:serve": "bun scripts/smoke-serve.ts",
     "evals": "bun scripts/evals.ts",
