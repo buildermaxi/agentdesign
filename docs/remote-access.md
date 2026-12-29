@@ -1,20 +1,32 @@
 # agentdesign on a server, from your other devices
 
-The same designs from any browser and by agents, on a machine that is always on. Two commands set it up.
+> **Pending: no version is published yet.** What installs it below answers 404 until
+> [one is](https://github.com/buildermaxi/agentdesign/releases). Set the server up from source meanwhile, on the same machine and
+> with the same addresses: **[self-hosting.md](self-hosting.md)**.
+
+The same designs from any browser and by agents, on a machine that is always on. A few commands set it up.
 
 - [Set it up](#set-it-up)
 - [Add people and agents](#add-people-and-agents)
 - [Cloudflare Tunnel, or your own proxy](#cloudflare-tunnel-or-your-own-proxy)
 - [More projects](#more-projects)
-- [Update, back up, remove](#update-back-up-remove)
+- [Update, and go back](#update-and-go-back)
+- [Back up](#back-up)
+- [Put a backup back](#put-a-backup-back)
+- [Remove](#remove)
 - [When something is wrong](#when-something-is-wrong)
 - [Other machines](#other-machines)
 
 ## Set it up
 
-You need a Linux machine with systemd (Debian 13, Ubuntu 24.04 or later; x64 or arm64) and 2 GB of memory, a **normal user** on
-it, and [Tailscale](https://tailscale.com/download) on it and on your devices. In Tailscale's
-[DNS settings](https://login.tailscale.com/admin/dns), turn on MagicDNS and HTTPS Certificates.
+You need:
+
+- A Linux machine with systemd, which keeps the server running (Debian 13, Ubuntu 24.04 or later; x64 or arm64), and 2 GB of memory.
+- A **normal user** on it, not `root`: the server is a service of that user, and its browser refuses `root`.
+- [Tailscale](https://tailscale.com/download) on it and on your devices. In its
+  [DNS settings](https://login.tailscale.com/admin/dns), turn on MagicDNS, which gives the machine a name, and HTTPS Certificates,
+  which a browser needs to sign you in. With a domain of your own instead:
+  [Cloudflare Tunnel, or your own proxy](#cloudflare-tunnel-or-your-own-proxy).
 
 Only have `root`, as on a new VPS? Make a user first:
 
@@ -25,12 +37,18 @@ adduser design && usermod -aG sudo design && loginctl enable-linger design && su
 Then, as that user:
 
 ```sh
-curl -fsSL https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh | sh
-export PATH="$HOME/.local/bin:$PATH"  # this terminal does not know the command yet; the next ones do
-sudo tailscale set --operator=$USER   # once: lets agentdesign ask Tailscale for its address
-agentdesign setup-browser             # once: what screenshots need
-agentdesign up
+curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh &&
+  sh install-agentdesign.sh &&
+  export PATH="$HOME/.local/bin:$PATH" &&
+  sudo tailscale set --operator=$USER &&
+  agentdesign setup-browser &&
+  agentdesign up
 ```
+
+Each line runs only if the one before worked: where it stops, the last message says why, and nothing after it ran. In order: it
+downloads the installer, and runs it; lets this terminal find the command, as the next ones do by themselves; lets your user ask Tailscale
+for an address, once; installs what the visual checks need, once; starts the server. If it is `setup-browser` that stops, `agentdesign up`
+works all the same: designs open and save without it.
 
 `up` prints the address, such as `https://box.tail1234.ts.net`, and a link with a code. Open the link on any device of your tailnet
 and press "Sign in". The code works once, within 5 minutes: `agentdesign invite <your name>` gives another, for each other device.
@@ -39,8 +57,19 @@ It needs no Node, Bun or git, opens no port, and starts again with the machine. 
 (`agentdesign up --folder <folder>`, the first time, for another). Run `up` again at any time: it repairs what is broken, restarts the server
 only if it must, and changes no access.
 
-The two commands marked "once" are the only ones that need `sudo`: if you made the user for this, `deluser design sudo`, as root,
-takes it back afterwards. The first lets your user change all of Tailscale on this machine, not that address alone. Without `setup-browser`, all but the screenshots works.
+The two done once are the only ones that need `sudo`: if you made the user for this, `deluser design sudo`, as root,
+takes it back afterwards. The first lets your user change all of Tailscale on this machine, not that address alone.
+
+### Three things to be ready
+
+`agentdesign status` tells them apart, and gives the command that repairs each:
+
+- **The server** answers, here and at its address.
+- **Designs open and save.** This needs no browser on the machine.
+- **The visual checks run**: `screenshot`, `lint`, `get_computed_styles`, `get_accessibility_tree`, `render_modes` and
+  `render_breakpoints`. They need the browser that `agentdesign setup-browser` installs. Without it each of them fails and says so, and
+  no other tool does. With it, `lint` and `render_breakpoints` still name in `notChecked` the rules a server cannot check, such as
+  `missing-font`: nothing is known of those.
 
 ## Add people and agents
 
@@ -116,38 +145,101 @@ agentdesign invite shop-agent --agent --project Shop
 To bring designs of the app with their images: [Move a project there, and back](self-hosting.md#move-a-project-there-and-back). There,
 `access` is `agentdesign access`, and everything is your user's: no `chown`, and no `/var/lib`.
 
-## Update, back up, remove
+## Update, and go back
 
 ```sh
 agentdesign update                     # the latest, then restarts
 agentdesign update 0.1.0               # that one. The version before stays on the disk, to go back
 ```
 
-A version that does not start is left for the one before, by itself.
+[Back up](#back-up) first. `agentdesign --version` says which one you have, and so does everything that came with it: the MCP, and
+`get_document_info`.
+
+A version that does not start is left for the one before, by itself. Designs, accesses and what you revoked stay as they are. One
+thing stops it: the new version may have written a design, or the accesses, in a format the one before does not read. The server then
+stays stopped, rather than run without them, and the message names the files. Wait for a version that repairs it, or
+[put the backup back](#put-a-backup-back). `agentdesign update <an older version>` looks first too, and changes nothing if that
+version could not read what is there.
 
 Tokens given before the codes stay good until they end. A version from before the codes takes none, but the devices they signed in
 go on there. In the app, a project opened there with `--join` still takes a token where it asks for a code.
 
 What was not committed in an agent's transaction, and the undo history, end with a restart; no saved change is lost.
 
-To back up, keep `~/.agentdesign/data` (accesses and images) and your folders of designs, together, with the server stopped:
+## Back up
+
+Keep `~/.agentdesign/data` (accesses and images) and the folder of **every** project together, with the server stopped.
+`agentdesign access list` has the folders under "Projects".
 
 ```sh
 export XDG_RUNTIME_DIR=/run/user/$(id -u)   # which a shell opened with `su` lacks
 systemctl --user stop agentdesign &&
-  tar -czf ~/agentdesign-backup.tar.gz -C ~ .agentdesign/data designs
+  (umask 077 && tar -czf ~/agentdesign-backup.tar.gz -C ~ .agentdesign/data designs)
 systemctl --user start agentdesign
 ```
+
+This one has `~/designs` only. Each project that is elsewhere goes at the end of the `tar` line: with `~/shop`,
+`.agentdesign/data designs shop`.
+
+The archive has no token, only their hashes, but all your designs: keep it as private as them.
+
+## Put a backup back
+
+A backup has the accesses of its day: **a device or a token you revoked since is valid again**, and so is a code not used yet.
+So look at them before the server starts. All of this is as the user of the server, with no `sudo`.
+
+1. Say which version is to run from now on, stop the server, and write down the accesses of now:
+
+   ```sh
+   export XDG_RUNTIME_DIR=/run/user/$(id -u)
+   to=$(agentdesign --version)   # after an update that failed, the version before it: to=0.1.0
+   systemctl --user stop agentdesign
+   agentdesign access list > ~/access-now.txt
+   ```
+
+2. Put aside what is there, then the backup in its place. Name the same folders as when you made it: with `~/shop`, `~/designs ~/shop`.
+
+   ```sh
+   mkdir ~/before-restore &&
+     mv ~/.agentdesign/data ~/designs ~/before-restore/ &&
+     tar -xzf ~/agentdesign-backup.tar.gz -C ~
+   ```
+
+3. Compare the accesses, still with no server, and with the command of that version: a newer one could change them again. A line with
+   `<` was so before you put the backup back, one with `>` is so now.
+
+   ```sh
+   ~/.agentdesign/versions/$to/agentdesign access list | diff ~/access-now.txt -
+   ```
+
+   With that same command: `access revoke <ID>` for each `<` line that says `revoked`, and for each `>` line with an invitation.
+   For a `>` line that gives a right you had taken back, `access deny <who> <project>`, or `access remove <who>`. Compare again, until
+   no `>` line lets in someone it should not. If the list of step 1 could not be made, read all of this one instead, and revoke what
+   you do not know.
+
+4. Start it:
+
+   ```sh
+   ~/.agentdesign/versions/$to/agentdesign update $to
+   ```
+
+Look at your designs, then remove `~/before-restore`: it has the ones of just before.
+
+## Remove
 
 `agentdesign uninstall` removes the server and the command, and leaves both: it says where they are.
 
 ## When something is wrong
 
-`agentdesign status` checks the server, its address, its start with the machine and the screenshots, and gives the command that
-repairs each. The log is `journalctl --user -u agentdesign`, after the `export XDG_RUNTIME_DIR` above in a shell opened with `su`.
+`agentdesign status` checks the server, its address, its start with the machine, whether designs can be saved and whether the visual
+checks run, and gives the command that repairs each. The log is `journalctl --user -u agentdesign`, after the `export XDG_RUNTIME_DIR` above in a shell opened with `su`.
 
 | What shows | What to do |
 |---|---|
+| `curl: (22) … error: 404`, and nothing more | No version is published yet, or not that one: [from source](self-hosting.md) |
+| `agentdesign: command not found` | `export PATH="$HOME/.local/bin:$PATH"`, or a new terminal |
+| A visual check answers `render-failed` | `agentdesign setup-browser`. What was drawn is saved |
+| An update "does not read what it wrote" | [Put a backup back](#put-a-backup-back), or wait for the next version: the server stays stopped |
 | Tailscale did not take the address | `sudo tailscale set --operator=$USER`, then `agentdesign up` |
 | Uninstall says something is left | Nothing was removed: do what it says, then run it again |
 | The address has `:8443` or `:10443` | Port 443 leads to something else already, which was left as it is |

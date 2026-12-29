@@ -2724,6 +2724,11 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
 ];
 
+/** The tools that look at a design as Chrome draws it: with no browser they fail, and no other does. */
+export const VISUAL_CHECKS: readonly string[] = TOOLS.filter(({ needs }) =>
+  needs.includes("renderer"),
+).map(({ name }) => name);
+
 /** A change as `wait_for_changes` returns it: the lists that are empty are left out. */
 function describeChange(entry: ChangeEntry): Record<string, unknown> {
   const { nodes, pages, tokens, modes, comments }: ChangeSummary = entry.summary;

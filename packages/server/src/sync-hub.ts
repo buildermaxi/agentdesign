@@ -404,13 +404,15 @@ export function createSyncHub(options: SyncHubOptions): SyncHub {
       if (protocol === undefined) {
         return refuse(
           "unsupported-protocol",
-          `This server speaks version ${SYNC_PROTOCOLS.join(", ")} of the protocol: update the older of the two.`,
+          `This server speaks version ${SYNC_PROTOCOLS.join(", ")} of the protocol, and this view ` +
+            `${hello.protocols.join(", ")}: ${older(Math.max(...hello.protocols) < Math.max(...SYNC_PROTOCOLS))}`,
         );
       }
       if (hello.schema !== SCHEMA_VERSION) {
         return refuse(
           "unsupported-schema",
-          `This server's documents are of format ${SCHEMA_VERSION}, and this view reads ${hello.schema}: update the older of the two.`,
+          `This server's documents are of format ${SCHEMA_VERSION}, and this view reads ${hello.schema}: ` +
+            older(hello.schema < SCHEMA_VERSION),
         );
       }
       if (stopping) return refuse("unavailable", "The server is stopping.");
@@ -699,6 +701,12 @@ export function createSyncHub(options: SyncHubOptions): SyncHub {
     },
   };
 }
+
+/** What to update when a view and this server cannot work together. */
+const older = (viewIsOlder: boolean) =>
+  viewIsOlder
+    ? "the view is the older of the two: reload the page, or update the app."
+    : "the server is the older of the two: update it.";
 
 /** A step in the history that had nowhere to go. */
 const isAtEnd = (outcome: SyncOutcomeFailure) =>
