@@ -29,8 +29,8 @@ test("one that keeps failing fails, under its own name", async () => {
   const { load, calls } = downloads(Infinity);
   const error = await electronPath(load, [0, 0, 0]).catch((thrown: unknown) => thrown);
   expect(String(error)).toBe(
-    "Error: Electron could not be downloaded, in 4 attempts: what stopped each is above.",
+    "Error: Electron could not be downloaded, in 4 attempts, whose output is above. " +
+      "The last: Electron failed to install correctly.",
   );
-  expect((error as Error).cause).toEqual(new Error("Electron failed to install correctly."));
   expect(calls()).toBe(4);
 });

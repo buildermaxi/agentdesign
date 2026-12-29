@@ -5,10 +5,14 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DIST } from "./build.ts";
 
-/** The Electron binary, whose package downloads it when it is first required, and says what stopped it. */
-function requireElectron(): string {
+/**
+ * Gives the Electron binary, whose package downloads it when it is first required, and says what stopped it.
+ * Throws at once when the package is not there: `bun install` brings it, and no new attempt would.
+ */
+function electronLoader(): () => string {
   const require = createRequire(join(import.meta.dir, "../packages/desktop/package.json"));
-  return require("electron") as string;
+  require.resolve("electron");
+  return () => require("electron") as string;
 }
 
 /** What to wait before each new attempt at the download: GitHub answers 503 for a while at times. */
@@ -16,7 +20,7 @@ const WAITS_MS = [5_000, 15_000, 45_000];
 
 /** The path of the Electron binary, downloaded if it is not there: tried again, then an error that says so. */
 export async function electronPath(
-  load: () => string = requireElectron,
+  load: () => string = electronLoader(),
   waits: readonly number[] = WAITS_MS,
 ): Promise<string> {
   for (let attempt = 0; ; attempt++) {
@@ -25,9 +29,9 @@ export async function electronPath(
     } catch (cause) {
       const wait = waits[attempt];
       if (wait === undefined) {
-        const attempts = `${attempt + 1} attempts`;
+        const last = cause instanceof Error ? cause.message : String(cause);
         throw new Error(
-          `Electron could not be downloaded, in ${attempts}: what stopped each is above.`,
+          `Electron could not be downloaded, in ${attempt + 1} attempts, whose output is above. The last: ${last}`,
           { cause },
         );
       }
