@@ -315,6 +315,16 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
           "no check since the last change",
           reviewed(({ checks }) => checks === 0),
         );
+        // What was done while the panel was closed is there to be read, not said as if it came now.
+        await clickItem(running);
+        await panelGone(running);
+        output(await http.call("create_artboard", { pageId, name: "Meanwhile", ...size }));
+        await clickItem(running);
+        await panelShows(running, "what was done meanwhile", ({ review }) =>
+          review.some(({ label }) => label === "smoke-http, Meanwhile"),
+        );
+        const said = `document.querySelector('.od-review > [role="status"]').textContent`;
+        assertEqual(await page.executeJavaScript(said), "", "what is said as the panel opens");
       },
     );
 

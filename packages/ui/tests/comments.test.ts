@@ -665,6 +665,22 @@ describe("a comment whose changes were undone, still resolved (#22)", () => {
     expect(offer(e).hidden).toBe(true);
   });
 
+  test("once its changes are back, by Undo or by new ones, it is offered no more", async () => {
+    for (const again of [
+      (e: E) => expect(e.ask({ kind: "undo" }).ok).toBe(true),
+      (e: E, id: string) => paint(e, "A", "green", id),
+    ]) {
+      const { e, id } = answered();
+      // oxlint-disable-next-line no-await-in-loop -- one editor after the other
+      await undo(e);
+      expect(offer(e).hidden).toBe(false);
+      again(e, id);
+      expect(color(e, "A")).toBeDefined();
+      expect(undoButton(e).hidden).toBe(false);
+      expect(offer(e).hidden).toBe(true);
+    }
+  });
+
   test("a comment that is open, or an undo refused, offers nothing and leaves the thread as it is", async () => {
     const open = commented();
     paint(open.e, "A", "red", open.id);

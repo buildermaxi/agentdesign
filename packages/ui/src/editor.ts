@@ -184,6 +184,8 @@ export type Editor = {
    * shown stays.
    */
   reveal(ids: readonly NodeId[]): boolean;
+  /** Whether what `reveal` last showed is still what is shown: the person went nowhere since. */
+  stillRevealed(): boolean;
   /** Shows the page, the camera and the selection of `was` again: what is left of them. */
   showView(was: ViewState): void;
   /** Shows page `pageId`; ignored if the document has no such page. */
@@ -407,6 +409,9 @@ export type ViewState = {
   cameras: ReadonlyMap<PageId, Camera>;
   selection: readonly NodeId[];
 };
+
+/** Nodes the camera goes to; `ifHidden`: only if it does not show them whole. */
+type Revealing = { ids: NodeId[]; ifHidden: boolean };
 
 /** The part `[start, end)` of Text node `nodeId`'s text selected in the text editor. */
 export type SelectedText = { nodeId: NodeId; start: number; end: number };
@@ -657,7 +662,9 @@ export function createEditor(
    * Nodes selected from outside the canvas, or inserted there, where the camera goes once they are
    * measured; `ifHidden`: only if it does not show them whole.
    */
-  let revealing: { ids: NodeId[]; ifHidden: boolean } | null = null;
+  let revealing: Revealing | null = null;
+  /** What `Editor.reveal` last showed, and where that took the camera, once it did. */
+  let revealed: { by: Revealing; page: PageId | null; camera: Camera | null } | null = null;
   /** True from a move of the camera until it rests (`REST_MS`), and the timer that says it does. */
   let cameraMoving = false;
   let restTimer: unknown = null;
@@ -1075,9 +1082,11 @@ export function createEditor(
       const artboards = ids.map((id) => scene.artboardOf(id));
       if (artboards.some((id) => id === null || !scene.isMounted(id) || !boxes.known(id))) return;
     }
+    const asked = revealed?.by === revealing ? revealed : null;
     revealing = null;
     // A frame even when the camera stays: the canvas is busy until one finds nothing left to show.
     requestFrame();
+    if (asked !== null) asked.camera = exact;
     const measured = boxes.get();
     const bounds = unionRect(ids.flatMap((id) => measured.get(id) ?? []));
     if (bounds === null) return;
@@ -1090,6 +1099,7 @@ export function createEditor(
     const fits =
       bounds.width * exact.zoom <= room.width && bounds.height * exact.zoom <= room.height;
     moveCamera(fitRect(bounds, area, fits ? { maxZoom: exact.zoom } : {}), COMMAND_ZOOM_MS);
+    if (asked !== null) asked.camera = exact;
   }
 
   /**
@@ -3380,8 +3390,16 @@ export function createEditor(
       if (on !== page) scene.showPage(on);
       setSelection(union([], pruneSelection(doc, ids, page)));
       revealing = { ids: [...selection], ifHidden: false };
+      revealed = { by: revealing, page, camera: null };
       requestFrame();
       return true;
+    },
+    stillRevealed() {
+      if (revealed === null || revealed.page !== page) return false;
+      const { by, camera: at } = revealed;
+      // A node an agent deleted meanwhile left the selection: that is no move of the person's.
+      if (!selection.every((id) => by.ids.includes(id))) return false;
+      return at === null ? revealing === by : sameCamera(at, exact);
     },
     showView(was) {
       const back = was.page !== null && Object.hasOwn(doc.pages, was.page) ? was.page : page;

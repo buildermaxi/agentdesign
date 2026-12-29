@@ -1091,7 +1091,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     agentsOpen = !agentsOpen;
     focusShown();
     if (agentsOpen) sendAgents(shownPage(), true);
-    else hideAgents(shownPage());
+    else {
+      hideAgents(shownPage());
+      // Opened again, it starts from what there is then: what was done meanwhile is not news.
+      work = null;
+    }
     sendAgentsStatus();
     reportAgentsSoon();
   }
@@ -1102,7 +1106,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       agentsTimer = undefined;
       // The calls first: the work names none the list lacks, unless it was made since.
       activity = (await requests.agents()) ?? activity;
-      work = await requests.work();
+      const latest = await requests.work();
+      if (!agentsOpen) return;
+      work = latest;
       if (!window.isDestroyed()) sendAgents(shownPage());
     }, AGENTS_REPORT_MS);
   }

@@ -930,7 +930,10 @@ export function startRenderer(options: RendererOptions): Renderer {
         if (open !== target) return;
         // What they were typing or dragging is done: the canvas goes elsewhere.
         settleHuman(target);
-        const was = reviewing.peek()?.was ?? target.editor.viewState();
+        // From one change to the next, their own view is the one before the first; unless they went
+        // elsewhere by themselves meanwhile.
+        const before = target.editor.stillRevealed() ? reviewing.peek() : null;
+        const was = before?.was ?? target.editor.viewState();
         if (target.editor.reveal(nodeIds)) reviewing.value = { key, of: target.generation, was };
         else showStatus("What changed is hidden or locked: it cannot be shown.");
       },

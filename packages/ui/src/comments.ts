@@ -134,6 +134,8 @@ export function createCommentLayer(
   let anchor: Anchor | null = null;
   /** The comment whose changes the person undid here, until they said whether it is asked again. */
   let offered: CommentId | null = null;
+  /** Its changes were seen gone: the host may tell so only after it answered the undo. */
+  let offeredGone = false;
 
   const panel = dom.createElement("section");
   panel.className = "od-comment-panel";
@@ -274,7 +276,7 @@ export function createCommentLayer(
   function refresh(next: PageId | null): void {
     page = next;
     spots.clear();
-    if (offered !== null && doc.comments[offered]?.resolved !== true) offered = null;
+    retireOffer();
     let detached = 0;
     for (const [id, comment] of commentsInOrder(doc)) {
       if (isDetached(doc, comment)) {
@@ -359,6 +361,14 @@ export function createCommentLayer(
     workNote.hidden = gone === null;
   }
 
+  /** Offers nothing more once the comment is open, or has changes again: by a redo, or new ones. */
+  function retireOffer(): void {
+    if (offered === null) return;
+    const entries = options.work?.(offered).entries ?? 0;
+    if (entries === 0) offeredGone = true;
+    if (doc.comments[offered]?.resolved !== true || (offeredGone && entries > 0)) offered = null;
+  }
+
   /** Offers to reopen the comment whose changes were just undone, while it is still resolved. */
   function showOffer(): void {
     const id = anchor?.kind === "thread" ? anchor.id : null;
@@ -389,6 +399,8 @@ export function createCommentLayer(
     // Its button may go under the keys: they stay in the panel, not on the canvas's selection.
     const focused = dom.activeElement === undoWork;
     showWork();
+    retireOffer();
+    showOffer();
     if (focused && undoWork.hidden && !panel.hidden) field.focus();
   }
 
@@ -568,7 +580,11 @@ export function createCommentLayer(
     const result = await options.undoWork(id);
     undoing = null;
     // Asked where it was undone, once they are back there too.
-    if (result.ok && result.undone && doc.comments[id]?.resolved === true) offered = id;
+    if (result.ok && result.undone && doc.comments[id]?.resolved === true) {
+      offered = id;
+      offeredGone = false;
+      retireOffer();
+    }
     // The person went on to another thread, or closed this one: it says nothing there.
     if (anchor?.kind !== "thread" || anchor.id !== id) return;
     if (!result.ok) {

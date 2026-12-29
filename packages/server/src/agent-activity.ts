@@ -131,9 +131,19 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
     const told = new Set<AgentCall>();
     const requests = document.work.requests().map(({ revisions, ...request }) => {
       const agent = cut(request.agent, MAX_AGENT_NAME_LENGTH);
-      const own = made.filter(
-        ({ call, deed }) => call.agent === agent && isFor(deed, request.key, revisions),
+      const its = made.filter(({ call }) => call.agent === agent);
+      // A block applied for a comment is the comment's, with what was staged in it: the call that
+      // applied it is the only one that names both.
+      const blocks = new Set(
+        its.flatMap(({ deed: { about, revisions: by } }) =>
+          about !== null &&
+          about.transactionId !== null &&
+          by.some((one) => revisions.includes(one))
+            ? [about.transactionId]
+            : [],
+        ),
       );
+      const own = its.filter(({ deed }) => isFor(deed, request.key, revisions, blocks));
       for (const { call } of own) told.add(call);
       return Object.assign(request, { agent, calls: own.map(({ call }) => call.id) });
     });
@@ -276,13 +286,16 @@ const openingOf = ({ documentId, generation }: WorkedDocument): Opening => ({
 /** An ID a client gave: one too long is none of the document's, and is not kept. */
 const asId = (id: string | null) => (id === null || id.length > MAX_AGENT_NAME_LENGTH ? null : id);
 
-/** Whether a call was for the request of `key`, or made one of its changes. */
+/** Whether a call was for the request of `key`, made one of its changes, or was for one of `blocks`. */
 function isFor(
   { about, revisions }: Deed,
   key: LoggedRequest["key"],
   changes: readonly number[],
+  blocks: ReadonlySet<string>,
 ): boolean {
   if (key.kind === "comment" && about?.commentId === key.id) return true;
+  if (about !== null && about.transactionId !== null && blocks.has(about.transactionId))
+    return true;
   if (key.kind === "transaction" && about?.transactionId === key.id) return true;
   return revisions.some((revision) => changes.includes(revision));
 }

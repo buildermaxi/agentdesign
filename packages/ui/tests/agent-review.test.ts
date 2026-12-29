@@ -294,6 +294,20 @@ describe("Show change", () => {
     expect(r.ask({ kind: "undo" }).ok).toBe(true);
   });
 
+  test("goes back to where the person went meanwhile, not to where they were long before", async () => {
+    const r = review();
+    await r.tell({ requests: [r.request({ board: r.far, nodeIds: [r.far] }), r.request()] });
+    const [there, here] = r.groups();
+    await r.press("Show change", here);
+    // They go on by themselves, without asking for the view before.
+    r.click(250, 50);
+    expect(r.selected()).toEqual(["D"]);
+    await r.press("Show change", there);
+    expect(r.selected()).toEqual(["Far"]);
+    await r.press("Back to your view", there);
+    expect(r.selected()).toEqual(["D"]);
+  });
+
   test("is one button, which keeps the keys and says what it does", async () => {
     const r = review();
     await r.tell({ requests: [r.request()] });

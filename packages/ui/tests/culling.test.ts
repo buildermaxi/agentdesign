@@ -908,8 +908,18 @@ describe("the editor, culled", () => {
       c.wait(1000);
       expect(inView(text)).toBe(true);
       expect(c.editor.viewState().selection).toEqual([text]);
+      expect(c.editor.stillRevealed()).toBe(true);
     }
+    // The person goes elsewhere: with the camera alone, or by what they select.
+    c.editor.select([near.artboard]);
+    expect(c.editor.stillRevealed()).toBe(false);
+    c.editor.select([]);
+    expect(c.editor.reveal([near.text])).toBe(true);
+    // Asked for, and not there yet.
+    expect(c.editor.stillRevealed()).toBe(true);
+    c.wait(1000);
     c.wheel(300, 200);
+    expect(c.editor.stillRevealed()).toBe(false);
     c.editor.showView(was);
     c.wait(1000);
     expect(c.editor.viewState()).toEqual(was);

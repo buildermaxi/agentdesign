@@ -235,13 +235,24 @@ describe("requests", () => {
     expect(toolsOf(block)).toEqual(["set_text", "set_styles", "commit_transaction"]);
   });
 
-  test("a block committed for a comment is that comment's", async () => {
+  test("a block committed for a comment is that comment's, with what was staged in it", async () => {
     await opened();
     const claude = await agent("claude");
+    const { transactionId: dropped } = await claude("begin_transaction");
+    await claude("set_text", { nodeId: "gone", text: "No", transactionId: dropped });
+    await claude("rollback_transaction", { transactionId: dropped });
     const { transactionId } = await claude("begin_transaction");
     await claude("set_text", { nodeId: title, text: "Staged", transactionId });
+    await claude("delete_nodes", { nodeIds: ["gone"], transactionId });
+    // Nothing is made of it yet: what failed is told by itself.
+    expect(work().failures).toHaveLength(2);
     await claude("commit_transaction", { transactionId, forComment: bigger });
-    expect(work().requests.map(({ key }) => key)).toEqual([{ kind: "comment", id: bigger }]);
+    const [block, ...more] = work().requests;
+    expect(more).toEqual([]);
+    expect(block?.key).toEqual({ kind: "comment", id: bigger });
+    // The call that failed too, and none of another block.
+    expect(toolsOf(block!)).toEqual(["set_text", "delete_nodes", "commit_transaction"]);
+    expect(work().failures).toHaveLength(1);
   });
 
   test("are told by board: both ends of a move, where a node was deleted, none for pages and tokens", async () => {
