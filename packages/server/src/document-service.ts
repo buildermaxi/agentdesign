@@ -113,6 +113,8 @@ export type DocumentServiceOptions = Pick<ServedDocumentOptions, "autosaves" | "
    */
   environmentId?: string;
   savesFirst: boolean;
+  /** The agents' work in a document may differ (`ServedDocument.work`), or it was closed. */
+  onWork?: (() => void) | undefined;
   /** The disk does not tell names apart by case alone (a Mac's, Windows'). */
   ignoresCase?: boolean;
   /** Defaults to `Date.now`. Tests only. */
@@ -173,6 +175,7 @@ export function createDocumentService(options: DocumentServiceOptions): Document
       timers,
       reached: () => void Object.assign(entry, { opened: true }),
       rested: trimSoon,
+      worked: options.onWork ?? (() => undefined),
       selection() {
         const view = focusedView(entry.views) ?? looked.findLast((each) => entry.views.has(each));
         return view === undefined ? null : (selections.get(view) ?? []);

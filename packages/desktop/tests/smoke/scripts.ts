@@ -821,9 +821,15 @@ export const AGENTS_PANEL = `(() => {
       panel.querySelectorAll('[aria-label="Connected agents"] > li'),
       (row) => row.textContent,
     ),
-    calls: Array.from(panel.querySelectorAll("ol > li"), (row) => ({
-      state: row.dataset.state,
-      text: row.textContent,
+    calls: Array.from(
+      panel.querySelectorAll('[aria-label="Tool calls, the newest first"] > li'),
+      (row) => ({ state: row.dataset.state, text: row.textContent }),
+    ),
+    // What agents changed in the design shown, by agent and board.
+    review: Array.from(panel.querySelectorAll(".od-review-group"), (group) => ({
+      label: group.getAttribute("aria-label"),
+      text: group.textContent,
+      checks: group.querySelectorAll(".od-review-check").length,
     })),
   };
 })()`;

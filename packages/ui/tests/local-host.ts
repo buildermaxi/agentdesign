@@ -18,6 +18,9 @@ import {
 import type { HumanSession, Renderer } from "../src/app.ts";
 import { HUMAN } from "./helpers.ts";
 
+/** The ID of the document shown, as its server would have it. */
+export const LOCAL_DOCUMENT = "local";
+
 /** What is asked of the document: the person's Undo goes through the page, the rest beside it. */
 export type Asked =
   | { kind: "execute"; name: string; input: unknown; author: Author; forComment?: string }
@@ -119,8 +122,14 @@ export function localHost(
       async undoComment(commentId) {
         const result = own.undoComment({ author: HUMAN, commentId, time: now() });
         if (result.ok) follow(HUMAN, result.patches);
-        return result;
+        return result.ok ? { ok: true, undone: result.patches.length > 0 } : result;
       },
+      opening: () => ({
+        document: LOCAL_DOCUMENT,
+        generation: 1,
+        revision: made,
+        unanswered: own.gesture !== null,
+      }),
     };
   }
 

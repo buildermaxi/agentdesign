@@ -228,3 +228,13 @@ export async function sendEvents(
     },
   );
 }
+
+/** Enter as a keyboard sends it, its character too: that is what presses a button or sends a form. */
+export function enter(contents: WebContents): Promise<void> {
+  const keyCode = "Return";
+  return sendEvents(contents, [
+    { type: "keyDown", keyCode },
+    { type: "char", keyCode },
+    { type: "keyUp", keyCode },
+  ]);
+}

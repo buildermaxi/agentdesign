@@ -99,6 +99,22 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
   the rest is tested without it.
 
+## Reviewing what agents did
+The Agents panel shows, for the design in front, each agent's changes by board and by request (`agent-review.tsx`). The
+list `work` tells them (`core/src/agent-work.ts`), from the document's own log (`document-work.ts`) and the calls (`agent-activity.ts`).
+
+- **A request is what its changes name**: the comment (`forComment`), else the transaction, else the one call. Never that they
+  were close in time.
+- **An edit, its save and a check are three things.** A change is `pending` until a save that has it ended. A check is of the
+  revision the call read, says the rules it left out or could not run, and goes at the first change its board could show, by
+  anyone. A check of a transaction's copy counts only if that very copy is applied.
+- **It is of one opening**, named by document and generation, in memory alone. It has IDs, counts and names of rules: no argument,
+  no text, no picture and no path. Whoever may read the design may read it.
+- **The scope of an undo is the author's**: the declared name on this machine, the access on a remote server. `undo_my_changes`
+  with `preview` says whose work it would take back, and a checkpoint only says since when. For one task: `undo_comment_changes`,
+  or the comment's thread, which then offers to reopen a comment still resolved and writes nothing by itself.
+- A server older than the list answers 404 for it: the panel then has the calls alone.
+
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
   machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told
@@ -123,6 +139,9 @@ its own there.
   not exist. No project's folder holds another's, or the server's data.
 - **No path goes in or out.** A design is `opendesign://<project>/<document>`. Any other name gets one same refusal,
   whether something is there or not. What a message leaves out goes to the log.
+- **The page's own text is given in Brotli, and nothing else is compressed**: its HTML, script and style are the same for
+  everyone (`page-files.ts`). An answer about a design, a person or a session never is, nor a socket: its size would
+  tell what it holds.
 - **Images are downloaded from public addresses alone**, checked on what the name resolves to and at each redirect; the
   connection goes to the address checked (`address-rule.ts`).
 - **The files say what the designs are, `access.sqlite` who may reach them.** `access rebuild` finds the designs again and
@@ -206,3 +225,23 @@ app all give the same `host-trace.json`, and a new host must too.
 ## Reading `bun run perf`
 Compare runs of one machine, never two at once. `open.paintedMs` of the 1k files is over its budget already (#9), and
 `drag` moves one artboard 40 times: it says nothing of long or multiple drags.
+
+## Reading `bun run cold-open`
+A browser with nothing kept opens a design of a remote server, on a connection of 20 Mbit/s and 40 ms given by Chromium.
+"Usable" is the first paint with a node of the design, "settled" the last change of the canvas. Medians of three on
+2026-12-29, on an AMD Ryzen 7 H 255 that other work kept busy: compare the columns, not the days.
+
+| Nodes | Text of the design (bytes) | Reading it (ms) | Usable, page as it is (ms) | Usable, in Brotli (ms) | Settled, page as it is (ms) | Settled, in Brotli (ms) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1,000 | 557,989 | 23 | 2,061 | 1,237 | 2,094 | 1,289 |
+| 5,000 | 2,805,364 | 77 | 3,413 | 2,407 | 3,797 | 2,835 |
+| 20,000 | 11,239,310 | 264 | 6,711 | 5,890 | 7,943 | 7,299 |
+
+The page's files are 2,348,746 bytes as they are and 530,622 in Brotli, for work done once as the server starts (0.13 s for the script on an idle machine).
+On a large design most of the rest is its text, which stays as it is.
+
+A view that comes back does not pay for it again. In characters of messages, the same for 1,000, 5,000 and 20,000 nodes:
+562 for a rename made elsewhere, 1,478 for one missed while the link was cut, 1,684 for one of its own sent as it comes
+back, and no read of the text. It is given again, to who may have it, when the server is another run, or when more
+changes were missed than it keeps (`MAX_KEPT_CHANGES`).
+`reconnect-cost.test.ts` holds this in `check`.

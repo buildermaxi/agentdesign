@@ -33,6 +33,7 @@ const REPORT: AgentsReport = {
   client: "claude-code",
   agents: [],
   calls: [],
+  work: null,
 };
 
 async function click(element: HTMLElement | null | undefined): Promise<void> {

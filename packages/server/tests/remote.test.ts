@@ -15,6 +15,7 @@ import {
   parseMainMessage,
   parseSyncServerMessage,
   readAccount,
+  readAgentWork,
   snapshotPath,
   SYNC_SOCKET_PATH,
   type SyncClient,
@@ -29,10 +30,12 @@ import { type AddressInfo, connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { brotliDecompressSync } from "node:zlib";
 import { refusedRemoteAddress } from "../src/address-rule.ts";
 import { withDesignLock } from "../src/file-lock.ts";
 import { IMAGE_BYTES_ACTION } from "../src/host-protocol.ts";
 import { newDocument } from "../src/new-document.ts";
+import { encodingFor } from "../src/page-files.ts";
 import { catalogueProject } from "../src/project-folder.ts";
 import { createRemoteClient, readRemoteAddress } from "../src/remote-client.ts";
 import { serveRemote } from "../src/serve-remote.ts";
@@ -353,6 +356,46 @@ describe("two agents of the same name", () => {
     };
     expect(pages.map(({ id }) => id)).toContain(pageId as string);
     expect(pages).toHaveLength(2);
+  });
+});
+
+/** Two agents in one design, each with a page of its own: those left once the first undid. */
+async function left(tokens: readonly [string, string]) {
+  const { shop } = remote.projects;
+  const [a, b] = await Promise.all(tokens.map((token) => remote.agent(token, shop, "same")));
+  if (a === undefined || b === undefined) throw new Error("No agent.");
+  const { path: file } = await call(a, "create_file", { name: "card" });
+  await call(a, "create_page", { file, name: "A" });
+  await call(b, "create_page", { file, name: "B" });
+  const names = async () =>
+    ((await call(b, "get_tree", { file })) as { pages: { name: string }[] }).pages
+      .map(({ name }) => name)
+      .filter((name) => name.length === 1);
+  const seen = await call(a, "undo_my_changes", { file, preview: true });
+  expect(await names()).toEqual(["A", "B"]);
+  const { entries } = await call(a, "undo_my_changes", { file });
+  expect(seen.entries).toBe(entries);
+  return { names: await names(), whose: seen.whose as string };
+}
+
+describe("whose work undo_my_changes takes back", () => {
+  test("two tokens of one principal are one author, and the preview says so", async () => {
+    const { shop } = remote.projects;
+    const { token, principal } = remote.token("agent", "claude", { shop: "write" });
+    const second = remote.store.issue(principal, 1);
+    const { names, whose } = await left([token, second.token]);
+    expect(names).toEqual([]);
+    expect(whose).toContain("every client that connects with the same access as you");
+    expect(whose).toContain(`claude#${principal.slice(0, 12)}`);
+    expect(whose).not.toContain(shop);
+  });
+
+  test("two principals of one label are two", async () => {
+    const one = remote.token("agent", "claude", { shop: "write" });
+    const other = remote.token("agent", "claude", { shop: "write" });
+    const { names, whose } = await left([one.token, other.token]);
+    expect(names).toEqual(["B"]);
+    expect(whose).toContain(`claude#${one.principal.slice(0, 12)}`);
   });
 });
 
@@ -1107,8 +1150,8 @@ describe("images and fonts", () => {
       expect(text).not.toContain(remote.base);
       return { status: answer.status, value: answer.ok ? (JSON.parse(text) as never) : null };
     };
-    const lists = ["files", "library", "agents", "fonts"] as const;
-    const [files, library, agents, fonts] = await Promise.all(
+    const lists = ["files", "library", "agents", "fonts", "work"] as const;
+    const [files, library, agents, fonts, work] = await Promise.all(
       lists.map((list) => at(hostListPath(list))),
     );
     expect(files?.value).toMatchObject({
@@ -1122,6 +1165,7 @@ describe("images and fonts", () => {
       calls: [{ tool: "open_file" }, { tool: "list_files" }],
     });
     expect(fonts?.value).toEqual([] as never);
+    expect(work?.value).toEqual([] as never);
     // As the page and the app read them.
     for (const [type, report] of [
       ["projects", files],
@@ -1258,6 +1302,49 @@ describe("images and fonts", () => {
     expect(await writer.act("trash", { paths: [] })).toBeNull();
     remote.store.grant(bob.principal, shop, null);
     expect(await why()).toContain("no access to it");
+  });
+
+  test("what agents did in a design is told by its reference, whoever comes back to it", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const claude = remote.token("agent", "claude", { shop: "write" });
+    const agent = await remote.agent(claude.token, shop);
+    const path = await onlyFile(agent);
+    await call(agent, "open_file", { path });
+    await call(agent, "create_page", { name: "SECRET NAME" });
+    await refused(agent, "get_node", { nodeIds: ["SECRET ID"] });
+    // A reader sees it, as they see the design.
+    const ann = remote.token("person", "Ann", { shop: "read", bank: "read" });
+    const workIn = async (project: string) => {
+      const answer = await fetch(`${remote.url}/projects/${project}${hostListPath("work")}`, {
+        headers: ann.bearer,
+      });
+      const text = await answer.text();
+      for (const hidden of ["SECRET", remote.base, "card"]) expect(text).not.toContain(hidden);
+      return readAgentWork(JSON.parse(text)) ?? [];
+    };
+    const view = remote.view(ann.token, shop, path);
+    await live(view);
+    const { document, generation } = view.scope ?? {};
+    const by = `claude#${claude.principal.slice(0, 12)}`;
+    const told = await workIn(shop);
+    expect(told).toMatchObject([
+      {
+        document,
+        generation,
+        requests: [{ agent: by, board: null, changes: 1, undone: 0, saved: "saved" }],
+        failures: [{ agent: by, board: null }],
+      },
+    ]);
+    expect(await workIn(bank)).toEqual([]);
+    // Gone and back, both the agent and the person find it as it was.
+    await agent.close();
+    view.close();
+    await remote.agent(remote.store.issue(claude.principal, 1).token, shop);
+    const again = remote.view(ann.token, shop, path);
+    await live(again);
+    expect([again.scope?.document, again.scope?.generation]).toEqual([document, generation]);
+    expect(await workIn(shop)).toEqual(told);
   });
 
   test("who listens to a project is told of its changes, until the access ends", async () => {
@@ -1534,6 +1621,146 @@ describe("the browser and the proxy", () => {
     }
   });
 
+  test("the page's own text is given in Brotli to who takes it, and nothing else is", async () => {
+    await remote.close();
+    const page = await fs.mkdtemp(join(tmpdir(), "opendesign-page-"));
+    try {
+      await fs.writeFile(join(page, "index.html"), "<html><head></head></html>");
+      await fs.writeFile(join(page, "renderer.js"), script(1));
+      await fs.writeFile(join(page, "renderer.css"), "a{color:red}".repeat(500));
+      await fs.writeFile(join(page, "renderer.woff2"), "font".repeat(500));
+      await fs.writeFile(join(page, "renderer.js.map"), "{}".repeat(500));
+      remote = await startRemote({ page });
+      const { shop } = remote.projects;
+      /** As it comes, which \`fetch\` would decode. */
+      const ask = (path: string, accept?: string, method = "GET", headers = {}) =>
+        new Promise<{ status: number; headers: Record<string, unknown>; body: Buffer }>(
+          (resolve, reject) => {
+            const encoding = accept === undefined ? {} : { "accept-encoding": accept };
+            const asked = request(
+              remote.url + path,
+              { method, headers: { ...headers, ...encoding } },
+              (answer) => {
+                const parts: Buffer[] = [];
+                answer.on("data", (part: Buffer) => parts.push(part));
+                answer.on("end", () =>
+                  resolve({
+                    status: answer.statusCode ?? 0,
+                    headers: answer.headers,
+                    body: Buffer.concat(parts),
+                  }),
+                );
+              },
+            );
+            asked.on("error", reject);
+            asked.end();
+          },
+        );
+
+      for (const path of ["/", `/projects/${shop}`, "/renderer.js", "/renderer.css"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const [plain, packed, head, plainHead] = await Promise.all([
+          ask(path),
+          ask(path, "gzip, deflate, br, zstd"),
+          ask(path, "gzip, deflate, br, zstd", "HEAD"),
+          ask(path, undefined, "HEAD"),
+        ]);
+        expect(packed.headers["content-encoding"]).toBe("br");
+        expect(brotliDecompressSync(packed.body).equals(plain.body)).toBe(true);
+        expect(plain.headers["content-encoding"]).toBeUndefined();
+        for (const { headers, body } of [plain, packed]) {
+          expect(headers["content-length"]).toBe(String(body.byteLength));
+          expect(headers["vary"]).toBe("Accept-Encoding");
+          expect(headers["cache-control"]).toBe("no-store, no-transform");
+        }
+        expect(packed.headers["content-type"]).toBe(plain.headers["content-type"]);
+        expect(packed.headers["content-security-policy"]).toBe(
+          plain.headers["content-security-policy"],
+        );
+        expect([head.body.byteLength, plainHead.body.byteLength]).toEqual([0, 0]);
+        expect(dated(head.headers)).toEqual(dated(packed.headers));
+        expect(dated(plainHead.headers)).toEqual(dated(plain.headers));
+
+        // Who takes neither form gets neither, and is told so.
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const [none, noneHead] = await Promise.all(
+          ["GET", "HEAD"].map((method) => ask(path, "gzip, identity;q=0", method)),
+        );
+        expect([none?.status, noneHead?.status]).toEqual([406, 406]);
+        expect(none?.headers["vary"]).toBe("Accept-Encoding");
+        expect(none?.headers["content-encoding"]).toBeUndefined();
+        expect(none?.body.byteLength).toBeLessThan(1_000);
+        expect(noneHead?.body.byteLength).toBe(0);
+        expect(dated(noneHead!.headers)).toEqual(dated(none!.headers));
+      }
+
+      // What is compressed already, what is about a design, and who someone is.
+      const { token } = remote.token("person", "Ann", { shop: "write" });
+      const bearer = { authorization: `Bearer ${token}` };
+      for (const path of [
+        "/renderer.woff2",
+        "/renderer.js.map",
+        "/auth/session",
+        `/projects/${shop}/sync/files`,
+        "/nothing",
+      ]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        const { headers, body } = await ask(path, "br", "GET", bearer);
+        expect([path, headers["content-encoding"], headers["vary"]]).toEqual([
+          path,
+          undefined,
+          undefined,
+        ]);
+        expect(body.byteLength).toBeGreaterThan(0);
+      }
+
+      // Another build is another page: at the next start, in both forms.
+      await fs.writeFile(join(page, "renderer.js"), script(2));
+      const decoded = async () =>
+        String(brotliDecompressSync((await ask("/renderer.js", "br")).body));
+      expect(await decoded()).toBe(script(1));
+      await remote.restart();
+      expect(await decoded()).toBe(script(2));
+      expect(String((await ask("/renderer.js", "identity")).body)).toBe(script(2));
+    } finally {
+      await fs.rm(page, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    [undefined, "identity"],
+    ["", "identity"],
+    ["gzip, deflate", "identity"],
+    ["identity", "identity"],
+    ["br", "br"],
+    ["BR", "br"],
+    ["gzip, deflate, br, zstd", "br"],
+    ["gzip;q=1.0, br;q=0.5", "br"],
+    ["br;q=0", "identity"],
+    ["br;q=0.000, *", "identity"],
+    ["br ; q=0.001", "br"],
+    ["*", "br"],
+    ["identity;q=1, br;q=0.5", "identity"],
+    ["identity;q=0.5, br", "br"],
+    ["identity;q=0, br;q=0.1", "br"],
+    ["*;q=0, br", "br"],
+    ["*;q=0, identity;q=0.1", "identity"],
+    // Neither form is taken.
+    ["br;q=0, identity;q=0", null],
+    ["gzip, identity;q=0", null],
+    ["*;q=0", null],
+    ["gzip, *;q=0", null],
+    // Not a weight: nothing is excluded by it, nor chosen.
+    ["br;q=2", "identity"],
+    ["br;q=", "identity"],
+    ["br;level=4", "identity"],
+    ["identity;q=none", "identity"],
+    ["brotli", "identity"],
+    [",,;", "identity"],
+  ] as const)("Accept-Encoding: %p gets %p", (accepted, encoding) => {
+    expect(encodingFor(accepted)).toBe(encoding);
+  });
+
   test("an address with no TLS, or with a path, is not one to serve", async () => {
     const results = await Promise.all(
       [["http://design.example.com"], ["https://design.example.com/app"], ["design"], []].map(
@@ -1547,6 +1774,11 @@ describe("the browser and the proxy", () => {
     expect(await fs.readdir(remote.base)).not.toContain("access.sqlite");
   });
 });
+
+/** A script of that build, long enough to be worth compressing. */
+const script = (build: number) => `const build = ${build};\n`.repeat(500);
+/** `headers` as another answer has them, a second later or not. */
+const dated = (headers: Record<string, unknown>) => ({ ...headers, date: null });
 
 /** The message of a `create_file` for "N1", "N2"… */
 const create = (id: number) => ({

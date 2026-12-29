@@ -34,7 +34,8 @@
     "evals": "bun scripts/evals.ts",
     "parity": "bun scripts/parity.ts",
     "perf": "bun scripts/perf.ts",
-    "latency": "bun scripts/latency.ts"
+    "latency": "bun scripts/latency.ts",
+    "cold-open": "bun packages/server/tests/cold-open.ts"
   },
   "devDependencies": {
     "@types/bun": "^1.4.5",

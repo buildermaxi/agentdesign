@@ -346,7 +346,10 @@ const workflow = (connection: Connection) => [
       : `You are \`${connection.caller}\`, whatever your client calls itself: every client that ` +
         "connects with this access counts as one author, and undoes or rolls back the others' work " +
         "as its own. ") +
-    "To take back only the " +
+    "Before you undo that much, call it with `preview` true: nothing changes, `whose` says whose " +
+    "work it is and `changes` what would go. If some of it is not yours, undo a comment's task " +
+    "alone (undo_comment_changes) or ask the user. A checkpoint does not narrow whose, only since " +
+    "when. To take back only the " +
     "last part, call checkpoint before each step you may regret (a new direction, a restyle), " +
     "then undo_my_changes with `to`, its `checkpointId`: your changes after it are undone, those " +
     "before it stay. What an earlier undo_my_changes took back stays undone. A checkpoint is " +
@@ -389,7 +392,9 @@ const workflow = (connection: Connection) => [
   "4. **Do the work**, checked as any other. Pass the comment's ID as `forComment` to every " +
     "write that does it, or to commit_transaction alone for a transaction: the user can then " +
     "undo everything agents did for this comment, and nothing else, from its thread. If they " +
-    "dislike it, undo_comment_changes undoes only your own part. Both undo nothing if something " +
+    "dislike it, undo_comment_changes undoes only your own part. `stillResolved` in its " +
+    "answer: the comment still says done, so offer the user to reopen it (resolve_comment with " +
+    "`resolved` false), once, and leave it if they decline; its replies stay either way. Both undo nothing if something " +
     "changed the same things since, your work for another comment included; both work only while the file stays open, " +
     `and on the history's last ${HISTORY_LIMIT} entries.`,
   "5. **reply_to_comment** to say what you did, or to ask what you need to know. A reply keeps " +

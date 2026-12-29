@@ -2,6 +2,7 @@ import {
   BUILD_VERSION,
   type AgentClient,
   type AgentsActivity,
+  type AgentWork,
   type AgentServerStatus,
   type CachedFontFace,
   connectSnippet,
@@ -69,6 +70,7 @@ import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
 import { createCredentials } from "./credentials.ts";
 import { createFileActions, type FileActions } from "./file-actions.ts";
+import { createLatestReport } from "./latest-report.ts";
 import { menuActions, menuTemplate } from "./menu.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
@@ -819,6 +821,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     told.notice = null;
     told.fonts = [];
     activity = { agents: [], calls: [] };
+    work = null;
+    agentsReports.forget();
     tellEveryPage({ type: "notice", message: null });
     tellEveryPage({ type: "fonts", faces: [] });
     signingIn = false;
@@ -897,7 +901,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   let homeTimer: ReturnType<typeof setTimeout> | undefined;
   function onChanged(list: HostList): void {
-    if (list === "agents") reportAgentsSoon();
+    if (list === "agents" || list === "work") reportAgentsSoon();
     else if (list === "fonts") void refreshFonts();
     else if (list === "files") {
       homeTimer ??= setTimeout(() => {
@@ -1081,7 +1085,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   // --- The Agents panel (#172): in front of what the window shows, over each page in turn ---------
 
   let activity: AgentsActivity = { agents: [], calls: [] };
+  /** `null`: the server does not tell it, or not now. What it said before may no longer hold. */
+  let work: AgentWork | null = null;
   let agentsOpen = false;
+  const agentsReports = createLatestReport();
   /** The client the panel's snippets are for. */
   let agentsClient: AgentClient = "claude-code";
   let agentsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1118,7 +1125,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Sends `page` the panel's content, if it is open and `page` is the one in front. */
   function sendAgents(page: Page, focus = false): void {
     if (!agentsOpen || page !== shownPage()) return;
-    const report = { server: serverStatus(), bridge, client: agentsClient, ...activity };
+    const report = { server: serverStatus(), bridge, client: agentsClient, ...activity, work };
     page.channel.send({ type: "agents", report, focus });
   }
 
@@ -1133,7 +1140,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     agentsOpen = !agentsOpen;
     focusShown();
     if (agentsOpen) sendAgents(shownPage(), true);
-    else hideAgents(shownPage());
+    else {
+      hideAgents(shownPage());
+      // Opened again, it starts from what there is then: what was done meanwhile is not news.
+      work = null;
+      agentsReports.forget();
+    }
     sendAgentsStatus();
     reportAgentsSoon();
   }
@@ -1142,7 +1154,13 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (!agentsOpen) return;
     agentsTimer ??= setTimeout(async () => {
       agentsTimer = undefined;
-      activity = (await requests.agents()) ?? activity;
+      const isLatest = agentsReports.ask();
+      // The calls first: the work names none the list lacks, unless it was made since.
+      const calls = await requests.agents();
+      const latest = await requests.work();
+      if (!agentsOpen || !isLatest()) return;
+      activity = calls ?? activity;
+      work = latest;
       if (!window.isDestroyed()) sendAgents(shownPage());
     }, AGENTS_REPORT_MS);
   }
