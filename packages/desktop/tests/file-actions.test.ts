@@ -1,3 +1,4 @@
+import type { ExportRequest } from "@opendesign/core";
 import type { ActionFailure, HostAction } from "@opendesign/server";
 import { describe, expect, test } from "bun:test";
 import { createFileActions, type RunAction } from "../src/file-actions.ts";
@@ -20,7 +21,11 @@ function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
   const suggestions: string[] = [];
   let status: string | null = null;
   /** What the page would lose, and what the dialogs give. */
-  const person = { lost: null as string | null, picked: null as string | null };
+  const person = {
+    lost: null as string | null,
+    picked: null as string | null,
+    there: [] as string[],
+  };
   return Object.assign(person, {
     asked,
     opened,
@@ -48,10 +53,19 @@ function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
         suggestions.push(suggested);
         return person.picked;
       },
+      chooseExportPath: async (suggested, format) => {
+        suggestions.push(`${format}: ${suggested}`);
+        return person.picked;
+      },
+      chooseExportFolder: async (current) => {
+        suggestions.push(`folder: ${current}`);
+        return person.picked;
+      },
       chooseDesignPath: async (suggested) => {
         suggestions.push(suggested);
         return person.picked;
       },
+      isThere: async (path) => person.there.includes(path),
       isBundle: (path) => path.endsWith(".zip"),
       report(message) {
         status = message;
@@ -182,5 +196,106 @@ describe("opening", () => {
     expect(await h.actions.open("/d/b.opendesign.zip")).toBe(false);
     expect(h.status()).toBe("Could not open the bundle b.opendesign.zip: It is no zip.");
     expect(h.opened).toEqual([]);
+  });
+});
+
+const sent = (h: ReturnType<typeof harness>) =>
+  h.asked.map(([, input]) => {
+    const { nodes: ids, to, replace } = input as { nodes: string[]; to: string; replace: boolean };
+    return [ids.join(), to, replace];
+  });
+
+describe("Export…", () => {
+  const taken: ActionFailure = { ok: false, reason: "already-exists", message: "`x` exists." };
+  const nodes = [
+    { id: "n1", name: "Home" },
+    { id: "n2", name: "a/b: c" },
+    { id: "n3", name: "Home" },
+  ];
+  const [home, odd] = nodes as [(typeof nodes)[0], (typeof nodes)[0]];
+  const png: ExportRequest = { nodes: [home], format: "png", scale: 2, mode: "dark" };
+
+  test("one node goes where the dialog says, over a file it asked about", async () => {
+    const h = harness({ "export-nodes": [{ ok: true, notice: null }] });
+    h.picked = "/e/x.PNG";
+    h.there = ["/e/x.PNG"];
+    expect(await h.actions.exportNodes(1, png)).toEqual({ ok: true, notice: null });
+    expect(h.suggestions).toEqual(["png: /d/Home.png"]);
+    const input = { document: "doc", nodes: ["n1"], to: "/e/x.PNG", format: "png", scale: 2 };
+    const whole = { ...input, names: [], mode: "dark", replace: true };
+    expect(h.asked).toEqual([["export-nodes", whole]]);
+  });
+
+  test("a file that was not there when the dialog closed is not replaced: nobody was asked", async () => {
+    const h = harness({ "export-nodes": [taken] });
+    h.picked = "/e/x.png";
+    expect(await h.actions.exportNodes(1, png)).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "x.png already exists.",
+    });
+    expect(sent(h)).toEqual([["n1", "/e/x.png", false]]);
+  });
+
+  test("what the file lacks is passed on", async () => {
+    const h = harness({ "export-nodes": [{ ok: true, notice: "Not all of it." }] });
+    h.picked = "/e/x.pdf";
+    expect(await h.actions.exportNodes(1, { ...png, format: "pdf" })).toEqual({
+      ok: true,
+      notice: "Not all of it.",
+    });
+  });
+
+  test("the name suggested is one a file may have, and several pages take the design's", async () => {
+    const h = harness();
+    await h.actions.exportNodes(1, { ...png, nodes: [odd], format: "jpeg" });
+    await h.actions.exportNodes(1, { ...png, nodes: [odd], format: "pdf" });
+    await h.actions.exportNodes(1, { ...png, nodes, format: "pdf" });
+    expect(h.suggestions).toEqual(["jpeg: /d/a-b- c.jpg", "pdf: /d/a-b- c.pdf", "pdf: /d/a.pdf"]);
+  });
+
+  test("a name typed without the extension gets it, and never replaces that file", async () => {
+    const h = harness({ "export-nodes": [taken] });
+    h.picked = "/e/v1.0";
+    expect(await h.actions.exportNodes(1, { ...png, nodes, format: "pdf" })).toEqual({
+      ok: false,
+      reason: "failed",
+      message: "v1.0.pdf already exists.",
+    });
+    expect(sent(h)).toEqual([["n1,n2,n3", "/e/v1.0.pdf", false]]);
+  });
+
+  test("several images are asked at once, of one state of the design, each with its name", async () => {
+    const h = harness({
+      "export-nodes": [{ ok: true, notice: null }, failed("The disk is full.")],
+    });
+    h.picked = "/e";
+    expect(await h.actions.exportNodes(1, { ...png, nodes })).toEqual({ ok: true, notice: null });
+    expect(h.suggestions).toEqual(["folder: /d"]);
+    expect(sent(h)).toEqual([["n1,n2,n3", "/e", false]]);
+    expect(h.asked[0]?.[1]).toMatchObject({ names: ["Home.png", "a-b- c.png", "Home.png"] });
+    expect(await h.actions.exportNodes(1, { ...png, nodes })).toMatchObject({
+      reason: "failed",
+      message: "The disk is full.",
+    });
+  });
+
+  test("nothing is written when it is canceled, or when a change of the person is not there", async () => {
+    const h = harness();
+    for (const asked of [png, { ...png, nodes }]) {
+      h.picked = null;
+      h.lost = null;
+      // oxlint-disable-next-line no-await-in-loop -- one dialog, then the next
+      expect(await h.actions.exportNodes(1, asked)).toMatchObject({ reason: "canceled" });
+      h.picked = "/e/x.png";
+      h.lost = "the server did not take a change of yours";
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      expect(await h.actions.exportNodes(1, asked)).toMatchObject({
+        reason: "failed",
+        message: "the server did not take a change of yours.",
+      });
+    }
+    expect(await h.actions.exportNodes(9, png)).toMatchObject({ reason: "failed" });
+    expect(h.asked).toEqual([]);
   });
 });

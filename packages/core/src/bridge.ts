@@ -14,6 +14,12 @@ import {
 } from "./app-settings.ts";
 import { isAssetReference } from "./asset-reference.ts";
 import {
+  type ExportOutcome,
+  type ExportRequest,
+  readExportOutcome,
+  readExportRequest,
+} from "./export-files.ts";
+import {
   type CachedFontFace,
   FONT_FACE_URL,
   type FontAdded,
@@ -165,6 +171,10 @@ export type MainMessage =
   | { type: "image-chosen"; id: number; result: ChosenImage }
   /** The answer to the renderer's `resolve-images` of the same `id`: one result per source, in order. */
   | { type: "images-resolved"; id: number; results: ResolvedImage[] }
+  /** The human chose File › Export…: the page asks what to export, and how. */
+  | { type: "export-ask" }
+  /** The answer to the renderer's `export-nodes` of the same `id`, once the files are written. */
+  | { type: "exported"; id: number; outcome: ExportOutcome }
   /**
    * Every face of the Google Fonts cache, sent when the renderer is ready and again when the cache
    * changes: the canvas registers those of the families the document uses.
@@ -246,6 +256,11 @@ export type RendererMessage =
    * as those of an agent's HTML, within the same limits, answered with `images-resolved`.
    */
   | { type: "resolve-images"; id: number; sources: string[] }
+  /**
+   * The human exports nodes of the design to files (#5): the main process asks where with the
+   * system's dialog, has them written and answers with `exported`.
+   */
+  | { type: "export-nodes"; id: number; request: ExportRequest }
   /** The installed fonts, as Local Font Access lists them, sent once the renderer has them. */
   | { type: "installed-fonts"; result: InstalledFonts }
   /**
@@ -581,6 +596,18 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       }
       return valid({ type: "images-resolved", id: fields.id, results });
     }
+    case "export-ask": {
+      const shape = exactKeys(fields, ["type"]);
+      return shape ?? valid({ type: "export-ask" });
+    }
+    case "exported": {
+      const shape = exactKeys(fields, ["type", "id", "outcome"]);
+      if (shape !== undefined) return shape;
+      if (!isId(fields.id)) return invalid("exported: `id` must be a positive integer.");
+      const outcome = readExportOutcome(fields.outcome);
+      if (outcome === undefined) return invalid("exported: `outcome` is not an outcome.");
+      return valid({ type: "exported", id: fields.id, outcome });
+    }
     case "fonts": {
       const shape = exactKeys(fields, ["type", "faces"]);
       if (shape !== undefined) return shape;
@@ -667,6 +694,14 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
         return invalid("resolve-images: `sources` is not a list of sources.");
       }
       return valid({ type: "resolve-images", id: fields.id, sources });
+    }
+    case "export-nodes": {
+      const shape = exactKeys(fields, ["type", "id", "request"]);
+      if (shape !== undefined) return shape;
+      if (!isId(fields.id)) return invalid("export-nodes: `id` must be a positive integer.");
+      const request = readExportRequest(fields.request);
+      if (request === undefined) return invalid("export-nodes: `request` is not an export.");
+      return valid({ type: "export-nodes", id: fields.id, request });
     }
     case "installed-fonts": {
       const shape = exactKeys(fields, ["type", "result"]);

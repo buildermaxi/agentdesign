@@ -19,6 +19,7 @@ export const MAIN_GROUPS = [
   "files",
   "images",
   "tools",
+  "export",
   "fonts",
   "render",
   "css",

@@ -13,6 +13,8 @@ import {
   type CodeAnswer,
   type CommentId,
   type ExecuteResult,
+  type ExportFormat,
+  type ExportOutcome,
   type FontAdded,
   type FontFamilies,
   type GivenCode,
@@ -53,6 +55,7 @@ import {
 import { actionsFor, APP_CAPABILITIES, type Capabilities, WRITING } from "./capabilities.ts";
 import { fontUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
 import { CodeDialog, type CodeTried } from "./code-dialog.tsx";
+import { ExportDialog, type ExportTried, exportedNodes } from "./export-dialog.tsx";
 import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
@@ -1032,6 +1035,53 @@ export function startRenderer(options: RendererOptions): Renderer {
     });
   }
 
+  const exportTried = signal<ExportTried>({ busy: false, problem: null });
+  /** The export waited for, and what its dialog was opened with last. */
+  let exportId = 0;
+  let exportAs: { format: ExportFormat; scale: number } = { format: "png", scale: 2 };
+
+  /** File › Export…: what is selected, or the artboards of the page. */
+  function askExport(): void {
+    if (open === null || !available("export", null)) return;
+    const { editor, session } = open;
+    // What is being typed is part of what is exported.
+    editor.leaveText();
+    const nodes = exportedNodes(session.document, editor.shownPage(), editor.selection());
+    if (nodes.length === 0) return showStatus("This page has no artboard to export.");
+    const mode = editor.shownMode();
+    exportTried.value = { busy: false, problem: null };
+    dialogs.show(
+      h(ExportDialog, {
+        nodes,
+        selected: editor.selection().length > 0,
+        initial: exportAs,
+        tried: exportTried,
+        run(format, scale) {
+          exportAs = { format, scale };
+          exportTried.value = { busy: true, problem: null };
+          bridge.send({
+            type: "export-nodes",
+            id: ++exportId,
+            request: { nodes, format, scale, mode },
+          });
+        },
+        close: dialogs.hide,
+      }),
+      dialogs.hide,
+      () => (exportTried.value = { busy: false, problem: null }),
+    );
+  }
+
+  function exported(id: number, outcome: ExportOutcome): void {
+    const problem = outcome.ok || outcome.reason === "canceled" ? null : outcome.message;
+    if (id === exportId && exportTried.peek().busy) {
+      exportTried.value = { busy: false, problem };
+      if (outcome.ok) dialogs.hide();
+      // Its dialog is gone: it is said all the same.
+    } else if (problem !== null) showStatus(`Could not export: ${problem}`);
+    if (outcome.ok && outcome.notice !== null) showStatus(outcome.notice);
+  }
+
   const inserter: Inserter = createInserter({
     target: () => open,
     chooseImage,
@@ -1172,6 +1222,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "comment-tool":
       case "hand-tool":
       case "place-image":
+      case "export":
         return current !== null && current.editor.shownPage() !== null;
       case "align-left":
       case "align-center":
@@ -1636,6 +1687,10 @@ export function startRenderer(options: RendererOptions): Renderer {
         resolve?.(message.result);
         return;
       }
+      case "export-ask":
+        return askExport();
+      case "exported":
+        return exported(message.id, message.outcome);
       case "images-resolved": {
         const resolve = resolving.get(message.id);
         resolving.delete(message.id);

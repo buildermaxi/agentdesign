@@ -28,6 +28,7 @@ import {
   measureNodes,
   pageReady,
   type PageSession,
+  printNodes,
   RenderError,
 } from "./page.ts";
 
@@ -268,6 +269,8 @@ export function createChromiumRenderer(options: ChromiumOptions = {}): ChromiumR
       schedule(() => onPage(request, undefined, (session) => measureNodes(session, request))),
     accessibility: (request) =>
       schedule(() => onPage(request, undefined, (session) => accessibilityOf(session, request))),
+    print: (request) =>
+      schedule(() => onPage(request, undefined, (session) => printNodes(session, request))),
     async close() {
       closed = true;
       clearTimeout(idle);
@@ -311,6 +314,18 @@ async function load<T>(
       // `page.ts` names the commands, and checks each answer like anything from outside.
       cdp.send(method as Parameters<CDPSession["send"]>[0], params as never),
     alive: () => alive && context.browser()?.isConnected() === true,
+    async pdf() {
+      const { data } = await cdp.send("Page.printToPDF", {
+        printBackground: true,
+        preferCSSPageSize: true,
+        generateTaggedPDF: true,
+        marginTop: 0,
+        marginBottom: 0,
+        marginLeft: 0,
+        marginRight: 0,
+      });
+      return new Uint8Array(Buffer.from(data, "base64"));
+    },
   };
   await pageReady(session);
   return use(session);

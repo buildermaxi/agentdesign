@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createChromiumRenderer } from "../../src/chromium.ts";
 import { FONT_INDEX_FILE, FONT_INDEX_VERSION } from "../../src/font-cache.ts";
+import { pdfPages } from "../../src/pdf.ts";
 import { visualArguments } from "../installed-build.ts";
 import { buildServe, DIST } from "../../../../scripts/build.ts";
 
@@ -538,4 +539,87 @@ test("a browser that hangs ends the capture in time, and the next one starts ano
   expect(await capture()).toMatchObject({ ok: false, reason: "timeout" });
   expect(await fs.readFile(starts, "utf8")).toBe("start\nstart\n");
   await renderer.close();
+});
+
+test("export_file: images of the size and scale asked, a PDF of three pages of theirs, no file in place of another", async () => {
+  const server = await start();
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+  const { pageId } = await call("create_file", { name: "card" });
+  const sizes = [
+    { width: 390, height: 844 },
+    { width: 101, height: 57 },
+    { width: 1440, height: 2000 },
+  ];
+  const boards: string[] = [];
+  for (const [i, size] of sizes.entries()) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other, in order
+    const { nodeId } = await call("create_artboard", { pageId, name: `B${i}`, ...size });
+    boards.push(nodeId as string);
+  }
+  const { nodeIds } = (await call("insert_html", {
+    parent: boards[0],
+    html:
+      '<div style="width: 81px; height: 33px; border-radius: 16px; background-color: #ff0000"></div>' +
+      '<div style="width: 50px; height: 50px">Hidden</div>',
+  })) as { nodeIds: string[] };
+  const [pill, hidden] = nodeIds as [string, string];
+  await call("set_node_props", { nodeIds: [hidden], hidden: true });
+
+  // The node's size times the scale, in each format, read from the file itself.
+  for (const [format, extension] of [
+    ["png", "png"],
+    ["jpeg", "jpg"],
+    ["webp", "webp"],
+  ] as const) {
+    for (const scale of [0.5, 1, 3]) {
+      const path = join(folder, "out", `pill-${scale}.${extension}`);
+      // oxlint-disable-next-line no-await-in-loop -- one render after the other
+      const done = await call("export_file", { nodeIds: [pill], path, format, scale });
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      const header = readImageHeader(new Uint8Array(await fs.readFile(path)));
+      expect(header).toMatchObject({ ok: true, type: `image/${format}` });
+      const { width, height } = header as unknown as { width: number; height: number };
+      expect(Math.abs(width - 81 * scale)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(height - 33 * scale)).toBeLessThanOrEqual(0.5);
+      expect(done).toMatchObject({ path, width, height });
+    }
+  }
+  const bitmap = decodePng(new Uint8Array(await fs.readFile(join(folder, "out", "pill-1.png"))));
+  // The corner a radius leaves: nothing is painted there.
+  expect([bitmap?.data[3], bitmap?.data[(16 * 81 + 40) * 4 + 3]]).toEqual([0, 255]);
+
+  const pdf = join(folder, "all.pdf");
+  const done = await call("export_file", { nodeIds: boards, path: pdf, format: "pdf" });
+  expect(done).toMatchObject({ pages: sizes });
+  const printed = await fs.readFile(pdf);
+  expect(pdfPages(printed)).toEqual(sizes);
+
+  const refused = async (args: Record<string, unknown>) => {
+    const answer = await server.agent.call("export_file", { nodeIds: boards, ...args });
+    expect(answer.isError).toBe(true);
+    return (answer.structuredContent as { error: object }).error;
+  };
+  expect(await refused({ path: pdf, format: "pdf" })).toMatchObject({ reason: "already-exists" });
+  expect(await fs.readFile(pdf)).toEqual(printed);
+  const again = { nodeIds: [boards[1]], path: pdf, format: "pdf", overwrite: true };
+  await call("export_file", again);
+  expect(pdfPages(await fs.readFile(pdf))).toEqual([sizes[1]!]);
+  // Nothing is shown of a hidden node, and no file is made.
+  for (const format of ["png", "pdf"]) {
+    const path = join(folder, `hidden.${format}`);
+    // oxlint-disable-next-line no-await-in-loop -- one render after the other
+    expect(await refused({ nodeIds: [hidden], path, format })).toMatchObject({
+      kind: "render",
+      reason: "nothing-to-capture",
+    });
+  }
+  await fs.writeFile(join(folder, "file"), "");
+  const nowhere = { path: join(folder, "file", "a.pdf"), format: "pdf" };
+  expect(await refused(nowhere)).toMatchObject({ kind: "file", reason: "write-failed" });
+  expect((await fs.readdir(folder)).filter((name) => !name.startsWith("."))).toEqual(
+    expect.arrayContaining(["all.pdf", "card.opendesign", "file", "out"]),
+  );
+  expect((await fs.readdir(folder)).filter((name) => /hidden|\.tmp$/.test(name))).toEqual([]);
+  expect(await server.stop()).toBe(0);
 });

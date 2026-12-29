@@ -128,6 +128,14 @@
     "forReaders": true
   },
   {
+    "name": "export_file",
+    "needs": ["document", "renderer", "files"],
+    "routing": "document",
+    "transaction": "refused",
+    "readOnly": false,
+    "forReaders": true
+  },
+  {
     "name": "get_jsx",
     "needs": ["document"],
     "routing": "document",

@@ -23,7 +23,7 @@ import {
   traceDifferences,
 } from "../src/testing.ts";
 import { createNormalizer } from "../src/testing/normalize.ts";
-import { connect, fakeApp, fakeRenderer, memoryFixture } from "./helpers.ts";
+import { connect, fakeApp, fakeFiles, fakeRenderer, memoryFixture } from "./helpers.ts";
 
 const FIXTURES = join(import.meta.dir, "fixtures");
 const TRACE = join(FIXTURES, "host-trace.json");
@@ -42,6 +42,7 @@ const NOT_TRACED: Readonly<Record<string, string>> = {
   render_breakpoints: RENDERED,
   render_modes: RENDERED,
   get_accessibility_tree: RENDERED,
+  export_file: "needs a renderer and a disk: smoke/export.ts, and smoke/serve.ts of the server",
   list_fonts: "needs the system's fonts and the cache: smoke/fonts.ts",
   add_google_font: "needs the font cache: smoke/fonts.ts",
 };
@@ -235,7 +236,15 @@ describe("the tool inventory", () => {
     expect(inventory).toEqual((await Bun.file(INVENTORY).json()) as InventoryEntry[]);
   });
 
-  const OPTIONAL = ["assets", "images", "renderer", "app", "fonts", "transactions"] as const;
+  const OPTIONAL = [
+    "assets",
+    "images",
+    "renderer",
+    "app",
+    "fonts",
+    "transactions",
+    "files",
+  ] as const;
   // `references` serves no tool: it changes how those of a remote host name a file.
   const all: Required<Omit<ToolServices, "references">> = {
     documents: singleDocument(memoryFixture().host),
@@ -245,6 +254,7 @@ describe("the tool inventory", () => {
     app: fakeApp().app,
     fonts: createMemoryFontService(null),
     transactions: createTransactions(),
+    files: fakeFiles().files,
   };
   test.each([
     ["no service but the documents", []],
