@@ -1,6 +1,6 @@
 # Moving the documents to a server: what must not change
 
-The baseline of the server migration (#258), recorded before any document changes owner (#259). It has three parts:
+The baseline of the server migration, recorded before any document changed owner. It has three parts:
 a trace that every host runs, an inventory of the MCP tools, and the performance of the desktop app.
 
 ## The trace
@@ -65,7 +65,8 @@ UPDATE_HOST_TRACE=1 bun test packages/mcp/tests/host-trace.test.ts && bun run fm
 ### What it leaves out
 
 - The six rendering tools and the two font tools: they need a browser, the system's fonts or the network. The smoke
-  test covers them (`render.ts`, `lint.ts`, `tools.ts`, `fonts.ts`), and #264 compares them between engines.
+  test covers them (`render.ts`, `checks.ts`, `tools.ts`, `fonts.ts`), and `bun run parity` compares the rendering tools
+  between engines.
 - The words of `get_guide`, tested in `packages/mcp`.
 - Gestures, drafts and selection in the editor: the smoke test and `shared-editing.md`.
 - Crashes and two processes on one file: `packages/server/tests/store.test.ts` and `save-design.test.ts`.
@@ -83,9 +84,9 @@ A new tool is added to the inventory with the command above. The trace must call
 
 ### Before: the documents in the window
 
-`bun run perf`, three full runs on 2026-12-26 on the code of `445f96e`, one after the other on an idle machine: AMD
-Ryzen 7 H 255 (16 logical CPUs), 46 GB, Linux x64, Electron 45.7.0, Xvfb at 1920 × 1080. Lowest and highest value;
-times in ms, memory in MB. `typing` and `drag` are new with #259 and come from the last two runs.
+`bun run perf`, three full runs on 2026-12-26, when the window still had the documents, one after the other on an idle
+machine: AMD Ryzen 7 H 255 (16 logical CPUs), 46 GB, Linux x64, Electron 45.7.0, Xvfb at 1920 × 1080. Lowest and
+highest value; times in ms, memory in MB. `typing` and `drag` were added for this baseline and come from the last two runs.
 
 | Measurement | 1k-many | 1k-few | 5k-many | 5k-few | 20k-many | 20k-few |
 |---|---:|---:|---:|---:|---:|---:|
@@ -110,11 +111,11 @@ times in ms, memory in MB. `typing` and `drag` are new with #259 and come from t
 `many` is 20, 100 and 400 artboards, `few` is 2. `typing.keyMs` goes from a key to the second frame after it, so 32
 is the least it can say at 60 Hz. `drag` gives the time of a frame while one artboard follows the pointer. `savedMs`
 goes from the end of the gesture to the file on disk. `setStyles` is an agent's edit, and `ipc.read` a read of the
-whole document from the renderer, which #268 took away with what it measured.
+whole document from the renderer, which the move to the server took away with what it measured.
 
 ### Now: the documents on the app's server
 
-The same machine on 2026-12-27, with #268: two runs, lowest and highest value.
+The same machine on 2026-12-27, with the documents on the server: two runs, lowest and highest value.
 
 | Measurement | 1k-many | 1k-few | 5k-many | 5k-few | 20k-many | 20k-few |
 |---|---:|---:|---:|---:|---:|---:|
@@ -147,25 +148,26 @@ The same machine on 2026-12-27, with #268: two runs, lowest and highest value.
 
 ### Budgets exceeded
 
-The first two lines and `setStyles.canvasMs` were there before #268, which put the second under its budget. The third
-is now exceeded in most runs, by less than 6 ms.
+The first two lines and `setStyles.canvasMs` were there before the documents moved to the server, which put the second
+under its budget. The third is now exceeded in most runs, by less than 6 ms.
 
 | Budget | Measured | Since |
 |---|---|---|
-| `1k-many`, `1k-few` · `open.paintedMs`, 224 | 232 to 266, every run | #249 |
-| `20k-few` · `setStyles.answerMs`, 33 | 96 to 103, every run; 8 with #268 | `8b8f9f9`, #273: the answer comes after the long frame, no longer before |
-| `5k-many` 24, `5k-deep` 32, `5k-shadows` 28 · `setStyles.canvasMs` | over by about 5 ms at most, in one run of several | less than one frame; `5k-many` and `5k-shadows` also missed it on `445f96e` without this change |
+| `1k-many`, `1k-few` · `open.paintedMs`, 224 | 232 to 266, every run | before the move; the cause is not known yet (#9) |
+| `20k-few` · `setStyles.answerMs`, 33 | 96 to 103, every run; 8 since the move | a change before the move made the answer come after the long frame, no longer before |
+| `5k-many` 24, `5k-deep` 32, `5k-shadows` 28 · `setStyles.canvasMs` | over by about 5 ms at most, in one run of several | less than one frame; `5k-many` and `5k-shadows` also missed it before the move |
 
-### Reading it with the open performance issues
+### What to know when reading it
 
-- **#242**: a small request that read the whole document paid `ipc.read.totalMs`, about 165 ms at 20,000 nodes. The
+- **Small requests**: one that read the whole document paid `ipc.read.totalMs`, about 165 ms at 20,000 nodes. The
   server holds the session, so there is no such message.
-- **#243**: after a save, the whole file is parsed again to record its images, about 80 ms at 20,000 nodes. No line above
+- **After a save**, the whole file is parsed again to record its images, about 80 ms at 20,000 nodes. No line above
   shows it. It no longer blocks the window's process, but it does block the server's, and so the other documents.
   Reading a file parses it once.
-- **#248**: a gesture copies its history at every step. `drag` moves one artboard 40 times, too few to show it: do not
-  read `drag` as proof that long or multiple drags are fast.
-- **#249**: compare `open.paintedMs` of the 1k files with the values above, not with their budget.
+- **Long drags**: a gesture copies its history at every step. `drag` moves one artboard 40 times, too few to show it: do
+  not read `drag` as proof that long or multiple drags are fast.
+- **Opening a small design** is over its budget (#9): compare `open.paintedMs` of the 1k files with the
+  values above, not with their budget.
 
 The slow frames of `20k-few` (93 ms a key, 117 to 133 ms a drag) were not profiled. Its artboards hold 10,000 nodes
 each, so layout is the likely cost, and moving the documents would not change it. A new host is compared on the same
@@ -173,8 +175,8 @@ machine, against these values, one run at a time: two at once distort each other
 
 ## The document service
 
-`createDocumentService` (`packages/server/src/document-service.ts`, #262) holds the documents of one environment, for
-any host: `agentdesign serve`, and the server of the desktop app (#268), which has no other path. It has no file system,
+`createDocumentService` (`packages/server/src/document-service.ts`) holds the documents of one environment, for
+any host: `agentdesign serve`, and the server of the desktop app, which has no other path. It has no file system,
 no network and no window: a host gives it what it read, and the functions that read and save a file.
 
 - **One session and one queue a document** (`document.ts`). Agents' calls, a person's (`human`) and the saves run one
@@ -185,7 +187,8 @@ no network and no window: a host gives it what it read, and the functions that r
   each time it is read from its file again: a session is then a new one, and everything of the former one ends (writes
   under way, transactions, waits). Both, with the service's ID, make the token of `DocumentHost.current`. Its path is
   only where its file is. A document with changes not on disk is never read again over them. The IDs last as long as
-  the service: nothing keeps them on disk yet (#270).
+  the service: nothing keeps them on disk. The remote server names a design by another ID, which its database
+  keeps (below).
 - **Views.** Closing one, the last one too, closes no document. Closing the document does, for everyone.
 - **Open or cached.** A document is open while a view shows it, or once an agent opened it or used it. Otherwise it is
   cached: its session stays, so a page loaded again finds its history, and a call reaches it by its `file` only. It is
@@ -198,12 +201,12 @@ no network and no window: a host gives it what it read, and the functions that r
   at once and `lastSave` tells how the save went, and ending the service gives the documents it could not save. A file
   that was only read is never written. The app uses the second, so the trace runs it; `serve` uses the first.
 
-- **A person's gesture holds agents' writes** (`reservation.ts`, #267): they wait, 5 s at most, then get `busy` and
+- **A person's gesture holds agents' writes** (`reservation.ts`): they wait, 5 s at most, then get `busy` and
   never land. Reads do not wait. What the gesture made comes as one edit: `shared-editing.md`.
 
 ## The views over a network
 
-A view of a document that lives on a host (#265). The messages, their validators and the addresses are in
+A view of a document that lives on a host. The messages, their validators and the addresses are in
 `packages/core/src/sync-protocol.ts`, the client in `sync-client.ts` beside it, the same in Electron, in a browser and in
 tests: `connectDocument` (`packages/ui/src/sync.ts`) gives it the network of a page. The host's side is
 `packages/server/src/sync-hub.ts`, its sockets and HTTP answers `sync-http.ts`. `agentdesign serve` has it, on the port
@@ -248,14 +251,14 @@ IPC of their window (both below).
   for a remote one, whose views and resources are then its own. Its access is asked again before each message, each way.
 
 - **One view edits at a time**, and `take-over` makes it another; the rest only follow. What the person does shows before
-  the answer, and gestures hold agents' writes: `shared-editing.md` (#267).
+  the answer, and gestures hold agents' writes: `shared-editing.md`.
 
 - **`state` says what no change holds**: where the file is, whether there is something to undo, a save that failed, the
   artboards agents work on, the comments they claimed, and those one can take back the work of.
 
 ## The server with no window
 
-`agentdesign serve <folder>` (#260, `packages/server`) is a prototype: one folder, loopback only, no Electron.
+`agentdesign serve <folder>` (`packages/server`) is a prototype: one folder, loopback only, no Electron.
 
 ```sh
 bun run install-browser      # once per machine: headless Chromium, about 300 MB, in Playwright's cache
@@ -284,12 +287,12 @@ bun run smoke:serve          # the end-to-end test: that build, a real MCP clien
 
 ### The page in a browser
 
-`http://127.0.0.1:<port>/` is the app's own renderer (#266): one entry (`packages/ui/src/main.ts`), one build
+`http://127.0.0.1:<port>/` is the app's own renderer: one entry (`packages/ui/src/main.ts`), one build
 (`dist/renderer`), the same scene, panels and dialogs. With the preload's bridge it is the app; without, it is
 `browser.ts`, a client of the views above. What differs is given to the renderer, never asked by a component of where it
 runs: `capabilities.ts` (has it a menu and file dialogs) and `resources.ts` (where a hash is loaded from).
 
-- **It edits**, one page at a time (#267): the canvas, the text, the layers, the properties, the comments. Only the page the
+- **It edits**, one page at a time: the canvas, the text, the layers, the properties, the comments. Only the page the
   server handed out may: a WebSocket whose `Origin` is another's is refused. What the design did not take stays in a
   bar over it until the person makes it again or drops it (`shared-editing.md`).
 - **Each page has its own tabs, camera and selection.** Its tabs live in its session storage and its document in the
@@ -312,7 +315,7 @@ installed: a page cannot tell.
 
 ## The app and its server
 
-The window has no document (#268): each tab is a page of the views above, and everything else, the history, the agents,
+The window has no document: each tab is a page of the views above, and everything else, the history, the agents,
 the library, the fonts, Home's list, is on a server. There is no other path: the session in the window is gone.
 
 ```
@@ -385,13 +388,14 @@ bun run rehearse ~/designs/shop.opendesign    # on a copy: the app's server → 
 It writes at each step, tries to write where it must be refused, changes the file in between once, and compares the
 design at the end with the first. The smoke test does it with the real window and the built `agentdesign serve`.
 
-**To the former app.** Neither the file, the library nor Home's record changed of format, so going back to the build before
-#268 is closing this one and starting the other on the same files. Done by hand on 2026-12-27 with the build of
-`fbc8da5`, on a design with an image and one data folder: this build wrote it, that one opened it, found the image,
-rendered it and wrote it, and this one had it again with every change. Since the app is named agentdesign, the two have a
-data folder each: with both closed, first copy `assets`, `fonts` and `projects.json` from `agentdesign` to `Electron`.
+**To the former app.** Neither the file, the library nor Home's record changed of format, so going back to a build that
+still had the documents in its window is closing this one and starting the other on the same files. Done by hand on
+2026-12-27 with the last such build, on a design with an image and one data folder: this build wrote it, that one opened
+it, found the image, rendered it and wrote it, and this one had it again with every change. Since the app is named
+agentdesign, the two have a data folder each: with both closed, first copy `assets`, `fonts` and `projects.json` from
+`agentdesign` to `Electron`.
 
-### For the packaging (#68)
+### For the packaging
 
 `dist/app-server.mjs` is one file with no native module, run by `utilityProcess.fork` on Electron's own Node: a packaged app
 needs no other Node, the fuse that turns off `ELECTRON_RUN_AS_NODE` does not concern it, and it can be read
@@ -400,7 +404,7 @@ from the ASAR. It gets every folder from the main process (`AppHostSettings`), s
 
 ## The remote server
 
-`agentdesign serve --remote <data folder> --url https://design.example.com` (#269) serves projects to agents and people of
+`agentdesign serve --remote <data folder> --url https://design.example.com` serves projects to agents and people of
 other machines. It is off unless started so, listens on 127.0.0.1 only, and leaves the TLS to a proxy on the machine
 (Tailscale, Cloudflare: [self-hosting.md](self-hosting.md) installs it, with backups, upgrades and the move of a project).
 `packages/server/src/serve-remote.ts` has the rules, `remote.test.ts` what each must refuse.
@@ -466,7 +470,7 @@ one identity for each person in the history, which says "human" for all.
 
 ## Files: what is guaranteed
 
-The app and `agentdesign serve` save through the same code (#263, `packages/server/src/save-design.ts`). The
+The app and `agentdesign serve` save through the same code (`packages/server/src/save-design.ts`). The
 `.opendesign` file is the only copy that counts: no database, no second writable copy.
 
 - **A file is always complete.** The new text is written and flushed beside it, then renamed over it. A crash at any
@@ -513,7 +517,7 @@ What no file system operation available in Node can give, and so is **not** guar
 ### The renderer
 
 The six tools that render (`screenshot`, `render_modes`, `render_breakpoints`, `get_computed_styles`,
-`get_accessibility_tree`, `lint`) run on the headless Chromium that `playwright-core` pins (#264). The page is the
+`get_accessibility_tree`, `lint`) run on the headless Chromium that `playwright-core` pins. The page is the
 app's (`exportRenderPage`), and so is what is asked of it once it is loaded (`packages/server/src/page.ts`, which the
 render window of the app runs too). A render is of the revision read when the tool was called, staged changes
 included, and holds no write back.
@@ -542,24 +546,26 @@ service: `serve` has none yet. CI runs it. What the two may differ by
 
 ## Package dependencies
 
-Decided with #268: the app's fonts, thumbnails, Home's list and activity of agents moved from `desktop` to `server`, and
-the marks of agents from `ui` to `core`. No dependency changed.
+Decided when the app's documents moved to its server: the app's fonts, thumbnails, Home's list and activity of agents
+moved from `desktop` to `server`, and the marks of agents from `ui` to `core`. No dependency changed.
 
-Decided with #266: `ui` keeps one entry and one build, and the server is given its folder as a path: it imports nothing of
-`ui`. No dependency changed.
+Decided for the page in a browser: `ui` keeps one entry and one build, and the server is given its folder as a path: it
+imports nothing of `ui`. No dependency changed.
 
-Decided with #265: `ws` in `packages/server`, since Node has no WebSocket server; the protocol and its client in `core`,
-with the network passed in, so that `core` keeps no DOM and no Node.
+Decided for the views over a network: `ws` in `packages/server`, since Node has no WebSocket server; the protocol and its
+client in `core`, with the network passed in, so that `core` keeps no DOM and no Node.
 
-Decided with #262: the command queue and the session of a document live in `packages/server`. No dependency changed.
+Decided for the document service: the command queue and the session of a document live in `packages/server`. No dependency
+changed.
 
-Decided with #260: the server package, `desktop` depending on it for the code both use (atomic writes, reading files,
-the reading of what CDP answers), and the browser. With #263: the save path, bundles, image library and its cleanup,
-now in the server package, with no new dependency. The rest is what the next issues will ask for. As today, a change
-to the table in `AGENTS.md`, to `lib` or `types` in a `tsconfig.json`, to the dependencies of a package or to the lint needs the
-owner's approval **before** it is written.
+Decided for `agentdesign serve`: the server package, `desktop` depending on it for the code both use (atomic writes,
+reading files, the reading of what CDP answers), and the browser. The save path, bundles, the image library and its
+cleanup are in the server package too, with no new dependency.
 
-| Package | Role | Would depend on |
+A change to the table in `AGENTS.md`, to `lib` or `types` in a `tsconfig.json`, to the dependencies of a package or to the
+lint needs the owner's approval **before** it is written.
+
+| Package | Role | May depend on |
 |---|---|---|
 | `packages/core` | unchanged | nothing |
 | `packages/mcp` | tools, transports, the shared trace | `core`, Node |

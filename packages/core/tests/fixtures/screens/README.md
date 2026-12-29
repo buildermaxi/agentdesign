@@ -1,6 +1,6 @@
 # Reference screens
 
-Five screens written for the CSS subset's second wave (#56), with inline styles only and the
+Five screens written for the CSS subset's second wave, with inline styles only and the
 supported tags only. They are ours, not copies of an existing product.
 
 - `core` checks that each one imports with no diagnostic (`tests/css-subset.test.ts`).
