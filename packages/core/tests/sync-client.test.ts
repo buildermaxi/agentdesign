@@ -481,6 +481,8 @@ describe("the link", () => {
   test("ends for good when it is refused, but for a host that is stopping", async () => {
     socket().events.opened();
     tell({ type: "refused", reason: "unavailable", message: "" });
+    // It was reached: the network is not what fails.
+    expect(client.status).toEqual({ state: "connecting", stuck: "text" });
     pass(1_000);
     expect(sockets).toHaveLength(2);
     socket().events.opened();

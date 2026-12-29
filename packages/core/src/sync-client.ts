@@ -351,7 +351,8 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
         if (!own.welcomed) welcome(own, message);
         return;
       case "refused":
-        if (message.reason === "unavailable") relink();
+        // It was reached: only the document is not to be had, for now.
+        if (message.reason === "unavailable") relink("text");
         else end({ state: "failed", reason: message.reason, message: message.message });
         return;
       case "closed":

@@ -126,7 +126,7 @@ export type BrowserView = {
   readonly refused: boolean;
   /** The access that had ended is back: what stopped with it goes on. */
   renew(): void;
-  /** The access ended: the designs shown ask nothing more of the server until `renew`. */
+  /** The access ended: nothing more is asked of the server until `renew`. */
   pause(): void;
 };
 
@@ -557,11 +557,14 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     copy: (text: string) => copyText(view, text),
   };
 
+  /** The access ended: nothing is asked with it again. */
+  let paused = false;
   /** The last list was refused, to who may not have it. */
   let noAccess = false;
 
   /** Reads a list of the server, `undefined` when it does not answer; says so until it does. */
   async function read(list: HostList): Promise<unknown> {
+    if (paused) return undefined;
     const answer = await get(hostListPath(list)).catch(() => null);
     noAccess = answer?.status === 401 || answer?.status === 404;
     const elsewhere = answer !== null && answer.status >= 300 && answer.status < 400;
@@ -722,6 +725,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   view.addEventListener("hashchange", goToAddress);
   // Another network, or the machine woke: a link that seems fine may be dead, and one that waits need not.
   view.addEventListener("online", () => {
+    if (paused) return;
     for (const { following } of tabs) following.shared.client.retry();
     if (active === null) void readFiles();
   });
@@ -773,6 +777,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       return tabs.some(lostAccess);
     },
     renew() {
+      paused = false;
       for (const tab of tabs) {
         if (lostAccess(tab)) tab.following.renew();
         else retryLink(tab);
@@ -785,6 +790,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       if (active === null) void readFiles();
     },
     pause() {
+      paused = true;
       for (const { following } of tabs) following.shared.client.pause();
     },
   };

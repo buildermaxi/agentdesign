@@ -9,6 +9,7 @@ import {
   type SyncStatus,
 } from "@opendesign/core";
 import { expect, spyOn, test } from "bun:test";
+import { FILES_EVERY_MS } from "../src/browser.ts";
 import { QUIET_LINK_MS } from "../src/following.ts";
 import { AGAIN_MS, type Ask, startRemotePage } from "../src/remote-page.ts";
 import { manualTimers, page, settle } from "./helpers.ts";
@@ -418,11 +419,14 @@ test("a session that ended is asked about no more: what is said in the form stay
   await v.signIn(CODE);
   expect(v.problem()).toBe("This code was used already.");
   const { length } = v.asks;
+  // Another network is no other session.
+  v.window.dispatchEvent(new v.window.Event("online"));
   for (let i = 0; i < 10; i++) {
     v.clock.advance(AGAIN_MS);
     // oxlint-disable-next-line no-await-in-loop -- one look after the other
     await settle();
   }
+  expect(v.links[0]!.asked).toEqual(["pause"]);
   expect(v.asks).toHaveLength(length);
   expect(v.problem()).toBe("This code was used already.");
 
@@ -437,6 +441,31 @@ test("a session that ended is asked about no more: what is said in the form stay
   expect(v.gate()).toBeNull();
   expect(v.links[0]!.asked).toEqual(["pause", "retry"]);
   expect(v.links).toHaveLength(1);
+});
+
+test("Home reads nothing more once the session ended, until someone signs in", async () => {
+  const v = visit(PAGE, { signedIn: ANN });
+  await settle();
+  v.server.session = null;
+  const later = async () => {
+    v.clock.advance(FILES_EVERY_MS);
+    await settle();
+  };
+  await later();
+  expect(v.problem()).toContain("Your session ended");
+  const { length } = v.reads;
+  await later();
+  await later();
+  v.window.dispatchEvent(new v.window.Event("online"));
+  v.window.dispatchEvent(new v.window.Event("focus"));
+  v.window.document.dispatchEvent(new v.window.Event("visibilitychange"));
+  await later();
+  expect(v.reads).toHaveLength(length);
+  await v.signIn(TOKEN);
+  expect(v.reads.slice(length)).toContain("/sync/files");
+  const back = v.reads.length;
+  await later();
+  expect(v.reads.length).toBeGreaterThan(back);
 });
 
 test("a proxy that asks for its own sign-in first is said in place of the form, then the form", async () => {

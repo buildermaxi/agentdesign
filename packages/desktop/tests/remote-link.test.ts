@@ -33,7 +33,9 @@ let state: {
   service: string | null;
   schema: number;
   /** What a proxy answers in place of a server that is down. */
-  down: number | null;
+  down: number | "silent" | null;
+  /** It does not say whose the token is. */
+  unsure: boolean;
 };
 let server: Server;
 let port: number;
@@ -46,6 +48,7 @@ let links: ReturnType<typeof createRemoteLink>[];
 function answer(req: IncomingMessage, res: ServerResponse): void {
   asked.push(req);
   if (dead.has(req.socket)) return;
+  if (state.down === "silent") return;
   if (state.down !== null) return void res.writeHead(state.down).end("<h1>Bad gateway</h1>");
   const give = (status: number, body: string) =>
     res.writeHead(status, { "content-type": "application/json" }).end(body);
@@ -58,6 +61,7 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   if (person === undefined) return void give(401, refusal("Not signed in."));
   const projects = state.granted ? [{ id: "5a0b", name: "Shop", writes: true }] : [];
   if (req.url === SESSION_PATH) {
+    if (state.unsure) return void give(500, "{}");
     const expiresAt = "2027-01-27T12:00:00.000Z";
     return void give(200, JSON.stringify({ ...person, expiresAt, projects }));
   }
@@ -104,6 +108,7 @@ beforeEach(async () => {
     service: null,
     schema: SCHEMA_VERSION,
     down: null,
+    unsure: false,
   };
   dead = new Set();
   [asked, streams, links] = [[], [], []];
@@ -348,6 +353,66 @@ test("as the machine wakes the server is looked at on new connections, not on th
   expect([one.told.changed, one.told.reached.length]).toEqual([[], 2]);
 });
 
+test("a look from before the machine slept says nothing after, nor ends the ones since", async () => {
+  state.down = "silent";
+  const one = link("od_ann", { retryMs: 40 });
+  void one.start();
+  await until(() => asked.length === 1);
+  state.down = 503;
+  one.wake();
+  await until(() => one.told.away.length === 1);
+  asked[0]!.socket.destroy();
+  await until(() => asked.length > 3);
+  expect(one.told.away.map((away) => away?.step)).toEqual(["server"]);
+  state.down = null;
+  await until(() => one.now !== null);
+  expect(one.told.reached).toEqual([false]);
+});
+
+test("as the machine wakes while someone signs in, that goes on alone", async () => {
+  state.down = "silent";
+  const one = link();
+  await one.start();
+  const signing = one.signIn("od_ann");
+  await until(() => asked.length === 1);
+  state.down = null;
+  one.wake();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  asked[0]!.socket.destroy();
+  await signing;
+  // On a link of before, it is lost, and says so once.
+  expect(one.now).toBeNull();
+  expect(one.told.asks.at(-1)?.message).toContain("does not answer");
+  expect(one.told.reached).toEqual([]);
+  await one.signIn("od_ann");
+  expect(one.told.kept).toBe("od_ann");
+  expect(one.told.reached).toEqual([false]);
+});
+
+test("one that does not say who is signed in is there all the same", async () => {
+  state.unsure = true;
+  const one = link("od_ann");
+  void one.start();
+  await until(() => one.told.away.length === 1);
+  expect(one.told.away[0]?.step).toBe("server");
+  expect(one.told.away[0]?.message).toContain("does not say who is signed in. It is asked again.");
+  state.unsure = false;
+  await until(() => one.now !== null);
+});
+
+test("a server that nothing brings to is of the network, whatever it said before", async () => {
+  state.down = 503;
+  const one = link("od_ann");
+  void one.start();
+  await until(() => one.told.away.at(-1)?.step === "server");
+  await stop();
+  await until(() => one.told.away.at(-1)?.step === "network");
+  await listen(port);
+  state.down = null;
+  await until(() => one.now !== null);
+  expect(one.told.away.at(-1)).toBeNull();
+});
+
 test("once the credential is refused nothing more is asked, not even as the machine wakes", async () => {
   state.tokens = {};
   const one = link("od_ann");
@@ -363,13 +428,21 @@ test("once the credential is refused nothing more is asked, not even as the mach
 test("the first step that fails is the one said, with since when, and no secret", async () => {
   // All of them fail: each is said once the one before it is there.
   const { tokens } = state;
-  state = { tokens: {}, granted: false, service: "s3cret", schema: SCHEMA_VERSION + 1, down: 502 };
+  state = {
+    tokens: {},
+    granted: false,
+    service: "s3cret",
+    schema: SCHEMA_VERSION + 1,
+    down: 502,
+    unsure: false,
+  };
   let headers: Record<string, string> = { "cf-access-client-secret": "wr0ng" };
   const one = link("od_ann", { headers: () => headers });
   const start = Date.now();
   void one.start();
   const step = (name: string) => until(() => one.told.away.at(-1)?.step === name);
-  await step("network");
+  // What is in front of it answers: the network is there.
+  await step("server");
   expect(one.told.away[0]?.message).toContain("does not answer: HTTP 502.");
   const since = Date.parse(one.told.away[0]!.since);
   expect(since).toBeGreaterThanOrEqual(start);
