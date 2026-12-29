@@ -1,4 +1,4 @@
-import { SESSION_PATH, SYNC_PATH } from "@opendesign/core";
+import { INVITATION_PATH, SESSION_PATH, SYNC_PATH } from "@opendesign/core";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 
@@ -68,7 +68,7 @@ export function pageSecurityPolicy(origin: string, remote?: { project: string | 
   const views = project === null ? "" : `${origin}${project}${SYNC_PATH}/`;
   const connects = [
     ...(views === "" ? [] : [views, views.replace(/^http/, "ws")]),
-    ...(remote === undefined ? [] : [`${origin}${SESSION_PATH}`]),
+    ...(remote === undefined ? [] : [`${origin}${SESSION_PATH}`, `${origin}${INVITATION_PATH}`]),
   ];
   return [
     "default-src 'none'",

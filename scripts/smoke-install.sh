@@ -56,12 +56,18 @@ env PATH=/usr/local/bin:/usr/bin:/bin bash -eu "$work/guide" | tee "$work/up"
 export PATH="$HOME/.local/bin:$PATH"
 [ "$(agentdesign --version)" = 0.0.1 ] || die "not 0.0.1"
 agentdesign status
-person="$(grep -oE 'od_person_[A-Za-z0-9_-]{43}' "$work/up")"
+link="$(grep -oE "$url/projects/[0-9a-f]+#code=[0-9A-Z-]+" "$work/up")"
 agentdesign status
 
 step "The person signs in, and an agent draws and looks"
-code="$(curl -s -o /dev/null -w '%{http_code}' -H "Origin: $url" --json "{\"token\":\"$person\"}" "$url/auth/session")"
-[ "$code" = 200 ] || die "signing in answered $code"
+sign_in() { # <attempt>
+  curl -s -o /dev/null -w '%{http_code}' -H "Origin: $url" \
+    --json "{\"code\":\"${link#*#code=}\",\"attempt\":\"$1\"}" "$url/auth/session"
+}
+one="$(printf 'a%.0s' $(seq 43))"
+[ "$(sign_in "$one")" = 200 ] || die "the code of \`up\` signs no one in"
+[ "$(sign_in "$one")" = 200 ] || die "the same browser is refused what it was given"
+[ "$(sign_in "${one}b")" = 401 ] || die "the code works twice"
 agentdesign invite claude --agent | tee "$work/agent"
 agent="$(grep -oE 'od_agent_[A-Za-z0-9_-]{43}' "$work/agent" | head -1)"
 mcp="$(grep -oE "$url/projects/[0-9a-f]+/mcp" "$work/agent" | head -1)"
@@ -79,7 +85,7 @@ grep -q '"type":"image"' "$work/shot" || die "no screenshot: $(head -c 600 "$wor
 
 step "Up again changes no access"
 agentdesign up | tee "$work/again"
-if grep -q od_person_ "$work/again"; then die "a second token was given"; fi
+if grep -q '#code=' "$work/again"; then die "a second code was given"; fi
 
 step "Update to 0.0.2, not to 0.0.3, and back"
 latest 0.0.2

@@ -5,12 +5,14 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { openAccessStore } from "../src/access-store.ts";
+import { readCode } from "@opendesign/core";
+import { type Identity, openAccessStore } from "../src/access-store.ts";
 import { installedCommand } from "../src/installed-command.ts";
 import type { InstalledSystem, Ran } from "../src/installed-system.ts";
 
 const NAME = "box.tail1234.ts.net";
 const TOKEN = /od_(?:person|agent)_[\w-]{43}/;
+const CODE = /Code {2}([0-9A-Z]{4}-[0-9A-Z]{4}-[0-9A-Z]{4})\n/;
 
 let base: string;
 let system: InstalledSystem;
@@ -115,7 +117,15 @@ function store<T>(use: (store: ReturnType<typeof openAccessStore>) => T): T {
   }
 }
 
-test("`up` starts the server on the tailnet, and gives its owner one token that works", async () => {
+/** Signs in a device with the code in `text`. */
+function signIn(text: string): Identity {
+  const code = readCode(CODE.exec(text)?.[1] ?? "") ?? "";
+  const accepted = store((opened) => opened.accept(code, null, "browser"));
+  if (!accepted.ok) throw new Error(`The code is ${accepted.reason}: ${text}`);
+  return accepted.identity;
+}
+
+test("`up` starts the server on the tailnet, and gives its owner one code that works", async () => {
   const { code, text } = await run("up");
   expect(text).toContain(`agentdesign runs at https://${NAME}\n`);
   expect(code).toBe(0);
@@ -124,19 +134,20 @@ test("`up` starts the server on the tailnet, and gives its owner one token that 
     `ExecStart=${system.home}/current/node ${system.home}/current/serve.mjs ` +
       `--remote ${system.home}/data --url https://${NAME} --port 7431\n`,
   );
-  const token = TOKEN.exec(text)?.[0] ?? "";
-  store((opened) => {
-    const identity = opened.authenticate(token);
-    expect(identity?.principal).toMatchObject({ kind: "person", name: "ann" });
-    const [project] = opened.projects();
-    expect(project?.folder).toBe(join(base, "designs"));
-    expect(identity && opened.roleOf(identity, project?.id ?? "")).toBe("write");
-  });
+  const [project] = store((opened) => opened.projects());
+  const link = `https://${NAME}/projects/${project?.id}#code=${CODE.exec(text)?.[1]}`;
+  expect(text).toContain(`Link  ${link}\n`);
+  expect(text).not.toMatch(TOKEN);
+  const identity = signIn(text);
+  expect(identity.principal).toMatchObject({ kind: "person", name: "ann" });
+  expect(project?.folder).toBe(join(base, "designs"));
+  expect(store((opened) => opened.roleOf(identity, project?.id ?? ""))).toBe("write");
   expect((await run("status")).code).toBe(0);
 
   const again = await run("up");
   expect(again.code).toBe(0);
-  expect(again.text).not.toMatch(TOKEN);
+  expect(again.text).not.toMatch(CODE);
+  expect(again.text).not.toContain("No one is signed in");
   expect(store((opened) => opened.credentials())).toHaveLength(1);
   expect([...served.keys()]).toEqual([443]);
 });
@@ -169,19 +180,26 @@ test.each([
   expect(await fs.readdir(system.home)).toEqual(["versions"]);
 });
 
-test("Tailscale refuses the user: the command that lets it is given, and no token is lost", async () => {
+test("Tailscale refuses the user: the command that lets it is given, and no code is lost", async () => {
   tailscale.allowed = false;
   const refused = await run("up");
   expect(refused.code).toBe(1);
   expect(refused.text).toContain("sudo tailscale set --operator=ann");
-  expect(refused.text).not.toMatch(TOKEN);
+  expect(refused.text).not.toMatch(CODE);
   tailscale.allowed = true;
-  expect((await run("up")).text).toMatch(TOKEN);
+  expect((await run("up")).text).toMatch(CODE);
 });
 
 test("an address of one's own needs no Tailscale, is kept, and can be left", async () => {
   tailscale.installed = false;
   expect((await run("up", "--url", "http://design.example.com")).code).toBe(2);
+  const link = "https://design.example.com/projects/0123abcd#code=4HN8-0VC5-RJ2D";
+  for (const args of [["up", "--url", link], [link], ["access", "revoke", link]]) {
+    // oxlint-disable-next-line no-await-in-loop -- one command after the other
+    const { code, text } = await run(...args);
+    expect(code).not.toBe(0);
+    expect(text).not.toContain("4HN8");
+  }
   expect((await run("up", "--url", "https://design.example.com/")).code).toBe(0);
   expect((await run("up")).text).toContain("runs at https://design.example.com\n");
   expect(await unit()).toContain("--url https://design.example.com ");
@@ -211,7 +229,7 @@ test("a server that does not start is said with its log, and no address leads to
   const { code, text } = await run("up");
   expect(code).toBe(1);
   expect(text).toContain("why it did not start");
-  expect(text).not.toMatch(TOKEN);
+  expect(text).not.toMatch(CODE);
   expect([...served]).toEqual([]);
 });
 
@@ -229,30 +247,48 @@ test("a server that would stop at the sign-out is said", async () => {
   expect((await run("status")).code).toBe(1);
 });
 
-test("`invite` gives a person and an agent what they need, and a new token gives no new right", async () => {
+test("`invite` gives a person and an agent what they need, and a new code gives no new right", async () => {
   expect((await run("invite", "Ann")).text).toContain("agentdesign up");
   await run("up");
   const project = store((opened) => opened.projects())[0]?.id ?? "";
-  const person = await run("invite", "Bob", "--read", "--days", "5");
-  expect(person.text).toContain(`https://${NAME}/projects/${project}\n`);
+  const person = await run("invite", "Bob", "--read", "--days", "5", "--expires", "24h");
+  expect(person.text).toContain(`Link  https://${NAME}/projects/${project}#code=`);
+  expect(person.text).toContain("Bob may read the project Designs");
+  expect(person.text).toContain("signed in for 5 days");
   const agent = await run("invite", "claude", "--agent");
   const token = TOKEN.exec(agent.text)?.[0];
+  expect(agent.text).not.toMatch(CODE);
   expect(agent.text).toContain(
     `claude mcp add --transport http agentdesign https://${NAME}/projects/${project}/mcp ` +
       `--header "Authorization: Bearer ${token}"`,
   );
-  const roles = () => {
-    const identities = [person, again].map(({ text }) => TOKEN.exec(text)?.[0] ?? "");
-    return store((opened) =>
-      identities.map((each) => {
-        const identity = opened.authenticate(each);
-        return identity && opened.roleOf(identity, project);
-      }),
-    );
-  };
   const again = await run("invite", "Bob");
-  expect(roles()).toEqual(["read", "read"]);
-  expect(store((opened) => opened.principals())).toHaveLength(3);
+  const [first, second] = [signIn(person.text), signIn(again.text)];
+  store((opened) => {
+    expect([first, second].map((each) => opened.roleOf(each, project))).toEqual(["read", "read"]);
+    expect(opened.principals()).toHaveLength(3);
+    // Each device ends alone.
+    opened.revoke(first.credentialId);
+    expect([first, second].map((each) => opened.roleOf(each, project))).toEqual([null, "read"]);
+  });
+});
+
+test("`invite` says what is wrong with how long it is asked for, and gives nothing", async () => {
+  await run("up");
+  const before = store((opened) => opened.invitations());
+  for (const wrong of [
+    ["--expires", "8d"],
+    ["--expires", "soon"],
+    ["--days", "0"],
+    ["--agent", "--expires", "5m"],
+  ]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other: `said` is one
+    const { code, text } = await run("invite", "Bob", ...wrong);
+    expect(code).toBe(2);
+    expect(text).toContain(wrong.includes("--days") ? "--days" : "--expires");
+  }
+  expect(store((opened) => opened.invitations())).toEqual(before);
+  expect(store((opened) => opened.principals())).toHaveLength(1);
 });
 
 test("`invite` asks which project when there are several", async () => {
@@ -282,7 +318,7 @@ test("`uninstall` leaves the designs, the accesses, and a command that is not it
 });
 
 test("an access that ended stays ended: `up` gives one the first time alone", async () => {
-  await run("up");
+  signIn((await run("up")).text);
   await fs.mkdir(join(base, "accounts"));
   await run("access", "project", "add", "Accounts", join(base, "accounts"));
   const revoke = () =>
@@ -291,11 +327,11 @@ test("an access that ended stays ended: `up` gives one the first time alone", as
   const before = (await run("access", "list")).text;
   const { code, text } = await run("up");
   expect(code).toBe(0);
-  expect(text).not.toMatch(TOKEN);
+  expect(text).not.toMatch(CODE);
   expect(text).toContain("agentdesign invite ann");
   expect((await run("access", "list")).text).toBe(before);
   await run("access", "remove", "ann");
-  expect((await run("up")).text).not.toMatch(TOKEN);
+  expect((await run("up")).text).not.toMatch(CODE);
   expect(store((opened) => opened.principals())).toEqual([]);
 });
 
@@ -340,7 +376,7 @@ test.each([
   await (text === undefined ? fs.rm(file) : fs.writeFile(file, text));
   const again = await run("up");
   expect(again.text).toContain(`runs at https://${NAME}\n`);
-  expect(again.text).not.toMatch(TOKEN);
+  expect(again.text).not.toMatch(CODE);
   expect([...served]).toEqual([[443, { "/": { Proxy: "http://127.0.0.1:7500" } }]]);
   await (text === undefined ? fs.rm(file) : fs.writeFile(file, text));
   expect((await run("uninstall")).code).toBe(0);
@@ -393,7 +429,7 @@ test("`up --folder` can be run again as it was", async () => {
   const folder = join(base, "work");
   expect((await run("up", "--folder", folder)).code).toBe(1);
   tailscale.allowed = true;
-  expect((await run("up", "--folder", folder)).text).toMatch(TOKEN);
+  expect((await run("up", "--folder", folder)).text).toMatch(CODE);
   expect((await run("up", "--folder", join(base, "other"))).code).toBe(2);
 });
 

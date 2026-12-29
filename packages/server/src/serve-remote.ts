@@ -10,9 +10,14 @@ import {
 } from "@opendesign/mcp";
 import {
   type Account,
+  DEVICE_PATH,
   HOST_EVENTS_PATH,
   hostActionPath,
+  INVITATION_PATH,
+  type InvitationRefusal,
+  type InvitationView,
   projectPath,
+  readCode,
   SESSION_PATH,
   SYNC_PATH,
   SYNC_SOCKET_PATH,
@@ -23,6 +28,7 @@ import type { Duplex } from "node:stream";
 import {
   type AccessStore,
   authorOf,
+  type Device,
   type Identity,
   openAccessStore,
   type Role,
@@ -44,6 +50,7 @@ import {
   readPageFiles,
   withSignIn,
 } from "./page-files.ts";
+import { readPublicUrl } from "./public-url.ts";
 import {
   openRemoteProject,
   type RemoteProject,
@@ -83,7 +90,7 @@ export type RunningRemoteService = {
 
 /** A session of a browser. `__Host-`: over TLS alone, for this very host, and no other sets it. */
 const SESSION_COOKIE = "__Host-agentdesign";
-/** The longest `POST /auth/session` body: a token, and little else. */
+/** The longest body of a request to sign in: a token or a code, and little else. */
 const MAX_SIGN_IN_BYTES = 4096;
 /** The longest request to the MCP. */
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
@@ -131,10 +138,18 @@ class Refusal {
   readonly status: number;
   readonly message: string;
   readonly headers: Readonly<Record<string, string>>;
-  constructor(status: number, message: string, headers: Record<string, string> = {}) {
+  /** Why a code gave nothing, for a client to tell. */
+  readonly reason: InvitationRefusal | undefined;
+  constructor(
+    status: number,
+    message: string,
+    headers: Record<string, string> = {},
+    reason?: InvitationRefusal,
+  ) {
     this.status = status;
     this.message = message;
     this.headers = headers;
+    this.reason = reason;
   }
 }
 
@@ -142,6 +157,21 @@ const NOT_SIGNED_IN = () =>
   new Refusal(401, "No valid credential: it is missing, unknown, expired or revoked.", {
     "www-authenticate": "Bearer",
   });
+/**
+ * Said as it is, unlike a token that is refused: whoever has all of a code was given it, and has to
+ * know whether to ask for another, or that someone else used it.
+ */
+const NOT_INVITED = (reason: InvitationRefusal) =>
+  new Refusal(401, WHY_NOT_INVITED[reason], {}, reason);
+const WHY_NOT_INVITED: Readonly<Record<InvitationRefusal, string>> = {
+  unknown: "This code is not valid: look at it again, or ask the server's owner for another.",
+  used:
+    "This code was used already: each is for one device. Ask the server's owner for another, and " +
+    "tell them if it was not you.",
+  expired: "This code expired: ask the server's owner for another.",
+  revoked: "This invitation was taken back by the server's owner.",
+  "no-access": "The project of this invitation is gone, or you no longer have access to it.",
+};
 /** The same whether there is such a project or not. */
 const NO_PROJECT = () => new Refusal(404, "No such project, or no access to it.");
 const tooMany = (waitMs: number, message: string) =>
@@ -156,7 +186,8 @@ const tooMany = (waitMs: number, message: string) =>
  * 1. `Host` is one of `urls`, and so is `Origin` when there is one. Nothing a proxy or a client adds
  *    (`X-Forwarded-For`, an address, a name) is read: none gives anything.
  * 2. The credential: an agent's token, or a person's token or session. An agent only reaches the
- *    MCP, and a person all but the MCP.
+ *    MCP, and a person all but the MCP. A code gives one, once, to who sends it on purpose
+ *    (`answerInvitation`): it is no credential itself.
  * 3. Its share of the server (`RemoteLimits`).
  * 4. The project: what it was given there, asked again at each call, message and answer.
  */
@@ -193,7 +224,7 @@ export async function serveRemote(
   }
 
   const shares = new Map<string, Share>();
-  function shareOf({ principal }: Identity): Share {
+  function shareOf({ principal }: Pick<Identity, "principal">): Share {
     const known = shares.get(principal.id);
     if (known !== undefined) return known;
     const share: Share = {
@@ -397,7 +428,9 @@ export async function serveRemote(
 
   async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const address = checkHost(req);
-    if (pathOf(req) === SESSION_PATH) return answerSession(req, res);
+    const path = pathOf(req);
+    if (path === SESSION_PATH) return answerSession(req, res);
+    if (path === INVITATION_PATH || path === DEVICE_PATH) return answerInvitation(req, res, path);
     if (givePage(req, res, address)) return;
     const { projectId, rest, asker, share, role } = await admit(req);
     // `open` reads a design into memory, as a view of it does.
@@ -483,14 +516,69 @@ export async function serveRemote(
     };
   }
 
-  /** `POST`: a person's token for a session. `GET`: whose it is. `DELETE`: ends it. */
+  /** Counts one request to sign in in the share of who it is for. */
+  function spend(who: Pick<Identity, "principal">): void {
+    const wait = shareOf(who).requests.take();
+    if (wait > 0) throw tooMany(wait, "Too many requests: wait before the next one.");
+  }
+
+  /** Uses a code, once the whole request is here, unless whoever sent it is gone. */
+  function acceptCode({ code, attempt }: SignIn, device: Device, res: ServerResponse) {
+    if (stopping) throw new Refusal(503, "The server is stopping.");
+    if (attempt !== undefined && !ATTEMPT.test(attempt)) {
+      throw new Refusal(400, "`attempt` is 32 to 128 letters, digits, `-` and `_`.");
+    }
+    if (res.destroyed) throw new Refusal(400, "The request was cut.");
+    const found = store.invitation(code ?? "");
+    // Before the code is used: one told to wait still has it.
+    if (found.ok) spend(found.invited);
+    const accepted = store.accept(code ?? "", attempt ?? null, device);
+    if (!accepted.ok) throw NOT_INVITED(accepted.reason);
+    if (!found.ok) spend(accepted.identity);
+    return accepted;
+  }
+
+  /** `POST` alone, the code in the body: no address, no log and no page that opens has it. */
+  async function answerInvitation(
+    req: IncomingMessage,
+    res: ServerResponse,
+    path: typeof INVITATION_PATH | typeof DEVICE_PATH,
+  ): Promise<void> {
+    if (req.method !== "POST") throw new Refusal(405, "Only POST.", { allow: "POST" });
+    if (path === INVITATION_PATH) {
+      checkPage(req, { by: "session" }, false);
+      const { code } = signInOf(await readBody(req, MAX_SIGN_IN_BYTES, UPLOAD_SILENCE_MS));
+      const found = store.invitation(code ?? "");
+      if (!found.ok) throw NOT_INVITED(found.reason);
+      spend(found.invited);
+      const { principal, project, role, expiresAt } = found.invited;
+      const { id, name } = project;
+      const view: InvitationView = {
+        name: principal.name,
+        project: { id, name, writes: role === "write" },
+        expiresAt: new Date(expiresAt).toISOString(),
+      };
+      return give(res, 200, view);
+    }
+    // A page would have a token its scripts can read: it gets a session.
+    if (req.headers.origin !== undefined || req.headers["sec-fetch-site"] !== undefined) {
+      throw new Refusal(403, `This is for a program: a page signs in at ${SESSION_PATH}.`);
+    }
+    const asked = signInOf(await readBody(req, MAX_SIGN_IN_BYTES, UPLOAD_SILENCE_MS));
+    if (asked.attempt === undefined) throw new Refusal(400, "`attempt` is missing.");
+    const { identity, token } = acceptCode(asked, "app", res);
+    give(res, 200, { token, account: accountOf(identity, identity.expiresAt) });
+  }
+
+  /**
+   * `POST`: a person's token, or a code, for a session. `GET`: whose it is. `DELETE`: ends it.
+   */
   async function answerSession(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (req.method === "GET") {
       const asker = askerOf(req);
       if (asker === null) throw NOT_SIGNED_IN();
       checkPage(req, asker, false);
-      const wait = shareOf(asker.identity).requests.take();
-      if (wait > 0) throw tooMany(wait, "Too many requests: wait before the next one.");
+      spend(asker.identity);
       if (asker.identity.principal.kind !== "person") {
         throw new Refusal(403, "This credential is an agent's: it calls the MCP.");
       }
@@ -507,8 +595,17 @@ export async function serveRemote(
       res.end();
       return;
     }
-    const body = await readBody(req, MAX_SIGN_IN_BYTES, UPLOAD_SILENCE_MS);
-    const identity = store.authenticate(tokenIn(body) ?? "");
+    const asked = signInOf(await readBody(req, MAX_SIGN_IN_BYTES, UPLOAD_SILENCE_MS));
+    if (asked.code === undefined) return openSession(res, ownerOfToken(asked.token));
+    const { identity } = acceptCode(asked, "browser", res);
+    // This browser had a device of its own, whose cookie is written over: nothing has it any more.
+    const former = store.resumeSession(cookieOf(req, SESSION_COOKIE) ?? "");
+    if (former !== null && former.credentialId !== identity.credentialId) store.endSession(former);
+    openSession(res, identity);
+  }
+
+  function ownerOfToken(token: string | undefined): Identity {
+    const identity = store.authenticate(token ?? "");
     if (identity === null) throw NOT_SIGNED_IN();
     if (identity.principal.kind !== "person") {
       throw new Refusal(
@@ -516,8 +613,11 @@ export async function serveRemote(
         "This credential is an agent's: it calls the MCP, and opens no session.",
       );
     }
-    const wait = shareOf(identity).requests.take();
-    if (wait > 0) throw tooMany(wait, "Too many requests: wait before the next one.");
+    spend(identity);
+    return identity;
+  }
+
+  function openSession(res: ServerResponse, identity: Identity): void {
     const { secret, expiresAt } = store.openSession(identity);
     const seconds = Math.floor((expiresAt - (options.clock ?? Date.now)()) / 1000);
     res.setHeader("set-cookie", sessionCookie(secret, seconds));
@@ -583,10 +683,15 @@ export async function serveRemote(
   const http = createServer({ shouldUpgradeCallback: opensSocket }, (req, res) => {
     for (const [name, value] of Object.entries(SAFE_HEADERS)) res.setHeader(name, value);
     answer(req, res).catch((error: unknown) => {
-      const { status, message, headers } = refusalOf(error);
+      const { status, message, headers, reason } = refusalOf(error);
       if (res.headersSent || res.destroyed) return void res.destroy();
       // As an MCP client reads it.
-      const body = JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null });
+      const why = reason === undefined ? {} : { data: { reason } };
+      const body = JSON.stringify({
+        jsonrpc: "2.0",
+        error: { code: -32000, message, ...why },
+        id: null,
+      });
       res.writeHead(status, {
         ...headers,
         connection: "close",
@@ -671,25 +776,6 @@ function checkPage(req: IncomingMessage, { by }: Pick<Asker, "by">, changes: boo
   }
 }
 
-/** The URL people reach the server at, or why it cannot be one. */
-export function readPublicUrl(given: string): URL | string {
-  let url: URL;
-  try {
-    url = new URL(given);
-  } catch {
-    return `\`${given}\` is not a URL: give one as \`https://design.example.com\`.`;
-  }
-  // The tokens and the cookies go in clear without TLS: only to this machine, to try it.
-  const here = url.hostname === "localhost" || url.hostname === "127.0.0.1";
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && here)) {
-    return `\`${given}\` must be an \`https:\` URL: the credentials would be sent in clear.`;
-  }
-  if (`${url.origin}/` !== url.href) {
-    return `\`${given}\` must be the address alone, with no path: \`${url.origin}\`.`;
-  }
-  return url;
-}
-
 function cookieOf(req: IncomingMessage, name: string): string | undefined {
   const values = (req.headers.cookie ?? "")
     .split(";")
@@ -702,14 +788,25 @@ function cookieOf(req: IncomingMessage, name: string): string | undefined {
 const sessionCookie = (secret: string, seconds: number) =>
   `${SESSION_COOKIE}=${secret}; Path=/; Max-Age=${seconds}; Secure; HttpOnly; SameSite=Strict`;
 
-function tokenIn(body: Uint8Array): string | undefined {
+/** What someone signs in with: `code`, when there is one, else `token`. */
+type SignIn = { token?: string; code?: string; attempt?: string };
+/** What the client that uses a code makes, to be known again: it is random, so any of this length. */
+const ATTEMPT = /^[\w-]{32,128}$/;
+
+function signInOf(body: Uint8Array): SignIn {
+  let asked: Record<string, unknown> | null;
   try {
-    const parsed: unknown = JSON.parse(Buffer.from(body).toString("utf8"));
-    const token = (parsed as { token?: unknown } | null)?.token;
-    return typeof token === "string" ? token : undefined;
+    asked = JSON.parse(Buffer.from(body).toString("utf8")) as typeof asked;
   } catch {
-    return undefined;
+    return {};
   }
+  const { token, code, attempt } = asked ?? {};
+  return {
+    ...(typeof token === "string" ? { token } : {}),
+    // One that is not a code gives nothing, as one never given.
+    ...(code === undefined ? {} : { code: (typeof code === "string" && readCode(code)) || "" }),
+    ...(attempt === undefined ? {} : { attempt: typeof attempt === "string" ? attempt : "" }),
+  };
 }
 
 /** The whole body, unless it is over `most` bytes, stops for `silenceMs` or takes `UPLOAD_MS`. */

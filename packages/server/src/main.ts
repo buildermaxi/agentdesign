@@ -2,6 +2,7 @@
 // machine. `--remote <data folder>`: for agents and people elsewhere, who prove who they are. A Node entry:
 // `scripts/build.ts` bundles it into `dist/serve.mjs`.
 
+import { withoutCodes } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -22,7 +23,7 @@ of this machine shows them at the same address, read-only, as the agents change 
        agentdesign serve --remote <data folder> --url <https URL>... [--port <port>]
 
 Serves the projects of <data folder> to agents and people of other machines, through a proxy on this
-one that has the TLS. People open the same address in a browser and sign in with their token. \`agentdesign access <data folder>\` says which projects, and who may reach them.
+one that has the TLS. People open the same address in a browser and sign in with a code. \`agentdesign access <data folder>\` says which projects, and who may reach them.
   --url <https URL>
                  The address it is reached at. Every other is refused, and so is every other site.`;
 
@@ -93,7 +94,7 @@ function readArgs(): Args | number {
 }
 
 function refuse(message: string): number {
-  console.error(`agentdesign serve: ${message}\n${USAGE}`);
+  console.error(withoutCodes(`agentdesign serve: ${message}\n${USAGE}`));
   return 2;
 }
 
@@ -129,7 +130,7 @@ else {
       process.on(signal, () => void service.close());
     }
   } else {
-    console.error(`agentdesign serve: ${service.message}`);
+    console.error(withoutCodes(`agentdesign serve: ${service.message}`));
     process.exitCode = 1;
   }
 }
