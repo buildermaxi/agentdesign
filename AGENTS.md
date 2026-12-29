@@ -94,7 +94,7 @@ touches Electron stay in `desktop`. The network contract of a view and its clien
 `sync-client.ts`), the network itself given by who runs the client: `docs/server-migration.md` has its rules. `@opendesign/server`'s entry never loads `playwright-core`: it would end up in
 the app's bundle. `@opendesign/core/testing` holds the generators of the property tests.
 `@opendesign/mcp/testing` holds the trace every MCP host must pass and the tool inventory: `docs/server-migration.md`
-says how to add a tool or a host, and which package changes of the server migration (#258) need approval.
+says how to add a tool or a host, and which package changes of the server migration need approval.
 
 ## Hard invariants
 - The table above is enforced by each package's `tsconfig.json` (`lib`, `types`), by its `package.json` dependencies
