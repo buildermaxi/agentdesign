@@ -5128,6 +5128,7 @@ body::before {
 
 .od-connect-snippet {
   display: flex;
+  flex: none;
   gap: 8px;
   align-items: flex-start;
   min-height: 53px;
@@ -5150,6 +5151,95 @@ body::before {
   overflow-wrap: anywhere;
   user-select: text;
   white-space: pre-wrap;
+}
+
+/* The agent being connected, in the dialog and in the panel (`agent-setup.tsx`). */
+.od-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 10px;
+}
+
+.od-agents-content > .od-setup {
+  margin: 14px 16px 4px;
+}
+
+.od-setup[data-state="done"] {
+  border-color: var(--od-ui-success-border);
+}
+
+.od-setup p,
+.od-setup-facts,
+.od-setup-reads {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+
+.od-setup p:empty {
+  display: none;
+}
+
+/* A sentence, in a panel too narrow for the button beside it. */
+.od-setup .od-connect-snippet {
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  padding: 8px 8px 8px 12px;
+}
+
+.od-setup .od-connect-snippet pre {
+  padding: 4px 4px 0 0;
+  font: inherit;
+}
+
+.od-setup .od-connect-snippet > button {
+  align-self: flex-end;
+}
+
+.od-setup-title {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 600;
+}
+
+.od-setup[data-state="done"] .od-setup-title {
+  color: var(--od-ui-success);
+}
+
+.od-setup-title .od-icon {
+  flex: none;
+}
+
+.od-setup-facts {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 14px;
+}
+
+.od-setup-facts dt {
+  color: var(--od-ui-text-muted);
+}
+
+.od-setup-facts dd {
+  margin: 0;
+}
+
+.od-setup-reads li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.od-setup-actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 /* What stands before the page: a sign-in, the projects of a server (`sign-in.tsx`). Over the

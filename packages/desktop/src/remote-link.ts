@@ -154,6 +154,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       owned: false,
       agents: { on: true, url: `${server.address}/mcp` },
       environment: identity.environment,
+      serves: identity.folder,
     };
     now = reached;
     stopListening = server.listen(options.onChanged, () => {

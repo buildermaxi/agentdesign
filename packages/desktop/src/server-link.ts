@@ -25,6 +25,8 @@ export type Reached = {
   agents: AgentsAddress;
   /** Another at each start of a server: what was known of the former one is not true of it. */
   environment: string;
+  /** The folder or the project it serves, by its name; `null`: the whole of this machine. */
+  serves: string | null;
 };
 
 export type ServerLink = {
@@ -104,11 +106,12 @@ function whyNot(identity: HostIdentity, folder: string | null): string | null {
   return null;
 }
 /** A server that nobody of this app started. */
-const joined = (client: HostClient, { environment }: HostIdentity): Reached => ({
+const joined = (client: HostClient, { environment, folder }: HostIdentity): Reached => ({
   client,
   owned: false,
   agents: { on: true, url: `${client.address}/mcp` },
   environment,
+  serves: folder,
 });
 
 export function createServerLink(options: ServerLinkOptions): ServerLink {
@@ -243,6 +246,7 @@ export function createServerLink(options: ServerLinkOptions): ServerLink {
       owned: true,
       agents: agents.on || off === null ? agents : { ...agents, message: off },
       environment,
+      serves: null,
     });
   }
 

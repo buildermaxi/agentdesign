@@ -86,6 +86,7 @@ function review() {
       requests: [],
       checks: [],
       failures: [],
+      reads: [],
       ...(Array.isArray(work) ? {} : work),
     };
     const report: AgentsReport = {
@@ -95,6 +96,7 @@ function review() {
       agents: [],
       calls,
       work: work === null || Array.isArray(work) ? work : [own],
+      setup: null,
     };
     e.deliver({ type: "agents", report, focus: false });
     await settle();
@@ -311,7 +313,7 @@ describe("the agents' changes in the design shown", () => {
 
   test("only this design's, in this opening, and nothing at all from a server that tells none", async () => {
     const r = review();
-    const elsewhere = { revision: 1, requests: [r.request()], checks: [], failures: [] };
+    const elsewhere = { revision: 1, requests: [r.request()], checks: [], failures: [], reads: [] };
     await r.tell([
       { document: "another", generation: 1, ...elsewhere },
       { document: LOCAL_DOCUMENT, generation: 2, ...elsewhere },

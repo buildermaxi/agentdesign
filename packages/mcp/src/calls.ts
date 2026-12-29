@@ -1,9 +1,9 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { MAX_WORK_NODES } from "@opendesign/core";
+import { DEFAULT_MODE, MAX_WORK_NODES } from "@opendesign/core";
 import { type CallCheck, checkOf } from "./checks.ts";
 import { ID_ARGUMENTS, type OpenDocument } from "./documents.ts";
 import type { HostWitness } from "./host.ts";
-import { callerName, type VerifiedCaller } from "./tools.ts";
+import { callerName, isReadTool, type VerifiedCaller } from "./tools.ts";
 
 /** How a tool call went. `reason` is the `ToolError`'s; `null` for one refused before it ran. */
 export type CallOutcome = { ok: true } | { ok: false; reason: string | null; message: string };
@@ -24,6 +24,8 @@ export type CallAbout = {
   transactionId: string | null;
   ids: readonly string[];
   check: CallCheck | null;
+  /** It read the design, if it reached one, for the agent to know something of it. */
+  reads: boolean;
 };
 
 /** What is told about one tool call, while it runs and once it ended. */
@@ -68,7 +70,10 @@ export function observeCalls(
     const args: unknown = request.params?.arguments;
     try {
       const result = await next(request, ctx);
-      watcher.ended(outcomeOf(result), aboutOf(args, checkOf(tool, args, result)));
+      watcher.ended(outcomeOf(result), {
+        ...aboutOf(args, checkOf(tool, args, result)),
+        reads: readsDesign(tool, result),
+      });
       return result;
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -92,7 +97,33 @@ function aboutOf(args: unknown, check?: CallCheck): CallAbout {
     transactionId: idOf(given.transactionId),
     ids: idsAt(given).slice(0, MAX_WORK_NODES),
     check: check ?? null,
+    reads: false,
   };
+}
+
+/** The list or the text some reading tools answer with: empty, it says nothing of the design. */
+const FOUND: ReadonlyMap<unknown, string> = new Map([
+  ["get_selection", "nodes"],
+  ["find_nodes", "matches"],
+  ["get_comments", "comments"],
+  ["get_tokens", "tokens"],
+  ["get_notes", "notes"],
+]);
+
+/** Whether `get_tokens` answered with more than the one mode a new design has. */
+function hasOwnModes(answer: unknown): boolean {
+  const modes = (answer as { modes?: unknown } | undefined)?.modes;
+  return Array.isArray(modes) && modes.some((mode) => mode !== DEFAULT_MODE);
+}
+
+/** Whether a call of `tool` answered with something of a design. */
+function readsDesign(tool: unknown, result: Record<string, unknown>): boolean {
+  if (result.isError === true || !isReadTool(tool)) return false;
+  if (tool === "get_tokens" && hasOwnModes(result.structuredContent)) return true;
+  const field = FOUND.get(tool);
+  if (field === undefined) return true;
+  const found = (result.structuredContent as Record<string, unknown> | undefined)?.[field];
+  return (Array.isArray(found) || typeof found === "string") && found.length > 0;
 }
 
 const idOf = (value: unknown) => (typeof value === "string" ? value : null);

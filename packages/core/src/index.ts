@@ -91,6 +91,7 @@ export {
 } from "./css-lists.ts";
 export {
   type AliasReference,
+  DEFAULT_MODE,
   firstMode,
   resolveToken,
   type ResolveTokenResult,
@@ -600,32 +601,44 @@ export {
   readLibraryReport,
 } from "./library.ts";
 export {
-  AGENT_CLIENTS,
   type AgentCall,
   type AgentCallFailure,
-  type AgentClient,
-  type AgentDocument,
   type AgentEntry,
   type AgentServerOffReason,
   type AgentServerStatus,
   type AgentsActivity,
   type AgentsReport,
   type AgentsStatus,
-  AGENT_TOKEN,
+  TOKEN_VARIABLE,
   connectSnippet,
   isRemoteServer,
-  MAX_AGENT_MESSAGE_LENGTH,
   MAX_AGENTS,
   readAgentsActivity,
   readAgentsReport,
   readAgentsStatus,
   SNIPPET_FORMS,
+  type SetupText,
   type SnippetForm,
 } from "./agents.ts";
-export { MAX_AGENT_CALLS, MAX_AGENT_NAME_LENGTH } from "./agent-fields.ts";
+export {
+  type AgentSetup,
+  firstRequest,
+  isNameOf,
+  MAX_SETUP_CANDIDATES,
+  type SetupMiss,
+} from "./agent-setup.ts";
+export {
+  AGENT_CLIENTS,
+  type AgentClient,
+  type AgentDocument,
+  MAX_AGENT_CALLS,
+  MAX_AGENT_MESSAGE_LENGTH,
+  MAX_AGENT_NAME_LENGTH,
+} from "./agent-fields.ts";
 export {
   type AgentCheck,
   type AgentFailure,
+  type AgentRead,
   type AgentRequest,
   type AgentWork,
   type CheckResult,
@@ -636,6 +649,7 @@ export {
   MAX_WORK_CHECKS,
   MAX_WORK_DOCUMENTS,
   MAX_WORK_NODES,
+  MAX_WORK_READS,
   MAX_WORK_REQUESTS,
   readAgentWork,
   type RequestKey,

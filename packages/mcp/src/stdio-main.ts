@@ -1,5 +1,5 @@
-// `agentdesign mcp`: the stdio bridge an agent launches, which relays MCP to the open app's HTTP
-// server. A Node entry: `scripts/build.ts` bundles it into `dist/mcp.mjs`.
+// `agentdesign mcp`: the stdio bridge an agent launches, which relays MCP to the HTTP server of the open
+// app, or of `agentdesign serve`. A Node entry: `scripts/build.ts` bundles it into `dist/mcp.mjs`.
 
 import { readFileSync } from "node:fs";
 import { format, parseArgs } from "node:util";
@@ -8,8 +8,9 @@ import { DEFAULT_MCP_URL, serveBridge } from "./stdio.ts";
 
 const USAGE = `Usage: agentdesign mcp [--url <url>] [--headers <file>]
 
-Serves MCP over stdio and relays it to the agentdesign app that is open.
-  --url <url>  The app's MCP endpoint (default ${DEFAULT_MCP_URL}).
+Serves MCP over stdio, for a client that takes no address, and relays it to agentdesign: the app that
+is open, or \`agentdesign serve\`. It may start before them, and starts neither.
+  --url <url>  The MCP address there (default ${DEFAULT_MCP_URL}).
   --headers <file>
                What is sent with each request, one "Name: value" a line: the token of a
                server elsewhere, as "Authorization: Bearer <token>". Only over https.`;

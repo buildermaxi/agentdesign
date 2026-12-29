@@ -41,6 +41,7 @@ export function Dialog(props: {
     <div
       ref={card}
       class="od-dialog"
+      tabIndex={-1}
       role="dialog"
       aria-modal="true"
       aria-labelledby={id}

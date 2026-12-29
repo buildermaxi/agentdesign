@@ -13,8 +13,11 @@ import { serveRemote } from "./serve-remote.ts";
 
 const USAGE = `Usage: agentdesign serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]
 
-Serves the .opendesign files of <folder> to agents, over MCP on 127.0.0.1, with no window. A browser
-of this machine shows them at the same address, read-only, as the agents change them.
+Serves the .opendesign files of <folder> to the agents of this machine, over MCP on 127.0.0.1, with no
+window and no app. A browser of this machine opens the same address without /mcp, to watch and edit
+them: one page edits a design at a time, and "Edit here" takes over from another. Every change is on
+the disk before it is answered. It runs until Ctrl+C, which ends the undo history and the open
+transactions.
   --port <port>  The port to listen on, 0 for any free one (default ${DEFAULT_PORT}).
   --assets <folder>
                  The image library (default the agentdesign app's: ${defaultAssetsFolder()}).
@@ -24,7 +27,9 @@ of this machine shows them at the same address, read-only, as the agents change 
        agentdesign serve --remote <data folder> --url <https URL>... [--port <port>]
 
 Serves the projects of <data folder> to agents and people of other machines, through a proxy on this
-one that has the TLS. People open the same address in a browser and sign in with a code. \`agentdesign access <data folder>\` says which projects, and who may reach them.
+one that has the TLS. People open the same address in a browser and sign in with a code; those who may
+write edit there, and take over the same way. Agents have a token, and their project's own MCP
+address. \`agentdesign access <data folder>\` says which projects, and who may reach them.
   --url <https URL>
                  The address it is reached at. Every other is refused, and so is every other site.`;
 

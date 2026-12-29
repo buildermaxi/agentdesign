@@ -21,6 +21,7 @@ const AGENTS: AgentsReport = {
   agents: [],
   calls: [],
   work: null,
+  setup: null,
 };
 
 function doc(e: E): Document {

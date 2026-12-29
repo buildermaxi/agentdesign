@@ -1,4 +1,5 @@
 import { hasExactly, isName, isTime, MAX_AGENT_CALLS, readItems } from "./agent-fields.ts";
+import { MAX_TABS } from "./tabs.ts";
 
 /**
  * What agents did to each open document, by request, for the person who reviews it in the Agents
@@ -21,6 +22,20 @@ export type DocumentWork = {
   checks: AgentCheck[];
   /** Calls that failed and are for none of `requests`. The newest first. */
   failures: AgentFailure[];
+  /** The last read each agent made of it. The newest first. */
+  reads: AgentRead[];
+};
+
+/**
+ * A call that was allowed, succeeded, changed nothing and gave the agent something of the design
+ * (`readsDesign` in `packages/mcp/src/calls.ts`): not a list of files, nor a selection of nothing.
+ */
+export type AgentRead = {
+  /** `AgentCall.id`: it rises with each call, so it says what was read since another one. */
+  call: number;
+  agent: string;
+  tool: string;
+  time: string;
 };
 
 /**
@@ -111,11 +126,13 @@ export type AgentFailure = {
   board: string | null;
 };
 
-/** The most documents a host tells the work of: those changed last. */
-export const MAX_WORK_DOCUMENTS = 20;
+/** The most documents a host tells the work of: as many as may be open, so none is left out. */
+export const MAX_WORK_DOCUMENTS = MAX_TABS;
 /** The most requests, and the most checks, of one document: the oldest are forgotten. */
 export const MAX_WORK_REQUESTS = 100;
 export const MAX_WORK_CHECKS = 100;
+/** The most agents a document tells the last read of. */
+export const MAX_WORK_READS = 20;
 /** The most nodes a request or a check names. */
 export const MAX_WORK_NODES = 50;
 /** The most modes, widths or rules a check names. */
@@ -131,15 +148,25 @@ export function readAgentWork(value: unknown): AgentWork | undefined {
 }
 
 function readDocumentWork(value: unknown): DocumentWork | undefined {
-  const keys = ["document", "generation", "revision", "requests", "checks", "failures"];
+  const keys = ["document", "generation", "revision", "requests", "checks", "failures", "reads"];
   if (!hasExactly(value, keys)) return undefined;
   const { document, generation, revision } = value;
   if (!isName(document) || !isCount(generation) || !isCount(revision)) return undefined;
   const requests = readItems(value.requests, MAX_WORK_REQUESTS, readRequest);
   const checks = readItems(value.checks, MAX_WORK_CHECKS, readCheck);
   const failures = readItems(value.failures, MAX_AGENT_CALLS, readFailure);
-  if (requests === undefined || checks === undefined || failures === undefined) return undefined;
-  return { document, generation, revision, requests, checks, failures };
+  const reads = readItems(value.reads, MAX_WORK_READS, readRead);
+  if (requests === undefined || checks === undefined) return undefined;
+  if (failures === undefined || reads === undefined) return undefined;
+  return { document, generation, revision, requests, checks, failures, reads };
+}
+
+/** Validates one read; `undefined` when it is not one. */
+export function readRead(value: unknown): AgentRead | undefined {
+  if (!hasExactly(value, ["call", "agent", "tool", "time"])) return undefined;
+  const { call, agent, tool, time } = value;
+  if (!isCount(call) || !isName(agent) || !isName(tool) || !isTime(time)) return undefined;
+  return { call, agent, tool, time };
 }
 
 function readRequest(value: unknown): AgentRequest | undefined {

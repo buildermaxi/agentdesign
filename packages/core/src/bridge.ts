@@ -64,15 +64,14 @@ import {
   readProjectsReport,
 } from "./projects.ts";
 import {
-  type AgentClient,
   type AgentsReport,
   type AgentsStatus,
-  isAgentClient,
-  isSnippetForm,
+  isSetupText,
   readAgentsReport,
   readAgentsStatus,
-  type SnippetForm,
+  type SetupText,
 } from "./agents.ts";
+import { type AgentClient, isAgentClient, isName as isAgentName } from "./agent-fields.ts";
 import {
   type CodeAnswer,
   type GivenCode,
@@ -205,7 +204,7 @@ export type MainMessage =
    */
   | { type: "agents"; report: AgentsReport | null; focus: boolean }
   /** The answer to a `copy-snippet`: whether the snippet is in the clipboard. */
-  | { type: "snippet-copied"; client: AgentClient; form: SnippetForm; ok: boolean }
+  | { type: "snippet-copied"; client: AgentClient; form: SetupText; ok: boolean }
   /**
    * The window's designs are on a server where one signs in (#270), and the person has to: at `place`,
    * `message` saying why. `ask`: `null` once they did. Answered by `sign-in`s.
@@ -349,7 +348,12 @@ export type RendererMessage =
    * Copy the snippet that connects `client` (#172): the main process writes it from the server's
    * address, so no text of the page's reaches the clipboard. Answered by one `snippet-copied`.
    */
-  | { type: "copy-snippet"; client: AgentClient; form: SnippetForm }
+  | { type: "copy-snippet"; client: AgentClient; form: SetupText }
+  /**
+   * Ends the connection of a client that the panel follows (#32): the read of call `read` is that of the
+   * agent it is about, as the person says, or with `null`, it is followed no more.
+   */
+  | { type: "agent-setup"; agent: string | null }
   /** The human picked the client whose snippets the Agents panel shows: the next report has it. */
   | { type: "agents-client"; client: AgentClient }
   /**
@@ -442,7 +446,7 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       const shape = exactKeys(fields, ["type", "client", "form", "ok"]);
       if (shape !== undefined) return shape;
       const { client, form, ok } = fields;
-      if (!isAgentClient(client) || !isSnippetForm(form) || typeof ok !== "boolean") {
+      if (!isAgentClient(client) || !isSetupText(form) || typeof ok !== "boolean") {
         return invalid("snippet-copied: not a client, a form and a boolean.");
       }
       return valid({ type: "snippet-copied", client, form, ok });
@@ -877,6 +881,13 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       }
       return valid({ type: "tab-move", id: fields.id, index: fields.index });
     }
+    case "agent-setup": {
+      const shape = exactKeys(fields, ["type", "agent"]);
+      if (shape !== undefined) return shape;
+      const { agent } = fields;
+      if (agent !== null && !isAgentName(agent)) return invalid("agent-setup: not an agent.");
+      return valid({ type: "agent-setup", agent });
+    }
     case "agents-client": {
       const shape = exactKeys(fields, ["type", "client"]);
       if (shape !== undefined) return shape;
@@ -943,7 +954,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       const shape = exactKeys(fields, ["type", "client", "form"]);
       if (shape !== undefined) return shape;
       const { client, form } = fields;
-      if (!isAgentClient(client) || !isSnippetForm(form)) {
+      if (!isAgentClient(client) || !isSetupText(form)) {
         return invalid("copy-snippet: not a client and a form.");
       }
       return valid({ type: "copy-snippet", client, form });

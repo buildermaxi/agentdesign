@@ -49,6 +49,7 @@ const WORK: DocumentWork = {
   requests: [REQUEST],
   checks: [CHECK],
   failures: [{ call: 5, agent: "codex", board: null }],
+  reads: [{ call: 6, agent: "codex", tool: "get_tree", time: TIME }],
 };
 
 describe("readAgentWork", () => {

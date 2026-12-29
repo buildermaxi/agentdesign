@@ -1,4 +1,16 @@
-import { hasExactly, isName, isTime, MAX_AGENT_CALLS, readItems } from "./agent-fields.ts";
+import {
+  type AgentClient,
+  type AgentDocument,
+  hasExactly,
+  isAgentClient,
+  isName,
+  isTime,
+  MAX_AGENT_CALLS,
+  MAX_AGENT_MESSAGE_LENGTH,
+  readDocument,
+  readItems,
+} from "./agent-fields.ts";
+import { type AgentSetup, readAgentSetup } from "./agent-setup.ts";
 import { type AgentWork, readAgentWork } from "./agent-work.ts";
 import { isLibraryPath } from "./library.ts";
 import { MAX_TABS } from "./tabs.ts";
@@ -16,9 +28,6 @@ export type AgentServerStatus =
 
 /** `port-taken`: another program holds the port, and no other is tried. */
 export type AgentServerOffReason = "port-taken" | "failed";
-
-/** An open document, or one that was: its name without `.opendesign`, and its path. */
-export type AgentDocument = { name: string; path: string };
 
 /** A client, by its self-reported name: clients of the same name are one. */
 export type AgentEntry = {
@@ -64,6 +73,8 @@ export type AgentsReport = AgentsActivity & {
   client: AgentClient;
   /** The agents' work by request; `null` from a server that does not tell it. */
   work: AgentWork | null;
+  /** The client being connected, from the copy of its snippet; `null`: none. */
+  setup: AgentSetup | null;
 };
 
 /** What the top bar's "Agents" item shows. */
@@ -75,31 +86,29 @@ export type AgentsStatus = {
 
 /** The most clients the app keeps: past it, those that called longest ago are forgotten. */
 export const MAX_AGENTS = 100;
-/** The longest failure message the panel gets. */
-export const MAX_AGENT_MESSAGE_LENGTH = 2000;
 
-/** The MCP clients the panel has instructions for; `other` is any of them. */
-export const AGENT_CLIENTS = ["claude-code", "codex", "cursor", "other"] as const;
-export type AgentClient = (typeof AGENT_CLIENTS)[number];
 /** How a client reaches the app: its HTTP server, or the stdio bridge the client launches. */
 export const SNIPPET_FORMS = ["http", "stdio"] as const;
 export type SnippetForm = (typeof SNIPPET_FORMS)[number];
 
-export function isAgentClient(value: unknown): value is AgentClient {
-  return (AGENT_CLIENTS as readonly unknown[]).includes(value);
-}
+/** What a person copies to connect a client: a snippet, or what to ask its agent first. */
+export type SetupText = SnippetForm | "request";
 
-export function isSnippetForm(value: unknown): value is SnippetForm {
+function isSnippetForm(value: unknown): value is SnippetForm {
   return (SNIPPET_FORMS as readonly unknown[]).includes(value);
 }
+
+export const isSetupText = (value: unknown): value is SetupText =>
+  value === "request" || isSnippetForm(value);
 
 /** The name the clients know the server by. */
 const SERVER_NAME = "agentdesign";
 
-/** Stands for the agent's token, which its server's owner gives: the app knows only the person's. */
-export const AGENT_TOKEN = "AGENT_TOKEN";
-/** The variable Codex reads the token from. */
-const TOKEN_VARIABLE = "AGENTDESIGN_TOKEN";
+/**
+ * The variable of the agent's machine that holds its token. The server's owner gives the token, apart:
+ * no snippet has one, and the app knows only the person's.
+ */
+export const TOKEN_VARIABLE = "AGENTDESIGN_TOKEN";
 /** Stands for the file the bridge reads the token from (`packages/mcp/src/stdio-main.ts`). */
 const HEADERS_FILE = "HEADERS_FILE";
 
@@ -109,7 +118,8 @@ export const isRemoteServer = (url: string): boolean => /\/projects\/[0-9a-f]+\/
 /**
  * What a person copies to connect `client` to the app's MCP server, whose address is `url`, through
  * `form`: a command to run, a configuration to add, or, for `other`, the bare address or command.
- * `bridge` is the absolute path of the bridge's script.
+ * `bridge` is the absolute path of the bridge's script. For a server elsewhere, the client reads the token
+ * itself as it starts, from `TOKEN_VARIABLE` or from the bridge's file: the snippet may be shown or sent.
  */
 export function connectSnippet(
   client: AgentClient,
@@ -123,7 +133,7 @@ export function connectSnippet(
   switch (client) {
     case "claude-code":
       return form === "http"
-        ? `claude mcp add --transport http ${SERVER_NAME} ${shellWord(url)}${remote ? ` --header "Authorization: Bearer ${AGENT_TOKEN}"` : ""}`
+        ? `claude mcp add --transport http ${SERVER_NAME} ${shellWord(url)}${remote ? ` --header 'Authorization: Bearer \${${TOKEN_VARIABLE}}'` : ""}`
         : `claude mcp add ${SERVER_NAME} -- ${command}`;
     case "codex":
       return form === "http"
@@ -134,7 +144,10 @@ export function connectSnippet(
       const server =
         form === "stdio"
           ? { command: program, args }
-          : { url, ...(remote ? { headers: { Authorization: `Bearer ${AGENT_TOKEN}` } } : {}) };
+          : {
+              url,
+              ...(remote ? { headers: { Authorization: `Bearer \${env:${TOKEN_VARIABLE}}` } } : {}),
+            };
       return JSON.stringify({ mcpServers: { [SERVER_NAME]: server } }, null, 2);
     }
     case "other":
@@ -168,14 +181,16 @@ export function readAgentsActivity(value: unknown): AgentsActivity | undefined {
 
 /** Validates a report from the main process; `undefined` when it is not one. */
 export function readAgentsReport(value: unknown): AgentsReport | undefined {
-  if (!hasExactly(value, ["server", "bridge", "client", "agents", "calls", "work"]))
+  if (!hasExactly(value, ["server", "bridge", "client", "agents", "calls", "work", "setup"]))
     return undefined;
   const server = readServer(value.server);
   const activity = readAgentsActivity({ agents: value.agents, calls: value.calls });
   const work = value.work === null ? null : readAgentWork(value.work);
-  if (server === undefined || activity === undefined || work === undefined) return undefined;
+  const setup = value.setup === null ? null : readAgentSetup(value.setup);
+  if (server === undefined || activity === undefined) return undefined;
+  if (work === undefined || setup === undefined) return undefined;
   if (!isLibraryPath(value.bridge) || !isAgentClient(value.client)) return undefined;
-  return { server, bridge: value.bridge, client: value.client, ...activity, work };
+  return { server, bridge: value.bridge, client: value.client, ...activity, work, setup };
 }
 
 function readServer(value: unknown): AgentServerStatus | undefined {
@@ -200,12 +215,6 @@ function readAgent(value: unknown): AgentEntry | undefined {
   if (!isName(name) || !isTime(lastCall)) return undefined;
   if (document === undefined || working === undefined) return undefined;
   return { name, lastCall, document, working };
-}
-
-function readDocument(value: unknown): AgentDocument | undefined {
-  if (!hasExactly(value, ["name", "path"])) return undefined;
-  const { name, path } = value;
-  return typeof name === "string" && isLibraryPath(path) ? { name, path } : undefined;
 }
 
 function readCall(value: unknown): AgentCall | undefined {

@@ -2,7 +2,8 @@
 
 How the documents are served today. For what each function does, read the comment on it: this page has only what
 spans several files. Elsewhere: gestures, conflicts and drafts of a view in [shared-editing.md](shared-editing.md);
-installing and running a server in [remote-access.md](remote-access.md) and [self-hosting.md](self-hosting.md).
+installing and running a server in [remote-access.md](remote-access.md) and [self-hosting.md](self-hosting.md); connecting an
+agent in [connect-an-agent.md](connect-an-agent.md).
 
 ## Who owns what
 Every document lives in a server, on one path: the document service. Windows, browser pages and agents are its clients.
@@ -113,7 +114,15 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
 - **The scope of an undo is the author's**: the declared name on this machine, the access on a remote server. `undo_my_changes`
   with `preview` says whose work it would take back, and a checkpoint only says since when. For one task: `undo_comment_changes`,
   or the comment's thread, which then offers to reopen a comment still resolved and writes nothing by itself.
-- A server older than the list answers 404 for it: the panel then has the calls alone.
+- **A first read is a call that read this design and succeeded** (`reads` in the list): a reading tool, of the document itself. A
+  list of files, a refused call, a write, a transaction's copy and an empty answer (no selection, no match) are none.
+- **Who is being connected is known by the window alone** (`desktop/src/agent-setup.ts`), from the copy of a snippet, in memory. A name
+  proves nothing: one read ends it by itself only on this machine, by the name of the client picked, unheard before the copy. Otherwise the person says
+  whose read it is. What counts is since the copy, or since the design before this one closed: by the clock, which a server of this
+  machine shares. One elsewhere is asked for its calls before the copy is said, and what it had by then, or in its first answer after a design
+  closed, is of before: where the two cannot be told apart, one more read is asked for. Nothing of it moves the canvas, is sent, or is kept.
+- **No text to copy has a token**: a snippet names the variable or the file the client reads, and `invite` prints the token once, apart.
+- A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
 
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this

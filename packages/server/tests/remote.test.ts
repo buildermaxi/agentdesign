@@ -1389,6 +1389,61 @@ describe("images and fonts", () => {
     expect(await workIn(shop)).toEqual(told);
   });
 
+  test("a first read is told of the agent whose token it is, a reader's and a second token's too", async () => {
+    const { shop, bank } = remote.projects;
+    await sameDesign(remote);
+    const ann = remote.token("person", "Ann", { shop: "read", bank: "read" });
+    const readsIn = async (project: string) => {
+      const answer = await fetch(`${remote.url}/projects/${project}${hostListPath("work")}`, {
+        headers: ann.bearer,
+      });
+      return (readAgentWork(await answer.json()) ?? []).flatMap(({ reads }) => reads);
+    };
+    const printed: string[] = [];
+    const spies = (["log", "error", "warn", "info"] as const).map((level) =>
+      spyOn(console, level).mockImplementation((...args) => void printed.push(args.join(" "))),
+    );
+    try {
+      const reader = remote.token("agent", "looks", { shop: "read" });
+      // It says it is another: its access has the last word.
+      const agent = await remote.agent(reader.token, shop, "claude-code");
+      const path = await onlyFile(agent);
+      await call(agent, "open_file", { path });
+      await refused(agent, "create_page", { name: "No" });
+      await refused(agent, "get_tree", { file: path, nodeId: "gone" });
+      expect(await readsIn(shop)).toEqual([]);
+      await call(agent, "get_tree", { file: path });
+      const by = `looks#${reader.principal.slice(0, 12)}`;
+      const [first, ...others] = await readsIn(shop);
+      expect([first?.agent, first?.tool, others]).toEqual([by, "get_tree", []]);
+      expect(await readsIn(bank)).toEqual([]);
+
+      // Another token of the same agent is the same agent, and goes on once the first is revoked.
+      const second = remote.store.issue(reader.principal, 1);
+      const next = await remote.agent(second.token, shop);
+      remote.store.revoke(reader.id);
+      await expect(agent.call("get_tree", { file: path })).rejects.toThrow();
+      expect((await readsIn(shop))[0]?.call).toBe(first?.call);
+      await call(next, "get_document_info", { file: path });
+      const after = await readsIn(shop);
+      expect(after).toMatchObject([{ agent: by, tool: "get_document_info" }]);
+      expect(after[0]!.call).toBeGreaterThan(first!.call);
+
+      const told = JSON.stringify([
+        await (
+          await fetch(`${remote.url}/projects/${shop}${hostListPath("agents")}`, {
+            headers: ann.bearer,
+          })
+        ).text(),
+        after,
+        printed,
+      ]);
+      for (const { token } of [reader, second, ann]) expect(told).not.toContain(token);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
   test("who listens to a project is told of its changes, until the access ends", async () => {
     const { shop } = remote.projects;
     // Longer than the test: the stream itself asks.

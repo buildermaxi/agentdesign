@@ -72,8 +72,8 @@ export async function serve(
   const { designs } = opened;
   const { workspace, resources, library, usage } = designs;
   const { documents, transactions, app, service, view } = workspace;
-  // A view may do what any program of this machine can through the MCP, on the same port, but for a
-  // page in a browser, which only follows (`sync-http.ts`). Others than those are for `serveRemote`.
+  // A view may do what any program of this machine can through the MCP, on the same port, a page in a
+  // browser included: it edits, and takes over from another. Others are for `serveRemote`.
   const hub = createSyncHub({ service, viewFile: view, features: SYNC_FEATURES });
   const closeStore = async () => {
     hub.stop();

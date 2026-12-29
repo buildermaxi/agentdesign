@@ -4,6 +4,7 @@ import {
   type AgentCheck,
   type AgentDocument,
   type AgentEntry,
+  type AgentRead,
   type AgentWork,
   type DocumentWork,
   MAX_AGENT_CALLS,
@@ -12,6 +13,7 @@ import {
   MAX_AGENTS,
   MAX_WORK_CHECKS,
   MAX_WORK_DOCUMENTS,
+  MAX_WORK_READS,
   projectName,
 } from "@opendesign/core";
 import type { CallAbout, CallObserver, CallSubject, StagedMoment } from "@opendesign/mcp";
@@ -73,8 +75,13 @@ type Deed = {
 
 /** A check, with the opening it was made on. */
 type Check = { on: Opening; check: AgentCheck };
+/** A read, with the opening it was made of. */
+type Read = { on: Opening; read: AgentRead };
 /** One of a transaction's copy: it is of the document once that very block is applied. */
 type StagedCheck = { at: StagedMoment; resolve(on: WorkedDocument, revision: number): void };
+
+/** The most reads kept, of all documents: the oldest go first. */
+const MAX_READS = 200;
 
 type Agent = { lastCall: number; document: { id: string; path: string } | null };
 
@@ -88,6 +95,8 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
   /** Oldest first. Those that no longer hold are left out as they are told, and go in turn. */
   let checks: Check[] = [];
   let staged: StagedCheck[] = [];
+  /** The last of each agent in each opening, oldest first. */
+  let reads: Read[] = [];
   let lastId = 0;
 
   /** Keeps what `call` checked of the document as `revision` left it: one check for each board. */
@@ -119,6 +128,15 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
       checks.push({ on: openingOf(on), check });
       if (checks.length > MAX_WORK_CHECKS) checks.shift();
     }
+  }
+
+  function addRead({ id, agent, tool }: AgentCall, on: WorkedDocument): void {
+    const read: AgentRead = { call: id, agent, tool, time: new Date(now()).toISOString() };
+    const isFormer = (other: Read) => isSame(other.on, on) && other.read.agent === agent;
+    // One that began before it and ended after is not the last.
+    if (reads.some((other) => isFormer(other) && other.read.call > id)) return;
+    reads = [...reads.filter((other) => !isFormer(other)), { on: openingOf(on), read }];
+    if (reads.length > MAX_READS) reads.shift();
   }
 
   /** The calls listed that reached this opening of `document`. */
@@ -162,6 +180,11 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
           board: boards[0] ?? null,
         }))
         .toReversed(),
+      reads: reads
+        .filter(({ on }) => isSame(on, document))
+        .map(({ read }) => read)
+        .toReversed()
+        .slice(0, MAX_WORK_READS),
     };
   }
 
@@ -227,6 +250,8 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
             };
             deed.boards = on.work.boardsOf(about.ids);
             const { check } = about;
+            // Of the design itself: what an agent staged in a transaction is only its own.
+            if (outcome.ok && about.reads && at !== null && "revision" in at) addRead(call, on);
             if (check !== null && at !== null) {
               if ("revision" in at) addChecks(call, on, check, at.revision);
               else {
@@ -265,8 +290,8 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
     work: (documents) =>
       documents
         .map(workOn)
-        .filter(({ requests, checks: held, failures }) =>
-          [requests, held, failures].some((each) => each.length > 0),
+        .filter(({ requests, checks: held, failures, reads: read }) =>
+          [requests, held, failures, read].some((each) => each.length > 0),
         )
         .toSorted((a, b) => lastOf(b) - lastOf(a))
         .slice(0, MAX_WORK_DOCUMENTS),
@@ -341,9 +366,9 @@ const askedBy = ({ agent, board, tool, nodeIds, modes, widths }: AgentCheck) =>
   JSON.stringify([agent, board, tool, nodeIds, modes, widths]);
 
 /** When something was last done, among what is told of a document. */
-const lastOf = ({ requests, checks, failures }: DocumentWork): number =>
+const lastOf = ({ requests, checks, failures, reads }: DocumentWork): number =>
   Math.max(
-    ...[...requests, ...checks].map(({ time }) => Date.parse(time)),
+    ...[...requests, ...checks, ...reads].map(({ time }) => Date.parse(time)),
     // A call has no time here, and nothing else says when: after what has one.
     failures.length === 0 ? -Infinity : 0,
   );

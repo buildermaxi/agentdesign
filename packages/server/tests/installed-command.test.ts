@@ -461,8 +461,10 @@ test("`invite` gives a person and an agent what they need, and a new code gives 
   expect(agent.text).not.toMatch(CODE);
   expect(agent.text).toContain(
     `claude mcp add --transport http agentdesign https://${NAME}/projects/${project}/mcp ` +
-      `--header "Authorization: Bearer ${token}"`,
+      "--header 'Authorization: Bearer ${AGENTDESIGN_TOKEN}'",
   );
+  // Once, on a line of its own: what is around it can be shown.
+  expect(agent.text.split("\n").filter((line) => line.includes(token!))).toEqual([`  ${token}`]);
   const again = await run("invite", "Bob");
   const [first, second] = [signIn(person.text), signIn(again.text)];
   store((opened) => {
@@ -651,6 +653,31 @@ test("another site at the address is not taken for the server, nor a sign-in bef
   expect((await run("status")).code).toBe(1);
   system.reaches = () => Promise.resolve("guarded");
   expect((await run("status")).text).toContain("asks who comes first");
+});
+
+const isGood = (token: string) => store((opened) => opened.authenticate(token) !== null);
+
+test("a second token of an agent says which other works, and no output repeats a token", async () => {
+  await run("up");
+  const first = TOKEN.exec((await run("invite", "claude", "--agent")).text)![0];
+  const again = await run("invite", "claude", "--agent", "--days", "5");
+  const second = TOKEN.exec(again.text)![0];
+  expect(second).not.toBe(first);
+  expect(again.text).not.toContain(first);
+  const former = /agentdesign access revoke ([0-9a-f]{16})/.exec(again.text)?.[1] ?? "";
+  expect([first, second].map(isGood)).toEqual([true, true]);
+  // One by one, the same.
+  const third = await run("access", "token", "claude");
+  expect(third.text).toContain("claude may now: write Designs");
+  expect(third.text.match(/`revoke [0-9a-f]{16}`/g)).toHaveLength(2);
+  // Rotated: the former ends, and is told no more.
+  await run("access", "revoke", former);
+  expect([first, second].map(isGood)).toEqual([false, true]);
+  const last = await run("invite", "claude", "--agent", "--read");
+  expect(last.text).not.toContain(former);
+  expect(last.text).toContain("claude may read the project Designs");
+  const others = [await run("access", "list"), await run("status"), await run("access", "token")];
+  for (const { text } of others) expect(text).not.toMatch(TOKEN);
 });
 
 test("`invite` to a second project says what the tokens of that name reach", async () => {
