@@ -4436,6 +4436,11 @@ body::before {
   overflow-wrap: anywhere;
 }
 
+.od-home-away .od-home-away-since {
+  margin-top: -16px;
+  font-size: 12px;
+}
+
 .od-home-away .od-home-buttons {
   justify-content: center;
 }

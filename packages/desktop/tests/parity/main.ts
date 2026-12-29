@@ -32,9 +32,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRenderWindow, RENDER_PARTITION, RENDER_SCHEME } from "../../src/render-window.ts";
+import { runEntry } from "../entry.ts";
 import { compareImages, differences } from "./compare.ts";
 import {
   CACHED_FAMILY,
+  chosenFixtures,
   type Fixture,
   LARGE_IMAGE,
   PARITY_MODES,
@@ -246,10 +248,7 @@ async function run(folder: string): Promise<boolean> {
   };
 
   const only = process.argv.find((arg) => arg.startsWith("--only="))?.slice("--only=".length);
-  const fixtures = parityFixtures(images, join(CORE_FIXTURES, "screens")).filter(
-    ({ name }) => only === undefined || name === only,
-  );
-  if (fixtures.length === 0) throw new Error(`No fixture is named ${only}.`);
+  const fixtures = chosenFixtures(parityFixtures(images, join(CORE_FIXTURES, "screens")), only);
   let same = 0;
   try {
     for (const fixture of fixtures) {
@@ -266,10 +265,4 @@ async function run(folder: string): Promise<boolean> {
   return same === fixtures.length;
 }
 
-main().then(
-  (same) => app.exit(same ? 0 : 1),
-  (error: unknown) => {
-    console.error(error);
-    app.exit(1);
-  },
-);
+void runEntry(app, main);
