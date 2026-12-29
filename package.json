@@ -26,7 +26,7 @@
     "rehearse": "bun packages/server/tests/rehearse.ts",
     "install-browser": "bun run --cwd packages/server install-browser",
     "smoke": "bun scripts/smoke.ts",
-    "smoke:serve": "bun test --timeout 60000 ./packages/server/tests/smoke/serve.ts ./packages/server/tests/smoke/render.ts ./packages/server/tests/smoke/sync.ts ./packages/server/tests/smoke/browser.ts ./packages/server/tests/smoke/remote.ts ./packages/mcp/evals/smoke.ts",
+    "smoke:serve": "bun test --timeout 60000 ./packages/server/tests/smoke/serve.ts ./packages/server/tests/smoke/render.ts ./packages/server/tests/smoke/sync.ts ./packages/server/tests/smoke/browser.ts ./packages/server/tests/smoke/remote.ts ./packages/server/tests/smoke/code.ts ./packages/mcp/evals/smoke.ts",
     "evals": "bun scripts/evals.ts",
     "parity": "bun scripts/parity.ts",
     "perf": "bun scripts/perf.ts",

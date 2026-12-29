@@ -63,6 +63,7 @@ describe("get_guide's topics", () => {
       lint: "## Rules",
       devices: "## Status bar",
       import: "## From JSX to HTML",
+      code: "## The result",
     };
     for (const [name, heading] of Object.entries(own)) {
       expect({ name, held: guide.includes(`${heading}\n`) }).toEqual({
@@ -80,7 +81,7 @@ describe("get_guide's topics", () => {
     expect(guide).toContain(workflow.slice(workflow.indexOf("## How to work")));
     const start = guide.indexOf(`${GUIDE_SECTIONS.topics}\n`);
     const topics = guide.slice(start, guide.indexOf("\n\n", start));
-    for (const topic of ["review", "lint", "devices", "import"] as const) {
+    for (const topic of ["review", "lint", "devices", "import", "code"] as const) {
       expect(topics).toContain(`- \`${topic}\`: ${GUIDE_TOPICS[topic]}`);
       expect(guide).not.toContain(buildGuide(topic));
     }

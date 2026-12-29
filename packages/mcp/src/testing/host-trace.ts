@@ -479,6 +479,8 @@ async function playSession(
   await trace.call(builder, "get_tokens");
   await trace.call(builder, "export_html", { nodeId: card });
   await trace.call(builder, "export_html", { nodeId: title, tokens: "resolved", mode: "dark" });
+  await trace.call(builder, "get_jsx", { nodeId: card });
+  await trace.call(builder, "get_tailwind", { nodeId: title, mode: "dark" });
 
   await trace.call(builder, "start_working_on_nodes", { nodeIds: [card] });
   await trace.call(builder, "finish_working_on_nodes");
@@ -487,6 +489,8 @@ async function playSession(
 
   trace.section("refused changes");
   await trace.refuse(builder, "get_node", { nodeId: cancel }, "unknown-node");
+  await trace.refuse(builder, "get_jsx", { nodeId: cancel }, "unknown-node");
+  await trace.refuse(builder, "get_tailwind", { nodeId: card, mode: "none" }, "unknown-mode");
   await trace.refuse(
     builder,
     "set_text",
