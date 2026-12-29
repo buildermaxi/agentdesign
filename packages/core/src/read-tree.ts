@@ -1,7 +1,9 @@
+import { artboardSize } from "./artboards.ts";
 import { stylesCompactor } from "./css-compact.ts";
 import type { TextRange } from "./rich-text.ts";
 import type { Styles } from "./css-styles.ts";
 import { nodeName } from "./node-name.ts";
+import { firstMode } from "./tokens.ts";
 import { childrenIndex, getPages } from "./tree.ts";
 import { missingNodes, type NodeRef, type UnknownIdsFailure } from "./unknown-ids.ts";
 import type { Document, Node, NodeId, NodeTag, ParentId } from "./document.ts";
@@ -30,6 +32,12 @@ export type TreeEntry = {
   tag?: NodeTag;
   /** How many children the entry has, listed or not. */
   childCount: number;
+  /** An artboard's: where its top left corner is on its page's canvas (`Position`). */
+  x?: number;
+  y?: number;
+  /** An artboard's, in the first token mode: `null` when only a render tells (`artboardSize`). */
+  width?: number | null;
+  height?: number | null;
   /** A Text node's text, cut at `TREE_TEXT_LIMIT`. */
   text?: string;
   /** Present when `text` was cut. */
@@ -230,6 +238,11 @@ export function entryOf(doc: Document, children: Map<ParentId, NodeId[]>, id: st
   const node = doc.nodes[id] as Node;
   const { type, tag } = node;
   const entry: TreeEntry = { id, ...shownName(node, childCount), type, tag, childCount };
+  const position = doc.relations[id]?.position;
+  if (position !== undefined) {
+    const { width, height } = artboardSize(node, doc.tokens, firstMode(doc.tokens));
+    Object.assign(entry, { x: position.x, y: position.y, width, height });
+  }
   if (node.type === "Text") {
     const codePoints = Array.from(node.text);
     if (codePoints.length > TREE_TEXT_LIMIT) {

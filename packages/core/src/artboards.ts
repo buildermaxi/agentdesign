@@ -1,5 +1,5 @@
 import { tokenReference } from "./css-styles.ts";
-import type { Document, Node, NodeId, PageId, Position, Relation } from "./document.ts";
+import type { Document, Node, NodeId, NodeTag, PageId, Position, Relation } from "./document.ts";
 import type { Tokens, TokenType } from "./tokens.ts";
 import { resolveToken } from "./tokens.ts";
 
@@ -198,6 +198,103 @@ function placementExtents(
       ? Math.max(size, min, edges)
       : Math.max(size, min) + edges;
   });
+}
+
+/** The size of an artboard's border box, in px; `null` along an axis its styles do not tell. */
+export type ArtboardSize = { width: number | null; height: number | null };
+
+/** The tags Chrome's own styles give no edge, no size and no font size: `styles` say it all. */
+const PLAIN_TAGS: ReadonlySet<NodeTag> = new Set([
+  "div",
+  "p",
+  "section",
+  "article",
+  "header",
+  "footer",
+  "main",
+  "nav",
+  "aside",
+]);
+/** The displays that take a `width` and a `height`: `inline` does not, `none` has no box. */
+const SIZED_DISPLAYS: ReadonlySet<string> = new Set([
+  "block",
+  "flex",
+  "grid",
+  "inline-block",
+  "inline-flex",
+  "inline-grid",
+]);
+/** What makes the box shown another than the one laid out. */
+const TRANSFORMS = ["transform", "rotate", "scale"] as const;
+
+/**
+ * The size artboard `node` renders at in token mode `mode`, hidden or not, as far as its styles
+ * tell it for sure: unlike `placementWidth`, never the most it may take nor a guess, so `null`
+ * wherever only a render tells (`auto`, a percentage, a `calc()`, a transform…).
+ */
+export function artboardSize(
+  node: Pick<Node, "tag" | "styles">,
+  tokens: Tokens,
+  mode: string,
+): ArtboardSize {
+  const { tag, styles } = node;
+  const fontSize = styles["font-size"];
+  const told =
+    PLAIN_TAGS.has(tag) &&
+    SIZED_DISPLAYS.has(styles.display ?? "block") &&
+    TRANSFORMS.every((property) => (styles[property] ?? "none") === "none") &&
+    // An `em` counts in it.
+    (fontSize === undefined || lengthPx(fontSize, null, tokens, mode) !== null);
+  if (!told) return { width: null, height: null };
+  return {
+    width: exactExtent(styles, tokens, mode, "width"),
+    height: exactExtent(styles, tokens, mode, "height"),
+  };
+}
+
+function exactExtent(
+  styles: Readonly<Record<string, string>>,
+  tokens: Tokens,
+  mode: string,
+  axis: "width" | "height",
+): number | null {
+  /** `null`: not told. `unset` stands for no value, and for `keyword`. */
+  const read = (property: string, keyword: string, unset: number): number | null => {
+    const value = styles[property]?.trim();
+    if (value === undefined || value === keyword) return unset;
+    return value === "0" ? 0 : lengthPx(value, styles, tokens, mode);
+  };
+  const size = read(axis, "auto", Number.NaN);
+  const min = read(`min-${axis}`, "auto", 0);
+  const max = read(`max-${axis}`, "none", Number.POSITIVE_INFINITY);
+  if (size === null || Number.isNaN(size) || min === null || max === null) return null;
+  let edges = 0;
+  for (const property of BOX_EDGES[axis]) {
+    const width = property.startsWith("border")
+      ? borderPx(styles, property, tokens, mode)
+      : read(property, "", 0);
+    if (width === null) return null;
+    edges += width;
+  }
+  const limited = Math.max(min, Math.min(max, size));
+  return styles["box-sizing"] === "border-box" ? Math.max(limited, edges) : limited + edges;
+}
+
+/** The width border `property` (`border-left-width`…) takes: none without a style. */
+function borderPx(
+  styles: Readonly<Record<string, string>>,
+  property: string,
+  tokens: Tokens,
+  mode: string,
+): number | null {
+  const style = styles[property.replace("width", "style")] ?? "none";
+  if (style === "none" || style === "hidden") return 0;
+  if (tokenReference(style) !== undefined) return null;
+  const value = styles[property]?.trim() ?? "medium";
+  if (value === "0") return 0;
+  const width = BORDER_KEYWORDS[value] ?? lengthPx(value, styles, tokens, mode);
+  // Chrome snaps a fraction to the pixels of the screen.
+  return width !== null && Number.isInteger(width) ? width : null;
 }
 
 /**

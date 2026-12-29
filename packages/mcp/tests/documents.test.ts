@@ -506,6 +506,7 @@ describe("which document a call reaches", () => {
       "locked",
       "markup",
       "maxSize",
+      "measure",
       "minSeverity",
       "mode",
       "name",
