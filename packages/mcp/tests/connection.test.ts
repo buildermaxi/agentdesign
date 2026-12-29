@@ -14,6 +14,7 @@ import {
   singleDocument,
   TOOLS,
   type ToolServices,
+  VISUAL_CHECKS,
 } from "../src/index.ts";
 import { type ProfileName, PROFILES, servedTools } from "../src/testing.ts";
 import {
@@ -42,7 +43,7 @@ afterEach(async () => {
 async function connectAs(name: ProfileName) {
   const { connection } = PROFILES[name];
   const { session, host } = memoryFixture();
-  const { assets, renderer, app, fonts, transactions } = everyService();
+  const { assets, renderer, app, fonts, transactions, files } = everyService();
   const has = (need: Parameters<typeof connection.services.has>[0]) =>
     connection.services.has(need);
   const services: ToolServices = {
@@ -53,6 +54,7 @@ async function connectAs(name: ProfileName) {
     ...(has("app") ? { app } : {}),
     ...(has("fonts") ? { fonts } : {}),
     ...(has("transactions") ? { transactions } : {}),
+    ...(has("files") ? { files } : {}),
     ...(connection.references ? { references: { check: () => undefined } } : {}),
   };
   const { caller: id, place, writes } = connection;
@@ -253,9 +255,15 @@ describe("a server without a service", () => {
     await expect(call("no_such_tool")).rejects.toThrow("no_such_tool");
   });
 
+  test("names, as the checks a browser is needed for, only tools every host serves", () => {
+    const served = new Set(servedTools(PROFILES.remoteReader.connection));
+    expect(VISUAL_CHECKS.filter((name) => !served.has(name))).toEqual([]);
+    expect(VISUAL_CHECKS).toContain("screenshot");
+  });
+
   test("tells each one it lacks, with what to do instead", () => {
     const all = serverInstructions(FULL_CONNECTION);
-    for (const need of ["assets", "renderer", "app", "fonts", "transactions"] as const) {
+    for (const need of ["assets", "renderer", "app", "fonts", "transactions", "files"] as const) {
       const services = new Set(FULL_CONNECTION.services);
       services.delete(need);
       const less = serverInstructions({ ...FULL_CONNECTION, services });

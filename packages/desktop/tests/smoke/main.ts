@@ -89,6 +89,7 @@ import { panelChecks } from "./panels.ts";
 import { paletteChecks } from "./palette.ts";
 import { propertyChecks } from "./properties.ts";
 import { imageChecks } from "./images.ts";
+import { exportChecks, type PickedExports } from "./export.ts";
 import { libraryChecks } from "./library.ts";
 import { hostTraceChecks } from "./host-trace.ts";
 import {
@@ -260,6 +261,7 @@ async function run(): Promise<void> {
   const assetsDir = join(folder, "assets");
   const fontsDir = argument("fonts-dir") ?? join(folder, "fonts");
   const { trashDir, ...home } = homeOptions(folder);
+  const picked: PickedExports = { path: (suggested) => suggested, folder };
   const running = await startApp({
     distDir: DIST,
     file: samplePath,
@@ -276,6 +278,8 @@ async function run(): Promise<void> {
     chooseDesignPath: async (suggested) =>
       suggested.replace(/\.opendesign$/, " (bundle).opendesign"),
     chooseFilePath: pickPath,
+    chooseExportPath: async (suggested) => picked.path(suggested),
+    chooseExportFolder: async () => picked.folder,
   });
   keepInFront(running);
   // Whatever the system's appearance: checks read the colors of the light one.
@@ -1080,6 +1084,7 @@ async function run(): Promise<void> {
       await libraryChecks(running, photos, PHOTO, EXTRA_IMAGE, assetsDir);
     });
     await group("tools", () => toolChecks(running, folder, PHOTO));
+    await group("export", () => exportChecks(running, folder, picked));
     await group("fonts", () =>
       fontChecks(running, folder, fontsDir, `${argument("font-server")}/page`),
     );

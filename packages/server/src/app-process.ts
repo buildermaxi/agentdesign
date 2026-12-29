@@ -34,6 +34,7 @@ export function runAppProcess(port: ChannelPort, options: AppProcessOptions): vo
       capture: ask("capture"),
       measure: ask("measure"),
       accessibility: ask("accessibility"),
+      print: ask("print"),
     },
     shrink: ask("shrink"),
     trash: ask("trash"),

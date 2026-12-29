@@ -161,13 +161,18 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
   opens it: the devices are tokens like others there. It takes no code, and `invitation-client.ts` says so.
 
 ## Rendering
-The six tools that render run on Playwright's Chromium in `serve` and remote (`chromium.ts`), on the hidden render window in
+The tools that render run on Playwright's Chromium in `serve` and remote (`chromium.ts`), on the hidden render window in
 the app (`render-window.ts`). What is asked of the page is shared (`page.ts`), so only the engine differs.
 
 - **A design is untrusted content.** Its page has no script and no network, and Chromium's sandbox stays on. It gets itself,
   the cached fonts and the images its artboard names, under one CSP (`capture.ts`); any other request is refused.
 - **A render holds no write back**: it is of the revision read when the tool was called, staged changes included. Its wait,
   time and bytes are bounded (`chromium.ts`), and a crash or a timeout fails that call alone.
+- **`export_file` writes where its agents are** (`export-files.ts`, #5): the app and `serve <folder>` have it, for agents of this
+  machine, and a remote server gives `ToolServices` no `files`, so its agents are not served it. A file is whole or not there,
+  and takes the place of another only when the call says so.
+- **A PDF is printed with a page for each node** (`printNodes`), then cut to the node's size (`pdf.ts`): Chrome rounds pages to
+  whole points. What Chrome wrote otherwise than expected is refused, never guessed.
 - **`bun run parity`** compares the two engines. All they may differ by is in
   `packages/desktop/tests/parity/compare.ts`, with why; everything else must be the same.
 

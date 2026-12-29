@@ -1,4 +1,5 @@
 import {
+  artboardOf,
   assetHash,
   backgroundAssetReferences,
   childrenIndex,
@@ -1319,6 +1320,15 @@ export function subtree(
     for (let i = own.length - 1; i >= 0; i--) stack.push(own[i] as NodeId);
   }
   return ids;
+}
+
+/** Every node of the artboards holding those of `ids` that `doc` has: what a capture renders. */
+export function artboardNodes(doc: Document, ids: readonly string[]): string[] {
+  const boards = new Set(
+    ids.filter((each) => Object.hasOwn(doc.nodes, each)).map((each) => artboardOf(doc, each)),
+  );
+  const children = childrenIndex(doc);
+  return [...boards].flatMap((board) => subtree(doc, board, children));
 }
 
 /** What may paint the glyphs of a part of a text, whatever the color of its node. */

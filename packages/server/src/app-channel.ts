@@ -24,7 +24,7 @@ export type ChannelPort = {
 
 /** What the server asks of the window's process, and is answered. */
 export type Asked = {
-  [K in "capture" | "measure" | "accessibility"]: NativeSide["renderer"][K];
+  [K in "capture" | "measure" | "accessibility" | "print"]: NativeSide["renderer"][K];
 } & Pick<NativeSide, "shrink" | "trash" | "show" | "settle">;
 
 export type ToServer =
@@ -78,6 +78,7 @@ export function createAppChannel(port: ChannelPort, native: NativeSide): AppChan
     capture: renderer.capture,
     measure: renderer.measure,
     accessibility: renderer.accessibility,
+    print: renderer.print,
     shrink: native.shrink,
     trash: native.trash,
     show: native.show,

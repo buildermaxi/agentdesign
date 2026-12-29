@@ -8,6 +8,7 @@ import {
   type CaptureRequest,
   type CaptureResult,
   MAX_CAPTURE_SIDE,
+  MAX_PRINT_SIDE,
   type MeasuredElement,
 } from "@opendesign/mcp";
 
@@ -170,12 +171,7 @@ export function planCapture(
   box: Box,
   request: Pick<CaptureRequest, "scale" | "maxSize" | "region" | "format">,
 ): CapturePlan | CaptureFailure {
-  if (!(box.width > 0 && box.height > 0)) {
-    return captureFailure(
-      "nothing-to-capture",
-      "The node has no area: there is nothing to capture.",
-    );
-  }
+  if (!(box.width > 0 && box.height > 0)) return noArea();
   const region = request.region === undefined ? undefined : clipRegion(box, request.region);
   if (region === null) {
     const { x, y, width, height } = request.region as CaptureRegion;
@@ -198,10 +194,45 @@ export function planCapture(
           request.scale,
           Math.min(request.maxSize, side) / Math.max(clip.width, clip.height),
         );
-  const tooLarge = checkCaptureSize(clip, scale, side);
+  // Only an export has no `maxSize`: its file is of the scale asked, or is not.
+  const tooLarge = checkCaptureSize(clip, scale, side, request.maxSize === undefined);
   if (tooLarge !== undefined) return tooLarge;
   return { ok: true, clip, scale, ...(region === undefined ? {} : { region }) };
 }
+
+/** A page of a PDF: its size and where the node is in what the page holds, in CSS pixels. */
+export type PrintPlan = Box & {
+  ok: true;
+  /** The size asked of Chrome, in whole points: a little more, for what it rounds. */
+  paper: { width: number; height: number };
+};
+
+/** `pixels` in whole points, 72 to an inch, and one more. */
+const paperPoints = (pixels: number) => Math.ceil((pixels * 72) / 96) + 1;
+
+/** The page of a node whose border box is `box`, in content whose own box is `content`. */
+export function planPrint(box: Box, content: Box): PrintPlan | CaptureFailure {
+  const { width, height } = box;
+  if (!(width > 0 && height > 0)) return noArea();
+  if (width > MAX_PRINT_SIDE || height > MAX_PRINT_SIDE) {
+    return captureFailure(
+      "too-large",
+      `A page of ${round(width)}×${round(height)} CSS pixels is too large: a PDF has at most ` +
+        `${MAX_PRINT_SIDE} on a side. Export it as an image, or a node inside.`,
+    );
+  }
+  return {
+    ok: true,
+    x: box.x - content.x,
+    y: box.y - content.y,
+    width,
+    height,
+    paper: { width: paperPoints(width), height: paperPoints(height) },
+  };
+}
+
+const noArea = () =>
+  captureFailure("nothing-to-capture", "The node has no area: there is nothing to capture.");
 
 /** The part of `region` inside a box of this size, or `null` when there is none. */
 function clipRegion(
@@ -222,15 +253,22 @@ const round = (value: number) => Math.round(value * 100) / 100;
  * `too-large` when the image of `clip` at `scale`, its size rounded as Chrome rounds it, passes the
  * limits: `side` pixels on a side, `MAX_CAPTURE_PIXELS` in all.
  */
-function checkCaptureSize(clip: Box, scale: number, side: number): CaptureFailure | undefined {
+function checkCaptureSize(
+  clip: Box,
+  scale: number,
+  side: number,
+  exported: boolean,
+): CaptureFailure | undefined {
   const width = Math.max(1, Math.round(clip.width * scale));
   const height = Math.max(1, Math.round(clip.height * scale));
   if (width > side || height > side || width * height > MAX_CAPTURE_PIXELS) {
     return captureFailure(
       "too-large",
       `A capture of ${width}×${height} pixels is too large: at most ${side} pixels ` +
-        `on a side and ${MAX_CAPTURE_PIXELS / (1024 * 1024)} megapixels. Use a smaller scale or ` +
-        "`maxSize`, or capture a `region` or a node inside.",
+        `on a side and ${MAX_CAPTURE_PIXELS / (1024 * 1024)} megapixels. Use a smaller scale` +
+        (exported
+          ? ", or export a node inside."
+          : " or `maxSize`, or capture a `region` or a node inside."),
     );
   }
   return undefined;

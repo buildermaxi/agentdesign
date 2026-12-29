@@ -37,6 +37,7 @@ const NEEDS: readonly ToolNeed[] = [
   "app",
   "fonts",
   "transactions",
+  "files",
 ];
 
 /** A connection with every service, on this machine: what the app serves. */
@@ -60,6 +61,7 @@ export function connectionOf(
     app: services.app !== undefined,
     fonts: services.fonts !== undefined,
     transactions: services.transactions !== undefined,
+    files: services.files !== undefined,
   };
   return {
     writes: caller?.writes !== false,
@@ -86,14 +88,19 @@ const MISSING: Readonly<Record<ToolNeed, string | null>> = {
     "**Fonts are neither listed nor downloaded here**, and a missing one is not reported: name a " +
     "family the design uses already or the user asks for, with a generic one after it.",
   transactions: "**There are no transactions here**: each write is an undo step of its own.",
+  files:
+    "**No image or PDF file is written here**: show the user a screenshot, and say that it is no file.",
 };
 
 /** What a server without `need` cannot do, in words. */
 export const missingService = (need: ToolNeed) => MISSING[need] ?? "";
 
+/** What a caller that only reads has a use for. */
+const FOR_READERS: ReadonlySet<ToolNeed> = new Set(["renderer", "app", "files"]);
+
 /** The same for each service `connection` lacks and has a use for. */
 export function missingServices({ services, writes }: Connection): string[] {
-  const used = (need: ToolNeed) => writes || need === "renderer" || need === "app";
+  const used = (need: ToolNeed) => writes || FOR_READERS.has(need);
   return NEEDS.filter((need) => !services.has(need) && used(need)).flatMap(
     (need) => MISSING[need] ?? [],
   );

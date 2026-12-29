@@ -6,6 +6,7 @@ import {
   documentInMode,
   type ElementWriter,
   escapeAttribute,
+  escapeText,
   type ExportHtmlOptions,
   resolveStyles,
   unknownMode,
@@ -152,12 +153,12 @@ export type RenderPageResult =
  * token. Token values are those of `mode`, the first mode by default (`unknown-mode` for a mode
  * the document does not have). `body` has no margin. No script; the one stylesheet is the app's
  * font faces (`FONT_STYLESHEET_PATH`): everything else is in `style` attributes. Never throws on an
- * unknown node.
+ * unknown node. `alone`: only `nodeId` and what it holds are painted (`aloneIn`).
  */
 export function exportRenderPage(
   doc: Document,
   nodeId: NodeId,
-  options: ExportHtmlOptions = {},
+  options: ExportHtmlOptions & { alone?: boolean } = {},
 ): RenderPageResult {
   const missing = unreadNodes(doc, [{ id: nodeId }]);
   if (missing !== undefined) return missing;
@@ -168,9 +169,40 @@ export function exportRenderPage(
   }
   const artboardId = artboardOf(doc, nodeId);
   const children = childrenIndex(doc);
-  const slot = slotted(renderArtboard(doc, artboardId, options.tokens === "resolved", children));
+  const painted = options.alone === true ? aloneIn(doc, nodeId, children) : doc;
+  const artboard = renderArtboard(painted, artboardId, options.tokens === "resolved", children);
+  const slot = slotted(artboard);
   const html = renderPage(doc, [slot], options.tokens === "resolved");
   return { ok: true, html, artboardId, assets: artboardAssets(doc, artboardId, children) };
+}
+
+/**
+ * `doc` with nothing of the artboard of `nodeId` painted but that node and what it holds, all laid
+ * out as before: the background and the neighbors of a node are no part of its file.
+ */
+function aloneIn(doc: Document, nodeId: NodeId, children: Children): Document {
+  const artboardId = artboardOf(doc, nodeId);
+  if (artboardId === nodeId) return doc;
+  let shown: string | undefined;
+  for (let id: ParentId | undefined = nodeId; id !== undefined && shown === undefined;) {
+    shown = doc.nodes[id]?.styles.visibility;
+    id = doc.relations[id]?.parent;
+  }
+  const nodes = { ...doc.nodes };
+  const show = (id: NodeId, visibility?: string) => {
+    const node = nodes[id];
+    if (node === undefined) return;
+    const { visibility: _, ...styles } = node.styles;
+    nodes[id] = { ...node, styles: visibility === undefined ? styles : { ...styles, visibility } };
+  };
+  const own = new Set(getDescendants(doc, nodeId, children));
+  // One that says it is visible would show in what hides it.
+  for (const id of getDescendants(doc, artboardId, children)) {
+    if (!own.has(id) && nodes[id]?.styles.visibility !== undefined) show(id);
+  }
+  show(artboardId, "hidden");
+  show(nodeId, shown ?? "visible");
+  return { ...doc, nodes };
 }
 
 /** What the slot of artboard `id` has for `data-od-id` in `exportArtboardsPage`: no node's ID. */
@@ -191,6 +223,101 @@ export function exportArtboardsPage(
   return { html: renderPage(doc, slots, false), assets: [...assets].toSorted() };
 }
 
+/** A sheet of `exportPrintPage`: what has these for `data-od-id`, which are no node's IDs. */
+export type PrintSheet = {
+  nodeId: NodeId;
+  /** The sheet itself, to be given the size of the node. */
+  sheet: string;
+  /** What it holds, to be moved until the node is in its corner. */
+  content: string;
+};
+
+/**
+ * The page of `exportRenderPage` for each node of `nodeIds`, alone, one above the other, each in a sheet of
+ * its own: what prints them has yet to cut each sheet to its node. The same node or artboard may
+ * come several times. `title` is what it is told to be called: Chrome writes the page's address
+ * otherwise. Fails as `exportRenderPage`, and never throws.
+ */
+export function exportPrintPage(
+  doc: Document,
+  nodeIds: readonly NodeId[],
+  { mode, title }: Pick<ExportHtmlOptions, "mode"> & { title: string },
+):
+  | { ok: true; html: string; sheets: PrintSheet[]; assets: string[] }
+  | Extract<RenderPageResult, { ok: false }> {
+  const missing = unreadNodes(
+    doc,
+    nodeIds.map((id) => ({ id })),
+  );
+  if (missing !== undefined) return missing;
+  if (mode !== undefined) {
+    const shown = documentInMode(doc, mode);
+    if (shown === undefined) return unknownMode(doc, mode);
+    doc = shown;
+  }
+  const children = childrenIndex(doc);
+  const boards = nodeIds.map((id) => artboardOf(doc, id));
+  const assets = new Set(boards.flatMap((id) => artboardAssets(doc, id, children)));
+  const sheets = nodeIds.map((nodeId, i): PrintSheet => ({
+    nodeId,
+    sheet: `sheet:${i}`,
+    content: `content:${i}`,
+  }));
+  const root = rootOf(doc, false);
+  const body = sheets.map(({ sheet, content }, i) => {
+    const artboard = slotted(
+      renderArtboard(
+        aloneIn(doc, nodeIds[i] as NodeId, children),
+        boards[i] as NodeId,
+        false,
+        children,
+        `s${i}-`,
+      ),
+    );
+    return (
+      `<div ${NODE_ID_ATTRIBUTE}="${sheet}"><div ${NODE_ID_ATTRIBUTE}="${content}">` +
+      `${root}${artboard}</div></div></div>`
+    );
+  });
+  return { ok: true, html: pageOf(body.join(""), title), sheets, assets: [...assets].toSorted() };
+}
+
+/** What Chrome leaves out of a PDF, or paints as if it were not set, without a word. */
+const NOT_IN_PDF: readonly { property: string; lost(value: string): boolean }[] = [
+  {
+    property: "backdrop-filter",
+    lost: (value) => !["none", "initial", "unset", "revert", "revert-layer"].includes(value),
+  },
+  { property: "mix-blend-mode", lost: (value) => value === "plus-lighter" },
+];
+
+/**
+ * The nodes that a PDF of `nodeIds` does not paint as the canvas does, by the property it lacks. All
+ * these properties are about what is behind a node: of those exported themselves, nothing is.
+ */
+export function notInPdf(
+  doc: Document,
+  nodeIds: readonly NodeId[],
+): { property: string; nodeIds: NodeId[] }[] {
+  const children = childrenIndex(doc);
+  const painted = new Set<NodeId>();
+  const collect = (id: NodeId) => {
+    for (const child of children.get(id) ?? []) {
+      if (doc.nodes[child]?.hidden === true) continue;
+      painted.add(child);
+      collect(child);
+    }
+  };
+  for (const id of new Set(nodeIds)) collect(id);
+  return NOT_IN_PDF.flatMap(({ property, lost }) => {
+    const having = [...painted].filter((id) => {
+      const value = doc.nodes[id]?.styles[property];
+      return value !== undefined && lost(value);
+    });
+    return having.length === 0 ? [] : [{ property, nodeIds: having }];
+  });
+}
+
 /**
  * What a render page holds of each of the nodes `ids`, itself and all in it: with the tokens, all
  * its layout depends on in the document.
@@ -206,25 +333,37 @@ function slotted(artboard: string, id?: NodeId): string {
 }
 
 function renderPage(doc: Document, slots: readonly string[], resolve: boolean): string {
+  return pageOf(`${rootOf(doc, resolve)}${slots.join("")}</div>`);
+}
+
+/** The opening tag of the root of the artboards, with the tokens. */
+function rootOf(doc: Document, resolve: boolean): string {
   let rootStyle = SCENE_ROOT_STYLE;
   if (!resolve) {
     for (const [name, value] of tokenDeclarations(doc)) rootStyle += `; ${name}: ${value}`;
   }
+  return `<div style="${escapeAttribute(rootStyle)}">`;
+}
+
+function pageOf(body: string, title?: string): string {
+  const named = title === undefined ? "" : `<title>${escapeText(title)}</title>`;
   return (
-    `<!doctype html><html><head><meta charset="utf-8">` +
+    `<!doctype html><html><head><meta charset="utf-8">${named}` +
     `<link rel="stylesheet" href="${FONT_STYLESHEET_PATH}"></head><body style="margin: 0">` +
-    `<div style="${escapeAttribute(rootStyle)}">${slots.join("")}</div></body></html>`
+    `${body}</body></html>`
   );
 }
 
 /** The children of every node of a document (`childrenIndex`), read once for several artboards. */
 type Children = ReadonlyMap<ParentId, readonly NodeId[]>;
 
+/** `sheetPrefix`: before the IDs of an Svg, for a page that shows the artboard more than once. */
 function renderArtboard(
   doc: Document,
   artboardId: NodeId,
   resolve: boolean,
   children: Children,
+  sheetPrefix = "",
 ): string {
   const writer: ElementWriter = {
     openTag: (id, node, markupAttributes) => renderTag(doc, id, node, resolve, markupAttributes),
@@ -234,7 +373,7 @@ function renderArtboard(
       // not, the element is left empty, as the scene leaves it.
       const tree = parseSvg(node.markup);
       if (tree === undefined) return { attributes: "", content: "" };
-      return splitSvg(serializeSvg(scopeSvgIds(tree, svgIdPrefix(id))));
+      return splitSvg(serializeSvg(scopeSvgIds(tree, sheetPrefix + svgIdPrefix(id))));
     },
   };
   return writeSubtree(doc, artboardId, writer, children);

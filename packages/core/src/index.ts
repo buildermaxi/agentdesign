@@ -239,9 +239,12 @@ export {
   canvasSlotStyle,
   artboardMarkups,
   exportArtboardsPage,
+  exportPrintPage,
+  notInPdf,
   exportRenderPage,
   FONT_STYLESHEET_PATH,
   NODE_ID_ATTRIBUTE,
+  type PrintSheet,
   slotId,
   renderedStyle,
   type RenderPageResult,
@@ -623,6 +626,20 @@ export {
   type ProjectsReport,
   readProjectsReport,
 } from "./projects.ts";
+export {
+  EXPORT_EXTENSIONS,
+  EXPORT_FORMATS,
+  exportFileName,
+  type ExportFormat,
+  type ExportOutcome,
+  type ExportRequest,
+  hasExportExtension,
+  isExportFormat,
+  isExportScale,
+  MAX_EXPORT_NODES,
+  MAX_EXPORT_SCALE,
+  MIN_EXPORT_SCALE,
+} from "./export-files.ts";
 export {
   MAX_TAB_AGENTS,
   MAX_TABS,

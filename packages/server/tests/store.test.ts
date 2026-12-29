@@ -31,6 +31,7 @@ const NO_RENDERER: ChromiumRenderer = {
   capture: async () => ({ ok: false, reason: "render-failed", message: "None here." }),
   measure: async () => ({ ok: true, elements: [] }),
   accessibility: async () => ({ ok: true, rendered: true, nodes: [] }),
+  print: async () => ({ ok: true, bytes: new Uint8Array(), pages: [] }),
   close: async () => undefined,
 };
 

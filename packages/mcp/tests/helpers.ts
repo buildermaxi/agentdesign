@@ -27,11 +27,15 @@ import {
   type OpenDocument,
   type OpenDocuments,
   singleDocument,
+  type ExportFiles,
   type FontService,
+  fileFailure,
   type Transactions,
   type HostFailureReason,
   type MeasureRequest,
   type MeasureResult,
+  type PrintRequest,
+  type PrintResult,
   type Renderer,
   type AccessibilityRequest,
   type AccessibilityResult,
@@ -96,6 +100,7 @@ export async function connect(
     app,
     fonts,
     transactions,
+    files,
   }: {
     name?: string;
     era?: "modern" | "legacy";
@@ -105,6 +110,7 @@ export async function connect(
     app?: AppService;
     fonts?: FontService;
     transactions?: Transactions;
+    files?: ExportFiles;
   } = {},
 ): Promise<Connection> {
   const services = {
@@ -115,6 +121,7 @@ export async function connect(
     ...(app === undefined ? {} : { app }),
     ...(fonts === undefined ? {} : { fonts }),
     ...(transactions === undefined ? {} : { transactions }),
+    ...(files === undefined ? {} : { files }),
   };
   const started = await startMcpServer({ services, port: 0 });
   if (!started.ok) throw new Error(started.message);
@@ -215,11 +222,13 @@ export function failingHost(reason: HostFailureReason): DocumentHost {
 /** A PNG signature and IHDR chunk header: enough bytes for a fake capture to be recognizable. */
 export const FAKE_PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3]);
 
+export const FAKE_PDF = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]);
+
 /**
  * A renderer that renders nothing: it records each request and answers with `answer(request)`,
  * by default a `FAKE_PNG` of 390×844 times the scale asked (nothing fitted or clipped), each measurement with `measure`, by
  * default no element for any node, and each accessibility tree with `accessibility`, by default
- * an empty one.
+ * an empty one, and each PDF with `print`, by default `FAKE_PDF` with a page of 390×844 for each node.
  */
 export function fakeRenderer(
   answer: (request: CaptureRequest) => CaptureResult = (request) => ({
@@ -239,7 +248,13 @@ export function fakeRenderer(
     rendered: true,
     nodes: [],
   }),
+  print: (request: PrintRequest) => PrintResult = (request) => ({
+    ok: true,
+    bytes: FAKE_PDF,
+    pages: request.sheets.map(() => ({ width: 390, height: 844 })),
+  }),
 ) {
+  const prints: PrintRequest[] = [];
   const requests: CaptureRequest[] = [];
   const measures: MeasureRequest[] = [];
   const trees: AccessibilityRequest[] = [];
@@ -256,8 +271,12 @@ export function fakeRenderer(
       trees.push(structuredClone(request));
       return accessibility(request);
     },
+    async print(request) {
+      prints.push(structuredClone(request));
+      return print(request);
+    },
   };
-  return { renderer, requests, measures, trees };
+  return { renderer, requests, measures, trees, prints };
 }
 
 /**
@@ -326,7 +345,27 @@ export const everyService = () => ({
   app: fakeApp().app,
   fonts: createMemoryFontService([]),
   transactions: createTransactions(),
+  files: fakeFiles().files,
 });
+
+const refuse = (path: string) => fileFailure("already-exists", `\`${path}\` already exists.`);
+
+/** A disk that is a map. `taken` are the paths something is at already. */
+export function fakeFiles(taken: readonly string[] = []) {
+  const written = new Map<string, Uint8Array>(taken.map((path) => [path, new Uint8Array()]));
+  const files: ExportFiles = {
+    place: async (path, overwrite) =>
+      written.has(path) && !overwrite
+        ? refuse(path)
+        : { ok: true, path: path.replace("/link/", "/work/") },
+    async write(path, bytes, overwrite) {
+      if (written.has(path) && !overwrite) return refuse(path);
+      written.set(path, bytes);
+      return { ok: true };
+    },
+  };
+  return { files, written };
+}
 
 export { encodePng } from "../src/testing/png.ts";
 
