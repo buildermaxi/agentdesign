@@ -309,9 +309,15 @@ function sessionOf(shared: SharedDocument): HumanSession {
         }
       );
     },
+    opening() {
+      const { scope } = client;
+      if (scope === null) return null;
+      const { document, generation } = scope;
+      return { document, generation, revision: client.revision, unanswered: shared.unanswered };
+    },
     async undoComment(comment) {
       const outcome = await shared.undoComment(comment);
-      return outcome.ok ? { ok: true } : outcome;
+      return outcome.ok ? { ok: true, undone: outcome.revision !== null } : outcome;
     },
   };
 }

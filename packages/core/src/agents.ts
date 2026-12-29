@@ -1,3 +1,5 @@
+import { hasExactly, isName, isTime, MAX_AGENT_CALLS, readItems } from "./agent-fields.ts";
+import { type AgentWork, readAgentWork } from "./agent-work.ts";
 import { isLibraryPath } from "./library.ts";
 import { MAX_TABS } from "./tabs.ts";
 
@@ -60,6 +62,8 @@ export type AgentsReport = AgentsActivity & {
   bridge: string;
   /** The client whose snippets show: the window's, so it stays when the panel follows a tab. */
   client: AgentClient;
+  /** The agents' work by request; `null` from a server that does not tell it. */
+  work: AgentWork | null;
 };
 
 /** What the top bar's "Agents" item shows. */
@@ -69,12 +73,8 @@ export type AgentsStatus = {
   open: boolean;
 };
 
-/** The most calls the app keeps. */
-export const MAX_AGENT_CALLS = 100;
 /** The most clients the app keeps: past it, those that called longest ago are forgotten. */
 export const MAX_AGENTS = 100;
-/** The longest name of a client or a tool the panel gets: both are the client's own words. */
-export const MAX_AGENT_NAME_LENGTH = 200;
 /** The longest failure message the panel gets. */
 export const MAX_AGENT_MESSAGE_LENGTH = 2000;
 
@@ -168,12 +168,14 @@ export function readAgentsActivity(value: unknown): AgentsActivity | undefined {
 
 /** Validates a report from the main process; `undefined` when it is not one. */
 export function readAgentsReport(value: unknown): AgentsReport | undefined {
-  if (!hasExactly(value, ["server", "bridge", "client", "agents", "calls"])) return undefined;
+  if (!hasExactly(value, ["server", "bridge", "client", "agents", "calls", "work"]))
+    return undefined;
   const server = readServer(value.server);
   const activity = readAgentsActivity({ agents: value.agents, calls: value.calls });
-  if (server === undefined || activity === undefined) return undefined;
+  const work = value.work === null ? null : readAgentWork(value.work);
+  if (server === undefined || activity === undefined || work === undefined) return undefined;
   if (!isLibraryPath(value.bridge) || !isAgentClient(value.client)) return undefined;
-  return { server, bridge: value.bridge, client: value.client, ...activity };
+  return { server, bridge: value.bridge, client: value.client, ...activity, work };
 }
 
 function readServer(value: unknown): AgentServerStatus | undefined {
@@ -224,34 +226,4 @@ function readFailure(value: unknown): AgentCallFailure | undefined {
   if (reason !== null && !isName(reason)) return undefined;
   if (typeof message !== "string" || message.length > MAX_AGENT_MESSAGE_LENGTH) return undefined;
   return { reason, message };
-}
-
-function readItems<T>(
-  value: unknown,
-  max: number,
-  read: (item: unknown) => T | undefined,
-): T[] | undefined {
-  if (!Array.isArray(value) || value.length > max) return undefined;
-  const items: T[] = [];
-  for (const item of value as unknown[]) {
-    const one = read(item);
-    if (one === undefined) return undefined;
-    items.push(one);
-  }
-  return items;
-}
-
-/** A client names itself and its tools: anything but too long a text. */
-function isName(value: unknown): value is string {
-  return typeof value === "string" && value.length <= MAX_AGENT_NAME_LENGTH;
-}
-
-function isTime(value: unknown): value is string {
-  return typeof value === "string" && value.length <= 64 && !Number.isNaN(Date.parse(value));
-}
-
-function hasExactly(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  const own = Object.keys(value);
-  return own.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
 }

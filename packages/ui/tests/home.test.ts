@@ -332,6 +332,7 @@ describe("the Home screen", () => {
       client: "codex" as const,
       agents: [],
       calls: [],
+      work: null,
     };
     h.deliver({ type: "agents", report, focus: true });
     await settle();
@@ -705,6 +706,7 @@ describe("helpers", () => {
       client: "codex",
       agents: [],
       calls: [],
+      work: null,
     } as const satisfies AgentsReport;
     const focused = () => h.container.ownerDocument.activeElement;
     h.deliver({ type: "agents", report: panel, focus: true });

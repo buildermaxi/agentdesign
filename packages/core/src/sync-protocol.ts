@@ -107,9 +107,11 @@ export function readMissingImages(value: unknown): string[] | undefined {
  * What a page shows apart from one document (#266): the designs of the host (a `ProjectsReport`)
  * and their thumbnails, by the hash of the file; the downloaded fonts (a list of `CachedFontFace`)
  * and their files; the images the designs use (a `LibraryReport`), and each of them; the agents that
- * called and their last calls (`AgentsActivity`).
+ * called and their last calls (`AgentsActivity`); what those agents changed and checked in the open
+ * documents (`AgentWork`), a list of its own as an app and a server of two versions do meet: one
+ * older has no such list, and one that asks for `agents` alone reads it as before.
  */
-export const HOST_LISTS = ["files", "fonts", "library", "agents"] as const;
+export const HOST_LISTS = ["files", "fonts", "library", "agents", "work"] as const;
 export type HostList = (typeof HOST_LISTS)[number];
 export const hostListPath = (list: HostList) => `${SYNC_PATH}/${list}`;
 export const thumbnailPath = (hash: string) => `${SYNC_PATH}/files/${hash}`;

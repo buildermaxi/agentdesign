@@ -54,6 +54,7 @@ import {
 } from "./editor.ts";
 import { actionsFor, APP_CAPABILITIES, type Capabilities, WRITING } from "./capabilities.ts";
 import { fontUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
+import { type ChangedBoards, createChangedBoards } from "./changed-boards.ts";
 import { CodeDialog, type CodeTried } from "./code-dialog.tsx";
 import { ExportDialog, type ExportTried, exportedNodes } from "./export-dialog.tsx";
 import { createGate, SignIn } from "./sign-in.tsx";
@@ -82,6 +83,7 @@ import {
   type CopiedSnippet,
   focusAgents,
 } from "./agents-panel.tsx";
+import type { ReviewedDesign } from "./agent-review.tsx";
 import { createDialogs } from "./dialog.tsx";
 import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
@@ -230,8 +232,20 @@ export type HumanSession = Pick<
   claimedBy(id: CommentId): string | undefined;
   /** What can still be undone of what was made for comment `id` (#206). */
   commentWork(id: CommentId): CommentWork;
+  /** Which opening of the document it is on its server, once that is known. */
+  opening(): Opening | null;
   /** Undoes it, whoever made it, as the person's own change. */
   undoComment(id: CommentId): Promise<UndoCommentRun>;
+};
+
+/** An opening of a document on its server, and how far the page is with it. */
+export type Opening = {
+  document: string;
+  generation: number;
+  /** The last change of the server's that the page shows. */
+  revision: number;
+  /** The person changed something that the server did not answer: only the page has it. */
+  unanswered: boolean;
 };
 
 /** How long the Agents panel says that a snippet was copied. */
@@ -249,6 +263,8 @@ type Open = {
   idle: unknown;
   /** What the panels read: the document from patches, the editor's state as signals. */
   store: PanelStore;
+  /** Which boards changed, for what the server tells of them. */
+  boards: ChangedBoards;
   selection: Signal<readonly NodeId[]>;
   shownPage: Signal<PageId | null>;
   /** The token mode the canvas shows: view state, never saved. */
@@ -918,6 +934,40 @@ export function startRenderer(options: RendererOptions): Renderer {
     );
   }
 
+  /** Where the person was before they looked at an agent's change, and which one shows. */
+  const reviewing = signal<{ key: string; of: number; was: ViewState } | null>(null);
+  const reviewKey = computed(() => reviewing.value?.key ?? null);
+  /** The design the panel tells the agents' work of: none under Home. */
+  const reviewed = computed<ReviewedDesign | null>(() => {
+    const shown = panels.value;
+    const target = open;
+    if (shown === null || target === null) return null;
+    return {
+      doc: shown.doc,
+      opening: () => target.session.opening(),
+      changedSince: target.boards.changedSince,
+      shown: reviewKey,
+      show(key, nodeIds) {
+        if (open !== target) return;
+        // What they were typing or dragging is done: the canvas goes elsewhere.
+        settleHuman(target);
+        // From one change to the next, their own view is the one before the first; unless they went
+        // elsewhere by themselves meanwhile.
+        const before = target.editor.stillRevealed() ? reviewing.peek() : null;
+        const was = before?.was ?? target.editor.viewState();
+        if (target.editor.reveal(nodeIds)) reviewing.value = { key, of: target.generation, was };
+        else showStatus("What changed is hidden or locked: it cannot be shown.");
+      },
+      back() {
+        const from = reviewing.peek();
+        reviewing.value = null;
+        if (open !== target || from === null) return;
+        settleHuman(target);
+        target.editor.showView(from.was);
+      },
+    };
+  });
+
   /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
   function showAgents(content: AgentsReport | null, focus: boolean): void {
     if (content === null) agentsClosing = false;
@@ -942,6 +992,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       render(
         h(AgentsPanel, {
           report: agentsReport,
+          design: reviewed,
           now,
           connect: showConnect,
           close: toggleAgents,
@@ -1315,6 +1366,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       held,
       idle: null,
       store: createPanelStore(session.document),
+      boards: createChangedBoards(session.document, () => session.opening()),
       selection: signal(editor.selection()),
       shownPage: signal(editor.shownPage()),
       shownMode: signal(editor.shownMode()),
@@ -1323,6 +1375,8 @@ export function startRenderer(options: RendererOptions): Renderer {
     };
     open = created;
     const target = created;
+    // Another design: there is no way back from this one to that.
+    if (reviewing.peek()?.of !== generation) reviewing.value = null;
     canvasTool.value = editor.tool();
     canvasZoom.value = editor.zoom();
     panels.value = {
@@ -1561,6 +1615,7 @@ export function startRenderer(options: RendererOptions): Renderer {
    */
   function show(current: Open, patches: readonly Patch[]): void {
     fontRegistry.changed(current.session.document, patches);
+    current.boards.changed(patches);
     try {
       current.store.applyPatches(patches);
     } catch {

@@ -20,6 +20,7 @@ const AGENTS: AgentsReport = {
   client: "codex",
   agents: [],
   calls: [],
+  work: null,
 };
 
 function doc(e: E): Document {
@@ -600,5 +601,115 @@ describe("undoing what was made for a comment (#206)", () => {
     // The answer came: it may be asked for again.
     undo.click();
     expect(asked).toHaveLength(2);
+  });
+});
+
+const offer = (e: E) => query<HTMLElement>(e, ".od-comment-reopen")!;
+const comment = (e: E, id: string) => doc(e).comments[id]!;
+const focused = (e: E) => e.container.ownerDocument.activeElement;
+/** An agent did what comment `id` asked, said so and resolved it; its thread is open. */
+function answered() {
+  const { e, id } = commented();
+  paint(e, "A", "red", id);
+  e.run("replyToComment", { commentId: id, text: "Done" });
+  e.run("resolveComment", { commentId: id, resolved: true });
+  pin(e, id)!.click();
+  return { e, id };
+}
+const undo = async (e: E) => {
+  undoButton(e).click();
+  await settle();
+};
+
+describe("a comment whose changes were undone, still resolved (#22)", () => {
+  test("Reopen asks it again, its replies kept, and writes no message", async () => {
+    const { e, id } = answered();
+    const { replies } = comment(e, id);
+    expect(offer(e).hidden).toBe(true);
+    await undo(e);
+    expect(offer(e).hidden).toBe(false);
+    expect(offer(e).querySelector('[role="status"]')?.textContent).toContain("still resolved");
+    expect(comment(e, id).resolved).toBe(true);
+    // By keyboard, it is the next thing to press.
+    expect(focused(e)).toBe(buttonNamed(e, "Reopen comment"));
+    const saves = e.saves();
+    buttonNamed(e, "Reopen comment").click();
+    expect(comment(e, id)).toMatchObject({ resolved: false, replies });
+    expect(e.saves()).toBe(saves + 1);
+    expect(offer(e).hidden).toBe(true);
+    expect(focused(e)).toBe(field(e));
+  });
+
+  test("Leave it resolved changes nothing, and is not asked again", async () => {
+    const { e, id } = answered();
+    await undo(e);
+    const saves = e.saves();
+    buttonNamed(e, "Leave it resolved").click();
+    expect(offer(e).hidden).toBe(true);
+    expect(e.saves()).toBe(saves);
+    expect(comment(e, id).resolved).toBe(true);
+    expect(focused(e)).toBe(field(e));
+    press(e, field(e), "Escape");
+    pin(e, id)!.click();
+    expect(offer(e).hidden).toBe(true);
+  });
+
+  test("reopened by someone else meanwhile, it is offered no more, nor once resolved again", async () => {
+    const { e, id } = answered();
+    await undo(e);
+    e.run("resolveComment", { commentId: id, resolved: false });
+    expect(offer(e).hidden).toBe(true);
+    // The keys do not fall on the canvas with the button.
+    expect(focused(e)).toBe(field(e));
+    e.run("resolveComment", { commentId: id, resolved: true });
+    expect(offer(e).hidden).toBe(true);
+  });
+
+  test("once its changes are back, by Undo or by new ones, it is offered no more", async () => {
+    for (const again of [
+      (e: E) => expect(e.ask({ kind: "undo" }).ok).toBe(true),
+      (e: E, id: string) => paint(e, "A", "green", id),
+    ]) {
+      const { e, id } = answered();
+      // oxlint-disable-next-line no-await-in-loop -- one editor after the other
+      await undo(e);
+      expect(offer(e).hidden).toBe(false);
+      again(e, id);
+      expect(color(e, "A")).toBeDefined();
+      expect(undoButton(e).hidden).toBe(false);
+      expect(offer(e).hidden).toBe(true);
+    }
+  });
+
+  test("a comment that is open, or an undo refused, offers nothing and leaves the thread as it is", async () => {
+    const open = commented();
+    paint(open.e, "A", "red", open.id);
+    pin(open.e, open.id)!.click();
+    await undo(open.e);
+    expect(color(open.e, "A")).toBeUndefined();
+    expect(offer(open.e).hidden).toBe(true);
+
+    const { e, id } = answered();
+    e.advance(1000);
+    e.run(
+      "setStyles",
+      { nodeIds: [e.ids.A], declarations: [{ property: "color", value: "blue" }] },
+      HUMAN,
+    );
+    const thread = comment(e, id);
+    await undo(e);
+    expect(errorNote(e).hidden).toBe(false);
+    expect(offer(e).hidden).toBe(true);
+    expect(comment(e, id)).toEqual(thread);
+  });
+
+  test("is offered in its own thread alone, still there on the way back", async () => {
+    const { e, id } = answered();
+    const { commentId: other } = e.run("addComment", { nodeId: e.ids.Card, text: "?" }, HUMAN);
+    await undo(e);
+    pin(e, other!)!.click();
+    expect(offer(e).hidden).toBe(true);
+    pin(e, id)!.click();
+    expect(offer(e).hidden).toBe(false);
   });
 });

@@ -15,6 +15,7 @@ import type { ReadonlySignal } from "@preact/signals";
 import { Check, ChevronDown, CircleCheck, CircleX, Copy, Plus, X } from "lucide-preact";
 import { useEffect, useState } from "preact/hooks";
 import { AgentAvatar, AgentMark } from "./agent-mark.tsx";
+import { AgentReview, type ReviewedDesign } from "./agent-review.tsx";
 import { toolWords } from "./agent-words.ts";
 import { Button } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
@@ -30,6 +31,8 @@ import { timeAgo } from "./time-ago.ts";
  */
 export type AgentsPanelProps = {
   report: ReadonlySignal<AgentsReport | null>;
+  /** The design shown behind it; `null` over Home. */
+  design: ReadonlySignal<ReviewedDesign | null>;
   /** Milliseconds: "5 min ago" counts from it. */
   now(): number;
   /** Opens the dialog that connects one more. */
@@ -106,7 +109,8 @@ export function AgentsPanel(props: AgentsPanelProps) {
     return () => clearInterval(timer);
   }, []);
   if (report === null) return null;
-  const { server, agents, calls } = report;
+  const { server, agents, calls, work } = report;
+  const design = props.design.value;
   const several = new Set(calls.map(({ agent }) => agent)).size > 1;
   return (
     <aside
@@ -140,6 +144,15 @@ export function AgentsPanel(props: AgentsPanelProps) {
               <AgentRow key={agent.name} agent={agent} now={props.now()} />
             ))}
           </ul>
+        )}
+        {design === null ? null : (
+          <AgentReview
+            design={design}
+            work={work}
+            calls={calls}
+            now={props.now()}
+            call={(call) => <CallRow key={call.id} call={call} named={false} />}
+          />
         )}
         <section class="od-agents-activity">
           <h3>Activity</h3>

@@ -516,6 +516,7 @@ describe("which document a call reaches", () => {
       "newName",
       "offset",
       "path",
+      "preview",
       "properties",
       "property",
       "quality",
