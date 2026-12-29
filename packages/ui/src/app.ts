@@ -344,11 +344,26 @@ export function startRenderer(options: RendererOptions): Renderer {
   effect(() => {
     for (const area of [agentsArea, threadArea]) area.style.width = `${layout.right.width.value}px`;
   });
-  /** Set at once, not in the next render: the thread's field takes the focus as it opens. */
+  // What stands at the edge of the canvas stands beside the panel over it.
+  effect(() => canvas.style.setProperty("--od-canvas-left", `${canvasInsets(layout).left}px`));
+  // One of the two at a time: the thread is kept, what is written in it too, under the Agents panel.
+  effect(() => {
+    threadArea.hidden = !layout.thread.value || layout.agents.value;
+  });
+  /** The Agents panel was closed here, and the main process does not say so yet. */
+  let agentsClosing = false;
+  /**
+   * Set at once, not in the next render: the thread's field takes the focus as it opens. The Agents
+   * panel gives it its place.
+   */
   const thread = {
     element: threadArea,
     shown(shows: boolean) {
-      threadArea.hidden = !shows;
+      if (shows && layout.agents.peek()) {
+        showAgents(null, false);
+        agentsClosing = true;
+        toggleAgents();
+      }
       layout.thread.value = shows;
     },
   };
@@ -681,10 +696,6 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (report === null || server === undefined) return;
     accessOf = origin;
     accessTried.value = { busy: false, refused: null };
-    const close = () => {
-      accessOf = null;
-      dialogs.hide();
-    };
     dialogs.show(
       h(AccessDialog, {
         server,
@@ -695,9 +706,10 @@ export function startRenderer(options: RendererOptions): Renderer {
           accessTried.value = { busy: true, refused: null };
           bridge.send({ type: "server-access", origin, clientId, clientSecret });
         },
-        close,
+        close: dialogs.hide,
       }),
-      close,
+      dialogs.hide,
+      () => (accessOf = null),
     );
   }
 
@@ -726,6 +738,8 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (shown === (shows !== null)) return;
     settingsArea.hidden = shows === null;
     if (shows === null) {
+      // Its dialogs go with it.
+      dialogs.hide();
       const focused = settingsArea.contains(dom.activeElement) || dom.activeElement === dom.body;
       view?.removeEventListener("keydown", settingsKeys);
       render(null, settingsArea);
@@ -811,6 +825,8 @@ export function startRenderer(options: RendererOptions): Renderer {
 
   /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
   function showAgents(content: AgentsReport | null, focus: boolean): void {
+    if (content === null) agentsClosing = false;
+    else if (agentsClosing) return;
     const shown = !agentsArea.hidden;
     agentsReport.value = content;
     if (content === null) {
@@ -1019,8 +1035,10 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "move-to":
       case "save-copy":
       case "export-bundle":
-      case "home":
         return current !== null;
+      case "home":
+        // From Settings too, which are over it.
+        return current !== null || settingsShown.peek();
       case "copy-mcp-url":
       case "next-tab":
       case "previous-tab":
@@ -1504,10 +1522,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "server-access":
         if (message.origin !== accessOf || !accessTried.peek().busy) return;
         accessTried.value = { busy: false, refused: message.refused };
-        if (message.refused === null) {
-          accessOf = null;
-          dialogs.hide();
-        }
+        if (message.refused === null) dialogs.hide();
         return;
       case "place-copied":
         showCopiedPlace({ what: message.what, ok: message.ok });

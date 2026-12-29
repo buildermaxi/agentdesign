@@ -1104,6 +1104,31 @@ body::before {
   }
 }
 
+/* Less than the tools are wide: they go on several lines, and so does what is below. */
+@container (max-width: 340px) {
+  .od-canvas-free .od-bars.od-bars {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .od-bars .od-toolbar {
+    flex-wrap: wrap;
+    justify-content: center;
+    order: -1;
+    height: auto;
+  }
+
+  .od-toolbar .od-floating-bar-line {
+    display: none;
+  }
+
+  /* No room above them: each of its ways is one of the tools, or the bar's Agents. */
+  .od-canvas-free .od-start {
+    display: none;
+  }
+}
+
 /* The start of an empty page (`start-card.tsx`), in the middle of the canvas. */
 .od-start {
   position: absolute;

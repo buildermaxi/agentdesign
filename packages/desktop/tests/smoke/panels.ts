@@ -17,6 +17,8 @@ import {
   menuAction,
   openedDocument,
   openFile,
+  resizeContent,
+  restoringSize,
   typed,
   waitFor,
   writeDocument,
@@ -46,6 +48,19 @@ const PLATFORM = process.platform === "darwin" ? "meta" : "control";
 const SETTLE_MS = 400;
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** The buttons of the canvas's bars something else covers an end of; `null` with no bar shown. */
+const COVERED_TOOLS = `(() => {
+  const buttons = [...document.querySelectorAll(".od-bars button")];
+  if (buttons.length === 0) return null;
+  const covered = buttons.filter((button) => {
+    const { left, right, top, height } = button.getBoundingClientRect();
+    return [left + 2, right - 2].some(
+      (x) => !button.contains(document.elementFromPoint(x, top + height / 2)),
+    );
+  });
+  return covered.map((button) => button.getAttribute("aria-label") ?? button.textContent);
+})()`;
 
 /**
  * `--od-ui-accent` as a panel of the editor has it, as node `id` has it, and the color the node
@@ -152,6 +167,21 @@ export async function panelChecks(running: RunningApp, folder: string): Promise<
       one("headings", 2);
       // The stylesheet's height is the one the tree is laid out with, a pixel apart.
       assertEqual(one("rows", 4) + 1, one("steps", 3), "a row's height and the next row's place");
+    });
+
+    await check("in a small window, no panel covers a tool of the canvas", async () => {
+      await restoringSize(running, async () => {
+        for (const width of [700, 800, 1000]) {
+          // oxlint-disable-next-line no-await-in-loop -- one window, a size at a time
+          await resizeContent(running, width, 640);
+          // Each end of a button is the button's own.
+          // oxlint-disable-next-line no-await-in-loop -- as above
+          await waitFor(`every tool in reach at ${width}`, async () => {
+            const covered = (await contents.executeJavaScript(COVERED_TOOLS)) as string[] | null;
+            return covered?.length === 0 ? true : undefined;
+          });
+        }
+      });
     });
 
     await check("Tab goes from a page to its delete button, shown while it has it", async () => {

@@ -295,3 +295,37 @@ test("with no safe place for secrets, the dialog says they last until the app en
   expect(s.dialog()?.textContent).toContain("asked again at the next start");
   expect(s.dialog()?.textContent).not.toContain("kept encrypted");
 });
+
+test("Home may be asked for from Settings, which are over it", async () => {
+  const s = await open();
+  const available = () =>
+    s.sent
+      .flatMap((message) => (message.type === "availability" ? [message.available] : []))
+      .at(-1);
+  // Told of again as Settings come: `open` forgets what was said before.
+  await s.deliver({ type: "settings", settings: null });
+  expect(available()).not.toContain("home");
+  await s.deliver({ type: "settings", settings: { appearance: "system" } });
+  expect(available()).toContain("home");
+});
+
+test("a dialog of Settings goes with them, and its answer comes too late", async () => {
+  const s = await servers({ servers: [{ ...SHOP, state: { is: "stopped" } }] });
+  const access = () => s.button("Edit the access to design.example.com") ?? s.button("Add access");
+  access().click();
+  await settle();
+  expect(s.dialog()).not.toBeNull();
+  await s.deliver({ type: "settings", settings: null });
+  expect(s.dialog()).toBeNull();
+  expect(s.container.ownerDocument.activeElement).toBe(s.q(".od-home"));
+  // Another dialog is not this one's to close or to write in.
+  await s.deliver({ type: "settings", settings: { appearance: "system" } });
+  s.button("General").click();
+  await settle();
+  s.button("Show").click();
+  await settle();
+  const shown = () => s.dialog()?.textContent;
+  const before = shown();
+  await s.deliver({ type: "server-access", origin: SERVER, refused: null });
+  expect(shown()).toBe(before);
+});

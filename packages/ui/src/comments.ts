@@ -97,10 +97,10 @@ export type CommentCommand = "addComment" | "replyToComment" | "resolveComment" 
 /** A pin's size, and the room between pins, in CSS pixels of the screen. */
 export const PIN_PX = 28;
 const PIN_GAP_PX = 4;
-/** The detached pins' row: this far from the viewport's top left corner. */
+/** The detached pins' row: this far from the top left corner of what no panel floats over. */
 const DETACHED_INSET_PX = 8;
 /** What the person may press with a thread open: it stays, and so does what they typed. */
-const KEEPS_THREAD = `[${OVERLAY_ATTRIBUTE}], .od-bars, .od-splitter`;
+const KEEPS_THREAD = `[${OVERLAY_ATTRIBUTE}], .od-bars, .od-splitter, .od-agents-area, .od-agents-item`;
 /** The longest preview of a comment in its pin's tooltip, in characters. */
 const PREVIEW_LENGTH = 80;
 /** The most things a refused undo names. */
@@ -281,7 +281,9 @@ export function createCommentLayer(
       }
       showPin(pin, id, "detached" in spot);
       if ("detached" in spot) {
-        pin.style.left = `${DETACHED_INSET_PX + spot.detached * (PIN_PX + PIN_GAP_PX)}px`;
+        const along = DETACHED_INSET_PX + spot.detached * (PIN_PX + PIN_GAP_PX);
+        // Set by the page as its panels change (`--od-canvas-left`).
+        pin.style.left = `calc(var(--od-canvas-left, 0px) + ${along}px)`;
         pin.style.top = `${DETACHED_INSET_PX}px`;
         pin.hidden = false;
       }
@@ -303,8 +305,10 @@ export function createCommentLayer(
     // Placed by `place`, once the camera is known.
     pin.hidden = true;
     pin.addEventListener("click", () => {
-      if (anchor?.kind === "thread" && anchor.id === id) close();
-      else open(id);
+      if (anchor?.kind !== "thread" || anchor.id !== id) open(id);
+      // Open behind the Agents panel: it comes forward, as it was.
+      else if (options.place?.element.hidden === true) bringForward();
+      else close();
     });
     return pin;
   }
@@ -421,9 +425,7 @@ export function createCommentLayer(
     for (const [id, pin] of pins) {
       pin.setAttribute("aria-expanded", String(anchor.kind === "thread" && id === anchor.id));
     }
-    if (!panel.hidden) return;
     panel.hidden = false;
-    options.place?.shown(true);
   }
 
   /** Says which node it is about, after its artboard: nothing for one that was deleted. */
@@ -477,6 +479,11 @@ export function createCommentLayer(
     anchor = next;
     field.value = "";
     showPanel();
+    bringForward();
+  }
+
+  function bringForward(): void {
+    options.place?.shown(true);
     (readOnly ? panel : field).focus();
   }
 

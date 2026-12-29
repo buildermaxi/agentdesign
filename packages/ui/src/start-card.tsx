@@ -4,12 +4,14 @@ import type { ReadonlySignal } from "@preact/signals";
 import { ChevronRight, Frame, ImagePlus, type LucideIcon, Mountain } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { AgentMark } from "./agent-mark.tsx";
+import type { CanvasTool } from "./editor.ts";
 import { Icon } from "./icon.tsx";
 import type { PanelHost } from "./panel-host.ts";
 
 export type StartHost = {
   readonly platform: Platform;
   readonly version: ReadonlySignal<number>;
+  readonly tool: ReadonlySignal<CanvasTool>;
   has(id: RendererActionId): boolean;
   run(id: RendererActionId): void;
   /** Opens what connects an agent; none where that is not the page's to do. */
@@ -18,12 +20,13 @@ export type StartHost = {
 
 /**
  * What an empty page shows in the middle of the canvas: the ways to begin. It goes with the page's
- * first node, whoever adds it. The canvas around it stays in use: only its buttons take the pointer.
+ * first node, whoever adds it, and makes room for a tool: the canvas is then for what is drawn on it.
  */
 export function StartCard({ host, panels }: { host: StartHost; panels: PanelHost }) {
   void host.version.value;
   const page = panels.shownPage.value;
   if (!panels.writable || page === null) return null;
+  if (host.tool.value !== "move") return null;
   if (panels.store.children(page).value.length > 0) return null;
   const [key] = actionById("frame-tool").shortcuts[host.platform];
   return (

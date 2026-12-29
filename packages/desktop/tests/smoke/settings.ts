@@ -1,7 +1,7 @@
 // The checks of the Settings screen, run by `main.ts`: it takes the place of Home or of a document,
 // whose page the main process hides, and what is set there is the app's alone and kept.
 
-import { app, nativeTheme, type WebContents } from "electron";
+import { app, Menu, nativeTheme, type WebContents } from "electron";
 import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
@@ -96,6 +96,10 @@ export async function settingsChecks(running: RunningApp, folder: string): Promi
     // Any tab leaves Settings for what it shows, Home included.
     menuAction("settings");
     await settings("Settings again");
+    // A click of a test runs a disabled item too, which a person cannot.
+    await waitFor("Home to be possible from Settings", async () =>
+      Menu.getApplicationMenu()?.getMenuItemById("home")?.enabled === true ? true : null,
+    );
     menuAction("home");
     await home("Home, not the document Settings were over");
     menuAction("settings");

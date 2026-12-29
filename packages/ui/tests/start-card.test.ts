@@ -35,13 +35,23 @@ test("an empty page says how to begin, and goes with its first node, whoever add
 
 test("its first way takes the artboard tool, its last one asks for the Agents panel", async () => {
   const e = await emptied();
-  ways(e)[0]!.click();
-  await settle();
-  const pressed = e.container.querySelector('.od-toolbar [aria-pressed="true"]');
-  expect(pressed?.getAttribute("aria-label")).toBe("Frame Tool");
   ways(e)[2]!.click();
   await settle();
   expect(e.sent.filter(({ type }) => type === "run-action")).toEqual([
     { type: "run-action", action: "agents" },
   ]);
+  ways(e)[0]!.click();
+  await settle();
+  const pressed = e.container.querySelector('.od-toolbar [aria-pressed="true"]');
+  expect(pressed?.getAttribute("aria-label")).toBe("Frame Tool");
+});
+
+test("a tool has the whole canvas to draw on: the card is back with the pointer", async () => {
+  const e = await emptied();
+  e.key("f");
+  await settle();
+  expect(card(e)).toBeNull();
+  e.key("Escape");
+  await settle();
+  expect(card(e)).not.toBeNull();
 });

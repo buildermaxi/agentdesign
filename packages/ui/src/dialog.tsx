@@ -84,8 +84,11 @@ export function DialogField(props: { label: string; children: ComponentChildren 
 
 export type Dialogs = {
   readonly shown: boolean;
-  /** Shows `content`, a `Dialog`, in place of the one shown. `close` runs on Escape or a press beside it. */
-  show(content: ComponentChildren, close: () => void): void;
+  /**
+   * Shows `content`, a `Dialog`, in place of the one shown. `close` runs on Escape or a press beside
+   * it, `gone` once it no longer shows, whatever took it away.
+   */
+  show(content: ComponentChildren, close: () => void, gone?: () => void): void;
   hide(): void;
 };
 
@@ -106,6 +109,13 @@ export function createDialogs(container: HTMLElement, clear: number, changed: ()
   root.style.setProperty("--od-clear", `${clear}px`);
   root.setAttribute(OVERLAY_ATTRIBUTE, "");
   let close: (() => void) | null = null;
+  let gone: (() => void) | undefined;
+  /** The one shown is told that it no longer is. */
+  function leave(): void {
+    const told = gone;
+    gone = undefined;
+    told?.();
+  }
   let focused: Element | null = null;
   let shown = false;
   // What is behind listens on the window: what is typed here is not for it.
@@ -155,8 +165,10 @@ export function createDialogs(container: HTMLElement, clear: number, changed: ()
     get shown() {
       return shown;
     },
-    show(content, onClose) {
+    show(content, onClose, onGone) {
+      leave();
       close = onClose;
+      gone = onGone;
       if (!shown) {
         shown = true;
         focused = dom.activeElement;
@@ -169,6 +181,7 @@ export function createDialogs(container: HTMLElement, clear: number, changed: ()
     hide() {
       if (!shown) return;
       shown = false;
+      leave();
       render(null, root);
       root.remove();
       dom.defaultView?.removeEventListener("keydown", stray, true);

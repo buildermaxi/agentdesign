@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  type AgentsReport,
   type Comment,
   type Document,
   HISTORY_LIMIT,
@@ -11,6 +12,15 @@ import { editor, HUMAN, page, settle } from "./helpers.ts";
 import { AGENT, editorOn } from "./renderer.ts";
 
 type E = ReturnType<typeof editorOn>;
+
+/** What the Agents panel shows, for the tests where it takes the thread's place. */
+const AGENTS: AgentsReport = {
+  server: { state: "on", url: "http://x" },
+  bridge: "/b.mjs",
+  client: "codex",
+  agents: [],
+  calls: [],
+};
 
 function doc(e: E): Document {
   return (e.ask({ kind: "read" }) as { document: Document }).document;
@@ -249,6 +259,46 @@ describe("the thread's panel", () => {
     buttonNamed(e, "Close").click();
     await settle();
     expect([right() === null, area.hidden]).toEqual([false, true]);
+  });
+
+  test("takes the Agents panel's place as it opens, with the keys, and waits behind one opened later", async () => {
+    const e = editorOn();
+    const areas = () => [
+      query<HTMLElement>(e, ".od-agents-area")!.hidden,
+      query<HTMLElement>(e, ".od-thread-area")!.hidden,
+    ];
+    const asked = () => e.sent.filter(({ type }) => type === "run-action");
+    e.deliver({ type: "agents", report: AGENTS, focus: false });
+    await settle();
+    expect(areas()).toEqual([false, true]);
+    commentAt(e, 25, 25);
+    await settle();
+    expect(areas()).toEqual([true, false]);
+    expect(e.container.ownerDocument.activeElement).toBe(field(e));
+    expect(asked()).toEqual([{ type: "run-action", action: "agents" }]);
+    // A report on its way when it was closed does not bring it back.
+    e.deliver({ type: "agents", report: AGENTS, focus: false });
+    expect(areas()).toEqual([true, false]);
+    e.deliver({ type: "agents", report: null, focus: false });
+    field(e).value = "Half a th";
+    e.deliver({ type: "agents", report: AGENTS, focus: true });
+    await settle();
+    expect(areas()).toEqual([false, true]);
+    // What is pressed in it, its own way out too, leaves the thread as it was.
+    pointerDownOn(e, query(e, ".od-agents")!);
+    e.deliver({ type: "agents", report: null, focus: false });
+    await settle();
+    expect(areas()).toEqual([true, false]);
+    expect(field(e).value).toBe("Half a th");
+    expect(asked()).toHaveLength(1);
+    // Behind it, a press on a pin brings the thread forward.
+    write(e, "Wider?");
+    e.deliver({ type: "agents", report: AGENTS, focus: false });
+    field(e).value = "Or not";
+    pin(e, onlyComment(e)[0])!.click();
+    expect(areas()).toEqual([true, false]);
+    expect(field(e).value).toBe("Or not");
+    expect(asked()).toHaveLength(2);
   });
 
   test("says which layer it is about, in its artboard, and when each message was written", () => {
