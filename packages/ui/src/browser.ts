@@ -40,6 +40,7 @@ import {
 import { type ResourceUrls, resourcesAt } from "./resources.ts";
 import { type Sharing, SharingBar } from "./sharing.tsx";
 import { connectDocument } from "./sync.ts";
+import { timeAt } from "./time-ago.ts";
 
 /**
  * The renderer in a browser (#266), on the designs of the server that handed out the page: this file
@@ -125,6 +126,8 @@ export type BrowserView = {
   readonly refused: boolean;
   /** The access that had ended is back: what stopped with it goes on. */
   renew(): void;
+  /** The access ended: nothing more is asked of the server until `renew`. */
+  pause(): void;
 };
 
 /**
@@ -339,6 +342,11 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     return status?.state === "failed" && status.reason === "access-ended";
   };
 
+  function retryLink({ following }: Tab): void {
+    const { client } = following.shared;
+    if (client.status.state === "connecting") client.retry();
+  }
+
   let refusedTimer: unknown = null;
   /** Says that the access may have ended, and again as long as the link is down. */
   function refused(): void {
@@ -549,11 +557,14 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     copy: (text: string) => copyText(view, text),
   };
 
+  /** The access ended: nothing is asked with it again. */
+  let paused = false;
   /** The last list was refused, to who may not have it. */
   let noAccess = false;
 
   /** Reads a list of the server, `undefined` when it does not answer; says so until it does. */
   async function read(list: HostList): Promise<unknown> {
+    if (paused) return undefined;
     const answer = await get(hostListPath(list)).catch(() => null);
     noAccess = answer?.status === 401 || answer?.status === 404;
     const elsewhere = answer !== null && answer.status >= 300 && answer.status < 400;
@@ -591,6 +602,8 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   /** The last list handed, to draw nothing again for the same one. */
   let filesTold = "";
   let filesAsked = false;
+  /** When the list shown was read: an old one is not to be taken for what the server has. */
+  let filesAt: number | null = null;
 
   /** Reads the designs of the server, then again while Home shows: agents make and change them. */
   async function readFiles(): Promise<void> {
@@ -601,8 +614,10 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       filesAsked = true;
       const report = await read("files");
       filesAsked = false;
-      if ((report === undefined || !handFiles(report)) && active === null) {
-        listFailed("files", "Could not read the designs");
+      if (report !== undefined && handFiles(report)) filesAt = now();
+      else if (active === null) {
+        const shows = filesAt === null ? "" : `, so these are those of ${timeAt(filesAt)}`;
+        listFailed("files", `Could not read the designs${shows}`);
       }
     }
     filesTimer = timers.setTimeout(() => {
@@ -708,6 +723,12 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     void readFonts();
   });
   view.addEventListener("hashchange", goToAddress);
+  // Another network, or the machine woke: a link that seems fine may be dead, and one that waits need not.
+  view.addEventListener("online", () => {
+    if (paused) return;
+    for (const { following } of tabs) following.shared.client.retry();
+    if (active === null) void readFiles();
+  });
 
   /** The person said to leave what was not sent. */
   let abandoned = false;
@@ -756,13 +777,21 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       return tabs.some(lostAccess);
     },
     renew() {
-      for (const tab of tabs) if (lostAccess(tab)) tab.following.renew();
+      paused = false;
+      for (const tab of tabs) {
+        if (lostAccess(tab)) tab.following.renew();
+        else retryLink(tab);
+      }
       tellSharing();
       tellLink();
       renderer.reloadImages();
       renderer.reloadFonts();
       void readFonts();
       if (active === null) void readFiles();
+    },
+    pause() {
+      paused = true;
+      for (const { following } of tabs) following.shared.client.pause();
     },
   };
 }

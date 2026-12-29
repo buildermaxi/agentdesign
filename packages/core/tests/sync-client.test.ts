@@ -453,7 +453,8 @@ describe("the link", () => {
     socket().events.closed();
     pass(250);
     expect(sockets).toHaveLength(count + 1);
-    expect(statuses.map(({ state }) => state)).toEqual(["live", "connecting"]);
+    // The first says that the first try failed.
+    expect(statuses.map(({ state }) => state)).toEqual(["connecting", "live", "connecting"]);
   });
 
   test("silent for too long is dead", async () => {
@@ -480,6 +481,8 @@ describe("the link", () => {
   test("ends for good when it is refused, but for a host that is stopping", async () => {
     socket().events.opened();
     tell({ type: "refused", reason: "unavailable", message: "" });
+    // It was reached: the network is not what fails.
+    expect(client.status).toEqual({ state: "connecting", stuck: "text" });
     pass(1_000);
     expect(sockets).toHaveLength(2);
     socket().events.opened();
@@ -503,5 +506,64 @@ describe("the link", () => {
     client.focus(true);
     expect(socket().sent).toHaveLength(1);
     expect(await rename("Mine")).toMatchObject({ reason: "not-allowed" });
+  });
+
+  test("made again as the machine wakes takes the place of one that seems fine, and loses nothing", async () => {
+    await join();
+    const slept = socket();
+    const renamed = rename("Mine");
+    client.retry();
+    expect([slept.closed, sockets.length]).toEqual([true, 2]);
+    expect(client.status).toEqual({ state: "connecting" });
+    // What the former one still brings is of nobody.
+    tell(change(1), slept);
+    slept.events.closed();
+    expect([client.revision, sockets.length]).toEqual([0, 2]);
+    socket().events.opened();
+    expect(socket().sent[0]).toMatchObject({ resume: { view: "v", generation: 1, revision: 0 } });
+    tell({ ...WELCOME, resumed: true });
+    expect(operations().map(({ n }) => n)).toEqual([1]);
+    tell(change(1, { n: 1 }));
+    tell(result(1, 1));
+    expect(await renamed).toMatchObject({ ok: true });
+    expect(reads).toEqual([]);
+  });
+
+  test("left while nobody may come in is asked for by nothing, and made at once after", async () => {
+    await join();
+    client.pause();
+    expect(socket().closed).toBe(true);
+    void rename("Meanwhile");
+    pass(10 * 60_000);
+    expect(sockets).toHaveLength(1);
+    client.retry();
+    expect(sockets).toHaveLength(2);
+    socket().events.opened();
+    tell({ ...WELCOME, resumed: true });
+    expect(operations()).toHaveLength(1);
+    // Over for good, neither makes one.
+    client.close();
+    client.pause();
+    client.retry();
+    pass(60_000);
+    expect(sockets).toHaveLength(2);
+  });
+
+  test("says where it stops: no way to the host, or no text through one that is there", async () => {
+    socket().events.closed();
+    expect(client.status).toEqual({ state: "connecting", stuck: "link" });
+    pass(250);
+    socket().events.opened();
+    tell(WELCOME);
+    await reads.pop()?.answer(502, "");
+    expect(client.status).toEqual({ state: "connecting", stuck: "text" });
+    pass(500);
+    socket().events.opened();
+    tell(WELCOME);
+    // Told once, however many times it fails the same way.
+    await reads.pop()?.answer(502, "");
+    expect(statuses).toHaveLength(2);
+    pass(1_000);
+    await join();
   });
 });

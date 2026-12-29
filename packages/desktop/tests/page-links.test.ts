@@ -68,3 +68,18 @@ test("with no server, a link closes at once: the page tries again", () => {
   page.receive({ type: "link-open", link: 1 });
   expect(page.taken()).toEqual([{ type: "link-closed", link: 1 }]);
 });
+
+test("links cut as the machine wakes end for the page, which hears nothing more of them", () => {
+  const page = links();
+  page.receive({ type: "link-open", link: 1 });
+  page.receive({ type: "link-open", link: 2 });
+  page.cut();
+  expect(page.sockets.map(({ closed }) => closed)).toEqual([true, true]);
+  for (const { events } of page.sockets) events.closed();
+  expect(page.taken()).toEqual([
+    { type: "link-closed", link: 1 },
+    { type: "link-closed", link: 2 },
+  ]);
+  page.receive({ type: "link-open", link: 3 });
+  expect(page.sockets).toHaveLength(3);
+});

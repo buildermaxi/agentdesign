@@ -74,6 +74,8 @@ type Link = {
   tells(state: Partial<SyncState>): void;
   /** What the page asked for, in order. */
   asks: string[];
+  /** The same of its link: to make it again, or to leave it. */
+  links: string[];
 };
 
 const refuse = () => {
@@ -110,6 +112,7 @@ function visit(
     const link: Link = {
       path: at,
       asks,
+      links: [],
       edits(who) {
         editing = who;
         asked.onEditor?.(who);
@@ -198,6 +201,8 @@ function visit(
         discard: (n) => void (drafts = drafts.filter((draft) => draft.n !== n)),
         select: (ids) => (link.selected = ids),
         focus: (focused) => (link.focused = focused),
+        retry: () => void link.links.push("retry"),
+        pause: () => void link.links.push("pause"),
         close() {
           link.closed = true;
           link.become({ state: "closed" });
@@ -501,6 +506,32 @@ describe("what the page is told and tells", () => {
     expect(v.tabs()).toEqual(["card"]);
   });
 
+  test("a link that is down says since when, and whether the server answers at all", async () => {
+    const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
+    const link = v.link("card");
+    link.become({ state: "connecting", stuck: "link" });
+    v.clock.advance(QUIET_LINK_MS);
+    expect(v.notice()).toBe("Could not reach the server to open card: trying again.");
+    link.become({ state: "connecting", stuck: "text" });
+    expect(v.notice()).toBe("The server answers, but does not give card: trying again.");
+    link.read();
+    link.become({ state: "connecting", stuck: "link" });
+    v.clock.advance(QUIET_LINK_MS);
+    const down = v.notice();
+    expect(down).toMatch(
+      /^The link to the server is down since .*\d\d.*: trying again\. card shows/,
+    );
+    link.become({ state: "connecting", stuck: "text" });
+    expect(v.notice()).toContain("The server answers, but has not given card as it is now since");
+  });
+
+  test("with a network again, every design is asked for at once, though its link seems fine", async () => {
+    const v = visit({ tabs: [path("card"), path("other")] });
+    v.link("card").read();
+    v.window.dispatchEvent(new v.window.Event("online"));
+    expect(v.links.map((link) => link.links)).toEqual([["retry"], ["retry"]]);
+  });
+
   test("Home reads its list again while it shows, and says when the server is silent", async () => {
     const v = visit();
     await settle();
@@ -513,7 +544,9 @@ describe("what the page is told and tells", () => {
     delete v.answers["/sync/files"];
     v.clock.advance(FILES_EVERY_MS);
     await settle();
-    expect(v.status()).toContain("Could not read the designs");
+    expect(v.status()).toMatch(
+      /^Could not read the designs, so these are those of .*\d.*: the server/,
+    );
     expect(v.container.querySelectorAll(".od-home-card")).toHaveLength(3);
     v.answers["/sync/files"] = files;
     v.clock.advance(FILES_EVERY_MS);

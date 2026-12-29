@@ -198,6 +198,18 @@ describe("the page of a document in the app", () => {
     expect(p.name()).toBe("Hero");
   });
 
+  test("told again by a window whose server is back, it waits for its own next try no longer", async () => {
+    const p = await opened();
+    p.link.drop();
+    await p.pass(900);
+    p.link.restore();
+    const tries = p.of("link-open").length;
+    p.deliver({ type: "document", path: PATH });
+    await p.pass(10 * DELAY_MS);
+    expect(p.of("link-open")).toHaveLength(tries + 1);
+    expect(p.following().shared.client.status.state).toBe("live");
+  });
+
   test("a link that is down for long is said before the app's own notice, which comes back", async () => {
     const p = await opened();
     p.deliver({ type: "notice", message: "Agents cannot connect." });
