@@ -56,6 +56,17 @@ export function readCode(typed: string): string | undefined {
 /** `code` as it is shown: `K7QM-2F9X-WT3B`. */
 export const formatCode = (code: string) => code.replaceAll(/(.{4})(?=.)/g, "$1-");
 
+/**
+ * `text` with no code in it, for a message that repeats what someone gave: what is after `#code=`, and
+ * what has the look of a code as it is shown.
+ */
+export const withoutCodes = (text: string) =>
+  text
+    .replaceAll(/#code=[^\s`]*/gi, "#code=…")
+    .replaceAll(/\b[\da-z]{4}-[\da-z]{4}-[\da-z]{4}\b/gi, (found) =>
+      readCode(found) === undefined ? found : "…",
+    );
+
 /** The link that has it all, for a browser and for the app. */
 export const invitationLink = (origin: string, project: string, code: string) =>
   `${origin}${projectPath(project)}#code=${formatCode(code)}`;

@@ -52,8 +52,9 @@ export type AccessStore = {
   /** What `code` is for, as it is now. It is as good after as before. */
   invitation(code: string): Refused | { ok: true; invited: Invited };
   /**
-   * Uses `code`: one credential, whose token only `attempt` makes again. The same `attempt` gives the
-   * same one for a while (`RETRY_MS`), for a client that had no answer. Without, there is no retry.
+   * Uses `code`: one credential, whose token only `attempt` makes again. The same `attempt`
+   * gives the same `device` the same one for a while (`RETRY_MS`), for a client that had no answer.
+   * Without, there is no retry.
    */
   accept(
     code: string,
@@ -357,12 +358,13 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     return (row.expires_at as number) <= clock() ? refuse("expired") : { ok: true, row };
   }
 
-  /** What `code` gave to this same `attempt`, a moment ago. */
-  function givenBefore(code: string, attempt: string) {
+  /** What `code` gave to this same `attempt`, a moment ago. A page's is given to no program. */
+  function givenBefore(code: string, attempt: string, device: Device) {
     const row = one(
-      "SELECT * FROM invitations WHERE hash = ? AND attempt_hash = ? AND used_at > ?",
+      "SELECT * FROM invitations WHERE hash = ? AND attempt_hash = ? AND device = ? AND used_at > ?",
       hashOf(code),
       hashOf(attempt),
+      device,
       clock() - RETRY_MS,
     );
     if (row === undefined) return undefined;
@@ -508,7 +510,7 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     },
     accept: (code, attempt, device) =>
       atomically(() => {
-        const before = attempt === null ? undefined : givenBefore(code, attempt);
+        const before = attempt === null ? undefined : givenBefore(code, attempt, device);
         if (before !== undefined) return before;
         const found = open(code);
         if (!found.ok) return found;

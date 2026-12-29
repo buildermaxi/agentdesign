@@ -193,6 +193,13 @@ test("Tailscale refuses the user: the command that lets it is given, and no code
 test("an address of one's own needs no Tailscale, is kept, and can be left", async () => {
   tailscale.installed = false;
   expect((await run("up", "--url", "http://design.example.com")).code).toBe(2);
+  const link = "https://design.example.com/projects/0123abcd#code=4HN8-0VC5-RJ2D";
+  for (const args of [["up", "--url", link], [link], ["access", "revoke", link]]) {
+    // oxlint-disable-next-line no-await-in-loop -- one command after the other
+    const { code, text } = await run(...args);
+    expect(code).not.toBe(0);
+    expect(text).not.toContain("4HN8");
+  }
   expect((await run("up", "--url", "https://design.example.com/")).code).toBe(0);
   expect((await run("up")).text).toContain("runs at https://design.example.com\n");
   expect(await unit()).toContain("--url https://design.example.com ");

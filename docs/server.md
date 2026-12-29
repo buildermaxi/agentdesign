@@ -134,7 +134,7 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
 - **The exchange is one transaction**: of two at once, one has a device. The project's grant is looked at in it. A project removed
   or taken back gives no device, and the code is not used.
 - **An answer may be lost.** The client makes an `attempt`, random and in memory alone, and sends the code again with it: for 10
-  minutes it gets the same device. Nobody else does, and a page loaded again has lost it: that takes another code.
+  minutes it gets the same device, a page as a page and a program as a program. Nobody else does, and a page loaded again has lost it: that takes another code.
 - **A page has a cookie, a program a token.** `POST /auth/session` never gives a page its token, and `/auth/device` refuses a page.
   The cookie lasts as long as the device, and signing out ends both. A token typed in a page still gives 7 days at most.
 - **The code is in a link after the `#`**, which no server is sent. A page takes it out of its address before anything else

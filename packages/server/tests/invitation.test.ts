@@ -155,12 +155,16 @@ test("an answer that is lost costs no other code: the same client asks again", a
   // What is in between passes each request on, and loses the first answer.
   let lost = false;
   const between = createServer((req, res) => {
-    const { method, url = "", headers } = req;
-    const onward = request(remote.service.local, { path: url, method, headers }, (answer) => {
-      if (lost) return void answer.pipe(res.writeHead(answer.statusCode ?? 500, answer.headers));
-      lost = true;
-      answer.resume().on("end", () => res.destroy());
-    });
+    const { method, headers } = req;
+    const onward = request(
+      remote.service.local,
+      { path: DEVICE_PATH, method, headers },
+      (answer) => {
+        if (lost) return void answer.pipe(res.writeHead(answer.statusCode ?? 500, answer.headers));
+        lost = true;
+        answer.resume().on("end", () => res.destroy());
+      },
+    );
     req.pipe(onward);
   });
   const origin = await listen(between);
@@ -189,6 +193,13 @@ test("a browser gets a cookie for as long as its device, and the same device aga
   expect(first.set).toMatch(
     /^__Host-agentdesign=[\w-]{43}; Path=\/; Max-Age=(?:2592000|259199\d); Secure; HttpOnly; SameSite=Strict$/,
   );
+  // Its attempt gives a page's access to no program.
+  const asProgram = await send(DEVICE_PATH, body);
+  expect([asProgram.status, asProgram.reason, asProgram.json.token]).toEqual([
+    401,
+    "used",
+    undefined,
+  ]);
   const again = await send(SESSION_PATH, body, page());
   expect(again.status).toBe(200);
   expect(devices()).toMatchObject([{ device: "browser", revokedAt: null }]);

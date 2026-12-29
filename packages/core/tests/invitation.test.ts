@@ -7,6 +7,7 @@ import {
   readInvitationRefusal,
   readInvitationView,
   takeInvitationCode,
+  withoutCodes,
 } from "@opendesign/core";
 import { describe, expect, test } from "bun:test";
 
@@ -84,6 +85,16 @@ describe("what a person gives an app", () => {
       expect(JSON.stringify(read)).not.toContain(LINK.slice(-14));
     }
   });
+});
+
+test("a message that repeats what was given says no code", () => {
+  expect(withoutCodes(`\`${LINK}\` is no address, nor ${SHOWN.toLowerCase()}.`)).toBe(
+    `\`${ORIGIN}/projects/0123abcd#code=…\` is no address, nor ….`,
+  );
+  expect(withoutCodes(`${ORIGIN}/#code=${CODE}\nNext`)).toBe(`${ORIGIN}/#code=…\nNext`);
+  // Not one: another address, an ID, a date, a longer name.
+  const other = `${ORIGIN}/projects/0123abcd#card 0123456789abcdef 2026-12-29 abcd-uuuu-abcd`;
+  expect(withoutCodes(other)).toBe(other);
 });
 
 test("a page takes the code out of its address and of the history at once, whatever it is", () => {

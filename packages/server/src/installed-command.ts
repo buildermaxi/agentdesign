@@ -1,4 +1,4 @@
-import { AGENT_TOKEN, connectSnippet } from "@opendesign/core";
+import { AGENT_TOKEN, connectSnippet, withoutCodes } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -121,7 +121,7 @@ export async function installedCommand(
         throw new Stop(`Unknown command \`${command}\`.\n${USAGE}`, 2);
     }
   } catch (error) {
-    system.fail(`agentdesign ${command}: ${errorMessage(error)}`);
+    system.fail(withoutCodes(`agentdesign ${command}: ${errorMessage(error)}`));
     return error instanceof Stop ? error.code : 1;
   }
 }

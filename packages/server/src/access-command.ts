@@ -1,4 +1,4 @@
-import { formatCode, invitationLink } from "@opendesign/core";
+import { formatCode, invitationLink, withoutCodes } from "@opendesign/core";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -59,6 +59,8 @@ const COPIES: ReadonlySet<string> = new Set(["import", "export"]);
 /** What was asked cannot be: told as it is, with no stack. */
 class Mistake extends Error {}
 
+const ID = /^[0-9a-f]{16}$/;
+
 /** Runs one command line, and gives the exit code. */
 export async function accessCommand(
   args: readonly string[],
@@ -104,7 +106,7 @@ export async function accessCommand(
     out.say(await run(store, await fs.realpath(data), command, asked, apart));
     return 0;
   } catch (error) {
-    out.fail(`agentdesign access: ${errorMessage(error)}`);
+    out.fail(withoutCodes(`agentdesign access: ${errorMessage(error)}`));
     return error instanceof Mistake ? 2 : 1;
   } finally {
     store?.close();
@@ -226,7 +228,9 @@ async function run(
     case "revoke": {
       const [id] = take(rest, 1);
       if (!store.revoke(id)) {
-        throw new Mistake(`No device, token or invitation ${id} is valid: see \`list\`.`);
+        // Anything else may be the code or the token itself.
+        const said = ID.test(id) ? ` ${id}` : " of that ID";
+        throw new Mistake(`No device, token or invitation${said} is valid: see \`list\`.`);
       }
       const credentials = store.credentials();
       const given = credentials.find(({ invitationId }) => invitationId === id);

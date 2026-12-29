@@ -178,6 +178,17 @@ describe("invitations", () => {
     expect(store.credentials()).toHaveLength(1);
   });
 
+  test("what it gave a browser is given to no program, nor the other way", () => {
+    const { person, project, code } = invited();
+    const lasts = { lifeMs: INVITATION_MS, days: 30 };
+    const other = store.invite(person.id, project.id, lasts).code;
+    expect(store.accept(code, ATTEMPT, "browser").ok).toBe(true);
+    expect(reason(store.accept(code, ATTEMPT, "app"))).toBe("used");
+    expect(store.accept(other, ATTEMPT, "app").ok).toBe(true);
+    expect(reason(store.accept(other, ATTEMPT, "browser"))).toBe("used");
+    expect(store.accept(code, ATTEMPT, "browser").ok).toBe(true);
+  });
+
   test("a device revoked is given back to no one, and the others go on", () => {
     const { person, project, code } = invited();
     const lasts = { lifeMs: INVITATION_MS, days: 30 };
@@ -427,6 +438,30 @@ describe("agentdesign access", () => {
     );
     expect(store.authenticate(used.token)).toBeNull();
     expect(await run("revoke", third.id)).toMatchObject({ code: 2 });
+  });
+
+  test("no mistake says the code it was given", async () => {
+    await fs.mkdir(join(base, "shop"));
+    await run("project", "add", "Shop", join(base, "shop"));
+    await run("person", "add", "Ann");
+    const link = "https://design.example.com/projects/0123abcd#code=4HN8-0VC5-RJ2D";
+    const mistakes = await Promise.all([
+      run("invite", "Ann", "Shop", "--url", link),
+      run("invite", "Ann", "Shop", "--url", link.replace("https", "http")),
+      run("invite", "Ann", "Shop", "--url", link.replace("https://", "")),
+      run("invite", "Ann", link),
+      run("invite", "4hn8-0vc5-rj2d", "Shop"),
+      run("revoke", "4HN8-0VC5-RJ2D"),
+      run("revoke", "4hn80vc5rj2d"),
+      run("revoke", link),
+      run(link),
+    ]);
+    for (const { code, text } of mistakes) {
+      expect(code).toBe(2);
+      expect(text).not.toMatch(/4hn8/i);
+    }
+    // What is an ID is said.
+    expect((await run("revoke", "0123456789abcdef")).text).toContain("0123456789abcdef");
   });
 
   test("no project's folder holds another's, or the server's own", async () => {
