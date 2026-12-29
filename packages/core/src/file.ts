@@ -44,6 +44,7 @@ export type Migrations = Readonly<Record<number, Migration>>;
  * Schema 12 stores a node's name only when one was given (#170): 11 → 12 drops those an import gave
  * (`dropDefaultNames`). Schema 13 keeps `text` and `tspan` in an Svg's markup (#7), with the
  * attributes that style them: 12 → 13 changes nothing, as 8 → 9.
+ * Schema 14 adds the project notes (#4), none in a file from before: 13 → 14 changes nothing.
  */
 export const MIGRATIONS: Migrations = {
   1: (file) => file,
@@ -58,6 +59,7 @@ export const MIGRATIONS: Migrations = {
   10: (file) => file,
   11: dropDefaultNames,
   12: (file) => file,
+  13: (file) => file,
 };
 
 /** The start of a `var()`, CSS being case-insensitive. */

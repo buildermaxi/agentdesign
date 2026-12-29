@@ -164,5 +164,6 @@ export function claimSummary(id: CommentId, change: "claimed" | "released"): Cha
     tokens: [],
     modes: false,
     comments: [{ id, changes: [change] }],
+    notes: false,
   };
 }

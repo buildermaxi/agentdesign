@@ -122,6 +122,17 @@ describe("diffDocuments", () => {
     ]);
   });
 
+  test("gives the project notes before and after, `null` where there are none", () => {
+    const { s } = fixture();
+    const none = copy(s.document);
+    run(s, "setNotes", { text: "Calm." });
+    const calm = copy(s.document);
+    expect(diffDocuments(none, calm).notes).toEqual({ before: null, after: "Calm." });
+    expect(isEmptyDiff(diffDocuments(none, calm))).toBe(false);
+    expect(diffDocuments(calm, none).notes).toEqual({ before: "Calm.", after: null });
+    expect(diffDocuments(calm, calm).notes).toBeNull();
+  });
+
   test("reads both documents and modifies neither", () => {
     const { s, title } = fixture();
     const before = copy(s.document);

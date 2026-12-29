@@ -724,6 +724,31 @@ test("during a gesture an agent reads what was there, and its write waits; Escap
   expect(await layer(page, "Card").last().getAttribute("style")).toContain("left: 40px");
 }, 60_000);
 
+test("notes an agent replaces while a person writes them: both show until the person chooses", async () => {
+  await design("card", words("Hello"));
+  await call("set_notes", { text: "Calm." });
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  const field = page.getByRole("textbox", { name: "Project notes" });
+  await field.waitFor();
+  expect(await field.inputValue()).toBe("Calm.");
+  await field.fill("Calm, for nurses.");
+  await call("set_notes", { text: "Loud." });
+  const theirs = page.getByRole("textbox", { name: "The notes as they are now" });
+  await theirs.waitFor();
+  expect(await theirs.inputValue()).toBe("Loud.");
+  expect(await field.inputValue()).toBe("Calm, for nurses.");
+  await field.press("Escape");
+  await page.waitForTimeout(500);
+  expect(await call("get_notes", {})).toMatchObject({ notes: "Loud." });
+  await page.getByRole("button", { name: "Keep mine" }).click();
+  await until(savedOnce("Calm, for nurses."));
+  expect(await call("get_notes", {})).toMatchObject({ notes: "Calm, for nurses." });
+  expect(await theirs.count()).toBe(0);
+  // Written by the agent with the field untouched: it follows, though it has the keys.
+  await call("set_notes", { text: "Calm, for nurses.\nNo red." });
+  await until(async () => (await field.inputValue()) === "Calm, for nurses.\nNo red.");
+}, 60_000);
+
 test("a link cut around a commit makes it once; a text someone else changed is kept aside", async () => {
   const { first } = await design("card", words("Hello"));
   const network = await farAway();

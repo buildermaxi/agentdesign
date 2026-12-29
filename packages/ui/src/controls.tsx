@@ -13,7 +13,7 @@ import { Icon } from "./icon.tsx";
  */
 
 /** What `Tag` takes, but for its look and its role, which are the component's. */
-type Native<Tag extends "button" | "input" | "select"> = Omit<
+type Native<Tag extends "button" | "input" | "select" | "textarea"> = Omit<
   ComponentProps<Tag>,
   "class" | "className" | "type" | "list" | "role" | "icon"
 >;
@@ -90,6 +90,11 @@ export function TextInput(
       )}
     </span>
   );
+}
+
+/** A field of several lines, as tall as its text up to a limit. */
+export function TextArea(props: Native<"textarea">) {
+  return <textarea {...props} class="od-ui-textarea" />;
 }
 
 /**

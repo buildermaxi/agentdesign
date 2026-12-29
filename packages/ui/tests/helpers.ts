@@ -19,6 +19,7 @@ import type { CommandRun, SelectedText } from "../src/editor.ts";
 import type { Rect } from "../src/camera.ts";
 import type { PanelHost } from "../src/panel-host.ts";
 import { EMPTY_METRICS, type NodeMetrics } from "../src/metrics.ts";
+import { createNotesDraft } from "../src/notes-draft.ts";
 import { createPanelStore } from "../src/panel-store.ts";
 import { pruneSelection } from "../src/selection.ts";
 import { createScene, type Scene } from "../src/scene.ts";
@@ -261,6 +262,7 @@ export function panelHost(doc: Document = createDocument()) {
     writable: true,
     key: 1,
     store,
+    notes: createNotesDraft(store.notes, (name, input) => host.run(name, input)),
     doc: session.document,
     selection,
     shownPage,

@@ -164,19 +164,21 @@ describe("credentials", () => {
     expect(others.map(({ name }) => name)).toEqual(["open_file"]);
     expect(names).toContain("get_tree");
     expect(names).toContain("open_file");
-    for (const name of ["create_file", "create_page", "add_image", "claim_comment", "checkpoint"]) {
-      expect(names).not.toContain(name);
-    }
+    const writes = ["create_file", "create_page", "add_image", "claim_comment", "checkpoint"];
+    for (const name of [...writes, "set_notes"]) expect(names).not.toContain(name);
     const path = await onlyFile(agent);
     await call(agent, "open_file", { path });
     expect(JSON.stringify(await call(agent, "get_tree"))).toContain(pageId);
     await agent.call("create_page", { name: "Mine" }).catch(() => undefined);
+    await agent.call("set_notes", { text: "Mine" }).catch(() => undefined);
+    expect(await call(agent, "get_notes")).toMatchObject({ length: 0, notes: "" });
     expect(await statusOf(`/projects/${shop}/images`, post(bearer, PNG))).toBe(403);
 
     const person = remote.token("person", "Bob", { shop: "read" });
     const view = remote.view(person.token, shop, path);
     await live(view);
     expect(await view.execute("renamePage", { pageId, name: "Mine" })).toMatchObject({ ok: false });
+    expect(await view.execute("setNotes", { text: "Mine" })).toMatchObject({ ok: false });
 
     // By hand, past the client: neither the role of the editor, nor a hold on the agents' writes.
     const writer = remote.token("person", "Ann", { shop: "write" });
@@ -417,6 +419,7 @@ describe("two projects with the same IDs", () => {
     expect(await fs.readFile(join(remote.folder("bank"), "card.opendesign"), "utf8")).toBe(text);
     const { checkpointId } = await call(inShop, "checkpoint", { name: "Shop's" });
     await call(inShop, "create_page", { name: "Secret of the shop" });
+    await call(inShop, "set_notes", { text: "Secret of the shop" });
     const { transactionId } = await call(inShop, "begin_transaction");
 
     const errors = await Promise.all([
@@ -424,6 +427,8 @@ describe("two projects with the same IDs", () => {
       refused(inBank, "undo_my_changes", { to: checkpointId }),
       refused(inBank, "open_file", { path: ours }),
       refused(inBank, "get_tree", { file: ours }),
+      refused(inBank, "get_notes", { file: ours }),
+      refused(inBank, "set_notes", { file: ours, text: "Mine" }),
       refused(inBank, "get_node", { nodeIds: ["none"] }),
       refused(inBank, "get_jsx", { nodeId: "none" }),
       refused(inBank, "get_jsx", { nodeId: "none", file: ours }),
@@ -434,6 +439,7 @@ describe("two projects with the same IDs", () => {
     const said = JSON.stringify([
       errors,
       await call(inBank, "get_document_info"),
+      await call(inBank, "get_notes"),
       await call(inBank, "wait_for_changes", { timeoutMs: 0, authors: "all" }),
     ]);
     for (const secret of [`opendesign://${shop}`, "Secret of the shop", "Shop's", remote.base]) {
