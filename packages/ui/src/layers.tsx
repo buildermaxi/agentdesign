@@ -42,6 +42,7 @@ import {
   visibleRange,
   zoneAt,
 } from "./layers-model.ts";
+import type { CommandRun } from "./editor.ts";
 import type { PanelHost } from "./panel-host.ts";
 import type { NodeFields, PanelStore } from "./panel-store.ts";
 import { RenameField } from "./rename-field.tsx";
@@ -243,7 +244,10 @@ export function Layers({ host, height, isMac = false }: LayersProps) {
   }
 
   function run(name: Parameters<PanelHost["run"]>[0], input: unknown): boolean {
-    const result = host.run(name, input);
+    return report(host.run(name, input));
+  }
+
+  function report(result: CommandRun): boolean {
     message.value = result.ok ? null : result.message;
     return result.ok;
   }
@@ -445,7 +449,7 @@ export function Layers({ host, height, isMac = false }: LayersProps) {
       const { drop } = valid ? dropAt(event.clientY, current.ids) : { drop: null };
       endDrag();
       if (drop?.ok === true) {
-        run("moveNodes", { nodeIds: current.ids, parent: drop.parent, index: drop.index });
+        report(host.moveNodes({ nodeIds: current.ids, parent: drop.parent, index: drop.index }));
       }
       return;
     }

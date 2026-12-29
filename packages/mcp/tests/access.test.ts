@@ -1,4 +1,5 @@
 import { request } from "node:http";
+import { connect } from "node:net";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   DEFAULT_PORT,
@@ -225,6 +226,40 @@ describe("access", () => {
     expect(again.ok).toBe(true);
     if (again.ok) await again.close();
   });
+
+  test("answers on a connection idle for longer than Node keeps one, and close() ends it", async () => {
+    const { server, port, authors } = await serve();
+    const socket = connect(port, "127.0.0.1");
+    const closed = new Promise<"closed">((resolve) => socket.on("close", () => resolve("closed")));
+    socket.on("error", () => {});
+    const body = JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "create_page", arguments: { name: "Later" } },
+    });
+    // A reply may come in several chunks: only its first one has the status.
+    let answered: ((status: string) => void) | undefined;
+    socket.on("data", (chunk: Buffer) => {
+      const [line = ""] = chunk.toString().split("\r\n", 1);
+      if (line.startsWith("HTTP/")) answered?.(line);
+    });
+    const ask = (): Promise<string> => {
+      const answer = new Promise<string>((resolve) => (answered = resolve));
+      socket.write(
+        `POST ${MCP_PATH} HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nContent-Type: application/json\r\n` +
+          `Accept: application/json, text/event-stream\r\nContent-Length: ${body.length}\r\n\r\n${body}`,
+      );
+      return Promise.race([answer, closed]);
+    };
+    expect(await ask()).toBe("HTTP/1.1 200 OK");
+    // Node's own limit is 5 s, looked at once a second.
+    expect(await Promise.race([closed, Bun.sleep(7000)])).toBeUndefined();
+    expect(await ask()).toBe("HTTP/1.1 200 OK");
+    expect(authors).toHaveLength(2);
+    await server.close();
+    expect(await closed).toBe("closed");
+  }, 60_000);
 
   test("serves several clients at once on the same document", async () => {
     const { server, session } = await serve();

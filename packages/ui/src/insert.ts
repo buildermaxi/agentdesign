@@ -72,6 +72,20 @@ export function createInserter(host: InserterHost): Inserter {
     }
   }
 
+  /**
+   * Waits for the images whose size says where artboards go (`Editor.readImageSizes`). False when
+   * the document is no longer the open one.
+   */
+  async function sized(
+    target: InsertTarget,
+    place: InsertPlace,
+    pasted?: { html: string; added: ReadonlyMap<string, string> },
+  ): Promise<boolean> {
+    const reading = target.editor.readImageSizes(place, pasted);
+    if (reading !== null) await waiting(reading);
+    return host.target() === target;
+  }
+
   /** Inserts what was added of `files` at `place`, and says what was not, and why. */
   async function insertFiles(
     files: readonly File[],
@@ -80,7 +94,7 @@ export function createInserter(host: InserterHost): Inserter {
   ): Promise<void> {
     host.say(null);
     const results = await waiting(Promise.all(files.map(addFile)));
-    if (host.target() !== target) return;
+    if (host.target() !== target || !(await sized(target, place))) return;
     const images: InsertedImage[] = [];
     const lines: string[] = [];
     for (const result of results) {
@@ -150,6 +164,7 @@ export function createInserter(host: InserterHost): Inserter {
       if (result?.ok === true) added.set(source, result.src);
       else failures.set(source, result?.message ?? "One paste adds no more images.");
     }
+    if (!(await sized(target, place, { html, added }))) return;
     // Read again: they may have changed while the images were added.
     const now = target.session.document.tokens;
     const run = target.editor.insertMarkup(place, {
@@ -204,6 +219,7 @@ export function createInserter(host: InserterHost): Inserter {
         }
         return;
       }
+      if (!(await sized(target, place))) return;
       const { src, width, height } = chosen;
       const run = target.editor.insertImages(place, [{ src, width, height }]);
       if (!run.ok) host.say({ title: "The image was not added", lines: [run.message] });
