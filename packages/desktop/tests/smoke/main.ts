@@ -812,24 +812,50 @@ async function run(): Promise<void> {
         const doc = await openedDocument(running);
         for (const id of Object.keys(doc.nodes)) names[nodeNameIn(doc, id)] = id;
         assertSceneMatches(doc, await snapshot(running), getPages(doc)[0] as string);
-        const colorOf = async (name: string) => {
+        const centerOf = async (name: string) => {
           const center = (await svgCenters(running))[names[name] as string];
           assert(center !== undefined, `${name} is not in the scene`);
-          return pixelAt(running, center);
+          return center;
+        };
+        /**
+         * Waits for the center of the icon `at`, or the point `at`, to have the color `expected`. A
+         * busy machine may capture the frame before the change that was just made (#59).
+         */
+        const colorIs = async (
+          at: string | readonly number[],
+          expected: readonly number[],
+          what: string,
+        ) => {
+          let last: number[] = [];
+          try {
+            await waitFor(what, async () => {
+              last = [];
+              last = await pixelAt(running, typeof at === "string" ? await centerOf(at) : at);
+              return last.join() === expected.join() ? true : undefined;
+            });
+          } catch (error) {
+            // The last try gave no color: why, rather than the color of one before.
+            if (last.length === 0) throw error;
+            assertEqual(last, expected, what);
+          }
         };
         const RED = [255, 0, 0];
-        assertEqual(await colorOf("color"), RED, "the icon's color before");
+        const BLUE = [0, 0, 255];
+        await colorIs("color", RED, "the icon's color before");
         await execute(running, "setStyles", {
           nodeIds: [names.color],
           declarations: [{ property: "color", value: "#00ff00" }],
         });
-        assertEqual(await colorOf("color"), [0, 255, 0], "the icon's color after `color` changed");
-        assertEqual(await colorOf("visible copy"), RED, "the visible copy of a hidden icon");
-        assertEqual(await colorOf("same id"), [0, 0, 255], "an icon that reuses another's ID");
-        assertEqual(await colorOf("dangling"), RED, "an icon with references to nothing");
+        await colorIs("color", [0, 255, 0], "the icon's color after `color` changed");
+        await colorIs("visible copy", RED, "the visible copy of a hidden icon");
+        await colorIs("same id", BLUE, "an icon that reuses another's ID");
+        await colorIs("dangling", RED, "an icon with references to nothing");
+        const place = await centerOf("visible copy");
         await execute(running, "setNodeProps", { nodeIds: [names["visible copy"]], hidden: true });
+        // Seen before the other copy takes this place, in the same color: its own is then what shows.
+        await colorIs(place, BLUE, "the next icon, in the place of the copy just hidden");
         await execute(running, "setNodeProps", { nodeIds: [names["hidden copy"]], hidden: false });
-        assertEqual(await colorOf("hidden copy"), RED, "the copy shown once the other is hidden");
+        await colorIs("hidden copy", RED, "the copy shown once the other is hidden");
       },
     );
 
