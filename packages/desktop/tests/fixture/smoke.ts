@@ -100,6 +100,9 @@ const alive = (pid: number) => {
     return false;
   }
 };
+/** The process of the app that `run` started. A SIGTERM there quits it as a person does. */
+const appOf = async (run: ReturnType<typeof start>) =>
+  Number(/process (\d+)/.exec(await run.told("Editor"))?.[1]);
 async function gone(pid: number): Promise<void> {
   // oxlint-disable-next-line no-await-in-loop -- until it left
   while (alive(pid)) await Bun.sleep(50);
@@ -141,7 +144,7 @@ test("a run on a copy of a design ends alone, and leaves the design and its neig
   expect(await readFile(design, "utf8")).toBe(before);
   expect(await answers(otherUrl)).toBe(true);
   // Killed, it cleans nothing, and what it started ends all the same.
-  const app = Number(/process (\d+)/.exec(await other.told("Editor"))?.[1]);
+  const app = await appOf(other);
   other.child.kill("SIGKILL");
   await gone(app);
   expect(await answers(otherUrl)).toBe(false);
@@ -149,19 +152,20 @@ test("a run on a copy of a design ends alone, and leaves the design and its neig
   expect(await filesOf(home)).toEqual(THEIRS);
 }, 120_000);
 
-test("a replay that fails keeps its scene, and says where it is", async () => {
+test("a replay whose app quits midway fails, keeps its scene and says where it is", async () => {
   const run = start("--replay");
-  const [folder, editor] = await Promise.all([run.told("Folder"), run.told("Editor")]);
+  const [folder, app] = await Promise.all([run.told("Folder"), appOf(run)]);
   await run.told("✓ stale state, control:");
-  process.kill(Number(/process (\d+)/.exec(editor)?.[1]), "SIGKILL");
-  expect(await run.code).not.toBe(0);
+  process.kill(app, "SIGTERM");
+  expect(await run.code).toBe(1);
+  expect(run.said()).toContain("The app quit before the run ended.");
   expect(run.said()).toContain(`Kept in ${folder}`);
   const kept = await readdir(join(folder, "designs"));
   expect(kept).toContain("synthetic stale state control.opendesign");
   expect(existsSync(join(folder, "dist"))).toBe(false);
 }, 120_000);
 
-test("a copy says that the images of its design are not there", async () => {
+test("a copy says that the images of its design are not there, and ends well when its app is quit", async () => {
   const design = join(base, "photo.opendesign");
   const image = `"background-image":"url(asset://${"a".repeat(64)})"`;
   const text = (await readFile(DESIGN, "utf8")).replace(
@@ -173,6 +177,7 @@ test("a copy says that the images of its design are not there", async () => {
   const run = start(design);
   await run.told("Design");
   expect(await run.told("Images")).toContain("Export Bundle");
-  run.child.kill("SIGINT");
-  await run.code;
+  process.kill(await appOf(run), "SIGTERM");
+  expect(await run.code, run.said()).toBe(0);
+  expect(existsSync(await run.told("Folder"))).toBe(false);
 }, 120_000);

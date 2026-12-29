@@ -157,8 +157,8 @@ async function askToKeep(): Promise<boolean> {
 }
 
 /**
- * Whether the replay of `folder` was played to its end and every case went as it should. The app's exit
- * code does not say it: a window that is closed midway is an app that ends well.
+ * Whether the replay of `folder` was played to its end and every case went as it should, by what the app
+ * wrote: its exit code alone is not taken for it.
  */
 export async function replayPassed(folder: string): Promise<boolean> {
   const text = await readFile(join(folder, "replay.json"), "utf8").catch(() => "[]");

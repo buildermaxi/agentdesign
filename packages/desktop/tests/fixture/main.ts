@@ -11,13 +11,14 @@ import {
   replayRequests,
   syntheticDesign,
 } from "@opendesign/mcp/testing";
-import { app, type WebContents } from "electron";
+import { app, type BrowserWindow, type WebContents } from "electron";
 import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { type RunningApp, startApp } from "../../src/app.ts";
+import { runEntry } from "../entry.ts";
 import { access, startRemote, TEST_VAULT, tokenOf } from "../smoke/remote.ts";
 import { trashOf } from "./trash.ts";
 
@@ -263,15 +264,8 @@ function sceneDesign(): string {
   return path;
 }
 
-async function main(): Promise<void> {
-  // Before anything of Electron's writes in the person's own.
-  app.setPath("userData", join(folder, "data"));
-  mkdirSync(designs);
-  mkdirSync(join(folder, "trash"));
-  // What started it ended, or asks it to: `scripts/fixture.ts` never writes.
-  // A replay cut short says nothing more, where a window someone works in saves first.
-  const replaying = process.argv.includes("--replay");
-  process.stdin.on("end", () => (replaying ? app.exit(1) : app.quit())).resume();
+/** Starts the app and what it is on, and says where they are. */
+async function start(): Promise<{ app: RunningApp; scene: Scene }> {
   const port = argument("port");
   const scene = port === undefined ? ownServer : remoteServer(Number(port));
   const running = await startApp({
@@ -293,17 +287,47 @@ async function main(): Promise<void> {
   say(`Editor   this window (process ${process.pid}), its documents on ${server}`);
   say(`MCP      ${url}`);
   for (const note of scene.notes) say(note);
-  if (replaying) {
-    app.exit((await replay(running, scene)) ? 0 : 1);
-    return;
-  }
-  const path = sceneDesign();
-  if (!(await running.openPath(await scene.nameOf(path)))) throw new Error(`${path} did not open.`);
-  say(`Design   ${path}`);
-  say("Close the window, or press Ctrl+C here, to end it.");
+  return { app: running, scene };
 }
 
-main().catch((error: unknown) => {
-  console.error(error);
-  app.exit(1);
-});
+/** A replay: whether every case went as it should. Else, whether the window was left as a person leaves it. */
+async function main(): Promise<boolean> {
+  // Before anything of Electron's writes in the person's own.
+  app.setPath("userData", join(folder, "data"));
+  mkdirSync(designs);
+  mkdirSync(join(folder, "trash"));
+  const replaying = process.argv.includes("--replay");
+  // The app leaves once it has saved. In a replay that is one cut short, which `runEntry` fails.
+  const left = new Promise<boolean>((done) => {
+    if (replaying) return;
+    app.on("will-quit", (event) => {
+      event.preventDefault();
+      done(true);
+    });
+  });
+  /** The window someone works in, once its design is there. */
+  let window: BrowserWindow | undefined;
+  // What started it ended, or asks it to: `scripts/fixture.ts` never writes.
+  // A replay cut short says nothing more, where a window someone works in saves first.
+  const asked = new Promise<void>((done) => {
+    process.stdin.on("end", done).resume();
+  }).then(() => {
+    window?.close();
+    return window === undefined ? false : left;
+  });
+  const play = async (): Promise<boolean> => {
+    const running = await start();
+    if (replaying) return replay(running.app, running.scene);
+    const path = sceneDesign();
+    if (!(await running.app.openPath(await running.scene.nameOf(path)))) {
+      throw new Error(`${path} did not open.`);
+    }
+    window = running.app.window;
+    say(`Design   ${path}`);
+    say("Close the window, or press Ctrl+C here, to end it.");
+    return left;
+  };
+  return Promise.race([play(), left, asked]);
+}
+
+void runEntry(app, main);
