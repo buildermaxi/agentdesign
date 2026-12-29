@@ -10,7 +10,8 @@ const MAX_RETRY_MS = 30_000;
 const FINE_MS = 60_000;
 
 /** What to do about a secret that could not be taken off the disk. */
-export const CANNOT_WRITE = "Check that agentdesign can write in its data folder, then try again.";
+export const CANNOT_WRITE =
+  "Check that agentdesign can read and write in its data folder, then try again.";
 
 export type ServersOptions = {
   store: PlacesStore;
@@ -153,6 +154,7 @@ export function createServers(options: ServersOptions): Servers {
         const gone = access.keepHeaders(null);
         options.onAccess(origin);
         await lookBusy(origin);
+        if (one.accesses !== accesses) return undefined;
         return gone ? null : `The service token is still on the disk. ${CANNOT_WRITE}`;
       }
       // One line each: a second would be another header.
@@ -173,6 +175,8 @@ export function createServers(options: ServersOptions): Servers {
       access.keepHeaders(read.headers);
       options.onAccess(origin);
       await lookBusy(origin);
+      // Another one was given meanwhile: its answer is the one waited for.
+      if (one.accesses !== accesses) return undefined;
       return null;
     },
     remove(origin) {

@@ -200,6 +200,26 @@ test("a service token still being tried is not kept once another is given, or it
   }
 });
 
+test("a service token kept says nothing once another is being tried", async () => {
+  const h = harness();
+  h.answer = async (_origin, access) => passes(access);
+  const looked = Promise.withResolvers<{ ok: true; account: Account }>();
+  const looking = Promise.withResolvers<void>();
+  let asked = 0;
+  h.answer = async (_origin, access) => {
+    if (++asked === 1) return passes(access);
+    looking.resolve();
+    return looked.promise;
+  };
+  const first = h.all.setAccess(HOME, "old", "s3cret");
+  await looking.promise;
+  // Its dialog was closed, and opened again for another one.
+  const second = h.all.setAccess(HOME, "new", "s3cret");
+  looked.resolve({ ok: true, account: ann() });
+  expect(await first).toBeUndefined();
+  expect(await second).toBeNull();
+});
+
 test("a server whose secrets stay on the disk stays in the list, to be removed again", async () => {
   const h = harness();
   h.stuck = true;

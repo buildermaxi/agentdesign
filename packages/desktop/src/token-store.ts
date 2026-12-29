@@ -19,9 +19,20 @@ export type Vault = {
  * again at each start.
  */
 export function createSecretStore(path: string, origin: string, vault: Vault): SecretStore {
-  const read = (): Record<string, string> => {
+  /**
+   * What the file holds, nothing for a damaged one; `null` when there is no file. Throws when it
+   * cannot be read: what it holds is not known then.
+   */
+  function read(): Record<string, string> | null {
+    let text: string;
     try {
-      const kept: unknown = JSON.parse(readFileSync(path, "utf8"));
+      text = readFileSync(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
+    try {
+      const kept: unknown = JSON.parse(text);
       if (typeof kept !== "object" || kept === null || Array.isArray(kept)) return {};
       return Object.fromEntries(
         Object.entries(kept).filter((one): one is [string, string] => typeof one[1] === "string"),
@@ -29,7 +40,16 @@ export function createSecretStore(path: string, origin: string, vault: Vault): S
     } catch {
       return {};
     }
-  };
+  }
+  /** This server's, as it is on the disk. */
+  function own(): string | undefined {
+    try {
+      return read()?.[origin];
+    } catch (error) {
+      console.error("The secrets of the servers could not be read:", error);
+      return undefined;
+    }
+  }
   /** False when the file stays as it was. */
   function write(kept: Record<string, string>): boolean {
     try {
@@ -46,9 +66,9 @@ export function createSecretStore(path: string, origin: string, vault: Vault): S
     }
   }
   return {
-    has: () => vault.safe && read()[origin] !== undefined,
+    has: () => vault.safe && own() !== undefined,
     read() {
-      const kept = read()[origin];
+      const kept = own();
       if (kept === undefined || !vault.safe) return null;
       try {
         return vault.decryptString(Buffer.from(kept, "base64"));
@@ -66,8 +86,17 @@ export function createSecretStore(path: string, origin: string, vault: Vault): S
       }
     },
     forget() {
-      const { [origin]: mine, ...others } = read();
-      return mine === undefined || write(others);
+      try {
+        const all = read();
+        if (all === null) return true;
+        const { [origin]: mine, ...others } = all;
+        // With no other server in it, the file goes: a damaged one may hold anything.
+        if (mine === undefined && Object.keys(others).length > 0) return true;
+        return write(others);
+      } catch (error) {
+        console.error("The secrets of the servers could not be read:", error);
+        return false;
+      }
     },
   };
 }

@@ -84,6 +84,34 @@ test("with no safe place, they last as long as the app, and nothing is written",
   expect(start(false).of(HOME).token()).toBeNull();
 });
 
+test("a file that cannot be read is not one with nothing in it", async () => {
+  const now = start();
+  now.of(HOME).tokens.keep("od_person_1");
+  now.of(HOME).keepHeaders(PASS);
+  const files = (await fs.readdir(folder)).map((name) => join(folder, name));
+  const allow = (mode: number) => Promise.all(files.map((file) => fs.chmod(file, mode)));
+  await allow(0o200);
+  try {
+    expect(now.of(HOME).forget()).toBe(false);
+    // Nor written over: it may hold the secrets of other servers.
+    now.of("https://other.example.com").tokens.keep("od_person_2");
+  } finally {
+    await allow(0o600);
+  }
+  expect(start().of(HOME).token()).toBe("od_person_1");
+  expect(now.of(HOME).forget()).toBe(true);
+  expect(await fs.readdir(folder)).toEqual([]);
+});
+
+test("a damaged file keeps no server in the list: it goes, whatever it held", async () => {
+  const now = start();
+  now.of(HOME).tokens.keep("od_person_1");
+  const [name] = await fs.readdir(folder);
+  await fs.writeFile(join(folder, name!), '{"https://');
+  expect(start().of(HOME).forget()).toBe(true);
+  expect(await fs.readdir(folder)).toEqual([]);
+});
+
 test("what cannot be taken off the disk is told, and is not read again", async () => {
   const now = start();
   now.of(HOME).tokens.keep("od_person_1");
