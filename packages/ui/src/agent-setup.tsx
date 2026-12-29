@@ -106,18 +106,6 @@ function Waiting(props: {
   const done = copied?.client === client && copied.form === "request" ? copied : null;
   return (
     <>
-      <p class="od-agents-note">{`Start a new session of ${nameOf(client)}, then ask it:`}</p>
-      <div class="od-connect-snippet">
-        <pre>{firstRequest(design)}</pre>
-        <Button
-          quiet
-          icon={done?.ok === true ? Check : Copy}
-          aria-label="Copy what to ask it"
-          onClick={() => actions.copy(client)}
-        >
-          {done === null ? "Copy" : done.ok ? "Copied" : "Not copied"}
-        </Button>
-      </div>
       {candidates.length === 0 ? null : (
         <>
           <p class="od-agents-note">
@@ -139,6 +127,18 @@ function Waiting(props: {
               ? `Waiting for its first read of ${design.name}.`
               : missText(missed, design.name)}
       </p>
+      <p class="od-agents-note">{`Start a new session of ${nameOf(client)}, then ask it:`}</p>
+      <div class="od-connect-snippet">
+        <pre>{firstRequest(design)}</pre>
+        <Button
+          quiet
+          icon={done?.ok === true ? Check : Copy}
+          aria-label="Copy what to ask it"
+          onClick={() => actions.copy(client)}
+        >
+          {done === null ? "Copy" : done.ok ? "Copied" : "Not copied"}
+        </Button>
+      </div>
     </>
   );
 }
@@ -168,5 +168,5 @@ function missText(missed: SetupMiss, name: string): string {
   if (missed.kind === "called")
     return `${agent} is connected, and has read nothing of ${name} yet.`;
   if (missed.kind === "failed") return `A call of ${agent} failed: ${missed.message}`;
-  return `${agent} read ${missed.name ?? "another design"}, not ${name}: give it the file above.`;
+  return `${agent} read ${missed.name ?? "another design"}, not ${name}: give it the file below.`;
 }

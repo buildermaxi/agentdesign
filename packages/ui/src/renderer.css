@@ -5143,6 +5143,23 @@ body::before {
   display: none;
 }
 
+/* A sentence, in a panel too narrow for the button beside it. */
+.od-setup .od-connect-snippet {
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+  padding: 8px 8px 8px 12px;
+}
+
+.od-setup .od-connect-snippet pre {
+  padding: 4px 4px 0 0;
+  font: inherit;
+}
+
+.od-setup .od-connect-snippet > button {
+  align-self: flex-end;
+}
+
 .od-setup-title {
   display: flex;
   gap: 8px;
