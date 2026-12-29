@@ -391,6 +391,8 @@ describe("which document a call reaches", () => {
         ["get_tree", { nodeId: b.page }],
         ["find_nodes", { under: b.page }],
         ["export_html", { nodeId: b.artboard }],
+        ["get_jsx", { nodeId: b.artboard }],
+        ["get_tailwind", { nodeId: b.artboard }],
         ["lint", { nodeId: b.artboard }],
         ["render_breakpoints", { artboardId: b.artboard }],
         ["render_modes", { artboardId: b.artboard }],

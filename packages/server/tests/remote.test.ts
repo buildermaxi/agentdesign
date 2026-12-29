@@ -383,6 +383,10 @@ describe("two projects with the same IDs", () => {
       refused(inBank, "open_file", { path: ours }),
       refused(inBank, "get_tree", { file: ours }),
       refused(inBank, "get_node", { nodeIds: ["none"] }),
+      refused(inBank, "get_jsx", { nodeId: "none" }),
+      refused(inBank, "get_jsx", { nodeId: "none", file: ours }),
+      refused(inBank, "get_tailwind", { nodeId: "none" }),
+      refused(inBank, "get_tailwind", { nodeId: "none", file: ours }),
     ]);
     expect((await call(inBank, "list_checkpoints")).checkpoints).toEqual([]);
     const said = JSON.stringify([

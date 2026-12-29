@@ -32,7 +32,7 @@ import {
  * texts, all together. Past it, shorten a text or move a detail to a topic of the guide; raise it
  * only in a PR that says what the new text is worth to an agent that does not use the tool.
  */
-const BUDGET = 25_050;
+const BUDGET = 25_650;
 
 /** A description may be longer than this with its reason here. */
 const LONG = 1_000;
@@ -242,6 +242,18 @@ describe("the tools' pointers to the guide", () => {
         "only your own",
         "while the file stays open",
         "after the commit",
+      ],
+    ],
+    [
+      ["get_jsx", "get_tailwind"],
+      "code",
+      [
+        "`:root` rule",
+        "`{ file, src }`",
+        "**`hidden`**",
+        "**`inherited`**",
+        "**`unsupported`**",
+        "**`renamed`**",
       ],
     ],
     [["checkpoint"], "workflow", ["stays undone", `${HISTORY_LIMIT} entries`, "list_checkpoints"]],

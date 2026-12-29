@@ -496,6 +496,9 @@ export const FRAMES_START = `(() => {
   return true;
 })()`;
 
+/** How many times between frames \`FRAMES_TAKE\` would return now. */
+export const FRAMES_SEEN = `window.__odFrames.times.length - 1`;
+
 export const FRAMES_TAKE = `(() => {
   const state = window.__odFrames;
   state.running = false;

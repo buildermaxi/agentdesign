@@ -17,7 +17,11 @@ import {
   documentInMode,
   MAX_CHECKPOINT_NAME_LENGTH,
   exportHtml,
+  type ExportHtmlOptions,
+  exportJsx,
   exportRenderPage,
+  exportTailwind,
+  type ExportCodeResult,
   assetHash,
   findAssetUses,
   findDeclarationImages,
@@ -863,6 +867,12 @@ const CAPTURES = `Image size, \`region\` and fonts: ${see("workflow")}.`;
 
 const id = (what: string) => z.string().describe(what);
 const modeArg = z.string().optional().describe("A token mode, e.g. `dark`. Default: the first.");
+/** What the exports take: `export_html`, `get_jsx` and `get_tailwind`. */
+const exportInput = z.strictObject({
+  nodeId: id("A node, e.g. an artboard."),
+  tokens: z.enum(["var", "resolved"]).optional().describe("Default `var`."),
+  mode: modeArg,
+});
 const modeName = (what: string) => z.string().describe(`${what}, 1 to 64 characters.`);
 /** What every `index` says of one past the end: the rule is the guide's. */
 const PAST_END = `Past the end: ${see("workflow")}.`;
@@ -1513,11 +1523,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Returns `html`: a node and everything inside it, with inline styles and layer " +
       "names, which insert_html reads back identically. `tokens`: `var` keeps " +
       "`var(--name)`, `resolved` writes each token's value in `mode`.",
-    inputSchema: z.strictObject({
-      nodeId: id("A node, e.g. an artboard."),
-      tokens: z.enum(["var", "resolved"]).optional().describe("Default `var`."),
-      mode: modeArg,
-    }),
+    inputSchema: exportInput,
     run: async ({ nodeId, tokens, mode }, { host }) => {
       const read = await host.read();
       if (!read.ok) return hostError(read);
@@ -1528,6 +1534,24 @@ export const TOOLS: readonly ToolDefinition[] = [
       if (!exported.ok) return readError(exported);
       return { ok: true, output: { html: exported.html } };
     },
+  }),
+  defineTool({
+    name: "get_jsx",
+    annotations: READ_ONLY,
+    description:
+      "Returns `code`: a node as a React component with inline `style` objects, for a codebase; `css`, its " +
+      `tokens; \`assets\`, the \`file\` of each image \`src\`. In full: ${see("code")}.`,
+    inputSchema: exportInput,
+    run: (args, { host }) => exportCode(exportJsx, args, host),
+  }),
+  defineTool({
+    name: "get_tailwind",
+    annotations: READ_ONLY,
+    description:
+      "As get_jsx, with Tailwind CSS 4 classes; `unsupported` lists what no class can hold. " +
+      `In full: ${see("code")}.`,
+    inputSchema: exportInput,
+    run: (args, { host }) => exportCode(exportTailwind, args, host),
   }),
   defineTool({
     name: "get_computed_styles",
@@ -2736,6 +2760,23 @@ function claimOutcome(result: Awaited<ReturnType<DocumentHost["claimComment"]>>)
 
 function imageError(failure: ImageFailure): Outcome {
   return { ok: false, error: { kind: "image", reason: failure.reason, message: failure.message } };
+}
+
+/** Runs `get_jsx` or `get_tailwind`: `write` is `core`'s export. */
+async function exportCode(
+  write: (doc: Document, nodeId: string, options: ExportHtmlOptions) => ExportCodeResult,
+  { nodeId, tokens, mode }: z.infer<typeof exportInput>,
+  host: DocumentHost,
+): Promise<Outcome> {
+  const read = await host.read();
+  if (!read.ok) return hostError(read);
+  const exported = write(read.document, nodeId, {
+    ...(tokens === undefined ? {} : { tokens }),
+    ...(mode === undefined ? {} : { mode }),
+  });
+  if (!exported.ok) return readError(exported);
+  const { ok: _, ...output } = exported;
+  return { ok: true, output };
 }
 
 /** `insert_html` without the font check: images first, then the command. */

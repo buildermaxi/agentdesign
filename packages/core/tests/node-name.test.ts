@@ -60,6 +60,11 @@ function migrated(html: string, stored: (string | undefined)[]) {
   return ids.map((id) => opened.document.nodes[id]?.name);
 }
 
+/** Reads a title in a text that never ends its tag. */
+const openTitle = (part: string) => (size: number) => {
+  svgTitle(`<title${part.repeat(size)}`);
+};
+
 describe("derived names (#170)", () => {
   test("a Text: the first line of its text, whitespace collapsed", () => {
     expect(names(`<p>€</p><p>1 EUR = 1,0827 USD</p><h1>Welcome\n  back</h1>`)).toEqual([
@@ -152,6 +157,12 @@ describe("derived names (#170)", () => {
     expect(names(`<svg>${inside}</svg>`)).toEqual(["Icon"]);
     expect(names(`<svg>${inside}<title id="t">Whole</title></svg>`)).toEqual(["Whole"]);
     expect(svgTitle(`<svg><title>&amp;lt; &lt;</title></svg>`)).toBe("&lt; <");
+  });
+
+  test("svgTitle reads a text with no end of tag in a time that follows its length", () => {
+    for (const part of ["<!", "!", " <a"]) {
+      expect(growthRatio(openTitle(part), 50_000, 400_000), part).toBeLessThan(24);
+    }
   });
 
   test("a name is read from the start of a text, however long or blank", () => {
