@@ -18,6 +18,7 @@ const FONT = join(import.meta.dir, "../fixtures/fonts/Redacted-Regular.ttf");
 /** One color each, so that a capture tells which one shows. */
 const RED = encodePng({ width: 1, height: 1, data: new Uint8Array([255, 0, 0, 255]) });
 const BLUE = encodePng({ width: 1, height: 1, data: new Uint8Array([0, 0, 255, 255]) });
+const BANNER = encodePng({ width: 700, height: 10, data: new Uint8Array(700 * 10 * 4).fill(255) });
 /** Named by a design, and nowhere. */
 const LOST = "0a".repeat(32);
 /** In the library, of a design of another folder. */
@@ -57,7 +58,9 @@ beforeEach(async () => {
   base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-browser-")));
   await Promise.all(["designs", "assets", "fonts"].map((name) => fs.mkdir(join(base, name))));
   await Promise.all(
-    [RED, BLUE, PRIVATE].map((bytes) => fs.writeFile(join(base, "assets", sha256(bytes)), bytes)),
+    [RED, BLUE, BANNER, PRIVATE].map((bytes) =>
+      fs.writeFile(join(base, "assets", sha256(bytes)), bytes),
+    ),
   );
   const font = new Uint8Array(await fs.readFile(FONT));
   const hash = sha256(font);
@@ -587,6 +590,11 @@ test("artboards a person adds do not overlap when only the canvas tells their wi
     parent: pageId,
     html: `<div data-od-name="Holder" style="width: 300px">${wide("Inner one", 700)}${wide("Inner two", 650)}</div>`,
   });
+  await design("other", `<img src="asset://${sha256(BANNER)}">`);
+  await context.route(/\/sync\/documents\/.*\/images\//, async (route) => {
+    await Bun.sleep(1000);
+    await route.continue();
+  });
   const page = await visit(`#${encodeURIComponent(file("card"))}`);
   await layer(page, "First").last().waitFor();
 
@@ -619,12 +627,19 @@ test("artboards a person adds do not overlap when only the canvas tells their wi
       );
       return there(text) && (await drawn(page)).length === placed.length;
     });
+  const images = page.locator(".od-canvas img");
+  /** Whether every image shows: until then, it takes no room. */
+  const loaded = () =>
+    images.evaluateAll((all) =>
+      all.every((each) => (each as unknown as { naturalWidth: number }).naturalWidth > 0),
+    );
   /** Does `act`, one step for Undo, which adds `count` artboards. */
   const step = async (count: number, act: () => Promise<unknown>) => {
     const before = await saved();
     const spaces = (await gaps()).length + count;
     await act();
     await settled((text) => text !== before);
+    await until(loaded);
     expect(await gaps()).toEqual(Array.from({ length: spaces }, () => 80));
     const after = await saved();
     await page.keyboard.press("Control+z");
@@ -638,16 +653,24 @@ test("artboards a person adds do not overlap when only the canvas tells their wi
   };
 
   await page.keyboard.press("Escape");
-  await step(2, () =>
+  const paste = (html: string) =>
     page.evaluate(
       `((html) => {
         const clipboardData = new DataTransfer();
         clipboardData.setData("text/html", html);
         const init = { clipboardData, bubbles: true, cancelable: true };
         document.body.dispatchEvent(new ClipboardEvent("paste", init));
-      })(${JSON.stringify(wide("Pasted one", 900) + wide("Pasted two", 500))})`,
-    ),
-  );
+      })(${JSON.stringify(html)})`,
+    );
+  await step(2, () => paste(wide("Pasted one", 900) + wide("Pasted two", 500)));
+  // As wide as an image that loads long after they are placed.
+  const banner = `<img src="asset://${sha256(BANNER)}">`;
+  const before = await saved();
+  await paste(`<div>${banner}</div>${banner}<div>${banner}</div>`);
+  await settled((text) => text !== before);
+  expect(await images.count()).toBe(3);
+  await until(loaded);
+  expect(await gaps()).toEqual(Array.from({ length: 6 }, () => 80));
   const rows = page.locator('.od-layers-tree [role="treeitem"]');
   await step(1, async () => {
     await rows.last().click();
