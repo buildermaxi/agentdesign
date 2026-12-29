@@ -139,6 +139,13 @@ test("what a report has no business telling is left out of it", () => {
     ["https://a.test/p?code=123-456", "https://a.test/p?code=<redacted>"],
     ['"cf-access-client-secret": "made-up"', '"cf-access-client-secret": "<redacted>"'],
     ["cookie: CF_Authorization=let-in", "cookie: <redacted>"],
+    ["Set-Cookie: theme=a; sid=made-up-1\nnext: b", "Set-Cookie: <redacted>\nnext: b"],
+    ['"cookie": "theme=a; sid=made-up-1", "b": 1', '"cookie": "<redacted>", "b": 1'],
+    [String.raw`{\"token\":\"made-up\",\"b\":1}`, String.raw`{\"token\":\"<redacted>\",\"b\":1}`],
+    [
+      String.raw`{\"authorization\":\"Bearer made-up\"}`,
+      String.raw`{\"authorization\":\"Bearer <redacted>\"}`,
+    ],
     ["made.up@example.test wrote", "<redacted> wrote"],
     [`key ${"a1".repeat(20)}.`, "key <redacted>."],
     ["Expected: 12\nReceived: 13", "Expected: 12\nReceived: 13"],

@@ -146,10 +146,12 @@ export function redact(text: string): string {
   for (const [path, name] of PLACES) out = out.replaceAll(path, name);
   return (
     out
-      .replaceAll(/\b(bearer|basic)\s+[^\s"',]+/gi, "$1 <redacted>")
+      .replaceAll(/\b(bearer|basic)\s+[^\s"',\\]+/gi, "$1 <redacted>")
+      // All the cookies of a header, to the end of its line or of its string.
+      .replaceAll(/(cookie\\?["']?\s*:\s*\\?["']?)[^\n"'\\]+/gi, "$1<redacted>")
       // `?token=…`, `"cf-access-client-secret": "…"`, `cookie: …`.
       .replaceAll(
-        /([\w-]*(?:token|secret|password|cookie|authorization)[\w-]*["']?\s*[=:]\s*["']?)(?!<redacted>|(?:bearer|basic) <redacted>)[^\s"'&,;]+/gi,
+        /([\w-]*(?:token|secret|password|cookie|authorization)[\w-]*\\?["']?\s*[=:]\s*\\?["']?)(?!<redacted>|(?:bearer|basic) <redacted>)[^\s"'&,;\\]+/gi,
         "$1<redacted>",
       )
       .replaceAll(/([?&]code=)[^\s"'&]+/g, "$1<redacted>")
