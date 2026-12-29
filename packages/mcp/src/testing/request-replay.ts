@@ -8,8 +8,7 @@ import {
   openDocument,
   serializeDocument,
 } from "@opendesign/core";
-import * as fs from "node:fs/promises";
-import { setTimeout as sleep } from "node:timers/promises";
+import { promises as fs } from "node:fs";
 import { MAX_WAIT_MS } from "../changes.ts";
 import { connectAgent, expectSame, type ToolResult } from "./agent.ts";
 
@@ -242,7 +241,7 @@ async function poll<T>(ms: number, look: () => Promise<T | null>): Promise<T | n
     const found = await look();
     if (found !== null || Date.now() > deadline) return found;
     // oxlint-disable-next-line no-await-in-loop -- time for it to change
-    await sleep(100);
+    await new Promise((resolve) => setTimeout(resolve, 100));
   }
 }
 

@@ -262,7 +262,9 @@ async function main(): Promise<void> {
   mkdirSync(designs);
   mkdirSync(join(folder, "trash"));
   // What started it ended, or asks it to: `scripts/fixture.ts` never writes.
-  process.stdin.on("end", () => app.quit()).resume();
+  // A replay cut short says nothing more, where a window someone works in saves first.
+  const replaying = process.argv.includes("--replay");
+  process.stdin.on("end", () => (replaying ? app.exit(1) : app.quit())).resume();
   const port = argument("port");
   const scene = port === undefined ? ownServer : remoteServer(Number(port));
   const running = await startApp({
@@ -284,7 +286,7 @@ async function main(): Promise<void> {
   say(`Editor   this window (process ${process.pid}), its documents on ${server}`);
   say(`MCP      ${url}`);
   for (const note of scene.notes) say(note);
-  if (process.argv.includes("--replay")) {
+  if (replaying) {
     app.exit((await replay(running, scene)) ? 0 : 1);
     return;
   }

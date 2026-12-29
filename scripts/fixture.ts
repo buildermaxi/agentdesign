@@ -142,7 +142,11 @@ async function askToKeep(): Promise<boolean> {
   if (!process.stdin.isTTY || !process.stdout.isTTY) return true;
   const asking = createInterface({ input: process.stdin, output: process.stdout });
   try {
-    const answer = await asking.question("\nKeep its designs and data to look at? [Y/n] ");
+    const answer = await Promise.race([
+      asking.question("\nKeep its designs and data to look at? [Y/n] "),
+      // Ctrl+C is no answer.
+      new Promise<string>((done) => asking.once("close", () => done(""))),
+    ]);
     return !/^\s*n/i.test(answer);
   } finally {
     asking.close();
