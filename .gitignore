@@ -7,6 +7,8 @@ out/
 perf-report.json
 # `bun run latency`'s
 latency-report.json
+# `bun run cold-open`'s
+cold-open-report.json
 
 # `bun run evals`' results
 packages/mcp/evals/runs/
