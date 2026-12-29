@@ -2760,8 +2760,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       "`since`, and `changes`, oldest first: `author`, `time`, and the `nodes`, `pages`, " +
       "`tokens`, `modes`, `comments` and `notes` touched, with what happened to each. A selection " +
       "is no change; a comment, a reply, or a claim `claimed` or `released` is. " +
-      "`expired: true`: what changed is unknown: " +
-      "read the document again and go on from `cursor`.",
+      "`expired: true`: what changed is unknown. " +
+      "Read the document again and go on from `cursor`.",
     inputSchema: z.strictObject({
       since: z.string().optional().describe("The `cursor` of the previous call. Default: now."),
       timeoutMs: z

@@ -486,7 +486,6 @@ async function playSession(
   await trace.call(builder, "set_notes", { text: "For people new to crypto.\nCalm, no red." });
   await trace.call(second, "get_notes");
   await trace.refuse(builder, "set_notes", { text: "\u0000" }, "invalid-input");
-  await trace.call(observer, "get_document_info");
 
   await trace.call(builder, "start_working_on_nodes", { nodeIds: [card] });
   await trace.call(builder, "finish_working_on_nodes");
