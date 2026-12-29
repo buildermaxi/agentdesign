@@ -21,8 +21,8 @@ import {
   type SyncClient,
   thumbnailPath,
 } from "@opendesign/core";
-import { sha256 } from "@opendesign/mcp";
-import type { Agent } from "@opendesign/mcp/testing";
+import { NOT_RUN, sha256 } from "@opendesign/mcp";
+import { type Agent, connectAgentByStdio } from "@opendesign/mcp/testing";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { createServer, request, type Server } from "node:http";
@@ -52,6 +52,7 @@ import { until } from "./sync-sockets.ts";
 const FIXTURES = join(import.meta.dir, "../../core/tests/fixtures/images");
 const PNG = new Uint8Array(await fs.readFile(join(FIXTURES, "image.png")));
 const PHOTO = new Uint8Array(await fs.readFile(join(FIXTURES, "photo.png")));
+const BRIDGE = join(import.meta.dir, "../../mcp/src/stdio-main.ts");
 const DAY = 24 * 60 * 60_000;
 
 let remote: Remote;
@@ -796,6 +797,40 @@ describe("revocation", () => {
   });
 });
 
+test("a call that comes as the server stops is refused before it runs, and its bridge says so", async () => {
+  const { promise: held, resolve: release } = Promise.withResolvers<void>();
+  await remote.restart({ renderer: { ...NO_RENDERS, close: () => held } });
+  const { shop } = remote.projects;
+  const { bearer } = remote.token("agent", "claude", { shop: "write" });
+  const headers = join(remote.base, "headers");
+  await fs.writeFile(headers, `Authorization: ${bearer.authorization}\n`);
+  const agent = await connectAgentByStdio(
+    [process.execPath, BRIDGE, "--url", remote.mcp(shop), "--headers", headers],
+    "claude",
+    {},
+  );
+  try {
+    await call(agent, "create_file", { name: "before" });
+    const stopping = remote.service.close();
+    expect(await refused(agent, "create_file", { name: "late" })).toMatchObject({
+      kind: "host",
+      reason: "request-refused",
+    });
+    const answer = await fetch(remote.mcp(shop), post(bearer));
+    expect(answer.status).toBe(503);
+    // With what a bridge of 0.1.0 looks for, too.
+    const text = await answer.text();
+    expect(text).toContain('"jsonrpc":"2.0"');
+    expect(JSON.parse(text)).toMatchObject({ error: { data: { reason: NOT_RUN } } });
+    release();
+    await stopping;
+    expect(await fs.readdir(remote.folder("shop"))).toEqual(["before.opendesign"]);
+  } finally {
+    release();
+    await agent.close();
+  }
+});
+
 describe("the files of the machine", () => {
   test("no path leads to one, inside the project or out of it", async () => {
     const { shop, bank } = remote.projects;
@@ -959,7 +994,10 @@ describe("the files of the machine", () => {
       post(bearer),
     );
     expect(response.status).toBe(503);
-    expect(await response.text()).not.toContain(remote.base);
+    const text = await response.text();
+    expect(text).not.toContain(remote.base);
+    // Nothing of the call was done: an agent's bridge may tell it so.
+    expect(JSON.parse(text)).toMatchObject({ error: { data: { reason: NOT_RUN } } });
   });
 
   test("listing after rebuilding a moved open design never registers its missing path again", async () => {

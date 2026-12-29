@@ -142,6 +142,8 @@ its own there.
 - **The page's own text is given in Brotli, and nothing else is compressed**: its HTML, script and style are the same for
   everyone (`page-files.ts`). An answer about a design, a person or a session never is, nor a socket: its size would
   tell what it holds.
+- **A 503 says that nothing was done only with our mark** (`NOT_RUN`), given before the call ran, as the server stops. The
+  bridge tells any other as unknown, a proxy's or that of a server of 0.1.0: an agent told "refused" writes again.
 - **Images are downloaded from public addresses alone**, checked on what the name resolves to and at each redirect; the
   connection goes to the address checked (`address-rule.ts`).
 - **The files say what the designs are, `access.sqlite` who may reach them.** `access rebuild` finds the designs again and

@@ -4,6 +4,7 @@ import {
   DEFAULT_PORT,
   imageFailure,
   listenLocally,
+  NOT_RUN,
   pathOf,
   refuseUpgrade,
   type VerifiedCaller,
@@ -140,13 +141,13 @@ class Refusal {
   readonly status: number;
   readonly message: string;
   readonly headers: Readonly<Record<string, string>>;
-  /** Why a code gave nothing, for a client to tell. */
-  readonly reason: InvitationRefusal | undefined;
+  /** Why a code gave nothing, or that nothing of a call was done, for a client to tell. */
+  readonly reason: InvitationRefusal | typeof NOT_RUN | undefined;
   constructor(
     status: number,
     message: string,
     headers: Record<string, string> = {},
-    reason?: InvitationRefusal,
+    reason?: InvitationRefusal | typeof NOT_RUN,
   ) {
     this.status = status;
     this.message = message;
@@ -176,6 +177,8 @@ const WHY_NOT_INVITED: Readonly<Record<InvitationRefusal, string>> = {
 };
 /** The same whether there is such a project or not. */
 const NO_PROJECT = () => new Refusal(404, "No such project, or no access to it.");
+/** Before anything of the request ran, never after: a bridge tells its agent that nothing was done. */
+const notRun = (message: string) => new Refusal(503, message, {}, NOT_RUN);
 const tooMany = (waitMs: number, message: string) =>
   new Refusal(429, message, { "retry-after": String(Math.max(1, Math.ceil(waitMs / 1000))) });
 
@@ -296,10 +299,7 @@ export async function serveRemote(
     if (project !== null) return project;
     // Asked again, it may open: its folder is back.
     if (projects.get(id) === opening) projects.delete(id);
-    throw new Refusal(
-      503,
-      "The project cannot be opened: the server's owner finds why in its log.",
-    );
+    throw notRun("The project cannot be opened: the server's owner finds why in its log.");
   }
 
   async function open(id: string): Promise<RemoteProject | null> {
@@ -386,7 +386,7 @@ export async function serveRemote(
     if (rest.startsWith(SYNC_PATH) && kind !== "person") {
       throw new Refusal(403, "Views are for people: this credential is an agent's. Use the MCP.");
     }
-    if (stopping) throw new Refusal(503, "The server is stopping.");
+    if (stopping) throw notRun("The server is stopping.");
     return { projectId, rest, asker, share, role };
   }
 
