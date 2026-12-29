@@ -3,6 +3,7 @@ import {
   formatCode,
   invitationLink,
   readCode,
+  readCodeFor,
   readInvitation,
   readInvitationRefusal,
   readInvitationView,
@@ -85,6 +86,21 @@ describe("what a person gives an app", () => {
       expect(JSON.stringify(read)).not.toContain(LINK.slice(-14));
     }
   });
+});
+
+test("a server whose address is known takes a code, or a link of its own", () => {
+  const good = { ok: true, value: CODE } as const;
+  expect(readCodeFor(ORIGIN, ` ${SHOWN.toLowerCase()} `)).toEqual(good);
+  expect(readCodeFor(ORIGIN, LINK)).toEqual(good);
+  const other = readCodeFor("https://lab.example.com", LINK);
+  expect(other).toMatchObject({ ok: false });
+  expect(JSON.stringify(other)).toContain("another server: design.example.com");
+  for (const wrong of ["", "4HN8", ORIGIN, `${LINK}ZZ`]) {
+    const read = readCodeFor(ORIGIN, wrong);
+    expect(read.ok).toBe(false);
+    expect(JSON.stringify(read)).not.toContain(SHOWN.slice(0, 9));
+  }
+  expect(JSON.stringify(other)).not.toContain(SHOWN.slice(0, 9));
 });
 
 test("a message that repeats what was given says no code", () => {

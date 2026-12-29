@@ -39,6 +39,7 @@ jobs:
       # runner's setting changes, never the app: it never runs with `--no-sandbox`.
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - run: bun run install-browser
+      - uses: ./.github/actions/electron
       - run: bun run ${{ matrix.run }}
       # What a failed smoke test says of its first failure, with no path or secret (`scripts/smoke-report.ts`).
       - if: failure()
@@ -79,6 +80,8 @@ jobs:
       - run: bun install --frozen-lockfile
       - if: matrix.run == 'smoke'
         run: bun run install-browser
+      - if: matrix.run == 'smoke'
+        uses: ./.github/actions/electron
       - run: bun run ${{ matrix.run }}
       - if: failure()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

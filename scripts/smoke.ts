@@ -22,9 +22,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, DIST } from "./build.ts";
 import { startProxy } from "./proxy.ts";
-import { runElectron } from "./electron.ts";
+import { electronPath, runElectron } from "./electron.ts";
 import { MAIN_GROUPS, OTHER_RUNS, type OtherRun, planOf, runsOf } from "./smoke-plan.ts";
-import { conclude, failuresOf, readRunReport, reportPath, type Run } from "./smoke-report.ts";
+import {
+  conclude,
+  failuresOf,
+  readRunReport,
+  reportPath,
+  type Run,
+  whyNotOffline,
+} from "./smoke-report.ts";
 
 const FONT = join(import.meta.dir, "../packages/server/tests/fixtures/fonts/Redacted-Regular.ttf");
 /**
@@ -37,6 +44,23 @@ const CSS_DELAY_MS = 1000;
 const args = process.argv.slice(2);
 const plan = planOf(args);
 const whole = plan.main.length === MAIN_GROUPS.length;
+const reportName = ["smoke", ...args.filter((arg) => /^--(only|shard)=/.test(arg))]
+  .join("")
+  .replaceAll(/[^\w-]+/g, "-")
+  .replaceAll("--", "-");
+
+// Before any run: with no Electron, none can start, and that is one failure, not one of each.
+try {
+  await electronPath();
+} catch (error) {
+  const failure = {
+    scenario: "Electron",
+    phase: "download",
+    problem: error instanceof Error ? error.message : String(error),
+    reproduce: "bun run install-electron",
+  };
+  process.exit(await conclude([failure], { path: reportPath(reportName) }));
+}
 
 if (!process.argv.includes("--no-build") && !(await build({ smoke: true }))) process.exit(1);
 
@@ -133,7 +157,12 @@ async function onRemote(): Promise<void> {
     const run = (which: string) =>
       electron(`remote-${which}`, [`--remote=${which}`, ...place, `--folder=${folder}`]);
     // Each starts from what the one before left.
-    void ((await run("first")) || (await run("again")) || (await run("last")));
+    void (
+      (await run("first")) ||
+      (await run("again")) ||
+      (await run("last")) ||
+      (await run("added"))
+    );
   } finally {
     await proxy.close();
     await rm(folder, { recursive: true, force: true });
@@ -162,6 +191,8 @@ async function onMain(): Promise<void> {
 
 /** The app started again on the main run's font cache, the font server gone. */
 async function onOffline(): Promise<void> {
+  const why = whyNotOffline(runs);
+  if (why !== undefined) throw new Error(why);
   await fontServer.stop(true);
   await electron("offline", [`--fonts-offline=${fontsDir}`, `--font-server=${fontOrigin}`]);
 }
@@ -286,11 +317,5 @@ for (const { run, report, seconds } of runs) {
   const groups = new Set(checks.map(({ group }) => group)).size;
   console.log(`${run}: ${checks.length} checks in ${groups} groups, ${seconds.toFixed(1)} s`);
 }
-const name = ["smoke", ...args.filter((arg) => /^--(only|shard)=/.test(arg))].join("");
 const tools = runs.find(({ report }) => report !== null)?.report?.versions ?? {};
-process.exit(
-  await conclude(failuresOf(runs), {
-    path: reportPath(name.replaceAll(/[^\w-]+/g, "-").replaceAll("--", "-")),
-    tools,
-  }),
-);
+process.exit(await conclude(failuresOf(runs), { path: reportPath(reportName), tools }));

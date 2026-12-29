@@ -2,6 +2,7 @@
 // real ones, in real Electron, are in `smoke/remote.ts`.
 
 import {
+  type CodeAnswer,
   HOST_EVENTS_PATH,
   HOST_PATH,
   type HostList,
@@ -20,6 +21,7 @@ import { createRemoteLink, type RemoteLinkOptions } from "../src/remote-link.ts"
 import { createSecretStore } from "../src/token-store.ts";
 
 const BASE = "/projects/5a0b";
+const CODE = "4HN80VC5RJ2D";
 const refusal = (message: string) => JSON.stringify({ jsonrpc: "2.0", error: { message } });
 
 /** What the server elsewhere, and what is in front of it, answer now. */
@@ -90,7 +92,7 @@ const stop = () =>
 
 beforeEach(async () => {
   state = {
-    tokens: { ann: { id: "a1", name: "Ann" }, eve: { id: "e1", name: "Eve" } },
+    tokens: { od_ann: { id: "a1", name: "Ann" }, od_eve: { id: "e1", name: "Eve" } },
     granted: true,
     service: null,
     schema: SCHEMA_VERSION,
@@ -125,6 +127,7 @@ function link(kept: string | null = null, options: Partial<RemoteLinkOptions> = 
       keep: (token) => void (told.kept = token),
       forget: () => ((told.kept = null), true),
     },
+    enter: async () => ({ is: "refused", of: "code", message: "No code is taken here." }),
     ask: (one) => void told.asks.push(one),
     onAccount: ({ account, project, writes }) =>
       void told.accounts.push({ name: account.name, project, writes }),
@@ -143,17 +146,17 @@ test("a person signs in once: their token is kept, and sent with each request", 
   await one.start();
   expect(one.told.asks).toEqual([{ message: null, busy: false }]);
   expect(asked).toEqual([]);
-  await one.signIn("wrong");
+  await one.signIn("od_wrong");
   expect(one.told.asks.at(-1)?.message).toContain("not valid");
   expect(one.told.kept).toBeNull();
-  await one.signIn("ann");
+  await one.signIn("od_ann");
   expect(one.told.asks.at(-1)).toBeNull();
-  expect(one.told.kept).toBe("ann");
+  expect(one.told.kept).toBe("od_ann");
   expect(one.told.accounts).toEqual([{ name: "Ann", project: "Shop", writes: true }]);
   expect(one.now?.agents).toEqual({ on: true, url: `http://127.0.0.1:${port}${BASE}/mcp` });
   expect([one.joined, one.remote, one.now?.owned]).toEqual([true, true, false]);
 
-  const next = link("ann");
+  const next = link("od_ann");
   await next.start();
   expect(next.told.asks).toEqual([]);
   expect(next.told.reached).toEqual([false]);
@@ -163,8 +166,55 @@ test("a person signs in once: their token is kept, and sent with each request", 
   expect(next.told.changed).toEqual(["files"]);
 });
 
+test("a code signs in with what it gave, and one refused leaves what was asked", async () => {
+  const given: string[] = [];
+  const one = link(null, {
+    async enter(code) {
+      given.push(code);
+      if (code !== CODE) return { is: "refused", of: "code", message: "This code expired." };
+      one.told.kept = "od_ann";
+      return { is: "in" };
+    },
+  });
+  await one.start();
+  await one.signIn("4HN8-0VC5");
+  expect(one.told.asks.at(-1)).toMatchObject({ busy: false });
+  expect(one.told.asks.at(-1)?.message).toContain("code");
+  await one.signIn("https://other.example.com/projects/5a0b#code=4HN8-0VC5-RJ2D");
+  expect(one.told.asks.at(-1)?.message).toContain("another server");
+  // Nothing left for a server it is not for.
+  expect([given, asked]).toEqual([[], []]);
+  await one.signIn("0000-0000-0000");
+  expect(one.told.asks.at(-1)).toEqual({ message: "This code expired.", busy: false });
+  expect(one.told.kept).toBeNull();
+  await one.signIn(`http://127.0.0.1:${port}${BASE}#code=4HN8-0VC5-RJ2D`);
+  await until(() => one.now !== null);
+  expect(given).toEqual(["0".repeat(12), CODE]);
+  expect(one.told.asks.at(-1)).toBeNull();
+  expect(one.told.accounts.at(-1)).toMatchObject({ name: "Ann", project: "Shop" });
+  expect(JSON.stringify(one.told)).not.toContain(CODE);
+});
+
+test("a look still on its way when a code is sent says nothing while it is used", async () => {
+  state.granted = false;
+  const used = Promise.withResolvers<CodeAnswer>();
+  const one = link("od_ann", { enter: () => used.promise });
+  await one.start();
+  const before = asked.length;
+  await until(() => asked.length > before);
+  const entering = one.signIn(CODE);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(one.told.asks.at(-1)).toEqual({ message: null, busy: true });
+  used.resolve({ is: "refused", of: "code", message: "This code expired." });
+  await entering;
+  expect(one.told.asks.at(-1)).toEqual({ message: "This code expired.", busy: false });
+  // It is looked at again, as before.
+  state.granted = true;
+  await until(() => one.now !== null);
+});
+
 test("a server that goes is waited for, and nothing asked meanwhile waits or goes elsewhere", async () => {
-  const one = link("ann");
+  const one = link("od_ann");
   await one.start();
   await until(() => streams.length === 1);
   const at = port;
@@ -179,13 +229,13 @@ test("a server that goes is waited for, and nothing asked meanwhile waits or goe
   expect(one.told.away.at(0)?.answers).toBe(false);
   expect(one.told.away.at(-1)).toBeNull();
   expect(one.told.reached).toEqual([false, true]);
-  expect(one.told.kept).toBe("ann");
+  expect(one.told.kept).toBe("od_ann");
 });
 
 test("one that never answered is waited for from the start, and its address is the only one", async () => {
   const at = port;
   await stop();
-  const one = link("ann");
+  const one = link("od_ann");
   void one.start();
   await until(() => one.told.away.length > 0);
   const reached = one.reach();
@@ -195,31 +245,46 @@ test("one that never answered is waited for from the start, and its address is t
 });
 
 test("an access that ends asks to sign in again, and the window stays its person's", async () => {
-  const one = link("ann");
+  const one = link("od_ann");
   await one.start();
   await until(() => streams.length === 1);
-  const { ann } = state.tokens;
-  delete state.tokens.ann;
+  const { od_ann: ann } = state.tokens;
+  delete state.tokens.od_ann;
   streams[0]!.destroy();
   await until(() => one.told.asks.length > 0);
   expect(one.told.asks[0]?.message).toContain("Your access ended");
   expect(one.told.kept).toBeNull();
-  await one.signIn("eve");
+  await one.signIn("od_eve");
   expect(one.told.asks.at(-1)?.message).toContain("another person's");
   expect(one.now).toBeNull();
-  state.tokens["ann-2"] = ann!;
-  await one.signIn("ann-2");
+  state.tokens.od_ann2 = ann!;
+  await one.signIn("od_ann2");
   expect(one.told.reached).toEqual([false, true]);
-  expect(one.told.kept).toBe("ann-2");
+  expect(one.told.kept).toBe("od_ann2");
+});
+
+test("the access of a window that ends leaves the new one given meanwhile, and goes on with it", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  // From Settings: the window is there, and keeps the one it has.
+  const { od_ann: ann } = state.tokens;
+  state.tokens.od_ann2 = ann!;
+  one.told.kept = "od_ann2";
+  one.tryNow();
+  delete state.tokens.od_ann;
+  streams[0]!.destroy();
+  await until(() => one.told.reached.length === 2 || one.told.asks.length > 0);
+  expect([one.told.reached, one.told.asks, one.told.kept]).toEqual([[false, true], [], "od_ann2"]);
 });
 
 test("a project taken back is looked for again, with the same token", async () => {
   state.granted = false;
-  const one = link("ann");
+  const one = link("od_ann");
   void one.start();
   await until(() => one.told.asks.length > 0);
   expect(one.told.asks[0]?.message).toContain("No such project.");
-  expect(one.told.kept).toBe("ann");
+  expect(one.told.kept).toBe("od_ann");
   state.granted = true;
   await until(() => one.now !== null);
   expect(one.told.asks.at(-1)).toBeNull();
@@ -227,17 +292,17 @@ test("a project taken back is looked for again, with the same token", async () =
 
 test("what is in front of the server gets the headers it wants, and is told from the server", async () => {
   state.service = "s3cret";
-  const without = link("ann");
+  const without = link("od_ann");
   void without.start();
   await until(() => without.told.away.length > 0);
   expect(without.told.away[0]?.message).toContain("Settings, Servers");
   expect(without.told.away[0]?.answers).toBe(true);
-  expect(without.told.kept).toBe("ann");
+  expect(without.told.kept).toBe("od_ann");
   const read = readHeaders(
     "# Access\nCF-Access-Client-Id: id\r\nCF-Access-Client-Secret: s3cret\n",
   );
   const headers = read.ok ? read.headers : {};
-  const one = link("ann", { headers: () => headers });
+  const one = link("od_ann", { headers: () => headers });
   await one.start();
   expect(one.now).not.toBeNull();
 });
@@ -245,7 +310,7 @@ test("what is in front of the server gets the headers it wants, and is told from
 test("what the person changed for it is tried at once, not at the next look", async () => {
   state.service = "s3cret";
   let headers = {};
-  const one = link("ann", { headers: () => headers, retryMs: 60_000 });
+  const one = link("od_ann", { headers: () => headers, retryMs: 60_000 });
   await one.start();
   expect(one.now).toBeNull();
   headers = { "cf-access-client-secret": "s3cret" };
@@ -256,13 +321,13 @@ test("what the person changed for it is tried at once, not at the next look", as
 
 test("one of another version, or no address of a project, is not used", async () => {
   state.schema = SCHEMA_VERSION + 1;
-  const old = link("ann");
+  const old = link("od_ann");
   void old.start();
   await until(() => old.told.away.length > 0);
   expect(old.told.away[0]?.message).toContain("update the older");
   expect(old.now).toBeNull();
 
-  const wrong = link("ann", { address: readRemoteAddress("https://design.example.com") });
+  const wrong = link("od_ann", { address: readRemoteAddress("https://design.example.com") });
   await wrong.start();
   expect(wrong.told.away[0]?.message).toContain("is not the address of a project");
   expect(await wrong.reach()).toBeNull();
@@ -305,7 +370,7 @@ test("the headers given are those of what is in front alone, and no value is tol
 test("an image is sent as its bytes, where an agent sends one", async () => {
   const address = readRemoteAddress(`http://127.0.0.1:${port}${BASE}`);
   if (typeof address === "string") throw new Error(address);
-  const client = createRemoteClient(address, { token: () => "ann", headers: () => ({}) });
+  const client = createRemoteClient(address, { token: () => "od_ann", headers: () => ({}) });
   expect(await client.addImage(new Uint8Array(3))).toEqual({
     ok: true,
     src: "asset://ab",

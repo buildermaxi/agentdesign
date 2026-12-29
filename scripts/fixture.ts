@@ -85,11 +85,11 @@ function signalGroup(leader: number, signal: "SIGTERM" | "SIGKILL" | 0): boolean
 }
 
 /** Runs the app on `folder` until it ends or `stop` is called, and leaves no process of its own. */
-function startApp(folder: string, switches: readonly string[]) {
+async function startApp(folder: string, switches: readonly string[]) {
   const entry = join(folder, "dist", "fixture.mjs");
   // Never the system's keeper of secrets.
   const own = [`--user-data-dir=${join(folder, "data")}`, "--password-store=basic"];
-  const [program = "", ...args] = electronCommand([
+  const [program = "", ...args] = await electronCommand([
     ...own,
     "--use-mock-keychain",
     entry,
@@ -156,7 +156,7 @@ async function runFixture(asked: FixtureArgs): Promise<number> {
   let code = 1;
   try {
     let stopped = false;
-    let app: ReturnType<typeof startApp> | undefined;
+    let app: Awaited<ReturnType<typeof startApp>> | undefined;
     const stop = () => {
       stopped = true;
       app?.stop();
@@ -172,7 +172,9 @@ async function runFixture(asked: FixtureArgs): Promise<number> {
     if (asked.replay) switches.push("--replay");
     if (asked.pause) switches.push("--pause");
     if (stopped) return 130;
-    app = startApp(folder, switches);
+    app = await startApp(folder, switches);
+    // Asked while it started.
+    if (stopped) app.stop();
     code = await app.ended;
     if (stopped) return 130;
     if (code !== 0) keep ||= await askToKeep();

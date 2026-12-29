@@ -25,7 +25,7 @@ import {
 } from "./harness.ts";
 import { click, key, sendEvents } from "./input.ts";
 import { output } from "./mcp.ts";
-import { type Shop, startOnLast, switchPlaces } from "./places.ts";
+import { type Shop, startOnAdded, startOnLast, switchPlaces } from "./places.ts";
 import { NEXT_FRAMES, NODE_RECTS, SCENE_IMAGES, SNAPSHOT, STATUS } from "./scripts.ts";
 
 /** What the first run leaves for the second. */
@@ -71,6 +71,14 @@ export function tokenOf(
   const id = /The token ([0-9a-f]{16})/.exec(said)?.[1];
   assert(id !== undefined, "no token was given", said);
   return { token, id };
+}
+
+/** The link of an invitation of Ann to the project: its code works once. */
+function invite(place: RemotePlace): string {
+  const said = access(place, "invite", "Ann", "Shop", "--url", place.origin);
+  const link = said.split(/\s+/).find((word) => word.includes("#code="));
+  assert(link !== undefined, "no link was given", said);
+  return link;
 }
 
 export async function startRemote({
@@ -154,16 +162,18 @@ const gateOf = (page: WebContents) =>
     string | null
   >;
 
-/** Types `token` where `page` asks for one, on `place`. */
-async function signIn(page: WebContents, place: string, token: string): Promise<void> {
+/** Types `secret`, a token or a code, where `page` asks for one, on `place`. */
+async function signIn(page: WebContents, place: string, secret: string): Promise<void> {
   const asked = await waitFor("the sign-in", async () => (await gateOf(page)) ?? undefined);
   assert(asked.includes(`Sign in to ${place}`), "what is asked", asked);
   await waitFor("its field", async () =>
-    (await page.executeJavaScript(`document.activeElement?.type === "password"`)) === true
+    (await page.executeJavaScript(
+      `document.activeElement?.classList.contains("od-gate-field")`,
+    )) === true
       ? true
       : undefined,
   );
-  await page.insertText(token);
+  await page.insertText(secret);
   await page.executeJavaScript(NEXT_FRAMES);
   // The character too: it is what sends a form.
   const enter = { keyCode: "Return" };
@@ -481,23 +491,25 @@ export async function returnToRemote(
     },
   );
 
-  await check("a token taken back asks for another, and the design goes on with it", async () => {
-    access(place, "revoke", personalId);
-    const contents = running.window.webContents;
-    const said = await waitFor("why, in the window", async () => {
-      const text = await gateOf(contents);
-      return text?.includes("ended") === true ? text : undefined;
-    });
-    assert(said.includes("sign in again"), "what is said", said);
-    const { token } = tokenOf(place, "Ann");
-    await signIn(contents, hostOf(place), token);
-    await waitFor("the design in front again", async () =>
-      running.tabs.active?.path === path ? true : undefined,
-    );
-    await renamePage(running.page, "Signed in again");
-    await savedPage(folder, "Signed in again");
-    await nothingHere(running, own);
-  });
+  await check(
+    "a token taken back asks to sign in, and the design goes on with a code",
+    async () => {
+      access(place, "revoke", personalId);
+      const contents = running.window.webContents;
+      const said = await waitFor("why, in the window", async () => {
+        const text = await gateOf(contents);
+        return text?.includes("ended") === true ? text : undefined;
+      });
+      assert(said.includes("sign in again"), "what is said", said);
+      await signIn(contents, hostOf(place), invite(place));
+      await waitFor("the design in front again", async () =>
+        running.tabs.active?.path === path ? true : undefined,
+      );
+      await renamePage(running.page, "Signed in again");
+      await savedPage(folder, "Signed in again");
+      await nothingHere(running, own);
+    },
+  );
 
   await switchPlaces(running, shopFor(place, { project, path }), own);
   assertEqual(await server?.stop(), 0, "how the server ended");
@@ -513,17 +525,25 @@ function shopFor(place: RemotePlace, { project, path }: Pick<Left, "project" | "
     rename: renamePage,
     saved: (name) => savedPage(place.folder, name),
     pass: id === undefined || secret === undefined ? null : { id, secret },
+    invite: () => invite(place),
+    endAccess() {
+      const devices = [...access(place, "list").matchAll(/device ([0-9a-f]{16}), the app/g)];
+      assert(devices.length > 0, "the app is no device of Ann's");
+      for (const [, device = ""] of devices) access(place, "revoke", device);
+    },
   };
 }
 
-/** The third run, given no address: the server is there first. */
+/** The third run and the fourth, given no address: the server is there first. */
 export async function startAgain(
   running: RunningApp,
   server: Awaited<ReturnType<typeof startRemote>>,
   place: RemotePlace,
   left: Left,
   own: string,
+  which: string,
 ): Promise<void> {
-  await startOnLast(running, shopFor(place, left), own);
+  const shop = shopFor(place, left);
+  await (which === "last" ? startOnLast(running, shop, own) : startOnAdded(running, shop));
   assertEqual(await server.stop(), 0, "how the server ended");
 }

@@ -62,7 +62,7 @@ export function createInvitationClient(
     const why = whyRefused(origin, status, text, "an agentdesign server for other machines");
     // A server of before the codes says that nothing is there, in its own words.
     if (status !== 404 || why.reason !== "no-access") return why;
-    const message = `${origin} is an older agentdesign, which takes no code: update it, or sign in with a token.`;
+    const message = `${origin} is an older agentdesign, which takes no code: update it first.`;
     return { ok: false, reason: "other", message };
   }
 

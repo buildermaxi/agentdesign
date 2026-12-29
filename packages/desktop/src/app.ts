@@ -9,6 +9,7 @@ import {
   MAIN_ACTIONS,
   type MainActionId,
   parseRendererMessage,
+  type GivenCode,
   type PlaceText,
   type Platform,
   projectName,
@@ -27,6 +28,7 @@ import {
   type HostIdentity,
   isBundlePath,
   libraryFiles,
+  createInvitationClient,
   lookAtServer,
   readHeaders,
   readRemoteAddress,
@@ -550,6 +552,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return void places.remove(message.origin);
       case "server-access":
         return void setAccess(message.origin, message.clientId, message.clientSecret);
+      case "server-code": {
+        const { type: _, ask, use, ...given } = message;
+        return void answerCode(ask, use, given);
+      }
       case "open-palette":
         toRenderer("command-palette");
         return focusShown();
@@ -742,6 +748,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     store: placesStore,
     credentials,
     look: lookAtServer,
+    invitation: createInvitationClient,
     first: firstPlace(),
     local: startLink,
     remote: createRemoteLink,
@@ -791,6 +798,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     const refused = await places.servers.setAccess(origin, id, secret);
     if (refused === undefined || window.isDestroyed()) return;
     windowPage.channel.send({ type: "server-access", origin, refused });
+  }
+
+  async function answerCode(ask: number, use: boolean, given: GivenCode): Promise<void> {
+    const answer = await places.code(given, use);
+    if (!window.isDestroyed()) windowPage.channel.send({ type: "server-code", ask, answer });
   }
 
   async function copyPlace(what: PlaceText): Promise<void> {
