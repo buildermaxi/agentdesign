@@ -166,7 +166,7 @@ function readAway(value: unknown): PlacesReport["away"] | undefined {
  */
 export type GivenCode = { origin: string; code: string; clientId: string; clientSecret: string };
 
-/** Whether `value` is sent for what is in front of a server. */
+/** Whether `value` may be sent for what is in front of a server. */
 export const isAccessText = (value: unknown): value is string =>
   typeof value === "string" && value.length <= MAX_ACCESS_LENGTH;
 

@@ -493,3 +493,39 @@ test("an access that ended is had again with a code of that server", async () =>
   await s.answer({ is: "in" });
   expect(s.dialog()).toBeNull();
 });
+
+test("what the main process would not read is said under its field, and never sent", async () => {
+  const s = await codeDialog({}, "Add server");
+  await s.type("Code", SHOWN);
+  await s.type("Address", `${SERVER}:99999`);
+  s.inDialog("Add server").click();
+  await settle();
+  expect(s.q("[data-problem]")?.getAttribute("data-part")).toBe("address");
+  await s.type("Address", SERVER);
+  s.q(".od-dialog-fold")!.click();
+  await settle();
+  await s.type("Client ID", "id");
+  await s.type("Client secret", "x".repeat(1025));
+  s.inDialog("Add server").click();
+  await settle();
+  expect(s.q("[data-problem]")?.textContent).toContain("Client secret");
+  expect(s.codes()).toEqual([]);
+});
+
+test("a dialog goes when the window has to sign in: the keys are for that", async () => {
+  const s = await codeDialog({}, "Add server");
+  await s.deliver({
+    type: "sign-in",
+    ask: { place: "design.example.com", message: "Your access ended.", busy: false },
+  });
+  expect(s.dialog()).toBeNull();
+  const field = s.q(".od-gate-field")!;
+  expect(s.focused()).toBe(field);
+  const press = new s.window.KeyboardEvent("keydown", {
+    key: "4",
+    bubbles: true,
+    cancelable: true,
+  });
+  field.dispatchEvent(press as unknown as Event);
+  expect(press.defaultPrevented).toBe(false);
+});

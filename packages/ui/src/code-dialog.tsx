@@ -4,6 +4,8 @@ import {
   type CodePart,
   formatCode,
   type GivenCode,
+  isAccessText,
+  isServerOrigin,
   type Platform,
   type PlacesReport,
   readCode,
@@ -72,6 +74,10 @@ export function CodeDialog(props: CodeDialogProps) {
   type Typed = typeof typed;
   function read(now: Typed): GivenCode | Problem {
     const more = { clientId: now.clientId.trim(), clientSecret: now.clientSecret.trim() };
+    // The main process answers nothing it could not read.
+    if (!isAccessText(more.clientId) || !isAccessText(more.clientSecret)) {
+      return { of: "access", message: "This is too long to be a service token." };
+    }
     if (origin !== null) {
       const code = readCodeFor(origin, now.code);
       return code.ok
@@ -79,7 +85,11 @@ export function CodeDialog(props: CodeDialogProps) {
         : { of: "code", message: code.message };
     }
     const all = readInvitation(now.address, now.code);
-    if (all.ok) return { origin: all.value.origin, code: all.value.code, ...more };
+    if (all.ok) {
+      return isServerOrigin(all.value.origin)
+        ? { origin: all.value.origin, code: all.value.code, ...more }
+        : { of: "address", message: "This is not the address of a server: look at its port." };
+    }
     // With a code that is one, what is left to be wrong is the address.
     const alone = readInvitation(now.address, "0".repeat(12));
     return alone.ok

@@ -159,6 +159,12 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       if (why === null) return up(server, found);
       say(why, true);
     } else if (found.is === "nobody") {
+      // Another access was given in Settings while the window went on with the one that ends.
+      const given = tokens.read();
+      if (given !== null && given !== used) {
+        token = given;
+        return again(server, 0);
+      }
       tokens.forget();
       token = null;
       return ask(used === null ? null : "Your access ended: sign in again to go on.");

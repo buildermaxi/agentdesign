@@ -218,6 +218,21 @@ describe("renderer", () => {
     r.deliver({ ...good, ask: looked.ask });
     await settle();
     expect(gate()?.textContent).toContain("in as Ann, to edit Shop.");
+    // The server is asked again meanwhile: what was said of the code stays.
+    const again = "No such project. The owner of the server gives the access.";
+    r.deliver({ type: "sign-in", ask: { ...ask, message: again } });
+    await settle();
+    expect(gate()?.textContent).toContain("in as Ann, to edit Shop.");
+    const used = { is: "refused", of: "code", message: "This code was used already." } as const;
+    r.deliver({ type: "server-code", ask: looked.ask, answer: used });
+    r.deliver({ type: "sign-in", ask: { ...ask, message: again } });
+    await settle();
+    expect(gate()?.querySelector('[role="alert"]')?.textContent).toBe(used.message);
+    // Sent, only what came of it counts.
+    r.deliver({ type: "sign-in", ask: { ...ask, busy: true } });
+    r.deliver({ type: "sign-in", ask: { ...ask, message: "It expired." } });
+    await settle();
+    expect(gate()?.querySelector('[role="alert"]')?.textContent).toBe("It expired.");
     // A token does too, for a server from before the codes: it is not to be read on the screen.
     await type("od_person_abc");
     expect(field.type).toBe("password");

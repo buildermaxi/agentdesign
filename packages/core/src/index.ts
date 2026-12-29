@@ -50,6 +50,7 @@ export {
   type CodeAnswer,
   type CodePart,
   type GivenCode,
+  isAccessText,
   isServerOrigin,
   MAX_SERVERS,
   type PlacesReport,

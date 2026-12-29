@@ -765,15 +765,19 @@ export function startRenderer(options: RendererOptions): Renderer {
   /** What is asked of the person where the window is, while it is. */
   let signInAsked: SignInAsked | null = null;
   function showSignIn(ask: SignInAsked | null): void {
-    // What is said of the code typed there ends with another word about it.
-    if (ask !== signInAsked) giveCode(null);
+    // The keys are for it, and a dialog would keep them.
+    if (ask !== null && signInAsked === null) dialogs.hide();
+    // The same is asked again each time the server is looked at: what is said of the code typed stays,
+    // until it is sent.
+    const goesOn = ask !== null && ask.place === signInAsked?.place && !ask.busy;
+    if (ask !== signInAsked && !goesOn) giveCode(null);
     signInAsked = ask;
     if (ask === null) return gate.hide();
     const { answer } = codeTried.peek();
     gate.show(
       h(SignIn, {
         ...ask,
-        message: ask.message ?? (answer?.is === "refused" ? answer.message : null),
+        message: answer?.is === "refused" ? answer.message : ask.message,
         invitation: answer?.is === "good" ? answer.invitation : null,
         signIn: (token) => bridge.send({ type: "sign-in", token }),
         app: { machine: thisMachine(platform), typed: lookAtTyped },

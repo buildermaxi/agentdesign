@@ -244,6 +244,21 @@ test("an access that ends asks to sign in again, and the window stays its person
   expect(one.told.kept).toBe("od_ann2");
 });
 
+test("the access of a window that ends leaves the new one given meanwhile, and goes on with it", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  // From Settings: the window is there, and keeps the one it has.
+  const { od_ann: ann } = state.tokens;
+  state.tokens.od_ann2 = ann!;
+  one.told.kept = "od_ann2";
+  one.tryNow();
+  delete state.tokens.od_ann;
+  streams[0]!.destroy();
+  await until(() => one.told.reached.length === 2 || one.told.asks.length > 0);
+  expect([one.told.reached, one.told.asks, one.told.kept]).toEqual([[false, true], [], "od_ann2"]);
+});
+
 test("a project taken back is looked for again, with the same token", async () => {
   state.granted = false;
   const one = link("od_ann");
