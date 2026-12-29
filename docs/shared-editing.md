@@ -2,7 +2,7 @@
 
 How a page edits a design that a host has, 150 ms away or more, without waiting for it: nothing the person does
 needs an answer to show. The app's pages edit the same way, on the server of their window. The prototype that showed
-it could be done is gone; its rules are these. The messages: "The views over a network" in `server-migration.md`.
+it could be done is gone; its rules are these. The messages: [server.md](server.md#the-sync-protocol).
 
 | File | Role |
 |---|---|

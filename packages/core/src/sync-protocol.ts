@@ -26,7 +26,7 @@ import type { Author } from "./session.ts";
 
 /**
  * How a view of a document and the host that has it talk over a network (#265): the messages, their
- * validators and the addresses. `docs/server-migration.md` explains the rules. The client is
+ * validators and the addresses. `docs/server.md` has the rules. The client is
  * `sync-client.ts`, the host `packages/server`. The app's IPC (`bridge.ts`) is apart, and private.
  *
  * One WebSocket is one view of one document. `hello` and `welcome` tie it to an environment (a run
