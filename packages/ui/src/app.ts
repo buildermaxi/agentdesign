@@ -765,7 +765,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   /** What is asked of the person where the window is, while it is. */
   let signInAsked: SignInAsked | null = null;
   function showSignIn(ask: SignInAsked | null): void {
-    // What is said of the code typed ends with another word about it.
+    // What is said of the code typed there ends with another word about it.
     if (ask !== signInAsked) giveCode(null);
     signInAsked = ask;
     if (ask === null) return gate.hide();

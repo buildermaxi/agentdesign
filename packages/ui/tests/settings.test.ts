@@ -393,6 +393,8 @@ test("the link given has the address and the code: it says what it is for, then 
   await settle();
   expect(s.codes().at(-1)).toMatchObject({ use: true, origin: SERVER, code: CODE });
   expect(s.inDialog("Adding…").hasAttribute("disabled")).toBe(true);
+  // The window signs in where it is, meanwhile: it is not about this one.
+  await s.deliver({ type: "sign-in", ask: null });
   await s.answer({ is: "in" });
   expect(s.dialog()).toBeNull();
   expect(s.focused()).toBe(s.q(".od-settings"));
