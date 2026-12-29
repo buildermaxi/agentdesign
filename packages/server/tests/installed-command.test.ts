@@ -370,6 +370,15 @@ test("what was not looked at, or not seen, is not said to have failed", async ()
   const silent = await report();
   expect([silent.code, silent.read.result]).toEqual([0, "unknown"]);
   expect(silent.results).toEqual({ ...ALL_OK, "starts-with-machine": "unknown" });
+  // Of one with no session, it says on its other output that it does not linger.
+  const err = "Failed to get user: User ID 1000 is not logged in or lingering\n";
+  system.run = (command, args) =>
+    command === "loginctl" ? Promise.resolve({ code: 1, out: "", err }) : ask(command, args);
+  const { code, read, results } = await report();
+  expect([code, results]).toEqual([1, { ...ALL_OK, "starts-with-machine": "failed" }]);
+  expect(read.checks.find(({ check }) => check === "starts-with-machine")?.repair).toBe(
+    "`sudo loginctl enable-linger $USER`",
+  );
 });
 
 test("an address of the tailnet that does not answer has one repair, for what is wrong", async () => {

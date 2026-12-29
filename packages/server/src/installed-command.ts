@@ -415,7 +415,9 @@ async function lingers({
   run,
   user,
 }: Pick<InstalledSystem, "run" | "user">): Promise<boolean | undefined> {
-  const { out } = await run("loginctl", ["show-user", user.name, "--property=Linger"]);
+  const { out, err } = await run("loginctl", ["show-user", user.name, "--property=Linger"]);
+  // With no session of theirs, as in a shell of `su`, it fails, and says so.
+  if (err.includes("not logged in or lingering")) return false;
   const said = /^Linger=(yes|no)$/.exec(out.trim())?.[1];
   return said === undefined ? undefined : said === "yes";
 }
