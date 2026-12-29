@@ -4,8 +4,7 @@
 // its box: a border and a background, in a rule that always applies. The shared components do
 // (`packages/ui/src/controls.tsx`); checkboxes keep the native look.
 //
-// The markup is read with TypeScript's own parser. Its API is marked unstable: the lockfile pins
-// the version, and the tests beside this file say if an update breaks it.
+// The markup is read with TypeScript's own parser (`typescript.ts`).
 
 import { join } from "node:path";
 import type { Expression, JsxAttribute, Node } from "typescript/unstable/ast";
@@ -20,8 +19,7 @@ import {
   isStringLiteral,
   isTemplateExpression,
 } from "typescript/unstable/ast/is";
-import { API } from "typescript/unstable/async";
-import { createVirtualFileSystem } from "typescript/unstable/fs";
+import { withSources } from "./typescript.ts";
 
 const CONTROLS = "packages/ui/src/controls.tsx";
 const STYLESHEET = "packages/ui/src/renderer.css";
@@ -124,20 +122,10 @@ export async function checkControls(
   const rules = boxRules(css);
   const problems: Problem[] = [];
   const names = Object.keys(sources);
-  const config = {
-    files: names.map((name) => `/${name}`),
-    compilerOptions: { jsx: "preserve", noLib: true, noResolve: true, types: [] },
-  };
-  const files = Object.fromEntries(names.map((name) => [`/${name}`, sources[name]!]));
-  const fs = createVirtualFileSystem({ ...files, "/tsconfig.json": JSON.stringify(config) });
-  const api = new API({ cwd: "/", fs });
-  try {
-    const snapshot = await api.updateSnapshot({ openProjects: ["/tsconfig.json"] });
-    const program = snapshot.getProject("/tsconfig.json")?.program;
-    const parsed = await Promise.all(names.map((name) => program?.getSourceFile(`/${name}`)));
+  await withSources(sources, { jsx: "preserve", noResolve: true }, async (parse) => {
+    const parsed = await Promise.all(names.map(parse));
     for (const [i, source] of parsed.entries()) {
       const file = names[i]!;
-      if (source === undefined) throw new Error(`${file} could not be parsed.`);
       const visit = (node: Node): void => {
         if (isJsxOpeningElement(node) || isJsxSelfClosingElement(node)) {
           const tag = node.tagName.getText(source);
@@ -170,9 +158,7 @@ export async function checkControls(
       };
       visit(source);
     }
-  } finally {
-    await api.close();
-  }
+  });
   return problems;
 }
 
