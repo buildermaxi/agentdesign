@@ -52,6 +52,7 @@ import {
 } from "./editor.ts";
 import { actionsFor, APP_CAPABILITIES, type Capabilities, WRITING } from "./capabilities.ts";
 import { fontUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
+import { type ChangedBoards, createChangedBoards } from "./changed-boards.ts";
 import { CodeDialog, type CodeTried } from "./code-dialog.tsx";
 import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
@@ -229,9 +230,19 @@ export type HumanSession = Pick<
   /** What can still be undone of what was made for comment `id` (#206). */
   commentWork(id: CommentId): CommentWork;
   /** Which opening of the document it is on its server, once that is known. */
-  opening(): { document: string; generation: number } | null;
+  opening(): Opening | null;
   /** Undoes it, whoever made it, as the person's own change. */
   undoComment(id: CommentId): Promise<UndoCommentRun>;
+};
+
+/** An opening of a document on its server, and how far the page is with it. */
+export type Opening = {
+  document: string;
+  generation: number;
+  /** The last change of the server's that the page shows. */
+  revision: number;
+  /** The person changed something that the server did not answer: only the page has it. */
+  unanswered: boolean;
 };
 
 /** How long the Agents panel says that a snippet was copied. */
@@ -249,6 +260,8 @@ type Open = {
   idle: unknown;
   /** What the panels read: the document from patches, the editor's state as signals. */
   store: PanelStore;
+  /** Which boards changed, for what the server tells of them. */
+  boards: ChangedBoards;
   selection: Signal<readonly NodeId[]>;
   shownPage: Signal<PageId | null>;
   /** The token mode the canvas shows: view state, never saved. */
@@ -925,6 +938,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     return {
       doc: shown.doc,
       opening: () => target.session.opening(),
+      changedSince: target.boards.changedSince,
       shown: reviewKey,
       show(key, nodeIds) {
         if (open !== target) return;
@@ -1297,6 +1311,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       held,
       idle: null,
       store: createPanelStore(session.document),
+      boards: createChangedBoards(session.document, () => session.opening()),
       selection: signal(editor.selection()),
       shownPage: signal(editor.shownPage()),
       shownMode: signal(editor.shownMode()),
@@ -1545,6 +1560,7 @@ export function startRenderer(options: RendererOptions): Renderer {
    */
   function show(current: Open, patches: readonly Patch[]): void {
     fontRegistry.changed(current.session.document, patches);
+    current.boards.changed(patches);
     try {
       current.store.applyPatches(patches);
     } catch {

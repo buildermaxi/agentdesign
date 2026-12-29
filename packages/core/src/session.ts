@@ -952,8 +952,12 @@ export function createSession(options: SessionOptions): Session {
     entriesStanding() {
       const standing = new Map(undoStack.map(({ seq }) => [seq, true]));
       for (const { seq } of redoStack) standing.set(seq, false);
+      // An undo may have pushed what it undid out of the history: it says so of it all the same.
+      for (const { inverts } of redoStack) {
+        for (const { seq } of inverts ?? []) if (!standing.has(seq)) standing.set(seq, true);
+      }
       for (const { inverts } of undoStack) {
-        for (const { seq } of inverts ?? []) if (standing.has(seq)) standing.set(seq, false);
+        for (const { seq } of inverts ?? []) standing.set(seq, false);
       }
       return standing;
     },

@@ -124,7 +124,12 @@ export function localHost(
         if (result.ok) follow(HUMAN, result.patches);
         return result.ok ? { ok: true, undone: result.patches.length > 0 } : result;
       },
-      opening: () => ({ document: LOCAL_DOCUMENT, generation: 1 }),
+      opening: () => ({
+        document: LOCAL_DOCUMENT,
+        generation: 1,
+        revision: made,
+        unanswered: own.gesture !== null,
+      }),
     };
   }
 

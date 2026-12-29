@@ -67,8 +67,8 @@ type Deed = {
   revisions: number[];
   /** What it was for. */
   about: Pick<CallAbout, "commentId" | "transactionId"> | null;
-  /** Of one that failed: the board of what it named. */
-  board: string | null;
+  /** The boards of what it named. */
+  boards: string[];
 };
 
 /** A check, with the opening it was made on. */
@@ -98,6 +98,8 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
     revision: number,
   ): void {
     for (const board of on.work.boardsOf(nodeIds)) {
+      // Overtaken while it looked: it says nothing of what is there, nor takes a newer one's place.
+      if (on.work.changedSince(board, revision)) continue;
       const check: AgentCheck = {
         call: call.id,
         agent: call.agent,
@@ -129,21 +131,14 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
   function workOn(document: WorkedDocument): DocumentWork {
     const made = callsOn(document);
     const told = new Set<AgentCall>();
-    const requests = document.work.requests().map(({ revisions, ...request }) => {
+    const logged = document.work.requests();
+    const byAgent = Map.groupBy(made, ({ call }) => call.agent);
+    const byAsked = Map.groupBy(logged, askedOf);
+    const requests = logged.map((one) => {
+      const { revisions: _revisions, ...request } = one;
       const agent = cut(request.agent, MAX_AGENT_NAME_LENGTH);
-      const its = made.filter(({ call }) => call.agent === agent);
-      // A block applied for a comment is the comment's, with what was staged in it: the call that
-      // applied it is the only one that names both.
-      const blocks = new Set(
-        its.flatMap(({ deed: { about, revisions: by } }) =>
-          about !== null &&
-          about.transactionId !== null &&
-          by.some((one) => revisions.includes(one))
-            ? [about.transactionId]
-            : [],
-        ),
-      );
-      const own = its.filter(({ deed }) => isFor(deed, request.key, revisions, blocks));
+      const same = byAsked.get(askedOf(one)) ?? [];
+      const own = callsFor(one, same, byAgent.get(agent) ?? []);
       for (const { call } of own) told.add(call);
       return Object.assign(request, { agent, calls: own.map(({ call }) => call.id) });
     });
@@ -161,7 +156,11 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
       checks: held.map(({ check }) => check).toReversed(),
       failures: made
         .filter(({ call }) => call.failure !== null && !told.has(call) && !looked.has(call.id))
-        .map(({ call, deed: { board } }) => ({ call: call.id, agent: call.agent, board }))
+        .map(({ call, deed: { boards } }) => ({
+          call: call.id,
+          agent: call.agent,
+          board: boards[0] ?? null,
+        }))
         .toReversed(),
     };
   }
@@ -184,7 +183,7 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
       };
       calls.push(call);
       if (calls.length > MAX_AGENT_CALLS) calls.shift();
-      const deed: Deed = { on: null, revisions: [], about: null, board: null };
+      const deed: Deed = { on: null, revisions: [], about: null, boards: [] };
       deeds.set(call, deed);
       let served: WorkedDocument | null = null;
       /** What it read first: later, the document may no longer be what it looked at. */
@@ -226,7 +225,7 @@ export function createAgentActivity(deps: AgentActivityDeps): AgentActivity {
               commentId: asId(about.commentId),
               transactionId: asId(about.transactionId),
             };
-            if (!outcome.ok) deed.board = on.work.boardsOf(about.ids)[0] ?? null;
+            deed.boards = on.work.boardsOf(about.ids);
             const { check } = about;
             if (check !== null && at !== null) {
               if ("revision" in at) addChecks(call, on, check, at.revision);
@@ -286,18 +285,43 @@ const openingOf = ({ documentId, generation }: WorkedDocument): Opening => ({
 /** An ID a client gave: one too long is none of the document's, and is not kept. */
 const asId = (id: string | null) => (id === null || id.length > MAX_AGENT_NAME_LENGTH ? null : id);
 
-/** Whether a call was for the request of `key`, made one of its changes, or was for one of `blocks`. */
-function isFor(
-  { about, revisions }: Deed,
-  key: LoggedRequest["key"],
-  changes: readonly number[],
-  blocks: ReadonlySet<string>,
-): boolean {
-  if (key.kind === "comment" && about?.commentId === key.id) return true;
-  if (about !== null && about.transactionId !== null && blocks.has(about.transactionId))
-    return true;
-  if (key.kind === "transaction" && about?.transactionId === key.id) return true;
-  return revisions.some((revision) => changes.includes(revision));
+/** Tells what was asked from every other thing asked, on whatever board. */
+const askedOf = ({ agent, key }: LoggedRequest) => JSON.stringify([agent, key]);
+
+/**
+ * Those of `made` that are for a request on its board; `same`: that request on each board it
+ * changed. A call is told on the board it changed. One that changed none (it failed, or was staged in
+ * a transaction) is told on those it named, and on all of them when it named none.
+ */
+function callsFor<M extends { call: AgentCall; deed: Deed }>(
+  { board, key, revisions: own }: LoggedRequest,
+  same: readonly LoggedRequest[],
+  made: readonly M[],
+): M[] {
+  const changes = new Set(same.flatMap(({ revisions }) => revisions));
+  const here = new Set(own);
+  const isIts = ({ revisions }: Deed) => revisions.some((revision) => changes.has(revision));
+  // A block applied for a comment is the comment's, with what was staged in it: the call that applied
+  // it is the only one that names both.
+  const blocks = new Set(
+    made.flatMap(({ deed }) => (isIts(deed) ? (deed.about?.transactionId ?? []) : [])),
+  );
+  return made.filter(({ call, deed }) => {
+    if (isIts(deed)) return deed.revisions.some((revision) => here.has(revision));
+    const { about, boards } = deed;
+    if (about === null) return false;
+    const { commentId, transactionId } = about;
+    const isFor =
+      (key.kind === "comment" && commentId === key.id) ||
+      (key.kind === "transaction" && transactionId === key.id) ||
+      (transactionId !== null && blocks.has(transactionId));
+    if (!isFor) return false;
+    if (same.some((one) => one.board !== null && boards.includes(one.board))) {
+      return board !== null && boards.includes(board);
+    }
+    // It failed on a board the request changed nothing of: it is told there, by itself.
+    return boards.length === 0 || call.failure === null;
+  });
 }
 
 /**

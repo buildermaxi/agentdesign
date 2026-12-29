@@ -81,7 +81,8 @@ function review() {
     const own: DocumentWork = {
       document: LOCAL_DOCUMENT,
       generation: 1,
-      revision: 1,
+      // What the server has now, which is what the page shows.
+      revision: e.saves(),
       requests: [],
       checks: [],
       failures: [],
@@ -229,6 +230,57 @@ describe("the agents' changes in the design shown", () => {
     expect(rows[2]?.textContent).not.toContain("nothing found");
   });
 
+  test("a board that was only checked shows, by who checked it", async () => {
+    const r = review();
+    const unavailable = { state: "unavailable", reason: "timeout" } as const;
+    await r.tell({
+      requests: [r.request()],
+      checks: [r.check({ board: r.far, nodeIds: [r.far], result: unavailable }), r.check()],
+    });
+    expect(r.groups().map((group) => group.getAttribute("aria-label"))).toEqual([
+      "claude, A",
+      "claude, Far",
+    ]);
+    const [changed, looked] = r.groups();
+    expect(looked?.textContent).toContain("not available (timeout)");
+    expect(looked?.querySelectorAll(".od-review-check")).toHaveLength(1);
+    // Checked by another than who changed it, it stays with the board's.
+    await r.tell({ requests: [r.request()], checks: [r.check({ agent: "codex" })] });
+    expect(r.groups()).toHaveLength(1);
+    expect(changed?.textContent).toContain("By codex");
+  });
+
+  test("a check ends as the page changes its board, before the server tells so", async () => {
+    const r = review();
+    const color = (nodeId: string, value: string, author = HUMAN) =>
+      r.run(
+        "setStyles",
+        { nodeIds: [nodeId], declarations: [{ property: "color", value }] },
+        author,
+      );
+    const shown = () => r.root()!.querySelectorAll(".od-review-check").length;
+    const before = r.saves();
+    const told = { requests: [r.request()], checks: [r.check()], revision: before };
+    await r.tell(told);
+    expect(shown()).toBe(1);
+    // Another board: what the check looked at is the same.
+    color(r.far, "red");
+    await settle();
+    expect(shown()).toBe(1);
+    color(r.ids.Card, "red");
+    await settle();
+    expect(shown()).toBe(0);
+    expect(r.root()?.textContent).toContain("Not checked since its last change.");
+    // A report from before the change says nothing of what shows now.
+    await r.tell(told);
+    expect(shown()).toBe(0);
+    await r.tell({ ...told, revision: r.saves() });
+    expect(shown()).toBe(1);
+    r.run("setToken", { name: "--ink", type: "color", value: "#000000" }, HUMAN);
+    await settle();
+    expect(shown()).toBe(0);
+  });
+
   test("a call that failed is always there; the others once asked for", async () => {
     const r = review();
     const failure = { reason: "unknown-node", message: "No node x." };
@@ -352,6 +404,29 @@ describe("Show change", () => {
 });
 
 describe("work that comes in", () => {
+  test("leaves the way back, and the keys on it, however many requests and wherever its board goes", async () => {
+    const r = review();
+    const mine = r.request({ key: { kind: "change", revision: 1 } });
+    await r.tell({ requests: [r.request({ board: r.far, calls: [] }), mine] });
+    await r.press("Show change", r.groups()[1]);
+    const back = r.focused();
+    expect(back.textContent).toBe("Back to your view");
+    const newer = Array.from({ length: 6 }, (_, i) =>
+      r.request({ key: { kind: "change", revision: 10 + i }, calls: [] }),
+    );
+    await r.tell({ requests: [...newer, r.request({ board: r.far, calls: [] }), mine] });
+    expect(back.isConnected).toBe(true);
+    expect(r.focused()).toBe(back);
+    // Pressed, it is the same button, and its line stays under the keys.
+    await r.press("Back to your view");
+    expect(r.focused()).toBe(back);
+    expect(back.textContent).toBe("Show change");
+    await r.press("Show change", back.closest("li")!);
+    // The server forgot the request: another button has the way back, and the keys.
+    await r.tell({ requests: newer });
+    expect(r.focused().textContent).toBe("Back to your view");
+  });
+
   test("moves neither the page, the camera, the selection nor the focus", async () => {
     const r = review();
     r.click(250, 50);

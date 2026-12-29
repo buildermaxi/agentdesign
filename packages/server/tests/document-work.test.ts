@@ -314,6 +314,25 @@ describe("an edit and its save", () => {
   });
 });
 
+describe("the save of a change undone and done again", () => {
+  test("is of what is there now: done again, it is not saved until that is written", async () => {
+    const document = await opened();
+    const claude = await agent("claude");
+    await claude("set_text", { nodeId: title, text: "Mine" });
+    await until(() => saves()[0] === "saved");
+    await document.human.undo();
+    await until(() => saves()[0] === "saved");
+    const held = Promise.withResolvers<WriteResult>();
+    saving = () => held.promise;
+    await document.human.redo();
+    expect(brief()).toEqual(["claude first change 1/1"]);
+    expect(saves()).toEqual(["pending"]);
+    held.resolve({ ok: false, message: "The disk is full." });
+    await until(() => saves()[0] !== "pending");
+    expect(saves()).toEqual(["failed"]);
+  });
+});
+
 describe("checks", () => {
   const lint = { nodeId: first, rules: ["overflow"] };
 
@@ -394,6 +413,24 @@ describe("checks", () => {
     expect(work().checks).toEqual([]);
   });
 
+  test("one overtaken takes no newer one's place", async () => {
+    const document = await opened();
+    const claude = await agent("claude");
+    const rendering = Promise.withResolvers<void>();
+    const answer = Promise.withResolvers<MeasureResult>();
+    measuring = () => (rendering.resolve(), answer.promise);
+    const slow = claude("lint", lint);
+    await rendering.promise;
+    await humanColor(document, title, "red");
+    measuring = async () => RENDERED;
+    await claude("lint", lint);
+    const { checks } = work();
+    expect(checks).toHaveLength(1);
+    answer.resolve(RENDERED);
+    await slow;
+    expect(work().checks).toEqual(checks);
+  });
+
   test("one of a transaction's copy counts once that very copy is applied", async () => {
     await opened();
     const claude = await agent("claude");
@@ -434,6 +471,44 @@ describe("failed calls", () => {
       ["get_node", null],
       ["set_text", first],
     ]);
+  });
+});
+
+describe("calls for one comment on two boards", () => {
+  test("are each told on the board they changed or named, and on both when they named none", async () => {
+    await opened();
+    const claude = await agent("claude");
+    await claude("set_styles", color(title, "red", { forComment: bigger }));
+    await claude("set_text", { nodeId: other, text: "Theirs", forComment: bigger });
+    await claude("set_styles", { nodeIds: [title, "gone"], style: "top: 0", forComment: bigger });
+    await claude("reply_to_comment", { commentId: bigger, text: "Done." });
+    const callsOf = (board: string) =>
+      toolsOf(work().requests.find((request) => request.board === board)!);
+    expect(callsOf(first)).toEqual(["set_styles", "set_styles", "reply_to_comment"]);
+    expect(callsOf(second)).toEqual(["set_text", "reply_to_comment"]);
+    expect(work().failures).toEqual([]);
+  });
+
+  test("staged in a block too, each on its own", async () => {
+    await opened();
+    const claude = await agent("claude");
+    const { transactionId } = await claude("begin_transaction");
+    await claude("set_styles", color(title, "red", { transactionId }));
+    await claude("set_text", { nodeId: other, text: "Theirs", transactionId });
+    await claude("commit_transaction", { transactionId, forComment: bigger });
+    expect(work().requests.map(toolsOf).toSorted()).toEqual([
+      ["set_styles", "commit_transaction"],
+      ["set_text", "commit_transaction"],
+    ]);
+  });
+
+  test("one that failed on a board with no change of the request is told there", async () => {
+    await opened();
+    const claude = await agent("claude");
+    await claude("set_styles", color(title, "red", { forComment: bigger }));
+    await claude("set_text", { nodeId: second, text: "No", forComment: bigger });
+    expect(toolsOf(work().requests[0]!)).toEqual(["set_styles"]);
+    expect(work().failures).toEqual([{ call: 2, agent: "claude", board: second }]);
   });
 });
 

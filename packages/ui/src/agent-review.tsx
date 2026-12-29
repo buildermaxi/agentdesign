@@ -19,7 +19,7 @@ import {
   Eye,
   Undo2,
 } from "lucide-preact";
-import { useRef, useState } from "preact/hooks";
+import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { toolWords } from "./agent-words.ts";
 import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
@@ -46,6 +46,8 @@ export type ReviewedDesign = {
   doc: Document;
   /** Which opening of which document it is on its server: the work of another is not about it. */
   opening(): { document: string; generation: number } | null;
+  /** Whether the page shows a change of board `id` that a report at `revision` may not know of. */
+  changedSince(id: NodeId, revision: number): boolean;
   /** The request whose change is shown now, by the key given to `show`. */
   shown: ReadonlySignal<string | null>;
   /** Shows and selects `nodeIds`, keeping what the person looked at for `back`. */
@@ -77,23 +79,38 @@ const SAVES = {
 export function AgentReview({ design, work, calls, now, call }: AgentReviewProps) {
   const { doc } = design;
   const opening = design.opening();
-  const own = work?.find(
+  const told = work?.find(
     ({ document, generation }) =>
       document === opening?.document && generation === opening.generation,
   );
+  // A check is of what the server had: the page may show a change since, or the report be late.
+  const own = told && {
+    ...told,
+    checks: told.checks.filter(({ board }) => !design.changedSince(board, told.revision)),
+  };
   const which = opening === null ? null : `${opening.document}/${opening.generation}`;
   const said = useAnnouncement(doc, which, own, calls, work !== null);
   const groups = own === undefined ? [] : groupsOf(own, calls);
   const shown = design.shown.value;
+  const section = useRef<HTMLElement>(null);
+  const back = useRef<HTMLButtonElement>(null);
+  const active = section.current?.ownerDocument.activeElement as HTMLElement | null | undefined;
+  const focused = active && section.current?.contains(active) === true ? active : null;
+  // A card that moves in the list loses the keys, and so does what goes: they stay where they were,
+  // or with the way back.
+  useLayoutEffect(() => {
+    if (focused === null || focused.ownerDocument.activeElement === focused) return;
+    (focused.isConnected ? focused : back.current)?.focus({ preventScroll: true });
+  });
   // Not told yet, or by a server that does not know: the calls alone show.
   if (work === null && shown === null) return null;
   const listed = groups.some((group) => group.requests.some((one) => keyOf(one) === shown));
   return (
-    <section class="od-review" aria-label="Changes in this design">
+    <section ref={section} class="od-review" aria-label="Changes in this design">
       <h3>Changes in this design</h3>
       {/* The request whose change shows is no longer listed: the way back stays. */}
       {shown === null || listed ? null : (
-        <Button icon={Undo2} onClick={design.back}>
+        <Button ref={back} icon={Undo2} onClick={design.back}>
           Back to your view
         </Button>
       )}
@@ -124,7 +141,13 @@ function GroupCard(
   const { group, checks, design, calls, now, call } = props;
   const [all, setAll] = useState(false);
   const name = boardName(design.doc, group.board);
-  const requests = all ? group.requests : group.requests.slice(0, REQUESTS_SHOWN);
+  // The one whose change shows, or was shown last: its button has the way back, and maybe the keys.
+  const looked = useRef<string | null>(null);
+  const shown = design.shown.value;
+  if (group.requests.some((one) => keyOf(one) === shown)) looked.current = shown;
+  const requests = group.requests.filter(
+    (one, i) => all || i < REQUESTS_SHOWN || keyOf(one) === looked.current,
+  );
   const more = group.requests.length - requests.length;
   // Nothing of it is in the design any more: there is nothing to check.
   const stands = group.requests.some(({ changes, undone }) => undone < changes);
@@ -134,11 +157,13 @@ function GroupCard(
         <span class="od-review-board">{name}</span>
         <span class="od-agents-detail">{group.agent}</span>
       </h4>
-      <ul>
-        {requests.map((request) => (
-          <RequestRow key={keyOf(request)} {...{ request, name, design, calls, now, call }} />
-        ))}
-      </ul>
+      {requests.length === 0 ? null : (
+        <ul>
+          {requests.map((request) => (
+            <RequestRow key={keyOf(request)} {...{ request, name, design, calls, now, call }} />
+          ))}
+        </ul>
+      )}
       {more <= 0 ? null : (
         <Button quiet onClick={() => setAll(true)}>
           {`Show ${more} more`}
@@ -301,6 +326,9 @@ function groupsOf(work: DocumentWork, calls: readonly AgentCall[]): Group[] {
     const call = calls.find((each) => each.id === id);
     if (call !== undefined) at(agent, board).failures.push(call);
   }
+  // Checked, and changed by none: who looked at it has it.
+  const boards = new Set([...groups.values()].map(({ board }) => board));
+  for (const { agent, board } of work.checks) if (!boards.has(board)) at(agent, board);
   return [...groups.values()];
 }
 

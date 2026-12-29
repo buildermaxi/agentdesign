@@ -833,6 +833,9 @@ describe("undoAuthor only looked at (`preview`)", () => {
   });
 });
 
+const oldestOf = (session: { entriesStanding(): ReadonlyMap<number, boolean> }) =>
+  Math.min(...session.entriesStanding().keys());
+
 describe("lastEntry and entriesStanding", () => {
   test("follow each entry through Undo, Redo and an undo of its author's work", () => {
     const s = startDocument();
@@ -858,6 +861,23 @@ describe("lastEntry and entriesStanding", () => {
     expect(standing()).toEqual([true, true]);
     s.session.redo();
     expect(standing()).toEqual([false, true]);
+  });
+
+  test("tell one that its own undo pushed out of the history, and that undo taken back", () => {
+    const s = startDocument();
+    s.run(A, "setStyles", styles([s.n], "color", "red"));
+    const oldest = s.session.lastEntry;
+    // As full as it gets, the agent's entry its oldest.
+    while (s.session.entriesStanding().size < HISTORY_LIMIT || oldestOf(s.session) < oldest) {
+      s.run(human, "renamePage", { pageId: s.pageId, name: `${s.session.lastEntry}` });
+    }
+    expect(oldestOf(s.session)).toBe(oldest);
+    expect(s.undo(A).ok).toBe(true);
+    expect(s.session.entriesStanding().get(oldest)).toBe(false);
+    s.session.undo();
+    expect(s.session.entriesStanding().get(oldest)).toBe(true);
+    s.session.redo();
+    expect(s.session.entriesStanding().get(oldest)).toBe(false);
   });
 
   test("an entry undone leaves once something else is done, and one past the limit too", () => {

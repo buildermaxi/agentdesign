@@ -64,6 +64,7 @@ import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
 import { createCredentials } from "./credentials.ts";
 import { createFileActions, type FileActions } from "./file-actions.ts";
+import { createLatestReport } from "./latest-report.ts";
 import { menuActions, menuTemplate } from "./menu.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
@@ -783,6 +784,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     told.fonts = [];
     activity = { agents: [], calls: [] };
     work = null;
+    agentsReports.forget();
     tellEveryPage({ type: "notice", message: null });
     tellEveryPage({ type: "fonts", faces: [] });
     signingIn = false;
@@ -1040,6 +1042,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** `null`: the server does not tell it, or not now. What it said before may no longer hold. */
   let work: AgentWork | null = null;
   let agentsOpen = false;
+  const agentsReports = createLatestReport();
   /** The client the panel's snippets are for. */
   let agentsClient: AgentClient = "claude-code";
   let agentsTimer: ReturnType<typeof setTimeout> | undefined;
@@ -1095,6 +1098,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       hideAgents(shownPage());
       // Opened again, it starts from what there is then: what was done meanwhile is not news.
       work = null;
+      agentsReports.forget();
     }
     sendAgentsStatus();
     reportAgentsSoon();
@@ -1104,10 +1108,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (!agentsOpen) return;
     agentsTimer ??= setTimeout(async () => {
       agentsTimer = undefined;
+      const isLatest = agentsReports.ask();
       // The calls first: the work names none the list lacks, unless it was made since.
-      activity = (await requests.agents()) ?? activity;
+      const calls = await requests.agents();
       const latest = await requests.work();
-      if (!agentsOpen) return;
+      if (!agentsOpen || !isLatest()) return;
+      activity = calls ?? activity;
       work = latest;
       if (!window.isDestroyed()) sendAgents(shownPage());
     }, AGENTS_REPORT_MS);

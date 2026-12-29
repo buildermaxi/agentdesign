@@ -2,6 +2,8 @@ import {
   type AgentRequest,
   artboardsOf,
   type Author,
+  changesEveryBoard,
+  createBoardChanges,
   type Document,
   MAX_WORK_NODES,
   MAX_WORK_REQUESTS,
@@ -54,7 +56,8 @@ export type DocumentWorkDeps = {
   now?: () => number;
 };
 
-type Change = { revision: number; entry: number; undone: boolean };
+/** `settled`: the revision that made it, or that last undid it or did it again. */
+type Change = { revision: number; entry: number; undone: boolean; settled: number };
 type Request = {
   agent: string;
   board: NodeId | null;
@@ -69,8 +72,7 @@ export function createDocumentWork(
   { saveOf, now = Date.now }: DocumentWorkDeps,
 ): DocumentWorkLog {
   const doc = session.document;
-  /** What each node is in, before the change told next: a node it deletes is no longer there. */
-  const parents = new Map(Object.entries(doc.relations).map(([id, { parent }]) => [id, parent]));
+  const boards = createBoardChanges(doc);
   /** The last change of each board, and of what every board may show: the tokens. */
   const touched = new Map<NodeId, number>();
   let touchedAll = 0;
@@ -87,41 +89,15 @@ export function createDocumentWork(
     return { kind: "change", revision: lastCall.revision };
   }
 
-  /** The boards `patches` changed, each with the nodes written there; `null` for what is on none. */
-  function places(patches: readonly Patch[]): Map<NodeId | null, Set<NodeId>> {
-    const found = new Map<NodeId | null, Set<NodeId>>();
-    const at = (board: NodeId | null) => {
-      const nodes = found.get(board) ?? new Set();
-      found.set(board, nodes);
-      return nodes;
-    };
-    const nodes = new Set<NodeId>();
-    for (const { path } of patches) {
-      const [root, id] = path;
-      if ((root === "nodes" || root === "relations") && typeof id === "string") nodes.add(id);
-      // A comment is no work on the design.
-      else if (root !== "comments") at(null);
-    }
-    // Where each was, then where it is: one moved to another board changed both.
-    for (const id of nodes) if (parents.has(id)) at(boardIn(parents, id));
-    for (const id of nodes) {
-      const parent = doc.relations[id]?.parent;
-      if (parent === undefined) parents.delete(id);
-      else parents.set(id, parent);
-    }
-    for (const id of nodes) if (parents.has(id)) at(boardIn(parents, id)).add(id);
-    return found;
-  }
-
   return {
     changed({ revision, author, patches, task }) {
-      const where = places(patches);
+      const where = boards.changed(patches);
       for (const board of where.keys()) if (board !== null) touched.set(board, revision);
-      if (patches.some(({ path }) => path[0] === "tokens")) touchedAll = revision;
+      if (changesEveryBoard(patches)) touchedAll = revision;
 
       if (task !== undefined && author.kind === "agent") {
         const key = keyOf(task, revision);
-        const change = { revision, entry: session.lastEntry, undone: false };
+        const change = { revision, entry: session.lastEntry, undone: false, settled: revision };
         for (const [board, nodes] of where) {
           const id = JSON.stringify([author.id, board, key]);
           const request: Request = requests.get(id) ?? {
@@ -148,7 +124,9 @@ export function createDocumentWork(
       for (const request of requests.values()) {
         for (const each of request.changes) {
           const stands = standing.get(each.entry);
-          if (stands !== undefined) each.undone = !stands;
+          if (stands === undefined || each.undone === !stands) continue;
+          each.undone = !stands;
+          each.settled = revision;
         }
       }
     },
@@ -165,7 +143,8 @@ export function createDocumentWork(
           changes: revisions.length,
           undone: made.changes.filter(({ undone }) => undone).length,
           nodeIds: outermost(doc, board, made.nodes).slice(0, MAX_WORK_NODES),
-          saved: saveOf(revision),
+          // Done again after an undo, it is in the file once that is.
+          saved: saveOf(Math.max(...made.changes.map(({ settled }) => settled))),
           revisions,
         };
       });
@@ -174,18 +153,6 @@ export function createDocumentWork(
     changedSince: (id, revision) =>
       !Object.hasOwn(doc.nodes, id) || Math.max(touchedAll, touched.get(id) ?? 0) > revision,
   };
-}
-
-/** The artboard node `id` is in, or is: the last one before a page. */
-function boardIn(parents: ReadonlyMap<string, string>, id: NodeId): NodeId {
-  let board = id;
-  // Bounded: a valid document has no cycle.
-  for (let steps = parents.size; steps > 0; steps--) {
-    const parent = parents.get(board);
-    if (parent === undefined || !parents.has(parent)) return board;
-    board = parent;
-  }
-  return board;
 }
 
 /** Those of `nodes` still on `board`, without each one inside another of them. */

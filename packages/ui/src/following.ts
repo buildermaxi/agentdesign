@@ -302,7 +302,9 @@ function sessionOf(shared: SharedDocument): HumanSession {
     },
     opening() {
       const { scope } = client;
-      return scope && { document: scope.document, generation: scope.generation };
+      if (scope === null) return null;
+      const { document, generation } = scope;
+      return { document, generation, revision: client.revision, unanswered: shared.unanswered };
     },
     async undoComment(comment) {
       const outcome = await shared.undoComment(comment);

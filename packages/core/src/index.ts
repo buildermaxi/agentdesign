@@ -630,6 +630,7 @@ export {
   type RequestKey,
   type WorkSave,
 } from "./agent-work.ts";
+export { type BoardChanges, changesEveryBoard, createBoardChanges } from "./board-changes.ts";
 export {
   checkProjectName,
   DESIGN_EXTENSION,
