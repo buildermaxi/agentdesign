@@ -93,7 +93,6 @@ install -d -o agentdesign -g agentdesign -m 700 /var/lib/agentdesign/designs/sho
 access project add Shop /var/lib/agentdesign/designs/shop
 access person add Ann
 access grant Ann Shop write          # or: read
-access token Ann --days 90           # shown once: give it to Ann
 access agent add claude
 access grant claude Shop write
 access token claude --days 30
@@ -101,12 +100,18 @@ access token claude --days 30
 systemctl daemon-reload
 systemctl enable --now agentdesign
 systemctl status agentdesign
+
+access invite Ann Shop --url https://design.example.com   # a link with a code for one device of Ann
 ```
 
-- `access list` shows projects, grants, and the ID and end of each token, never a token. `revoke <token ID>`,
-  `deny <who> <project>` and `remove <who>` take effect within a second, on what is open too.
-- **To renew a token**, make the new one, give it, then `revoke` the former: both work in between. A browser or a window
-  whose token ended asks for the new one and goes on with what it had.
+- **A person signs in with a code**: it works once, within 5 minutes or `--expires` (`24h`, `7d` at most), and the device then
+  stays signed in for 90 days or `--days`. Make one for each device, and another when it ends.
+  [What to do when one does not work](remote-access.md#when-a-code-does-not-work), with `access` for `agentdesign access` and
+  `access invite Ann Shop --url …` for `agentdesign invite Ann`.
+- `access list` shows projects, grants, and the ID and end of each device, token and code not used yet, never a token or a code.
+  `revoke <ID>`, `deny <who> <project>` and `remove <who>` take effect within a second, on what is open too.
+- **To renew an agent's token**, make the new one, give it, then `revoke` the former: both work in between. A browser or a window
+  whose access ended asks to sign in again and goes on with what it had.
 - Give each agent its own name: that is what the history shows.
 
 ## An address: Tailscale Serve
@@ -123,12 +128,12 @@ The address is `https://<machine>.<tailnet>.ts.net`: that is the `--url` of the 
 machine; `tailscale serve --https=443 off` ends it. Do not use `tailscale funnel`, which opens it to the internet.
 
 Being in the tailnet gives no right in agentdesign: the headers with a person's name that Tailscale adds are not read, and
-each still signs in with a token.
+each still signs in. A link with a code opens as it is: the machine ends the TLS itself, and nothing asks anything before the page.
 
 ## An address: Cloudflare Tunnel
 
 A public name, with no open port. Put Cloudflare Access before it: agentdesign then only sees those it let in, and still asks
-each for a token.
+each to sign in.
 
 ```sh
 cloudflared tunnel login
@@ -163,13 +168,15 @@ systemctl restart cloudflared
   CF-Access-Client-Secret: <client secret>
   ```
 
+- **A link with a code**: pass Access first, at `https://design.example.com`, then open it. Sent to sign in to Access, a browser
+  takes what is after the `#` along to that page, which could read it, and comes back without. The code then has to be typed.
 - WebSockets need no setting. A call is answered within 45 s at most, and Cloudflare waits 125 s. Turn off what changes
   pages (Rocket Loader, Email Obfuscation) for this name.
 
 ## Connect: browser, app, agents
 
-**A browser** opens `https://design.example.com`, takes the person's token once, and lists their projects. A project has
-its own address, `https://design.example.com/projects/<project ID>`, to keep or send. The session is a cookie of 7 days at most.
+**A browser** opens the link of `access invite`, with the code filled in, or `https://design.example.com`, where it is typed.
+It then lists the person's projects. A project has its own address, `https://design.example.com/projects/<project ID>`, to keep or send. The session is a cookie that lasts as long as the device was given, or 7 days at most for who typed a token.
 
 **The app** joins a project by that address, the first time:
 
@@ -178,7 +185,7 @@ bun run dev -- --join=https://design.example.com/projects/<project ID>
 bun run dev -- --join=https://design.example.com/projects/<project ID> --join-headers=<file>   # behind Cloudflare Access
 ```
 
-It asks for the same token, and keeps it with the system's keeper of secrets; where there is none, it asks again at each
+It asks for a token, as it takes no code yet: `access token Ann --days 90` gives one. It keeps it with the system's keeper of secrets; where there is none, it asks again at each
 start. From then on the server is in Settings, Servers, with its other projects: open one there or from the menu of Home,
 and come back to this computer the same way. The app starts again where it was left, but `--join` is for that start alone.
 "…" beside the server has the service token of Cloudflare Access, kept like the token and sent to that server only, and
@@ -247,7 +254,7 @@ tar -C /var/lib -xzpf /root/agentdesign-<date>.tar.gz
 systemctl start agentdesign
 ```
 
-A restore brings the accesses of that day back too: a token revoked since is valid again. Look at `access list`, and revoke
+A restore brings the accesses of that day back too: a token or a device revoked since is valid again. Look at `access list`, and revoke
 it. Remove `agentdesign.before` once the designs were looked at.
 
 ## Upgrade, and go back
@@ -268,6 +275,11 @@ systemctl status agentdesign
 
 The app and the server must speak the same version of their protocol: one that does not is refused with a message that names
 both versions. Browsers get the new page when they are reloaded.
+
+**From a version with no codes**, start the new one before you invite anyone: the former, still running, takes none. Nothing else
+changes: tokens stay good until they end, and `access token` still gives one. Going back needs no backup for the codes: devices
+stay signed in, codes not used yet wait for the newer version or end, and signing out there no longer ends the device itself:
+`revoke` does.
 
 **A server installed when this was opendesign** keeps its paths, its user, its unit and the port of its `--port`: put
 `opendesign` for `agentdesign` in the paths and names of this page, but for the address of the repository

@@ -1,12 +1,20 @@
 // The page of a server where one signs in (#270), on a server and a clock of the test's. The real
 // ones, through a proxy and in a real browser, are in `packages/server/tests/smoke/remote.ts`.
 
-import type { Account, SharedClientOptions, SyncClient, SyncStatus } from "@opendesign/core";
+import {
+  type Account,
+  INVITATION_PATH,
+  type SharedClientOptions,
+  type SyncClient,
+  type SyncStatus,
+} from "@opendesign/core";
 import { expect, spyOn, test } from "bun:test";
 import { QUIET_LINK_MS } from "../src/following.ts";
 import { AGAIN_MS, type Ask, startRemotePage } from "../src/remote-page.ts";
 import { manualTimers, page, settle } from "./helpers.ts";
 
+const CODE = "4HN80VC5RJ2D";
+const LINK = "#code=4HN8-0VC5-RJ2D";
 const ORIGIN = "https://design.example.com";
 const TOKEN = "od_person_abc";
 const SHOP = { id: "5a0b", name: "Shop", writes: true };
@@ -27,6 +35,12 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
   const server = {
     session: start.signedIn ?? null,
     tokens: { [TOKEN]: ANN } as Record<string, Account>,
+    /** Which attempt used each code. */
+    codes: { [CODE]: null } as Record<string, string | null>,
+    /** The project the codes are for. */
+    invites: SHOP,
+    /** The next answer is lost, once the request was made. */
+    loses: false,
     up: start.up ?? true,
     /** What a proxy in front does with who it does not know. */
     elsewhere: false,
@@ -34,7 +48,23 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     held: null as Promise<void> | null,
   };
   const asks: string[] = [];
-  const ask: Ask = async (method, body) => {
+  const bodies: string[] = [];
+  /** The codes the page asked about, without using them. */
+  const looks: string[] = [];
+  const ask: Ask = async (method, body, at) => {
+    if (at === INVITATION_PATH) {
+      const { code = "" } = JSON.parse(body ?? "") as Record<string, string>;
+      looks.push(code);
+      if (!server.up || server.elsewhere) return null;
+      if (server.codes[code] === null) {
+        const { name, writes, id } = server.invites;
+        const project = { id, name, writes };
+        const expiresAt = "2026-12-29T14:05:00.000Z";
+        return { status: 200, text: JSON.stringify({ name: "Ann", project, expiresAt }) };
+      }
+      const error = { message: "This code was used already.", data: { reason: "used" } };
+      return { status: 401, text: JSON.stringify({ error }) };
+    }
     asks.push(method);
     const session = server.session;
     if (method === "GET" && server.held !== null) {
@@ -48,9 +78,23 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
       return { status: 204, text: "" };
     }
     if (method === "POST") {
-      const { token } = JSON.parse(body ?? "") as { token: string };
+      bodies.push(body ?? "");
+      const { token = "", code, attempt } = JSON.parse(body ?? "") as Record<string, string>;
       if (token.startsWith("od_agent")) return { status: 403, text: "" };
-      server.session = server.tokens[token] ?? null;
+      if (code === undefined) server.session = server.tokens[token] ?? null;
+      else {
+        const former = server.codes[code];
+        if (former !== null && former !== attempt) {
+          const error = { message: "This code was used already.", data: { reason: "used" } };
+          return { status: 401, text: JSON.stringify({ error }) };
+        }
+        server.codes[code] = attempt ?? "";
+        server.session = ANN;
+      }
+      if (server.loses) {
+        server.loses = false;
+        return null;
+      }
     }
     return server.session === null
       ? { status: 401, text: "" }
@@ -124,6 +168,8 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     clock,
     server,
     asks,
+    looks,
+    bodies,
     reads,
     links,
     went,
@@ -131,6 +177,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     gate,
     press,
     title: () => gate()?.querySelector(".od-gate-title")?.textContent ?? null,
+    text: () => gate()?.querySelector(".od-gate-text")?.textContent ?? null,
     problem: () => gate()?.querySelector('[role="alert"]')?.textContent ?? null,
     async signIn(token: string) {
       const field = gate()!.querySelector("input")!;
@@ -164,6 +211,124 @@ test("who opens a project signs in, then has its designs at its own addresses", 
   expect(v.reads.length).toBeGreaterThan(0);
   await v.press("All projects");
   expect(v.went).toEqual(["/"]);
+});
+
+test("the code of a link leaves the address at once, and is used when the person says so", async () => {
+  const v = visit(PAGE + LINK);
+  expect(v.window.location.href).toBe(ORIGIN + PAGE);
+  await settle();
+  // Filled in, and nothing more: the server was only asked who is signed in, and what it is for.
+  expect(v.container.querySelector("input")!.value).toBe("4HN8-0VC5-RJ2D");
+  expect(v.asks).toEqual(["GET"]);
+  // The answer is lost: the same code goes again, as the same attempt.
+  v.server.loses = true;
+  await v.press("Sign in");
+  expect(v.problem()).toContain("does not answer");
+  await v.press("Sign in");
+  expect(v.gate()).toBeNull();
+  expect(v.bodies).toHaveLength(2);
+  expect(v.bodies[1]).toBe(v.bodies[0]!);
+  expect(JSON.parse(v.bodies[0]!)).toEqual({
+    code: CODE,
+    attempt: expect.stringMatching(/^[0-9a-f]{64}$/) as never,
+  });
+  // It is no design's name, as anything else there is.
+  expect(v.container.querySelector(".od-tab-name")).toBeNull();
+  expect(v.window.sessionStorage.getItem(`opendesign.tabs${PAGE}`)).toBe("[]");
+});
+
+test("a link says who it signs in, to what and until when, before it is used", async () => {
+  const until = new Date("2026-12-29T14:05:00.000Z").toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
+  const v = visit(PAGE + LINK);
+  await settle();
+  expect(v.looks).toEqual([CODE]);
+  expect(v.text()).toBe(
+    `The code of your link signs this browser in as Ann, to edit Shop. It works once, until ${until}.`,
+  );
+  expect(v.bodies).toEqual([]);
+
+  // One that is only to be viewed.
+  v.server.codes["0000000000AB"] = null;
+  v.server.invites = BANK;
+  v.window.location.hash = "#code=0000-0000-00AB";
+  await settle();
+  expect(v.looks).toEqual([CODE, "0000000000AB"]);
+  expect(v.text()).toContain("as Ann, to view Bank.");
+  // The same link again.
+  v.window.location.hash = "#code=0000-0000-00AB";
+  await settle();
+  expect(v.text()).toContain("as Ann, to view Bank.");
+});
+
+test("a link that is good no more says so at once, and one not known is still there to use", async () => {
+  const used = visit(PAGE + LINK);
+  used.server.codes[CODE] = "someone else's";
+  await settle();
+  expect(used.problem()).toBe("This code was used already.");
+
+  const away = visit(PAGE + LINK);
+  away.server.elsewhere = true;
+  away.server.held = Promise.resolve();
+  await settle();
+  expect(away.text()).toBe("The code of your link is filled in. It signs in this browser, once.");
+  expect(away.problem()).toBe("");
+  away.server.elsewhere = false;
+  await away.press("Sign in");
+  expect(away.gate()).toBeNull();
+});
+
+test("what a link is for takes nothing off what the page said", async () => {
+  const v = visit(`${PAGE}#${encodeURIComponent(DESIGN)}`, { signedIn: ANN });
+  await settle();
+  v.window.location.hash = LINK;
+  await settle();
+  expect(v.looks).toEqual([]);
+  v.links[0]!.become({ state: "live" });
+  v.server.session = null;
+  v.links[0]!.become({ state: "failed", reason: "access-ended", message: "It ended." });
+  await settle();
+  expect(v.text()).toContain("as Ann");
+  expect(v.problem()).toBe("Your session ended. Sign in again to go on.");
+});
+
+test("a page with no link asks for a code or a token", async () => {
+  const v = visit(PAGE);
+  await settle();
+  expect(v.text()).toBe("Type the code or paste the token the owner of this server gave you.");
+  expect(v.looks).toEqual([]);
+  // What is typed is asked about only as it is used.
+  await v.signIn(CODE);
+  expect(v.looks).toEqual([]);
+  expect(v.gate()).toBeNull();
+});
+
+test("a code typed is one too, and one refused says why", async () => {
+  const v = visit(PAGE);
+  await settle();
+  v.server.codes[CODE] = "someone else's";
+  await v.signIn(" 4hn8 0vc5 rj2d");
+  expect(v.problem()).toBe("This code was used already.");
+  await v.signIn(TOKEN);
+  expect(v.gate()).toBeNull();
+});
+
+test("a link opened in a page that is there names no design, and signs no one else in", async () => {
+  const v = visit(`${PAGE}#${encodeURIComponent(DESIGN)}`, { signedIn: ANN });
+  await settle();
+  v.window.location.hash = LINK;
+  await settle();
+  expect(v.window.location.href).toBe(ORIGIN + PAGE);
+  expect(v.bodies).toEqual([]);
+  expect(v.links).toHaveLength(1);
+  expect(v.window.sessionStorage.getItem(`opendesign.tabs${PAGE}`)).toBe(JSON.stringify([DESIGN]));
+  // Once the session ends, it is there to sign in again.
+  v.server.session = null;
+  v.links[0]!.become({ state: "failed", reason: "access-ended", message: "It ended." });
+  await settle();
+  expect(v.container.querySelector<HTMLInputElement>(".od-gate input")!.value).toContain("4HN8");
 });
 
 test("the tabs of a project are remembered apart from another's", async () => {

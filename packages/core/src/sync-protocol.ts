@@ -118,7 +118,8 @@ export const libraryImagePath = (hash: string) => `${SYNC_PATH}/library/${hash}`
 
 /**
  * Where a person signs in on a host that others than its machine reach: `POST {"token"}` for a
- * session, `GET` for who it is and what they may open (`Account`), `DELETE` to end it.
+ * session, or `{"code", "attempt"}` for one more device (`invitation.ts`), `GET` for who it is and what
+ * they may open (`Account`), `DELETE` to end it.
  */
 export const SESSION_PATH = "/auth/session";
 /** The address of a project of such a host: its page, and what comes before every path above. */

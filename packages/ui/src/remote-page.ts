@@ -1,8 +1,15 @@
 import {
   type Account,
+  formatCode,
+  INVITATION_PATH,
+  type InvitationView,
   projectPath,
   readAccount,
+  readCode,
+  readInvitationRefusal,
+  readInvitationView,
   SESSION_PATH,
+  takeInvitationCode,
   type Timers,
 } from "@opendesign/core";
 import { h } from "preact";
@@ -36,10 +43,14 @@ export type RemotePageOptions = Pick<
   reload?: () => void;
 };
 
-/** What the server answers to one request about the session; `null` when it does not. */
+/**
+ * What the server answers to one request about the session, or about a code at `INVITATION_PATH`;
+ * `null` when it does not.
+ */
 export type Ask = (
   method: "GET" | "POST" | "DELETE",
   body?: string,
+  path?: typeof INVITATION_PATH,
 ) => Promise<{ status: number; text: string } | null>;
 
 /** How often a server that does not answer is asked again. */
@@ -82,7 +93,26 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   /** Counts the sign-ins: a look at the session from before one says nothing of what is now. */
   let signIns = 0;
   let signingIn = false;
+  let askingToken = false;
   let again: unknown = null;
+  /** The code of the link that was opened. It is nowhere else: the address loses it at once. */
+  let code = takeInvitationCode(view);
+  /** What the server says that code is for: `null` until it does. */
+  let invitation: InvitationView | null = null;
+  /** The code it was asked about: each is, once, as it is shown. */
+  let askedAbout: string | null = null;
+  /** What makes a code sent again, with no answer the first time, give the same access (`DEVICE_PATH`). */
+  const attempts = new Map<string, string>();
+  // Before `startBrowserView` listens, which has the name of a design there.
+  view.addEventListener("hashchange", (event) => {
+    const { hash } = view.location;
+    const given = takeInvitationCode(view);
+    if (view.location.hash === hash) return;
+    event.stopImmediatePropagation();
+    code = given;
+    [invitation, askedAbout] = [null, null];
+    if (askingToken && !signingIn) askToken(null);
+  });
 
   async function look(): Promise<Answer> {
     const answer = await ask("GET").catch(() => null);
@@ -147,21 +177,61 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
 
   function askToken(message: string | null, busy = false): void {
     dom.title = shown === null ? "Sign in — agentdesign" : dom.title;
-    gate.show(h(SignIn, { place, message, busy, signIn: (token) => void signIn(token) }));
+    askingToken = true;
+    const given = code === null ? null : formatCode(code);
+    // Another link is another form: what was typed in the former goes with it.
+    gate.show(
+      h(SignIn, {
+        key: given,
+        place,
+        message,
+        busy,
+        signIn: (typed) => void signIn(typed),
+        code: given,
+        invitation,
+      }),
+    );
+    if (code !== null && code !== askedAbout) void askAbout(code, message);
+  }
+
+  /** Shows what `asked` is for, which does not use it. With no answer, it may be used all the same. */
+  async function askAbout(asked: string, message: string | null): Promise<void> {
+    askedAbout = asked;
+    const body = JSON.stringify({ code: asked });
+    const answer = await ask("POST", body, INVITATION_PATH).catch(() => null);
+    // Used meanwhile, what that says is what counts.
+    if (code !== asked || !askingToken || signingIn || attempts.has(asked)) return;
+    const said = parsed(answer?.text ?? "");
+    invitation = (answer?.status === 200 ? readInvitationView(said) : undefined) ?? null;
+    askToken(readInvitationRefusal(said)?.message ?? message);
+  }
+
+  function attemptOf(typed: string): string {
+    const known = attempts.get(typed);
+    if (known !== undefined) return known;
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    const made = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+    attempts.set(typed, made);
+    return made;
   }
 
   async function signIn(token: string): Promise<void> {
     askToken(null, true);
     signIns++;
     signingIn = true;
-    const answer = await ask("POST", JSON.stringify({ token })).catch(() => null);
+    const typed = readCode(token);
+    const body = typed === undefined ? { token } : { code: typed, attempt: attemptOf(typed) };
+    const answer = await ask("POST", JSON.stringify(body)).catch(() => null);
     signingIn = false;
     const account = answer?.status === 200 ? readAccount(parsed(answer.text)) : undefined;
     if (account !== undefined) return enter(account);
     if (answer !== null && answer.status >= 300 && answer.status < 400) {
       return meet({ is: "elsewhere" });
     }
-    askToken(WHY_NOT[answer?.status ?? 0] ?? "The server does not answer. Try again.");
+    const refused = readInvitationRefusal(parsed(answer?.text ?? ""));
+    askToken(
+      refused?.message ?? WHY_NOT[answer?.status ?? 0] ?? "The server does not answer. Try again.",
+    );
   }
 
   function enter(account: Account): void {
@@ -170,6 +240,8 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
       return reload();
     }
     person = account.id;
+    askingToken = false;
+    code = null;
     const given = account.projects.find(({ id }) => id === project);
     const back = gate.shown;
     if (shown !== null) {
@@ -226,7 +298,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
 }
 
 const WHY_NOT: Readonly<Record<number, string>> = {
-  401: "This token is not valid: it was not copied whole, or it ended. The owner of the server can give you another.",
+  401: "This is not valid: it was not copied whole, or it ended. The owner of the server can give you another.",
   403: "This token is an agent's. Sign in with the one you were given for yourself.",
   413: "This is no token: it is too long.",
   429: "Too many requests: wait a moment, then try again.",
@@ -242,7 +314,7 @@ function parsed(text: string): unknown {
 
 const askPage =
   (origin: string): Ask =>
-  async (method, body) => {
+  async (method, body, path) => {
     const init = { method, ...(body === undefined ? {} : { body }) };
-    return fetchPage(origin + SESSION_PATH, init);
+    return fetchPage(origin + (path ?? SESSION_PATH), init);
   };

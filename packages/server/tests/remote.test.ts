@@ -1481,13 +1481,13 @@ describe("the browser and the proxy", () => {
       const policy = one.headers.get("content-security-policy") ?? "";
       const own = `${remote.url}/projects/${shop}/sync/`;
       expect(policy).toContain(
-        `connect-src ${own} ${own.replace("http", "ws")} ${remote.url}/auth/session;`,
+        `connect-src ${own} ${own.replace("http", "ws")} ${remote.url}/auth/session ${remote.url}/auth/invitation;`,
       );
       expect(policy).toContain(`font-src ${remote.url}/renderer.woff2 ${own};`);
       expect(policy).toContain("frame-ancestors 'none'");
       expect(policy).not.toContain("sandbox");
       expect(home.headers.get("content-security-policy")).toContain(
-        `font-src ${remote.url}/renderer.woff2; connect-src ${remote.url}/auth/session;`,
+        `font-src ${remote.url}/renderer.woff2; connect-src ${remote.url}/auth/session ${remote.url}/auth/invitation;`,
       );
       for (const path of ["/other.txt", "/index.html", "/projects", `/projects/${shop}/x`]) {
         // oxlint-disable-next-line no-await-in-loop -- one after the other

@@ -1,15 +1,15 @@
-import { AGENT_TOKEN, connectSnippet } from "@opendesign/core";
+import { AGENT_TOKEN, connectSnippet, withoutCodes } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
-import { accessCommand } from "./access-command.ts";
+import { accessCommand, invite as inviteDevice, readDays, readLife } from "./access-command.ts";
 import {
   type AccessStore,
   checkPrincipalName,
   DEFAULT_CREDENTIAL_DAYS,
-  MAX_CREDENTIAL_DAYS,
+  INVITATION_MS,
   openAccessStore,
   type Principal,
   type Project,
@@ -27,7 +27,7 @@ import {
 } from "./installed-setup.ts";
 import type { InstalledSystem, Reached } from "./installed-system.ts";
 import { catalogueProject, checkProjectFolder } from "./project-folder.ts";
-import { readPublicUrl } from "./serve-remote.ts";
+import { readPublicUrl } from "./public-url.ts";
 import { closeRoutes, findRoute, openRoute } from "./tailscale.ts";
 
 const RELEASES = "https://github.com/buildermaxi/agentdesign/releases";
@@ -42,9 +42,13 @@ const USAGE = `Usage: agentdesign <command>
                     --folder is where the first designs go (default ~/designs).
                     --tailscale goes back from --url to Tailscale.
   status            Whether it runs, where, and what is missing.
-  invite <name> [--agent] [--read] [--project <project>] [--days <days>]
-                    A token for a person, or for an agent, and how to use it. Again, a new token.
-  access <command>  Projects, people, agents and tokens, one by one (\`agentdesign access --help\`).
+  invite <name> [--read] [--project <project>] [--expires <5m, 24h, 3d>] [--days <days>]
+                    A link and a code that sign in one device of a person, once, within 5 minutes or
+                    --expires. The device stays signed in for --days (default ${DEFAULT_CREDENTIAL_DAYS}). Again for
+                    another device.
+  invite <name> --agent [--read] [--project <project>] [--days <days>]
+                    A token for an agent, and how to use it. Again, a new token.
+  access <command>  Projects, people, agents, devices and tokens, one by one (\`agentdesign access --help\`).
   setup-browser     Installs what the browser of the screenshots needs. Asks for your password.
   update [<version>]
                     Installs the latest release, or that one, and restarts the server.
@@ -117,7 +121,7 @@ export async function installedCommand(
         throw new Stop(`Unknown command \`${command}\`.\n${USAGE}`, 2);
     }
   } catch (error) {
-    system.fail(`agentdesign ${command}: ${errorMessage(error)}`);
+    system.fail(withoutCodes(`agentdesign ${command}: ${errorMessage(error)}`));
     return error instanceof Stop ? error.code : 1;
   }
 }
@@ -216,15 +220,15 @@ async function up(system: InstalledSystem, args: readonly string[]): Promise<voi
   if (left !== undefined) say(left);
   if (reached !== "yes") say(notReached(setup, reached));
   const place = httpsPort === null ? "any device" : "any device of your tailnet";
-  const token = setup.welcomed ? undefined : firstToken(system, project);
-  if (token === undefined) {
+  const first = setup.welcomed ? undefined : firstInvitation(system, project, url);
+  if (first === undefined) {
     say("\nThe accesses are as they were. Another: `agentdesign invite <name>`.");
     if (!withStore(system, someoneSignsIn)) {
-      say(`No person has a valid token: \`agentdesign invite ${ownerOf(system)}\` gives one.`);
+      say(`No one is signed in: \`agentdesign invite ${ownerOf(system)}\` gives a code.`);
     }
   } else {
-    say(`\nOpen it from ${place}, and sign in with this token:\n\n  ${token.token}\n`);
-    say(`It is ${ownerOf(system)}'s until ${token.until}, and is not shown again.`);
+    say(`Sign in from ${place}.\n\n${first}\n`);
+    say(`Too late, or another device: \`agentdesign invite ${ownerOf(system)}\`.`);
     say("Then connect an agent: `agentdesign invite claude --agent`.");
   }
   if (!setup.welcomed) await writeSetup(system, { ...setup, welcomed: true });
@@ -240,13 +244,15 @@ function checkPlace({ home, user }: InstalledSystem): void {
 const ownerOf = ({ user }: InstalledSystem) =>
   checkPrincipalName(user.name) === undefined ? user.name : "Owner";
 
-/** The access of the first person, unless someone was given one already. */
-function firstToken(system: InstalledSystem, project: Project) {
-  return withStore(system, (store) =>
-    store.principals().length > 0
-      ? undefined
-      : issue(store, principal(store, "person", ownerOf(system)), project, undefined),
-  );
+/** Invites the first person, unless someone was given an access already. */
+function firstInvitation(system: InstalledSystem, project: Project, url: string) {
+  return withStore(system, (store) => {
+    if (store.principals().length > 0) return undefined;
+    const owner = principal(store, "person", ownerOf(system));
+    giveRole(store, owner, project, undefined);
+    const lasts = { lifeMs: INVITATION_MS, days: DEFAULT_CREDENTIAL_DAYS };
+    return inviteDevice(store, owner, project, url, lasts);
+  });
 }
 
 /** The address the server will have: the one asked, the one it had, or one of the tailnet. */
@@ -436,6 +442,7 @@ async function invite(system: InstalledSystem, args: readonly string[]): Promise
       read: { type: "boolean" },
       project: { type: "string" },
       days: { type: "string" },
+      expires: { type: "string" },
     },
     1,
   );
@@ -443,39 +450,42 @@ async function invite(system: InstalledSystem, args: readonly string[]): Promise
   if (name === undefined) throw new Stop("Say who: `agentdesign invite <name>`.", 2);
   const refused = checkPrincipalName(name);
   if (refused !== undefined) throw new Stop(refused, 2);
-  const days = Number(values.days ?? DEFAULT_CREDENTIAL_DAYS);
-  if (!Number.isInteger(days) || days < 1 || days > MAX_CREDENTIAL_DAYS) {
-    throw new Stop(`\`--days\` is a whole number from 1 to ${MAX_CREDENTIAL_DAYS}.`, 2);
+  const days = readDays(values.days);
+  if (typeof days === "string") throw new Stop(days, 2);
+  if (values.agent === true && values.expires !== undefined) {
+    throw new Stop("`--expires` is for the code of a person: an agent's token has `--days`.", 2);
   }
+  const lifeMs = readLife(values.expires);
+  if (typeof lifeMs === "string") throw new Stop(lifeMs, 2);
   const setup = await readSetup(system);
   if (setup === undefined) throw new Stop("There is no server yet: run `agentdesign up` first.");
   withStore(system, (store) => {
     const project = projectAsked(store, values.project);
     const kind = values.agent === true ? "agent" : "person";
     const who = principal(store, kind, name);
-    const given = issue(store, who, project, values.read === true ? "read" : undefined, days);
-    const may = `${name} may ${given.role} the project ${project.name}, until ${given.until}.`;
-    // An identity is one, whatever its token: what it has elsewhere goes with this one too.
+    const role = giveRole(store, who, project, values.read === true ? "read" : undefined);
+    // An identity is one, whatever it signs in with: what it has elsewhere goes with this too.
     const all = store.grants().filter(({ principalId }) => principalId === who.id);
     const names = new Map(store.projects().map((each) => [each.id, each.name]));
-    const rights = all.map(({ role, projectId }) => `${role} ${names.get(projectId)}`).join(", ");
-    const again =
+    const rights = all.map((each) => `${each.role} ${names.get(each.projectId)}`).join(", ");
+    const reach = (what: string) =>
       all.length < 2
-        ? "It is not shown again."
-        : `It is not shown again. Every token of ${name} may now: ${rights}. For one that reaches ` +
-          `${project.name} alone, invite another name.`;
+        ? ""
+        : ` ${what} of ${name} may now: ${rights}. For one that reaches ${project.name} alone, invite ` +
+          "another name.";
     if (kind === "person") {
-      system.say(
-        `${may}\n\n  Open   ${setup.url}/projects/${project.id}\n  Token  ${given.token}\n\n${again}`,
-      );
-      return;
+      const text = inviteDevice(store, who, project, setup.url, { lifeMs, days });
+      return system.say(text + reach("Every device"));
     }
+    const { token, expiresAt } = store.issue(who.id, days);
+    const until = new Date(expiresAt).toISOString().slice(0, 10);
+    const may = `${name} may ${role} the project ${project.name}, until ${until}.`;
     const at = { url: `${setup.url}/projects/${project.id}/mcp`, bridge: "" };
-    const claude = connectSnippet("claude-code", "http", at).replace(AGENT_TOKEN, given.token);
+    const claude = connectSnippet("claude-code", "http", at).replace(AGENT_TOKEN, token);
     system.say(
       `${may} On the machine of the agent, for Claude Code:\n\n  ${claude}\n\n` +
         `For any other: the MCP server ${at.url}, with the header\n\n` +
-        `  Authorization: Bearer ${given.token}\n\n${again}`,
+        `  Authorization: Bearer ${token}\n\nIt is not shown again.${reach("Every token")}`,
     );
   });
 }
@@ -498,32 +508,31 @@ function projectAsked(store: AccessStore, asked: string | undefined): Project {
 function principal(store: AccessStore, kind: Principal["kind"], name: string): Principal {
   const known = store.principals().filter((each) => each.kind === kind && each.name === name);
   if (known.length > 1) {
-    throw new Stop(`Several have the name ${name}: use \`agentdesign access token <ID>\`.`);
+    const by = kind === "agent" ? "token <ID>" : "invite <ID> <project>";
+    throw new Stop(`Several have the name ${name}: use \`agentdesign access ${by}\`.`);
   }
   return known[0] ?? store.addPrincipal(kind, name);
 }
 
 /**
- * A new token for `who`, who may now reach `project`. With no `role` asked, what they could do there
- * stays: a token renewed gives no more than the former. Else they can write.
+ * Lets `who` reach `project`, and says how. With no role `asked`, what they could do there stays: one
+ * invited again can do no more than before. Else they can write.
  */
-function issue(
+function giveRole(
   store: AccessStore,
   who: Principal,
   project: Project,
   asked: Role | undefined,
-  days = DEFAULT_CREDENTIAL_DAYS,
-): { token: string; until: string; role: Role } {
+): Role {
   const had = store
     .grants()
     .find((g) => g.principalId === who.id && g.projectId === project.id)?.role;
   const role = asked ?? had ?? "write";
   if (role !== had) store.grant(who.id, project.id, role);
-  const { token, expiresAt } = store.issue(who.id, days);
-  return { token, until: new Date(expiresAt).toISOString().slice(0, 10), role };
+  return role;
 }
 
-/** Whether a person has a token that is still valid. */
+/** Whether a person has a device, or a token, that is still valid. */
 function someoneSignsIn(store: AccessStore): boolean {
   const people = new Set(
     store.principals().flatMap(({ id, kind }) => (kind === "person" ? [id] : [])),
