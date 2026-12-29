@@ -72,7 +72,13 @@ test("an app that quits before the end of its run fails", async () => {
 
 test("every entry of Electron ends through `runEntry`, and nowhere else", () => {
   const entries = [...new Bun.Glob("*/main.ts").scanSync(import.meta.dir)].toSorted();
-  expect(entries).toEqual(["latency/main.ts", "parity/main.ts", "perf/main.ts", "smoke/main.ts"]);
+  expect(entries).toEqual([
+    "fixture/main.ts",
+    "latency/main.ts",
+    "parity/main.ts",
+    "perf/main.ts",
+    "smoke/main.ts",
+  ]);
   for (const entry of entries) {
     const text = readFileSync(join(import.meta.dir, entry), "utf8");
     expect(text, entry).toContain("\nvoid runEntry(app, ");

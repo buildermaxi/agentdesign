@@ -13,11 +13,7 @@ import {
   parseTracks,
   parseTransforms,
   resolveToken,
-  serializeFilters,
   serializeGradient,
-  serializeShadows,
-  serializeTracks,
-  serializeTransforms,
   type FilterFunction,
   formatHex,
   parseColor,
@@ -37,7 +33,7 @@ import {
 /**
  * What the properties panel shows, derived from `styles` alone (#61):
  * which sections apply to the selection, each field's value across it, and the functions that read
- * a section's state from styles and write it back. Pure: no DOM, no signal.
+ * a control's value from styles. Pure: no DOM, no signal.
  */
 
 /** A selected node, as the panel reads it. */
@@ -268,15 +264,6 @@ export function rawProperties(nodes: readonly SelectedNode[]): string[] {
   return [...found].toSorted();
 }
 
-/** Every property the panel shows for `nodes`: in a section's control or as a raw declaration. */
-export function shownProperties(nodes: readonly SelectedNode[]): Set<string> {
-  const shown = new Set(rawProperties(nodes));
-  for (const section of shownSections(nodes)) {
-    for (const property of SECTION_PROPERTIES[section]) shown.add(property);
-  }
-  return shown;
-}
-
 /** Each property's declaration: what one edit writes to every selected node. */
 export function declarations(values: Readonly<Record<string, string | null>>): StyleDeclaration[] {
   return Object.entries(values).map(([property, value]) => ({ property, value }));
@@ -288,7 +275,7 @@ export function resolvedValue(tokens: Readonly<Tokens>, name: string, mode?: str
   return resolved.ok ? resolved.value : "";
 }
 
-// --- Section state, read from styles and written back -------------------------------------------
+// --- Quads and lists, read from styles -------------------------------------------
 
 /** Four values, each `null` when unset: the sides of the padding, the corners of the radius. */
 export type Quad = readonly [string | null, string | null, string | null, string | null];
@@ -309,21 +296,6 @@ export function readQuad(styles: Readonly<Styles>, properties: readonly string[]
   return properties.map((property) =>
     Object.hasOwn(styles, property) ? (styles[property] as string) : null,
   ) as unknown as Quad;
-}
-
-/** `quad` written to `properties`: an unset value is a removal. */
-export function writeQuad(
-  properties: readonly string[],
-  quad: Quad,
-): Record<string, string | null> {
-  return Object.fromEntries(properties.map((property, i) => [property, quad[i] ?? null]));
-}
-
-/** The values of a padding or radius control in `mode`, from the quad: what its fields show. */
-export function quadFields(quad: Quad, mode: QuadMode): (string | null)[] {
-  if (mode === "one") return [quad[0]];
-  if (mode === "two") return [quad[0], quad[1]];
-  return [...quad];
 }
 
 /**
@@ -352,18 +324,6 @@ export function quadFits(
     const simplest = quadMode(readQuad(own, properties));
     return simplest === "one" || simplest === mode;
   });
-}
-
-/** The quad a control in `mode` writes for its field values. */
-export function quadFromFields(fields: readonly (string | null)[], mode: QuadMode): Quad {
-  if (mode === "one")
-    return [fields[0] ?? null, fields[0] ?? null, fields[0] ?? null, fields[0] ?? null];
-  if (mode === "two") {
-    const [vertical = null, horizontal = null] = fields;
-    return [vertical, horizontal, vertical, horizontal];
-  }
-  const [a = null, b = null, c = null, d = null] = fields;
-  return [a, b, c, d];
 }
 
 /** A list control's state: the items, or the raw value when it is no literal list (it names a token). */
@@ -431,85 +391,6 @@ export function locate<T>(shown: readonly T[], latest: readonly T[], index: numb
 export function newTrack(tracks: readonly string[]): string {
   // Beside `repeat(auto-fill, …)`, CSS wants every track to have a length to count with.
   return tracks.some((track) => /^repeat\(auto-fi(?:ll|t),/.test(track)) ? "minmax(0,1fr)" : "1fr";
-}
-
-function writeList<T>(state: ListState<T>, serialize: (items: readonly T[]) => string) {
-  return state.kind === "none" ? null : state.kind === "raw" ? state.value : serialize(state.items);
-}
-
-/** A section's state: what its controls show, read from one node's styles. */
-export type SectionState = {
-  /** The properties shown one value each. */
-  fields: Readonly<Record<string, string | null>>;
-  /** Padding, radius: four values. */
-  quads: Readonly<Record<string, Quad>>;
-  tracks: Readonly<Record<string, ListState<string>>>;
-  gradient: ListState<Gradient> | null;
-  shadows: ListState<Shadow> | null;
-  transform: ListState<TransformFunction> | null;
-  filters: Readonly<Record<string, ListState<FilterFunction>>>;
-};
-
-const SINGLE_FIELDS: Readonly<Record<SectionId, readonly string[]>> = {
-  ...SECTION_PROPERTIES,
-  layout: SECTION_PROPERTIES.layout.filter(
-    (property) => !PADDING.includes(property) && !(TRACKS as readonly string[]).includes(property),
-  ),
-  appearance: ["background-color", "opacity", ...BORDER],
-  transform: ["transform-origin"],
-  effects: [],
-};
-
-/** Reads `section`'s state from `styles`. */
-export function readSection(section: SectionId, styles: Readonly<Styles>): SectionState {
-  const fields: Record<string, string | null> = {};
-  for (const property of SINGLE_FIELDS[section]) {
-    fields[property] = Object.hasOwn(styles, property) ? (styles[property] as string) : null;
-  }
-  const quads: Record<string, Quad> = {};
-  if (section === "layout") quads.padding = readQuad(styles, PADDING);
-  if (section === "appearance") quads.radius = readQuad(styles, RADIUS);
-  const tracks: Record<string, ListState<string>> = {};
-  if (section === "layout") {
-    for (const property of TRACKS) tracks[property] = readTrackList(styles, property);
-  }
-  const filters: Record<string, ListState<FilterFunction>> = {};
-  if (section === "effects") {
-    filters.filter = readFilterList(styles, "filter");
-    filters["backdrop-filter"] = readFilterList(styles, "backdrop-filter");
-  }
-  return {
-    fields,
-    quads,
-    tracks,
-    gradient: section === "appearance" ? readGradient(styles) : null,
-    shadows: section === "appearance" ? readShadowList(styles) : null,
-    transform: section === "transform" ? readTransformList(styles) : null,
-    filters,
-  };
-}
-
-/** Writes `state` back as the styles of its section: the properties it sets, and only those. */
-export function writeSection(section: SectionId, state: SectionState): Styles {
-  const out: Record<string, string | null> = { ...state.fields };
-  if (state.quads.padding !== undefined)
-    Object.assign(out, writeQuad(PADDING, state.quads.padding));
-  if (state.quads.radius !== undefined) Object.assign(out, writeQuad(RADIUS, state.quads.radius));
-  if (state.shadows !== null) out["box-shadow"] = writeList(state.shadows, serializeShadows);
-  if (state.gradient !== null) out["background-image"] = writeList(state.gradient, writeGradient);
-  if (state.transform !== null) out.transform = writeList(state.transform, serializeTransforms);
-  for (const [property, list] of Object.entries(state.tracks)) {
-    out[property] = writeList(list, serializeTracks);
-  }
-  for (const [property, list] of Object.entries(state.filters)) {
-    out[property] = writeList(list, serializeFilters);
-  }
-  const styles: Styles = {};
-  for (const property of SECTION_PROPERTIES[section]) {
-    const value = out[property];
-    if (value !== null && value !== undefined) styles[property] = value;
-  }
-  return styles;
 }
 
 // --- What applies when a property is unset ------------------------------------------------------
