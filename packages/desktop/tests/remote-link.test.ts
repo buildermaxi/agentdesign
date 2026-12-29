@@ -6,6 +6,7 @@ import {
   HOST_EVENTS_PATH,
   HOST_PATH,
   type HostList,
+  type PlaceAway,
   SCHEMA_VERSION,
   SESSION_PATH,
   SYNC_PROTOCOLS,
@@ -14,7 +15,7 @@ import { createRemoteClient, readHeaders, readRemoteAddress } from "@opendesign/
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
-import type { AddressInfo } from "node:net";
+import type { AddressInfo, Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRemoteLink, type RemoteLinkOptions } from "../src/remote-link.ts";
@@ -31,15 +32,21 @@ let state: {
   /** What a proxy in front wants. */
   service: string | null;
   schema: number;
+  /** What a proxy answers in place of a server that is down. */
+  down: number | null;
 };
 let server: Server;
 let port: number;
 let asked: IncomingMessage[];
+/** Connections that carry nothing any more, as those of a machine that slept: none says so. */
+let dead: Set<Socket>;
 let streams: ServerResponse[];
 let links: ReturnType<typeof createRemoteLink>[];
 
 function answer(req: IncomingMessage, res: ServerResponse): void {
   asked.push(req);
+  if (dead.has(req.socket)) return;
+  if (state.down !== null) return void res.writeHead(state.down).end("<h1>Bad gateway</h1>");
   const give = (status: number, body: string) =>
     res.writeHead(status, { "content-type": "application/json" }).end(body);
   if (state.service !== null && req.headers["cf-access-client-secret"] !== state.service) {
@@ -96,7 +103,9 @@ beforeEach(async () => {
     granted: true,
     service: null,
     schema: SCHEMA_VERSION,
+    down: null,
   };
+  dead = new Set();
   [asked, streams, links] = [[], [], []];
   await listen();
 });
@@ -116,7 +125,7 @@ function link(kept: string | null = null, options: Partial<RemoteLinkOptions> = 
     asks: [] as ({ message: string | null; busy: boolean } | null)[],
     accounts: [] as { name: string; project: string; writes: boolean }[],
     reached: [] as boolean[],
-    away: [] as ({ answers: boolean; message: string } | null)[],
+    away: [] as (PlaceAway | null)[],
     changed: [] as HostList[],
   };
   const made = createRemoteLink({
@@ -226,7 +235,7 @@ test("a server that goes is waited for, and nothing asked meanwhile waits or goe
   await listen(at);
   await until(() => one.now !== null);
   // Something else may have answered meanwhile: only its return ends it.
-  expect(one.told.away.at(0)?.answers).toBe(false);
+  expect(one.told.away.at(0)?.step).toBe("network");
   expect(one.told.away.at(-1)).toBeNull();
   expect(one.told.reached).toEqual([false, true]);
   expect(one.told.kept).toBe("od_ann");
@@ -296,7 +305,7 @@ test("what is in front of the server gets the headers it wants, and is told from
   void without.start();
   await until(() => without.told.away.length > 0);
   expect(without.told.away[0]?.message).toContain("Settings, Servers");
-  expect(without.told.away[0]?.answers).toBe(true);
+  expect(without.told.away[0]?.step).toBe("edge");
   expect(without.told.kept).toBe("od_ann");
   const read = readHeaders(
     "# Access\nCF-Access-Client-Id: id\r\nCF-Access-Client-Secret: s3cret\n",
@@ -317,6 +326,74 @@ test("what the person changed for it is tried at once, not at the next look", as
   one.tryNow();
   await until(() => one.now !== null);
   expect(one.told.away.at(-1)).toBeNull();
+});
+
+test("as the machine wakes the server is looked at on new connections, not on those of before", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  // The network went without a word: what goes through what is open is lost.
+  for (const { socket } of asked) dead.add(socket);
+  one.wake();
+  expect(one.now).toBeNull();
+  await until(() => one.now !== null);
+  expect(one.told.reached).toEqual([false, true]);
+  // It was never said to be away, nor its person asked again.
+  expect([one.told.away, one.told.asks]).toEqual([[], []]);
+  await until(() => streams.length === 2);
+  // The stream of before says nothing more, not even that it ends.
+  streams[0]!.write("data: files\n\n");
+  streams[0]!.destroy();
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  expect([one.told.changed, one.told.reached.length]).toEqual([[], 2]);
+});
+
+test("once the credential is refused nothing more is asked, not even as the machine wakes", async () => {
+  state.tokens = {};
+  const one = link("od_ann");
+  await one.start();
+  expect(one.told.asks).toHaveLength(1);
+  const count = asked.length;
+  one.wake();
+  one.tryNow();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([asked.length, one.told.asks.length]).toEqual([count, 1]);
+});
+
+test("the first step that fails is the one said, with since when, and no secret", async () => {
+  // All of them fail: each is said once the one before it is there.
+  const { tokens } = state;
+  state = { tokens: {}, granted: false, service: "s3cret", schema: SCHEMA_VERSION + 1, down: 502 };
+  let headers: Record<string, string> = { "cf-access-client-secret": "wr0ng" };
+  const one = link("od_ann", { headers: () => headers });
+  const start = Date.now();
+  void one.start();
+  const step = (name: string) => until(() => one.told.away.at(-1)?.step === name);
+  await step("network");
+  expect(one.told.away[0]?.message).toContain("does not answer: HTTP 502.");
+  const since = Date.parse(one.told.away[0]!.since);
+  expect(since).toBeGreaterThanOrEqual(start);
+  state.down = null;
+  await step("edge");
+  // The same absence, whatever keeps it going.
+  expect(Date.parse(one.told.away.at(-1)!.since)).toBe(since);
+  headers = { "cf-access-client-secret": "s3cret" };
+  await until(() => one.told.asks.length > 0);
+  expect(one.told.away.at(-1)).toBeNull();
+  expect(one.told.asks.at(-1)?.message).toContain("Your access ended");
+  state.tokens = tokens;
+  await one.signIn("od_ann");
+  expect(one.told.asks.at(-1)?.message).toContain("No such project.");
+  state.granted = true;
+  await one.signIn("od_ann");
+  expect(one.told.asks.at(-1)?.message).toContain("The server cannot be used");
+  state.schema = SCHEMA_VERSION;
+  await one.signIn("od_ann");
+  expect(one.now).not.toBeNull();
+  const said = JSON.stringify([one.told.away, one.told.asks]);
+  for (const secret of ["od_ann", "s3cret", "wr0ng", "Bad gateway"]) {
+    expect(said).not.toContain(secret);
+  }
 });
 
 test("one of another version, or no address of a project, is not used", async () => {

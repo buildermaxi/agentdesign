@@ -112,11 +112,12 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
       ),
     };
   };
-  const links: { become(status: SyncStatus): void; closed: boolean }[] = [];
+  const links: { become(status: SyncStatus): void; closed: boolean; asked: string[] }[] = [];
   const connect = (asked: SharedClientOptions): SyncClient => {
     let status: SyncStatus = { state: "connecting" };
     const link = {
       closed: false,
+      asked: [] as string[],
       become(next: SyncStatus) {
         status = next;
         asked.onStatus?.(next);
@@ -137,6 +138,8 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
       editor: "nobody",
       focus: () => undefined,
       select: () => undefined,
+      retry: () => void link.asked.push("retry"),
+      pause: () => void link.asked.push("pause"),
       close: () => void (link.closed = true),
     } as never as SyncClient;
   };
@@ -399,6 +402,53 @@ test("a link refused while it is made again, which a browser does not tell, is a
   await v.signIn("od_person_eve");
   // Its address stays, with its fragment: to go there again would load nothing.
   expect(v.went).toEqual(["reload"]);
+});
+
+test("a session that ended is asked about no more: what is said in the form stays", async () => {
+  const v = visit(`${PAGE}#${encodeURIComponent(DESIGN)}`, { signedIn: ANN });
+  await settle();
+  v.links[0]!.become({ state: "live" });
+  v.links[0]!.become({ state: "connecting", stuck: "link" });
+  v.server.session = null;
+  v.clock.advance(QUIET_LINK_MS);
+  await settle();
+  expect(v.problem()).toContain("Your session ended");
+  expect(v.links[0]!.asked).toEqual(["pause"]);
+  v.server.codes[CODE] = "someone else's";
+  await v.signIn(CODE);
+  expect(v.problem()).toBe("This code was used already.");
+  const { length } = v.asks;
+  for (let i = 0; i < 10; i++) {
+    v.clock.advance(AGAIN_MS);
+    // oxlint-disable-next-line no-await-in-loop -- one look after the other
+    await settle();
+  }
+  expect(v.asks).toHaveLength(length);
+  expect(v.problem()).toBe("This code was used already.");
+
+  // Looked at again, it is still over; then someone signed in in another tab.
+  v.window.dispatchEvent(new v.window.Event("focus"));
+  await settle();
+  expect(v.asks).toHaveLength(length + 1);
+  expect(v.problem()).toBe("This code was used already.");
+  v.server.session = ANN;
+  v.window.dispatchEvent(new v.window.Event("focus"));
+  await settle();
+  expect(v.gate()).toBeNull();
+  expect(v.links[0]!.asked).toEqual(["pause", "retry"]);
+  expect(v.links).toHaveLength(1);
+});
+
+test("a proxy that asks for its own sign-in first is said in place of the form, then the form", async () => {
+  const v = visit(PAGE);
+  await settle();
+  v.server.elsewhere = true;
+  await v.signIn(TOKEN);
+  expect(v.title()).toBe("Sign in again");
+  v.server.elsewhere = false;
+  v.clock.advance(AGAIN_MS);
+  await settle();
+  expect(v.title()).toBe("Sign in to design.example.com");
 });
 
 test("a project taken back leaves what is on the page to be read", async () => {

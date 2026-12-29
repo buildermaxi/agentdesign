@@ -94,6 +94,8 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   let signIns = 0;
   let signingIn = false;
   let askingToken = false;
+  /** The designs shown ask nothing of the server until someone signs in. */
+  let paused = false;
   let again: unknown = null;
   /** The code of the link that was opened. It is nowhere else: the address loses it at once. */
   let code = takeInvitationCode(view);
@@ -112,6 +114,11 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     code = given;
     [invitation, askedAbout] = [null, null];
     if (askingToken && !signingIn) askToken(null);
+  });
+
+  // Signed in meanwhile in another tab, this page is too.
+  view.addEventListener("focus", () => {
+    if (askingToken) void check();
   });
 
   async function look(): Promise<Answer> {
@@ -134,6 +141,8 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     const answer = await look();
     asking = false;
     if (since !== signIns) return;
+    // The form stays, with what is typed and said in it.
+    if (askingToken && answer.is !== "in") return;
     // Over the page, only what the person has to do: what is away comes back by itself.
     if (shown !== null && answer.is === "away") {
       if (waited) again = timers.setTimeout(() => void check(), AGAIN_MS);
@@ -147,8 +156,12 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
       case "in":
         return enter(answer.account);
       case "out":
+        // Nobody is let in until someone signs in: asking again is no use.
+        shown?.pause();
+        paused = shown !== null;
         return askToken(person === null ? null : "Your session ended. Sign in again to go on.");
       case "elsewhere":
+        askingToken = false;
         gate.show(
           h(GateMessage, {
             title: "Sign in again",
@@ -247,7 +260,10 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     if (shown !== null) {
       // One whose project was taken back keeps what is on the page, which says so.
       gate.hide();
-      if (given !== undefined && (back || shown.refused)) shown.renew();
+      if (given !== undefined && (back || paused || shown.refused)) {
+        paused = false;
+        shown.renew();
+      }
       return;
     }
     if (given === undefined) return list(account);
@@ -262,7 +278,9 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
         showProjects: () => go("/"),
         signOut: () => void signOut(),
       },
-      onRefused: () => void check(true),
+      onRefused() {
+        if (!askingToken) void check(true);
+      },
     });
   }
 

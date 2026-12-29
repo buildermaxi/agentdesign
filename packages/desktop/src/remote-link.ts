@@ -1,4 +1,11 @@
-import { type Account, type CodeAnswer, type HostList, readCodeFor } from "@opendesign/core";
+import {
+  type Account,
+  type AwayStep,
+  type CodeAnswer,
+  type HostList,
+  readCodeFor,
+  type PlaceAway,
+} from "@opendesign/core";
 import {
   createRemoteClient,
   type HostIdentity,
@@ -27,8 +34,8 @@ export type RemoteLinkOptions = {
   ask(asked: { message: string | null; busy: boolean } | null): void;
   /** Who is signed in, once known. */
   onAccount(signedIn: { account: Account; project: string; writes: boolean }): void;
-  /** The server cannot be used, and why, or it can again (`null`). `answers`: something is there. */
-  onAway(away: { answers: boolean; message: string } | null): void;
+  /** The server cannot be used, and why, or it can again (`null`). */
+  onAway(away: PlaceAway | null): void;
   onReached(reached: Reached, again: boolean): void;
   onChanged(list: HostList): void;
   /** Tests give shorter ones. */
@@ -48,6 +55,11 @@ export type RemoteLink = ServerLink & {
   signIn(typed: string): Promise<void>;
   /** Looks at the server now, with what is kept for it: the person changed that, or cannot wait. */
   tryNow(): void;
+  /**
+   * The machine slept: no connection made before can be trusted, though none says that it is dead.
+   * The server is looked at again on new ones, from the first step.
+   */
+  wake(): void;
 };
 
 /** A credential, and no code: what a server from before the codes gives. */
@@ -97,23 +109,30 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   /** The codes sent: what a look from before one finds is not about it. */
   let codes = 0;
   /** What was said since the server was last there. */
-  let said: string | null = null;
+  let said: PlaceAway | null = null;
 
   const origin = typeof address === "string" ? "" : address.origin;
-  const client: RemoteClient | null =
+  const connect = (): RemoteClient | null =>
     typeof address === "string"
       ? null
       : createRemoteClient(address, { token: () => token, headers });
+  let client = connect();
 
-  function say(message: string | null, answers = false): void {
-    if (message === said) return;
-    said = message;
-    options.onAway(message === null ? null : { answers, message });
+  function say(step: AwayStep, message: string): void {
+    if (said?.message === message && said.step === step) return;
+    // Another reason on the way back is still the same absence.
+    said = { step, since: said?.since ?? new Date().toISOString(), message };
+    options.onAway(said);
+  }
+  function sayNothing(): void {
+    if (said === null) return;
+    said = null;
+    options.onAway(null);
   }
 
   function ask(message: string | null, busy = false): void {
     // One word about it at a time.
-    say(null);
+    sayNothing();
     asking = true;
     options.ask({ message, busy });
   }
@@ -121,7 +140,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   function up(server: RemoteClient, { identity, account }: Extract<Found, { is: "there" }>): void {
     person = account.id;
     failures = 0;
-    say(null);
+    sayNothing();
     if (asking) options.ask(null);
     asking = false;
     const own = typeof address === "string" ? null : address.project;
@@ -160,7 +179,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     if (found.is === "there") {
       const why = whyNot(found);
       if (why === null) return up(server, found);
-      say(why, true);
+      say("server", why);
     } else if (found.is === "nobody") {
       // Another access was given in Settings while the window went on with the one that ends.
       const given = tokens.read();
@@ -175,8 +194,10 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       // It may be given back: it is looked at again, and another token may be typed.
       ask(`${found.message} The owner of the server gives the access.`);
     } else {
-      const away = found.reason === "nothing";
-      say(`${found.message} ${away ? "It is asked again." : BEHIND}`, !away);
+      const { reason, message } = found;
+      if (reason === "nothing") say("network", `${message} It is asked again.`);
+      else if (reason === "elsewhere") say("edge", `${message} ${BEHIND}`);
+      else say("server", message);
     }
     again(server, Math.min(retryMs * 2 ** failures, MAX_RETRY_MS));
     failures = Math.min(failures + 1, 10);
@@ -226,25 +247,26 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     async start() {
       if (client === null) {
         first.resolve(null);
-        return say(address as string, true);
+        return say("server", address as string);
       }
       token = tokens.read();
       if (token === null) return ask(null);
       await lookAgain(client);
     },
     async signIn(typed) {
-      if (client === null || now !== null || ending) return;
-      if (!TOKEN.test(typed)) return enter(client, typed);
+      const server = client;
+      if (server === null || now !== null || ending) return;
+      if (!TOKEN.test(typed)) return enter(server, typed);
       clearTimeout(retry);
       const former = token;
       ask(null, true);
       token = typed;
-      const found = await look(client);
+      const found = await look(server);
       if (ending || token !== typed) return;
       const refuse = (message: string) => {
         token = former;
         ask(message);
-        if (former !== null) again(client, retryMs);
+        if (former !== null) again(server, retryMs);
       };
       if (found.is === "nobody") {
         return refuse(
@@ -258,13 +280,23 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       const why = whyNot(found);
       if (why !== null) return refuse(why);
       tokens.keep(typed);
-      up(client, found);
+      up(server, found);
     },
     tryNow() {
       if (client === null || now !== null || ending) return;
       token = tokens.read() ?? token;
       failures = 0;
       if (token !== null) again(client, 0);
+    },
+    wake() {
+      client = connect();
+      if (client === null || ending) return;
+      // Someone has to sign in first.
+      if (token === null) return;
+      stopListening();
+      now = null;
+      failures = 0;
+      again(client, 0);
     },
     shown: () => undefined,
     installedFonts: () => undefined,

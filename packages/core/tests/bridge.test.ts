@@ -228,7 +228,7 @@ describe("parseMainMessage", () => {
     { type: "places" },
     { type: "places", report: { ...PLACES, token: "x" } },
     { type: "places", report: { ...PLACES, here: { origin: SERVER, project: "5a0b" } } },
-    { type: "places", report: { ...PLACES, away: { answers: "no", message: "" } } },
+    { type: "places", report: { ...PLACES, away: { step: "lost", since: "", message: "" } } },
     { type: "places", report: { ...PLACES, keeps: undefined } },
     {
       type: "places",
@@ -559,7 +559,7 @@ test.each([
     report: {
       ...PLACES,
       here: null,
-      away: { answers: false, message: "It does not answer." },
+      away: { step: "network", since: "2026-12-29T14:32:00.000Z", message: "It does not answer." },
       servers: [
         { is: "unknown" },
         { is: "signed-out" },

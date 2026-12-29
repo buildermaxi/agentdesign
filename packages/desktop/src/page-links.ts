@@ -3,6 +3,8 @@ import type { MainMessage, RendererMessage, SyncSocket, SyncSocketEvents } from 
 /** The sockets of a page to the server, opened here for it: a page has no network of its own. */
 export type PageLinks = {
   receive(message: Extract<RendererMessage, { type: `link-${string}` }>): void;
+  /** They are as good as dead: the page is told that they are, and makes others. */
+  cut(): void;
   /** The page went: so do they. */
   close(): void;
 };
@@ -44,6 +46,13 @@ export function createPageLinks({ open, send }: PageLinksOptions): PageLinks {
           sockets.delete(link);
           socket?.close();
         }
+      }
+    },
+    cut() {
+      for (const [link, socket] of sockets) {
+        sockets.delete(link);
+        socket.close();
+        send({ type: "link-closed", link });
       }
     },
     close() {

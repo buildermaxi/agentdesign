@@ -6,7 +6,7 @@
 import { commentsInOrder, openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
 import { readHeaders } from "@opendesign/server";
-import { app, BrowserWindow, type WebContents } from "electron";
+import { app, powerMonitor, BrowserWindow, type WebContents } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -453,6 +453,20 @@ export async function returnToRemote(
     assertEqual(web.problems, [], "the page's console");
     web.close();
   });
+
+  await check(
+    "as the machine wakes, the window and its design make their links again",
+    async () => {
+      const before = running.link.now;
+      powerMonitor.emit("resume");
+      await waitFor("the window on it again", async () =>
+        running.link.now !== null && running.link.now !== before ? true : undefined,
+      );
+      await renamePage(running.page, "Awake");
+      await savedPage(folder, "Awake");
+      assertEqual(await gateOf(running.window.webContents), null, "the sign-in");
+    },
+  );
 
   await check(
     "while it is away nothing is written, there or here, and then it goes on",

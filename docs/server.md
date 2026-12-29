@@ -76,6 +76,14 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - **The window's place changes without a restart** (`places.ts`): a credential the system cannot keep is in memory alone.
   Every tab is let go of first, and a file that cannot be saved stops it. What a former link still says is ignored, so
   each action takes the link once and keeps it to its end.
+- **What is said of a server that cannot be used is the first step that fails**, in the order they are looked at: the
+  network, what is in front of the server, the server itself (`AwayStep`), the access of the person, their project
+  (`SignInAsked`), then the text of each design, which its view says (`SyncStatus`). With it, since when, and one thing to
+  do; never a credential, a path or what a design holds.
+- **Each link is made again by one owner**, later and later up to a limit: a view its socket (`sync-client.ts`), the window the server
+  it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
+  credential refused ends that until somebody signs in: nothing is asked with it again. A machine that wakes, or a network that is back,
+  starts again at once on new connections, as the old ones may be dead and not say so.
 - **A server's token and headers go to its own origin only.** The page sends a secret once and never gets it back, and
   neither is in a log or a message. `--join`, then a file on the command line, come before the last place, and are not
   written as it.
