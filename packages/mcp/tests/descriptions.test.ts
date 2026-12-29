@@ -8,9 +8,6 @@ import {
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   buildGuide,
-  createMemoryAssetStore,
-  createMemoryFontService,
-  createTransactions,
   FONT_WAIT_MS,
   GUIDE_TOPIC_NAMES,
   type GuideTopic,
@@ -21,43 +18,19 @@ import {
 import {
   connect,
   type Connection,
-  fakeApp,
-  fakeRenderer,
+  everyService,
+  type ListedTool,
   memoryFixture,
   output,
+  pointersOf,
+  sizeOf,
+  TEXT_BUDGET as BUDGET,
+  textsOf,
 } from "./helpers.ts";
-
-/**
- * What every agent reads of the tools at every session (#204): the descriptions and the parameters'
- * texts, all together. Past it, shorten a text or move a detail to a topic of the guide; raise it
- * only in a PR that says what the new text is worth to an agent that does not use the tool.
- */
-const BUDGET = 25_650;
 
 /** A description may be longer than this with its reason here. */
 const LONG = 1_000;
 const LONG_REASONS: Readonly<Record<string, string>> = {};
-
-type ListedTool = { name: string; description?: string | undefined; inputSchema: unknown };
-
-/** Every `description` inside a JSON schema. A property named `description` is a schema, not one. */
-function parameterTexts(schema: unknown): string[] {
-  if (typeof schema !== "object" || schema === null) return [];
-  return Object.entries(schema).flatMap(([key, value]) =>
-    key === "description" && typeof value === "string" ? [value] : parameterTexts(value),
-  );
-}
-
-const textsOf = (tool: ListedTool) => [tool.description ?? "", ...parameterTexts(tool.inputSchema)];
-
-const sizeOf = (tools: readonly ListedTool[]) =>
-  tools.flatMap(textsOf).reduce((total, text) => total + text.length, 0);
-
-/** The topics a tool's texts send to, in the form `see` writes. */
-const pointersOf = (tool: ListedTool) =>
-  textsOf(tool).flatMap((text) =>
-    [...text.matchAll(/get_guide `([^`]*)`/g)].map((match) => match[1] as string),
-  );
 
 /**
  * The topics `tool` sends to in its own texts. `file` and `transactionId`, added to every document
@@ -72,13 +45,7 @@ function ownPointersOf(tool: ListedTool): string[] {
 let connection: Connection;
 let tools: ListedTool[];
 beforeAll(async () => {
-  connection = await connect(memoryFixture().host, {
-    assets: createMemoryAssetStore().store,
-    renderer: fakeRenderer().renderer,
-    app: fakeApp().app,
-    fonts: createMemoryFontService([]),
-    transactions: createTransactions(),
-  });
+  connection = await connect(memoryFixture().host, everyService());
   ({ tools } = await connection.client.listTools());
 });
 afterAll(() => connection.close());

@@ -756,7 +756,7 @@ function readElement(
       src === undefined
         ? "`<img>` has no `src`: dropped."
         : `\`<img src="${src}">\`: only an image of the library is kept, \`asset://\` followed by ` +
-          "its SHA-256. The app adds an outside image to the library first: dropped.";
+          "its SHA-256: dropped.";
     if (src === undefined || images.reported?.(src) !== true) {
       report(
         "unsupported-image-source",

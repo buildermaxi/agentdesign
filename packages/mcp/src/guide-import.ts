@@ -7,6 +7,7 @@ import {
   type Tokens,
 } from "@opendesign/core";
 import { MAX_BYTES_PER_CALL, MAX_IMAGES_PER_CALL } from "./assets.ts";
+import type { Connection } from "./connection.ts";
 
 /**
  * The guide's `import` topic: porting a screen another tool exports as HTML or JSX. What the import
@@ -80,7 +81,7 @@ function rewriteLine({ from, to, note }: ImportRewrite): string {
 }
 
 /** What insert_html does with a piece of HTML, past the styles: its description points here (#204). */
-const INSERTING = [
+const inserting = (addsImages: boolean) => [
   "## What insert_html does",
   "- **Names**: `named` lists the nodes the HTML names with `data-od-name`, in document order, at " +
     `most ${MAX_NAMED_NODES} (\`namedCut\` is true past that): get_tree finds the others. Without ` +
@@ -102,13 +103,17 @@ const INSERTING = [
     "no text was given is `clone-text-unknown`, one several have `clone-text-ambiguous-name`: " +
     "those texts stay. An ID that does not exist gets an " +
     "`unknown-clone` diagnostic.",
-  "- **Images**: an `https`, `http` or `data:` URL, in an `<img>` or in a background `url()`, is " +
-    "downloaded into the library before the HTML is inserted, and rewritten to its " +
-    "`asset://<sha256>`. One that cannot be added (unreachable, too large, not an image, a local " +
-    "path) gets `image-not-added`, whose `cause` says why: the `<img>` is dropped, or the " +
-    `background's declaration. A call takes at most ${MAX_IMAGES_PER_CALL} images and ` +
-    `${MAX_BYTES_PER_CALL / (1024 * 1024)} MB; past that the \`cause\` is \`call-limit\`. An ` +
-    "`asset://` the library lacks is kept, with `unknown-asset`.",
+  addsImages
+    ? "- **Images**: an `https`, `http` or `data:` URL, in an `<img>` or in a background `url()`, is " +
+      "downloaded into the library before the HTML is inserted, and rewritten to its " +
+      "`asset://<sha256>`. One that cannot be added (unreachable, too large, not an image, a local " +
+      "path) gets `image-not-added`, whose `cause` says why: the `<img>` is dropped, or the " +
+      `background's declaration. A call takes at most ${MAX_IMAGES_PER_CALL} images and ` +
+      `${MAX_BYTES_PER_CALL / (1024 * 1024)} MB; past that the \`cause\` is \`call-limit\`. An ` +
+      "`asset://` the library lacks is kept, with `unknown-asset`."
+    : "- **Images**: only an `asset://<sha256>` a design here has already. This server adds none: an " +
+      "`<img>` with any other `src` is dropped (`unsupported-image-source`), and a background with " +
+      "any other `url()` loses its declaration (`unsupported-value`).",
   "- **Icons**: an inline `<svg>` is one Svg node. Its root's `style` and `data-od-*` attributes " +
     "are the node's; the rest is its markup, sanitized, as set_svg does too. Kept: " +
     `${[...SVG_ELEMENTS].join(", ")}, with geometry, paint, stroke, gradient, filter and \`id\` ` +
@@ -119,7 +124,8 @@ const INSERTING = [
     "or any other quoted string, and any token. Draw with `currentColor`, and put the token in the node's `color`.",
 ];
 
-export function importTopic(): string[] {
+export function importTopic({ references, services }: Connection): string[] {
+  const addsImages = services.has("assets");
   return [
     "# Porting a design from another tool",
     "For a screen exported as HTML or JSX by another design tool, or taken from a codebase. " +
@@ -137,14 +143,14 @@ export function importTopic(): string[] {
     "4. **Insert one section at a time** with insert_html, named with `data-od-name`, and read " +
       "the diagnostics. Repair what they list, rather than inserting the section again:",
     "   - **Refused** declarations (`unsupported-property`, `unsupported-value`, `unsupported-unit`, " +
-      "`unsupported-function`, `invalid-value`, `unknown-token`…, and `image-not-added` with " +
-      '`attribute: "style"`, a background image): the node is there without them. Give it the ' +
+      "`unsupported-function`, `invalid-value`, `unknown-token`…" +
+      `${addsImages ? ', and `image-not-added` with `attribute: "style"`, a background image' : ""}): the node is there without them. Give it the ` +
       "replacement with set_styles.",
     "   - **Changed**, and applied: `var-fallback-used` stored the fallback of a `var()` whose token " +
       "does not exist (create the token and set the style again if you want it), " +
       "`converted-element` made a `div` or a `span` of the tag. Often nothing to do.",
-    "   - **Dropped** elements (`unsupported-element`, and `image-not-added` with " +
-      '`attribute: "src"`, an `<img>`): there is no node to style. Insert what replaces them with insert_html, in their parent at their `index`. Inside ' +
+    `   - **Dropped** elements (\`unsupported-element\`, and ${addsImages ? '`image-not-added` with `attribute: "src"`' : "`unsupported-image-source`"}, ` +
+      "an `<img>`): there is no node to style. Insert what replaces them with insert_html, in their parent at their `index`. Inside " +
       "an `<svg>`, what is dropped (`unsupported-attribute` too) is put right with set_svg.",
     "5. **Compare** a screenshot with the source, section by section, then go through the " +
       "`review` topic.",
@@ -179,13 +185,21 @@ export function importTopic(): string[] {
     "Shorthands (`padding-inline`, `border-bottom`, `inset`, `flex`, `font`…), logical names " +
       "(`margin-inline-start`, `inline-size`), `oklch()`, `oklab()` and `color-mix()` colors, " +
       "several shadows or gradients, `fit-content`, `rem` and `em`, inline " +
-      "`<svg>` with `style` attributes inside, `<img>` from an `https` or `data:` URL (copied into " +
-      "the image library). A local image goes through add_image first: an `<img>` with a relative " +
-      "or local path is dropped (`image-not-added`). A tag the document does not have (`form`, " +
+      "`<svg>` with `style` attributes inside" +
+      (addsImages
+        ? ", `<img>` from an `https` or `data:` URL (copied into " +
+          "the image library). " +
+          (references
+            ? "An image of your machine is uploaded first (the `access` topic says how): an "
+            : "A local image goes through add_image first: an ") +
+          "`<img>` with a relative " +
+          "or local path is dropped (`image-not-added`). "
+        : ". No image comes with it (below): draw a placeholder of its size, and tell the user. ") +
+      "A tag the document does not have (`form`, " +
       "`table`, `figure`…) becomes a `div` (`converted-element`) and keeps its content: lay out a " +
       "table with flex rows or a grid. An `<hr>` becomes a `div` with a top border.",
     "",
-    ...INSERTING,
+    ...inserting(addsImages),
     "",
     "## To rewrite",
     "What exports often hold, the diagnostic it gets here, and what to write:",

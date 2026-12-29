@@ -173,6 +173,12 @@ the app (`render-window.ts`). What is asked of the page is shared (`page.ts`), s
 2. Have the shared trace call it (`packages/mcp/src/testing/host-trace.ts`), or say in `NOT_TRACED` (`host-trace.test.ts`)
    where its host is tested.
 3. Add its refusals to `packages/server/tests/remote.test.ts`.
+4. Write its tables in [mcp.md](mcp.md) again: `UPDATE_MCP_REFERENCE=1 bun test packages/mcp/tests/reference.test.ts`.
+
+**An agent is told only of what it is served.** One value, the `Connection` (`packages/mcp/src/connection.ts`), decides the tools
+registered and every text: instructions, descriptions, guide, prompts. A text that names a tool some connection lacks takes the
+connection and says otherwise there; `connection.test.ts` reads them all on the four `PROFILES`. A tool that reads what only
+writes make has `forReaders: false`.
 
 ```sh
 UPDATE_HOST_TRACE=1 bun test packages/mcp/tests/host-trace.test.ts && bun run fmt
@@ -188,6 +194,8 @@ app all give the same `host-trace.json`, and a new host must too.
 2. Test that `traceDifferences` with the fixture is empty, as `packages/server/tests/host-trace.test.ts` does, or
    `packages/desktop/tests/smoke/host-trace.ts` for one that needs Electron. Put it in `check` if it needs no browser.
 3. A difference is a bug of the new host, not a reason to change the fixture.
+4. Give its `place` to the MCP server, for `get_guide` with `access`, and test that it serves what a profile of
+   `packages/mcp/src/testing/profiles.ts` says. A new set of services is a new profile.
 
 ## Reading `bun run perf`
 Compare runs of one machine, never two at once. `open.paintedMs` of the 1k files is over its budget already (#9), and
