@@ -34,6 +34,9 @@ const readUnreadable = (chunk: string) => (count: number) => {
   expect(diagnostics).toHaveLength(count);
 };
 
+const propertiesOf = (text: string) =>
+  parseDeclarationList(text).declarations.map(({ property }) => property);
+
 describe("parseDeclarationList", () => {
   test("keeps declarations in reading order", () => {
     expect(parseDeclarationList("padding: 8px; padding-left: 0")).toEqual({
@@ -294,16 +297,27 @@ describe("parseDeclarationList", () => {
     60_000,
   );
 
-  test.each(["}", ""])(
-    "a rule that holds many unreadable declarations, then `%s`, is read in linear time",
-    (end) => {
-      const read = (size: number) => parseDeclarationList(`& a {${"x;\n".repeat(size)}${end}`);
-      expect(growthRatio(read, 1000, 8000)).toBeLessThan(24);
+  test("a byte order mark is skipped at the start of a long list, and read further on", () => {
+    expect(propertiesOf(`\ufeff& a; ${"b: c; ".repeat(20)} d { e: f } g: h`)).toEqual(["g"]);
+    expect(propertiesOf(`${"a; ".repeat(16)}\ufeffb: c; d: e; f: g`)).toEqual(["d", "f"]);
+  });
+
+  test.each([
+    ["& a {", "x;\n", "}"],
+    ["& a {", "x;\n", ""],
+    ["\ufeff& a {", "x;\n", "}"],
+    ["@media ", "(;),\n", "{}"],
+    ["@supports ", "(!) and\n", "(a) {}"],
+  ])(
+    "a rule of `%s`, then many %j, then `%s`, is read in linear time",
+    (open, part, end) => {
+      const read = (size: number) => parseDeclarationList(open + part.repeat(size) + end);
+      expect(growthRatio(read, 500, 4000)).toBeLessThan(24);
       // It is quoted as written.
       const { declarations, diagnostics } = read(20);
       expect(declarations).toEqual([]);
       expect(diagnostics.map(({ value }) => value)).toEqual([
-        `& a {${"x;\n".repeat(20)}${end}`.trimEnd(),
+        `${open}${part.repeat(20)}${end}`.trim(),
       ]);
     },
     60_000,

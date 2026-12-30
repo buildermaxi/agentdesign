@@ -99,24 +99,28 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
   // without a trace: cut it off and report it, so nothing it swallows disappears silently.
   const comment = unclosedCommentStart(text);
   const readable = comment === null ? text : text.slice(0, comment);
-  // css-tree ends the list early after some unreadable chunks (`& a;`, `@media(`): read on from there.
+  // css-tree ends the list early after some unreadable chunks (`& a;`): read on from there.
   const { source, endOf } = readings(readable);
+  let isCut = false;
   for (
     let start = skipCssSpace(readable, 0);
     start < readable.length;
     start = skipCssSpace(readable, start)
   ) {
     const end = endOf(start);
-    const rest = readable.slice(start, end);
-    const ast = parseList(source.slice(start, end));
+    // css-tree skips a byte order mark at the start of what it is given: one after a cut is read.
+    const lead = isCut && isByteOrderMark(readable, start) ? " " : "";
+    const from = start - lead.length;
+    const rest = lead + readable.slice(start, end);
+    const ast = parseList(lead + source.slice(start, end));
     const list = ast.type === "DeclarationList" ? ast : null;
     for (const node of list?.children ?? []) {
       if (node.type === "Declaration") {
         const written = cssTrim(sourceOf(node, rest));
         const at = {
-          start: start + (node.loc?.start.offset ?? 0),
-          end: start + (node.loc?.end.offset ?? 0),
-          valueStart: start + (node.value.loc?.start.offset ?? 0),
+          start: from + (node.loc?.start.offset ?? 0),
+          end: from + (node.loc?.end.offset ?? 0),
+          valueStart: from + (node.value.loc?.start.offset ?? 0),
         };
         readDeclaration(
           node.property,
@@ -131,11 +135,12 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
       }
     }
     const consumed = list?.loc?.end.offset ?? 0;
-    if (consumed <= 0) {
+    if (consumed <= lead.length) {
       reportUnreadable(rest, result);
       break;
     }
-    start += consumed;
+    start = from + consumed;
+    isCut = start === end;
   }
   if (comment !== null) {
     const swallowed = text.slice(comment);
@@ -157,7 +162,9 @@ function readings(text: string): { source: string; endOf: (start: number) => num
   let count = 0;
   for (const _ of text.matchAll(/[;}]/g)) if (++count > CHUNKS_AT_ONCE) break;
   if (count <= CHUNKS_AT_ONCE) return { source: text, endOf: () => text.length };
-  const { ends, rules } = chunksOf(text);
+  // Skipped, as css-tree does: what follows it may start a rule.
+  const first = skipCssSpace(text, 0);
+  const { ends, rules } = chunksOf(text, isByteOrderMark(text, first) ? first + 1 : first);
   let source = "";
   for (const { open, end } of rules) {
     source += text.slice(source.length, open + 1);
@@ -177,20 +184,20 @@ type Block = { open: number; end: number };
 
 /**
  * Where each chunk of a declaration list ends, as css-tree reads it: after its `;`, or after the
- * block of a rule (`& a { … }`) or an at-rule, given in `rules`.
+ * block of a rule (`& a { … }`) or an at-rule, given in `rules`. The first one is from `start`.
  */
-function chunksOf(text: string): { ends: number[]; rules: Block[] } {
+function chunksOf(text: string, start: number): { ends: number[]; rules: Block[] } {
   const semicolons: number[] = [];
   const blocks: Block[] = [];
   /** Where an at-rule may start: a lone `@` is none. */
   const names = new Set<number>();
   const closers: number[] = [];
-  tokenize(text, (type, start, end) => {
+  tokenize(text, (type, open, end) => {
     if (closers.length === 0) {
       if (type === tokenTypes.Semicolon) semicolons.push(end);
-      if (type === tokenTypes.AtKeyword) names.add(start);
+      if (type === tokenTypes.AtKeyword) names.add(open);
       // Left open, it holds the rest.
-      if (type === tokenTypes.LeftCurlyBracket) blocks.push({ open: start, end: text.length });
+      if (type === tokenTypes.LeftCurlyBracket) blocks.push({ open, end: text.length });
     }
     const closer = CLOSERS.get(type);
     if (closer !== undefined) closers.push(closer);
@@ -204,7 +211,7 @@ function chunksOf(text: string): { ends: number[]; rules: Block[] } {
   const rules: Block[] = [];
   let semicolon = 0;
   let block = 0;
-  for (let at = skipCssBlank(text, 0); at < text.length; at = skipCssBlank(text, at)) {
+  for (let at = skipCssBlank(text, start); at < text.length; at = skipCssBlank(text, at)) {
     while ((semicolons[semicolon] ?? Infinity) <= at) semicolon++;
     while ((blocks[block]?.open ?? Infinity) < at) block++;
     const line = semicolons[semicolon] ?? text.length;
@@ -241,6 +248,8 @@ function parseList(source: string): CssNode {
   return parse(source, {
     context: "declarationList",
     parseValue: false,
+    // Quoted, never read: each error in one costs the whole of the text.
+    parseAtrulePrelude: false,
     positions: true,
     // Errors are read from the `Raw` nodes left in the tree, which carry the offending text.
     onParseError: () => {},
@@ -433,6 +442,10 @@ function skipCssSpace(text: string, index: number): number {
   }
   return i;
 }
+
+/** As css-tree sees one, in either byte order. */
+const isByteOrderMark = (text: string, index: number) =>
+  text[index] === "\uFEFF" || text[index] === "\uFFFE";
 
 /** The first offset from `index` that is neither whitespace nor in a comment. */
 function skipCssBlank(text: string, index: number): number {
