@@ -805,6 +805,39 @@ describe("importHtml: no parser report for what makes no node", () => {
     ]);
   });
 
+  test.each([
+    ["", "Frame"],
+    ["<div></div>", "Frame"],
+    ["<b><b>x</b></b>", "Frame"],
+    ["x", "Text"],
+  ])(
+    "formatting nested around `%s` is read in linear time",
+    (inside, type) => {
+      const read = (depth: number) => {
+        const { nodes } = importHtml(`${"<span>".repeat(depth)}${inside}`, NO_TOKENS);
+        expect(nodes[0]?.type).toBe(type as "Frame");
+      };
+      expect(growthRatio(read, 150, 1200)).toBeLessThan(24);
+    },
+    60_000,
+  );
+
+  test("what an element holds that no text takes is a node, and what is beside it a text", () => {
+    const { nodes } = importHtml(
+      "<span><i>a</i><span><u><s>b</s></u></span></span><span><b>c</b><i>d</i></span>",
+      NO_TOKENS,
+    );
+    expect(nodes).toHaveLength(2);
+    expect(nodes[0]).toMatchObject({
+      type: "Frame",
+      children: [
+        { type: "Text", text: "a" },
+        { type: "Frame", children: [{ type: "Text", text: "b" }] },
+      ],
+    });
+    expect(nodes[1]).toMatchObject({ type: "Text", text: "cd" });
+  });
+
   test("reports stay linear in the depth of the input", () => {
     // Eight times deeper: about eight times as long when linear, sixty-four when quadratic.
     expect(growthRatio(importDeep, 2_500, 20_000)).toBeLessThan(24);

@@ -333,7 +333,17 @@ describe("findDeclarationImages and replaceDeclarationImages", () => {
   });
 });
 
+/** An image in `depth` fallbacks of tokens there are not. */
+const nested = (depth: number) =>
+  `background-image: ${"var(--none, ".repeat(depth)}url(https://a.test/b.png)${")".repeat(depth)}`;
+
 describe("findStyleImages and replaceStyleImages: `style` text (#150)", () => {
+  test("an image in fallbacks deeper than a style may have is not looked for", () => {
+    expect(findStyleImages(nested(32), NO_TOKENS)).toHaveLength(1);
+    expect(parseInlineStyle(nested(4000), NO_TOKENS).styles).toEqual({});
+    expect(findStyleImages(nested(4000), NO_TOKENS)).toEqual([]);
+  }, 60_000);
+
   const style =
     `color: red; background: url("https://a.test/1.png") no-repeat, url(${ASSET}); ` +
     "background-image: url(https://a.test/2.png) 4px; " +

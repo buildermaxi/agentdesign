@@ -102,14 +102,22 @@ function findKept(html: string, resolved: boolean, tokens: Tokens): (KeptImage |
   }
   const imported = applyEdits(html, edits);
   // Offsets in `imported` back to `html`: only `style` attributes were rewritten.
+  const moves: { from: number; shift: number }[] = [];
+  let moved = 0;
+  for (const { start, end, text } of edits) {
+    const from = start + moved + text.length;
+    moved += text.length - (end - start);
+    moves.push({ from, shift: moved });
+  }
   const original = (offset: number): number => {
-    let shift = 0;
-    for (const edit of edits) {
-      const end = edit.start + shift + edit.text.length;
-      if (end > offset) break;
-      shift += edit.text.length - (edit.end - edit.start);
+    let low = 0;
+    let high = moves.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if ((moves[middle] as { from: number }).from <= offset) low = middle + 1;
+      else high = middle;
     }
-    return offset - shift;
+    return offset - (moves[low - 1]?.shift ?? 0);
   };
   const byStart = new Map(records.map((record) => [record.start, record]));
   const found: (KeptImage | KeptStyle)[] = [];
