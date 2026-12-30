@@ -5,7 +5,9 @@ import type { KeptServer, PlacesStore } from "../src/places-store.ts";
 export const NO_MARK = { label: null, pinned: false } as const;
 
 /** The servers of the person, in memory. */
-export function fakeStore(first: readonly Pick<KeptServer, "origin" | "projects">[]): PlacesStore {
+export function fakeStore(
+  first: readonly Pick<KeptServer, "origin" | "projects" | "seen">[],
+): PlacesStore {
   let servers: KeptServer[] = first.map((server) => ({ ...server, ...NO_MARK }));
   let last: RemotePlace | null = null;
   let machine: PlacesStore["machine"] = NO_MARK;

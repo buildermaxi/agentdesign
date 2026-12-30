@@ -25,7 +25,10 @@ afterEach(() => {
   made = [];
 });
 
-function harness(origins: readonly string[] = [HOME]) {
+function harness(
+  origins: readonly string[] = [HOME],
+  more: Partial<Parameters<typeof createServers>[0]> = {},
+) {
   const kept = fakeCredentials(Object.fromEntries(origins.map((origin) => [origin, "od_1"])));
   const store = fakeStore(origins.map((origin) => ({ origin, projects: [] })));
   const h = Object.assign(kept, {
@@ -49,6 +52,7 @@ function harness(origins: readonly string[] = [HOME]) {
     onAccount: (_, account) => void h.accounts.push(account?.id ?? null),
     onChange: () => undefined,
     retryMs: 5,
+    ...more,
   });
   made.push(all);
   return Object.assign(h, { all });
@@ -75,6 +79,7 @@ test("nothing is asked until somebody looks, then each server shows what it answ
     state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
     busy: false,
     ...NO_MARK,
+    link: { lastSeen: expect.any(String), problem: null, nextTry: null, paused: null },
   });
   expect(at(LAB)?.state).toEqual({ is: "refused", message: "It said elsewhere." });
 });
@@ -147,13 +152,122 @@ test("a server whose secrets stay on the disk stays in the list, to be removed a
   expect(h.list()).toEqual([]);
 });
 
-test("one that still answered as it went is looked at again soon, not a minute later", async () => {
-  const h = harness();
+/** Servers looked at on a clock the test moves. */
+function onClock(origins?: readonly string[]) {
+  const start = Date.parse("2026-12-30T10:00:00.000Z");
+  let at = 0;
+  let last = 0;
+  const waiting = new Map<number, { at: number; run: () => void }>();
+  const back: string[] = [];
+  const h = harness(origins, {
+    retryMs: 1_000,
+    now: () => start + at,
+    timers: {
+      setTimeout(run, ms) {
+        waiting.set(++last, { at: at + ms, run });
+        return last;
+      },
+      clearTimeout: (timer) => void waiting.delete(timer as number),
+    },
+    onBack: (origin) => back.push(origin),
+  });
+  return Object.assign(h, {
+    back,
+    iso: (ms: number) => new Date(start + ms).toISOString(),
+    async pass(ms: number) {
+      at += ms;
+      for (const [timer, one] of waiting) {
+        if (one.at > at) continue;
+        waiting.delete(timer);
+        one.run();
+      }
+      await Bun.sleep(0);
+    },
+  });
+}
+
+test("a problem says since when, when it was last fine and when it is looked at again", async () => {
+  const h = onClock();
   h.all.watch(true);
-  await until(() => h.state()?.is === "in");
-  // Its last answer, as it ends: something of it said already that it is gone.
-  await h.all.lookSoon(HOME);
-  expect(h.state()?.is).toBe("in");
+  await h.pass(0);
+  expect(h.list()[0]!.link).toEqual({
+    lastSeen: h.iso(0),
+    problem: null,
+    nextTry: null,
+    paused: null,
+  });
   h.answer = async () => not("nothing");
-  await until(() => h.state()?.is === "away");
+  await h.pass(60_000);
+  const problem = { step: "network", outage: true, since: h.iso(60_000) };
+  expect(h.list()[0]!.link).toMatchObject({
+    lastSeen: h.iso(0),
+    problem,
+    nextTry: h.iso(61_000),
+  });
+  // Later each time, of the same outage.
+  await h.pass(1_000);
+  expect(h.list()[0]!.link).toMatchObject({ problem, nextTry: h.iso(63_000) });
+  h.answer = async () => ({ ok: true, account: ann() });
+  await h.pass(2_000);
+  expect(h.list()[0]!.link).toMatchObject({ lastSeen: h.iso(63_000), problem: null });
+  expect(h.back).toEqual([HOME]);
+});
+
+test("one that is paused is asked nothing until the person asks, and no other is concerned", async () => {
+  const h = onClock([HOME, LAB]);
+  h.answer = async () => not("nothing");
+  h.all.watch(true);
+  await h.pass(0);
+  h.all.pause(HOME);
+  h.asked.length = 0;
+  await h.pass(120_000);
+  h.all.watch(false);
+  h.all.watch(true);
+  await h.pass(120_000);
+  expect([...new Set(h.asked.map(({ origin }) => origin))]).toEqual([LAB]);
+  expect(h.asked.length).toBeGreaterThan(1);
+  const of = (origin: string) => h.list().find((one) => one.origin === origin)!.link;
+  expect(of(HOME)).toMatchObject({ paused: h.iso(0), nextTry: null });
+  expect(of(LAB).paused).toBeNull();
+  await h.all.tryNow(HOME);
+  expect(of(HOME).paused).toBeNull();
+  expect(of(HOME).nextTry).not.toBeNull();
+});
+
+test("a look on its way when it is paused says nothing", async () => {
+  const h = onClock();
+  const { promise, resolve: answer } = Promise.withResolvers<NotThere>();
+  h.answer = () => promise;
+  h.all.watch(true);
+  h.all.pause(HOME);
+  answer(not("nothing"));
+  await h.pass(60_000);
+  expect(h.asked).toHaveLength(1);
+  expect(h.list()[0]).toMatchObject({ state: { is: "unknown" }, link: { problem: null } });
+});
+
+test("an access the server ended is told from one the person gave up", async () => {
+  const h = onClock();
+  h.answer = async () => not("signed-out");
+  h.all.watch(true);
+  await h.pass(0);
+  expect(h.state()).toEqual({ is: "signed-out", ended: true });
+  const other = onClock();
+  other.credentials.of(HOME).forget();
+  await other.all.tryNow(HOME);
+  expect(other.state()).toEqual({ is: "signed-out" });
+});
+
+test("as the machine wakes or has a network again, each server with a problem is looked at, but one paused", async () => {
+  const h = onClock([HOME, LAB]);
+  h.answer = async () => not("nothing");
+  h.all.wake();
+  expect(h.asked).toEqual([]);
+  h.all.watch(true);
+  await h.pass(0);
+  h.all.pause(HOME);
+  h.asked.length = 0;
+  h.all.wake();
+  await h.pass(0);
+  expect(h.asked.map(({ origin }) => origin)).toEqual([LAB]);
 });

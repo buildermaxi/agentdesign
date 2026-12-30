@@ -31,6 +31,8 @@ export type PlaceListsOptions = {
   token(origin: string): () => string | null;
   /** A place the window has now, `null` being this machine: it has a link, which is the one to ask. */
   placeAt(at: RemotePlace | null): Pick<Place, "state" | "requests" | "link"> | undefined;
+  /** The person has a server asked no more: a search does not ask it either. */
+  isPaused(origin: string): boolean;
   /** For the others: one asked now and then, with no socket. */
   connect(
     at: RemotePlace,
@@ -114,6 +116,12 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
     return made;
   }
   const isKept = (one: Listed) => all.get(keyOf(one.at)) === one;
+  /** Its server does not answer, or is not to be asked. */
+  function isAway({ at }: Listed): boolean {
+    const is = placeAt(at)?.state.is;
+    if (is !== undefined) return is === "away" || is === "paused";
+    return at !== null && options.isPaused(at.origin);
+  }
 
   // --- What is kept -------------------------------------------------------------------------------
 
@@ -226,6 +234,10 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
         return true;
       }
       if (at === null) return true;
+      if (isAway(one)) {
+        fail();
+        return true;
+      }
       const client = (one.client ??= options.connect(at, options.token(at.origin)));
       const there = await client.identity();
       if (!isKept(one)) return true;
@@ -295,7 +307,7 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       // It is behind the question of its server.
       if (place?.state.is === "asks") continue;
       const one = of(at);
-      if (place?.state.is === "away") one.state = "away";
+      if (isAway(one)) one.state = "away";
       else if (isDue(one)) {
         // What it said before still shows while it is asked again.
         if (one.report === null) one.state = "asking";
@@ -326,8 +338,6 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       pictured: has ? new Date(last.seen).toISOString() : null,
     };
   }
-  const isAway = (one: Listed) => placeAt(one.at)?.state.is === "away";
-
   function forget(origin: string, project?: string): void {
     if (project === undefined) people.delete(origin);
     for (const one of all.values()) {

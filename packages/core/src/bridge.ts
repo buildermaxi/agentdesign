@@ -77,12 +77,15 @@ import {
   type CodeAnswer,
   type GivenCode,
   isServerOrigin,
+  type AccessLost,
   type EnvironmentMark,
+  type PlaceConnection,
   type PlacesReport,
   readLabel,
   type PlaceText,
   readCodeAnswer,
   readGivenCode,
+  readPlaceConnection,
   readPlacesReport,
   readPlaceText,
   readRemotePlace,
@@ -212,8 +215,13 @@ export type MainMessage =
    * saying why. `ask`: `null` once they did, or while something else shows. Answered by `sign-in`s.
    */
   | { type: "sign-in"; ask: SignInAsked | null }
-  /** The Settings screen shows, in the place of the rest, or no longer does (`null`). */
-  | { type: "settings"; settings: AppSettings | null }
+  /**
+   * The Settings screen shows, in the place of the rest, or no longer does (`null`). `server`: the person
+   * asked for what is known of the connection to this one.
+   */
+  | { type: "settings"; settings: AppSettings | null; server?: string }
+  /** How the server of the page's design is (#109): sent to the page of each when it changes. */
+  | { type: "connection"; connection: PlaceConnection }
   /**
    * Who signed in, to the project Home lists, and whether they may change it. `null`: Home lists the
    * designs of this machine, where nobody does.
@@ -240,6 +248,9 @@ export type SignInAsked = {
   message: string | null;
   /** The token given last is being looked at. */
   busy: boolean;
+  /** What became of the access they had, and the name of the project they had it to, once known. */
+  why?: AccessLost;
+  project?: string;
 };
 
 /** Renderer → main process. */
@@ -384,8 +395,16 @@ export type RendererMessage =
   | { type: "place-copy"; what: PlaceText }
   /** Open the guide to a server of one's own in the system's browser. */
   | { type: "server-guide" }
-  /** Look at the server now: the person does not wait for the next look. */
+  /** Look at the server now: the person does not wait for the next look. Ends a `server-pause`. */
   | { type: "server-look"; origin: string }
+  /** Ask the server nothing more by itself, until the person says so: what is open of it stays. */
+  | { type: "server-pause"; origin: string }
+  /** The same as `server-look`, for the server of the page's own design. */
+  | { type: "reconnect" }
+  /** Show in Settings what is known of the connection to the server of the page's design. */
+  | { type: "connection-details" }
+  /** The machine has a network again, or another one. */
+  | { type: "online" }
   /** Forget the server, and all that is kept for it. */
   | { type: "server-remove"; origin: string }
   /**
@@ -401,15 +420,26 @@ export const MAX_TOKEN_LENGTH = 1024;
 function readSignInAsked(value: unknown): SignInAsked | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const fields = value as Record<string, unknown>;
-  if (exactKeys(fields, ["id", "origin", "place", "message", "busy"]) !== undefined) {
+  const { why, project, ...rest } = fields;
+  if (exactKeys(rest, ["id", "origin", "place", "message", "busy"]) !== undefined) {
     return undefined;
   }
-  const { id, origin, place, message, busy } = fields;
+  const { id, origin, place, message, busy } = rest;
+  if (why !== undefined && why !== "ended" && why !== "removed") return undefined;
+  if (project !== undefined && typeof project !== "string") return undefined;
   if (!isId(id) || !isServerOrigin(origin)) return undefined;
   if (typeof place !== "string" || !isTextOrNull(message) || typeof busy !== "boolean") {
     return undefined;
   }
-  return { id, origin, place, message, busy };
+  return {
+    id,
+    origin,
+    place,
+    message,
+    busy,
+    ...(why === undefined ? {} : { why }),
+    ...(project === undefined ? {} : { project }),
+  };
 }
 
 function readSignedInAs(value: unknown): SignedInAs | undefined {
@@ -472,11 +502,21 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       return valid({ type: "sign-in", ask });
     }
     case "settings": {
-      const shape = exactKeys(fields, ["type", "settings"]);
+      const { server, ...rest } = fields;
+      const shape = exactKeys(rest, ["type", "settings"]);
       if (shape !== undefined) return shape;
       const settings = fields.settings === null ? null : readAppSettings(fields.settings);
       if (settings === undefined) return invalid("settings: `settings` is not settings, nor null.");
-      return valid({ type: "settings", settings });
+      if (server === undefined) return valid({ type: "settings", settings });
+      if (!isServerOrigin(server)) return invalid("settings: `server` is not a server.");
+      return valid({ type: "settings", settings, server });
+    }
+    case "connection": {
+      const shape = exactKeys(fields, ["type", "connection"]);
+      if (shape !== undefined) return shape;
+      const connection = readPlaceConnection(fields.connection);
+      if (connection === undefined) return invalid("connection: not how a server is.");
+      return valid({ type: "connection", connection });
     }
     case "account": {
       const shape = exactKeys(fields, ["type", "account"]);
@@ -682,6 +722,9 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
   const fields = message.value;
   switch (fields.type) {
     case "ready":
+    case "reconnect":
+    case "connection-details":
+    case "online":
     case "settings-close": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
@@ -975,6 +1018,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
     }
     case "sign-out":
     case "server-look":
+    case "server-pause":
     case "server-remove": {
       const shape = exactKeys(fields, ["type", "origin"]);
       if (shape !== undefined) return shape;

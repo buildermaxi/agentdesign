@@ -1,21 +1,24 @@
 import {
-  type AwayStep,
   type EnvironmentMark,
   environmentName,
   type ListedDesign,
+  type PlaceAway,
   type PlaceList,
   type PlacesReport,
   type Platform,
   type RemotePlace,
+  type ServerEntry,
   type ServerProject,
-  type ServerState,
 } from "@opendesign/core";
 import { hostOf, namesOf, ThisMachine } from "./place-names.ts";
 import { timeAt } from "./time-ago.ts";
 
-/** How an environment is, in a few words: `problem` when there is something to do about it. */
+/**
+ * How an environment is, in a few words: those of Settings and of the notice over a design. `paused`: the
+ * person has it asked no more. `ended`: signed out by its server.
+ */
 export type Availability = {
-  is: "available" | "connecting" | "away" | "signed-out" | "refused";
+  is: "available" | "connecting" | "away" | "paused" | "signed-out" | "ended" | "refused";
   text: string;
 };
 
@@ -55,17 +58,15 @@ export function environmentsOf(places: PlacesReport, platform: Platform): Enviro
       kept: true,
     },
   ];
-  for (const { origin, label, pinned, projects, state, busy } of servers) {
-    // Home knows it first, for the one it lists.
-    const step = here?.origin === origin ? away?.step : undefined;
-    const isOut = state.is === "signed-out";
+  for (const server of servers) {
+    const { origin, label, pinned, projects } = server;
     all.push({
       origin,
       label,
       pinned,
       name: environmentName(servers, origin),
-      availability: busy ? CONNECTING : availabilityOf(state, step),
-      projects: isOut ? [] : projects,
+      availability: availabilityOf(server),
+      projects: server.state.is === "signed-out" ? [] : projects,
       kept: true,
     });
   }
@@ -76,7 +77,7 @@ export function environmentsOf(places: PlacesReport, platform: Platform): Enviro
       label: null,
       pinned: false,
       name: hostOf(here.origin),
-      availability: availabilityOf({ is: "unknown" }, away?.step),
+      availability: away === null ? CONNECTING : unusable(away),
       projects: [{ id: here.project, name: here.name ?? "A project", writes: true }],
       kept: false,
     });
@@ -84,25 +85,29 @@ export function environmentsOf(places: PlacesReport, platform: Platform): Enviro
   return [...all.filter(({ pinned }) => pinned), ...all.filter(({ pinned }) => !pinned)];
 }
 
-function availabilityOf(state: ServerState, step: AwayStep | undefined): Availability {
-  switch (state.is) {
-    case "signed-out":
-      return { is: "signed-out", text: "Signed out" };
-    case "refused":
-      return { is: "refused", text: state.message };
-    case "away":
-      return AWAY;
-    default:
-      if (step === "network") return AWAY;
-      if (step !== undefined) return BLOCKED;
-      return state.is === "in" ? AVAILABLE : CONNECTING;
-  }
+/** Whether the person has to sign in there before anything. */
+export const isSignedOut = ({ is }: Availability) => is === "signed-out" || is === "ended";
+
+function availabilityOf({ state, busy, link }: ServerEntry): Availability {
+  // First: an access that ended is no outage, whatever its server does since.
+  if (state.is === "signed-out") return state.ended === true ? ENDED : SIGNED_OUT;
+  if (link.paused !== null) return PAUSED;
+  if (link.problem !== null) return busy ? TRYING : unusable(link.problem);
+  // Each of the last two has its problem, but while it is asked again.
+  if (state.is === "away" || state.is === "refused") return TRYING;
+  return state.is === "in" && !busy ? AVAILABLE : CONNECTING;
 }
+
+const unusable = ({ step, outage, message }: PlaceAway): Availability =>
+  step === "network" || outage === true ? AWAY : { is: "refused", text: message };
 
 const AVAILABLE: Availability = { is: "available", text: "Available" };
 const CONNECTING: Availability = { is: "connecting", text: "Connecting…" };
-const BLOCKED: Availability = { is: "away", text: "Cannot be used now" };
+const TRYING: Availability = { is: "connecting", text: "Trying now…" };
 const AWAY: Availability = { is: "away", text: "Does not answer" };
+const PAUSED: Availability = { is: "paused", text: "Reconnecting is paused" };
+const SIGNED_OUT: Availability = { is: "signed-out", text: "Signed out" };
+const ENDED: Availability = { is: "ended", text: "Your access ended" };
 const MACHINE: Readonly<Record<PlacesReport["machine"]["state"], Availability>> = {
   there: AVAILABLE,
   connecting: { is: "connecting", text: "Starting…" },
@@ -125,7 +130,9 @@ export type Search = {
   notes: string[];
 };
 
-type Missed = "away" | "old" | "refused" | "refused-old" | "signed-out" | "closed" | "unasked";
+/** Why its server has nothing to say now: what it had is searched (`-old`), if anything is known of it. */
+type Silent = "away" | "refused" | "paused";
+type Missed = Silent | `${Silent}-old` | "signed-out" | "ended" | "closed" | "unasked";
 type Miss = { environment: string; project: string | null; why: Missed; listed: number };
 
 /**
@@ -148,12 +155,13 @@ export function searchIn(
         ? [{ place: null, project: null }]
         : projects.map((one) => ({ place: { origin, project: one.id }, project: one.name }));
     counts.set(name, places.length);
-    // Something answers there: the column says what is wrong with it.
-    const cannot = availability.is === "refused" || availability === BLOCKED;
-    if (availability.is === "signed-out") {
-      missed.push({ environment: name, project: null, why: "signed-out", listed: 0 });
+    const { is } = availability;
+    if (is === "signed-out" || is === "ended") {
+      missed.push({ environment: name, project: null, why: is, listed: 0 });
       continue;
     }
+    // As the column says it.
+    const silent: Silent = is === "refused" || is === "paused" ? is : "away";
     for (const { place, project } of places) {
       const isHere = isPlace(place, options.here);
       if (options.except && isHere) continue;
@@ -161,14 +169,13 @@ export function searchIn(
       const miss = (why: Missed, listed = 0) =>
         missed.push({ environment: name, project, why, listed });
       // One that is not in the person's list yet is asked by Home alone, which says it is away.
-      if (list === undefined && !kept && availability.is === "away")
-        miss(cannot ? "refused" : "away");
+      if (list === undefined && !kept && is !== "connecting") miss(silent);
       else if (list === undefined || list.state === "asking") asking.add(name);
       else if (list.state === "closed" || list.state === "unasked") miss(list.state);
-      else if (list.listed === null) miss(cannot ? "refused" : "away");
+      else if (list.listed === null) miss(silent);
       else {
         const away = list.state === "away";
-        if (away) miss(cannot ? "refused-old" : "old", Date.parse(list.listed));
+        if (away) miss(`${silent}-old`, Date.parse(list.listed));
         const title = placeTitle(name, project);
         const one = { place, title, away, designs: list.designs };
         if (isHere) found.unshift(one);
@@ -200,21 +207,28 @@ function notesOf(missed: readonly Miss[], counts: ReadonlyMap<string, number>): 
 }
 
 const WHYS: readonly Missed[] = [
-  "old",
+  "away-old",
   "refused-old",
+  "paused-old",
   "away",
   "refused",
+  "paused",
   "signed-out",
+  "ended",
   "closed",
   "unasked",
 ];
 const NOTES: Readonly<Record<Missed, (names: string, many: boolean, listed: string) => string>> = {
-  old: (names, many, listed) =>
+  "away-old": (names, many, listed) =>
     `${names} ${many ? "do" : "does"} not answer: searched as last seen, on ${listed}.`,
   away: (names, many) => `${names} ${many ? "do" : "does"} not answer: not searched.`,
   refused: (names) => `${names} cannot be used now: not searched.`,
   "refused-old": (names, _, listed) =>
     `${names} cannot be used now: searched as last seen, on ${listed}.`,
+  paused: (names) => `Reconnecting to ${names} is paused: not searched.`,
+  "paused-old": (names, _, listed) =>
+    `Reconnecting to ${names} is paused: searched as last seen, on ${listed}.`,
+  ended: (names) => `Your access to ${names} ended: not searched.`,
   "signed-out": (names) => `You are signed out of ${names}: not searched.`,
   closed: (names) => `Your access does not open ${names} now: not searched.`,
   unasked: (names, many) =>

@@ -7,6 +7,7 @@ type Lasting = Extract<
     type:
       | "document"
       | "notice"
+      | "connection"
       | "fonts"
       | "unavailable"
       | "sign-in"

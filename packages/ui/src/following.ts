@@ -14,7 +14,6 @@ import type { CommentWork } from "./comments.ts";
 import type { ViewState } from "./editor.ts";
 import type { DraftOverlap, OverlapShown } from "./overlap-words.ts";
 import type { FieldDraft, Sharing, SharingActions } from "./sharing.tsx";
-import { timeAt } from "./time-ago.ts";
 
 /**
  * A document of a server as a page has it (#267, #268), in the app and in a browser alike: followed
@@ -25,8 +24,8 @@ export type Following = {
   readonly shared: SharedDocument;
   /** The link has been down for longer than `QUIET_LINK_MS`. */
   readonly late: boolean;
-  /** When the link went, or was first asked for: what shows is of then. `null` while it is there. */
-  readonly downSince: number | null;
+  /** The link, for the notice of the page (`link-notice.ts`). */
+  readonly link: FollowedLink;
   /** It is no longer followed: it was closed on the server, or refused. */
   readonly over: boolean;
   /** Leaving the page now may lose something: only the server's answer says that it has it. */
@@ -51,6 +50,15 @@ export type Following = {
   renew(): void;
   close(): void;
 };
+
+/**
+ * `down`: no server answers. `catching-up`: it does, and what was missed is on its way, or what the person did
+ * meanwhile on its way there. `since`: when it stopped being `there`, which is not again before the design is
+ * current. `lasts`: that was long enough ago to be worth a word.
+ */
+export type FollowedLink =
+  | { is: "there" }
+  | { is: "down" | "catching-up"; since: number; lasts: boolean };
 
 export type FollowingOptions = {
   /** Tells it apart from the others the renderer shows. */
@@ -79,8 +87,13 @@ export type FollowingOptions = {
   onState?(state: SyncState): void;
 };
 
-/** A link that comes back this fast is not worth a word. */
+/** A link down for so long may have been refused: who signed in is looked at. So may a design slow to open. */
 export const QUIET_LINK_MS = 1_000;
+/**
+ * An interruption shorter than this is not worth a word: a server that starts again, a machine that wakes or
+ * another network take a few seconds, and nothing the person does waits for it.
+ */
+export const BRIEF_OUTAGE_MS = 5_000;
 
 export function followDocument(options: FollowingOptions): Following {
   const { id, timers, now, newSuffix, renderer, shown, onTold } = options;
@@ -98,7 +111,11 @@ export function followDocument(options: FollowingOptions): Following {
   let lastField = 0;
   let late = false;
   let lateTimer: unknown = null;
-  let downSince: number | null = null;
+  /** Its text came once: until then, the person waits to see it. */
+  let wasLive = false;
+  let behindSince: number | null = null;
+  let lasts = false;
+  let lastsTimer: unknown = null;
 
   let front = false;
   const away = createAway({
@@ -162,9 +179,17 @@ export function followDocument(options: FollowingOptions): Following {
     onTold();
   }
 
-  /** Says that the link is down, unless it is back at once. */
+  /** Counts the time from which the link is down. */
   function waitForLink(): void {
-    downSince ??= now();
+    if (behindSince === null) {
+      behindSince = now();
+      const wait = wasLive ? BRIEF_OUTAGE_MS : QUIET_LINK_MS;
+      lastsTimer = timers.setTimeout(() => {
+        lastsTimer = null;
+        lasts = true;
+        onTold();
+      }, wait);
+    }
     if (lateTimer !== null || late) return;
     lateTimer = timers.setTimeout(() => {
       lateTimer = null;
@@ -177,8 +202,18 @@ export function followDocument(options: FollowingOptions): Following {
     if (lateTimer !== null) timers.clearTimeout(lateTimer);
     lateTimer = null;
     late = false;
-    downSince = null;
   }
+
+  /** The design is as it is on the server, which has all the person did, or it is followed no more. */
+  function lookIfCurrent(): void {
+    if (behindSince === null || !(isOver() || isCurrent())) return;
+    if (lastsTimer !== null) timers.clearTimeout(lastsTimer);
+    lastsTimer = behindSince = null;
+    const wasTold = lasts;
+    lasts = false;
+    if (wasTold) onTold();
+  }
+  const isCurrent = () => shared.client.current && shared.client.pending === 0;
 
   function follow(): SharedDocument {
     waitForLink();
@@ -197,6 +232,7 @@ export function followDocument(options: FollowingOptions): Following {
         if (state === "connecting") waitForLink();
         else linkIsKnown();
         if (state === "live") {
+          wasLive = true;
           // The server gives nothing of a document to a view whose link is down.
           if (known && shown()) {
             renderer().reloadImages();
@@ -205,6 +241,7 @@ export function followDocument(options: FollowingOptions): Following {
           }
           known = true;
         }
+        lookIfCurrent();
         compareDraft();
         roleChanged();
         away.look();
@@ -214,6 +251,7 @@ export function followDocument(options: FollowingOptions): Following {
         if (!current()) return;
         away.changed(change);
         away.look();
+        lookIfCurrent();
         tellDrafts();
       },
       onReset() {
@@ -231,7 +269,10 @@ export function followDocument(options: FollowingOptions): Following {
       },
       onAnswered() {
         // What the design has by the person's own change is only certain now.
-        if (current()) tellDrafts();
+        if (current()) {
+          lookIfCurrent();
+          tellDrafts();
+        }
         options.onAnswered?.();
       },
       onEditor() {
@@ -276,8 +317,13 @@ export function followDocument(options: FollowingOptions): Following {
     get late() {
       return late;
     },
-    get downSince() {
-      return downSince;
+    get link(): FollowedLink {
+      if (behindSince === null) return { is: "there" };
+      const { status } = shared.client;
+      const answers =
+        status.state === "live" ||
+        (status.state === "connecting" && (status.linked === true || status.reread === true));
+      return { is: answers ? "catching-up" : "down", since: behindSince, lasts };
     },
     get over() {
       return isOver();
@@ -363,6 +409,7 @@ export function followDocument(options: FollowingOptions): Following {
     },
     close() {
       linkIsKnown();
+      if (lastsTimer !== null) timers.clearTimeout(lastsTimer);
       shared.client.close();
     },
   };
@@ -447,32 +494,15 @@ export const NOT_SHARED: Sharing = {
   problem: null,
 };
 
-/** What a page says of document `name` while its link is down for long, `null` while it is not. */
-export function lateness({ late, downSince, shared }: Following, name: string): string | null {
-  if (!late) return null;
-  const { status } = shared.client;
-  const stuck = status.state === "connecting" ? status.stuck : undefined;
-  if (shared.document === null) {
-    if (stuck === undefined) return `Opening ${name}…`;
-    return stuck === "text"
-      ? `The server answers, but does not give ${name}: trying again.`
-      : `Could not reach the server to open ${name}: trying again.`;
-  }
-  const since = downSince === null ? "" : ` since ${timeAt(downSince)}`;
-  const what =
-    stuck === "text"
-      ? `The server answers, but has not given ${name} as it is now${since}: trying again.`
-      : `The link to the server is down${since}: trying again.`;
-  return shared.editable
-    ? `${what} What you change in ${name} is sent once it is back.`
-    : `${what} ${name} shows as it was then.`;
-}
-
 /** What a page says of document `name` that no longer follows the server's, or that is not saved. */
 export function trouble({ shared }: Following, name: string): string | null {
   const { status, state } = shared.client;
   if (status.state === "failed") {
     const { reason, message } = status;
+    if (reason === "access-ended") {
+      const then = shared.document === null ? "" : " What shows here is how it was then.";
+      return `You no longer have access to ${name}. The owner of the server can give it back.${then}`;
+    }
     const what =
       reason === "unsupported-protocol" || reason === "unsupported-schema"
         ? "The server is of another version than this page: reload the page"

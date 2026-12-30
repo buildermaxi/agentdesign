@@ -48,6 +48,7 @@ export {
 } from "./css-styles.ts";
 export { compactStyles } from "./css-compact.ts";
 export {
+  type AccessLost,
   type AwayStep,
   type CodeAnswer,
   type CodePart,
@@ -58,6 +59,7 @@ export {
   MAX_LABEL_LENGTH,
   MAX_SERVERS,
   type PlaceAway,
+  type PlaceConnection,
   type PlacesReport,
   type PlaceText,
   readLabel,
@@ -66,6 +68,7 @@ export {
   type RemotePlace,
   SERVER_COMMANDS,
   type ServerEntry,
+  type ServerLinkReport,
   type ServerProject,
   type ServerState,
 } from "./places.ts";

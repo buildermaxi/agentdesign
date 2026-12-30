@@ -9,6 +9,7 @@ import {
 } from "@opendesign/core";
 import {
   ChevronDown,
+  CirclePause,
   Folder,
   FolderOpen,
   Laptop,
@@ -86,11 +87,17 @@ export function ServerAway(props: {
   const { away, here } = places;
   if (away === null) return null;
   const { step, message } = away;
-  const waits = step === "network" && here !== null;
+  const server = places.servers.find(({ origin }) => origin === here?.origin);
+  const isPaused = server !== undefined && server.link.paused !== null;
+  const lastSeen = server?.link.lastSeen ?? null;
+  const waits = (step === "network" || away.outage === true) && here !== null;
   const name = here === null ? "" : environmentName(places.servers, here.origin);
   const machine = thisMachine(props.platform);
   // The one that may help is first; an address that is no server's has none, but to leave it.
-  const repair = here === null ? null : { label: "Try now", run: () => go.look(here.origin) };
+  const repair =
+    here === null
+      ? null
+      : { label: isPaused ? "Resume" : "Try now", run: () => go.look(here.origin) };
   return (
     <section
       class="od-home-away"
@@ -99,19 +106,23 @@ export function ServerAway(props: {
       aria-label="The server cannot be used"
     >
       <span class="od-place-icon">
-        <Icon of={waits ? RefreshCw : Server} size={20} />
+        <Icon of={isPaused ? CirclePause : waits ? RefreshCw : Server} size={20} />
       </span>
       <h2>
-        {waits
-          ? "The server does not answer"
-          : step === "edge"
-            ? "Another sign-in page is in front of the server"
-            : "The server cannot be used"}
+        {isPaused
+          ? "Reconnecting is paused"
+          : waits
+            ? "The server does not answer"
+            : step === "edge"
+              ? "Another sign-in page is in front of the server"
+              : "The server cannot be used"}
       </h2>
       <p>
-        {waits
-          ? `${name} is tried again automatically. If it has another address now, add it in the server settings.${props.open ? " Your open designs come back by themselves." : ""}`
-          : message}
+        {isPaused
+          ? `${name} is asked nothing until you resume, or agentdesign starts again.`
+          : waits
+            ? `${name} is tried again automatically. If it has another address now, add it in the server settings.${props.open ? " Your open designs come back by themselves." : ""}`
+            : message}
       </p>
       {here === null ? null : (
         <p>
@@ -120,7 +131,15 @@ export function ServerAway(props: {
             : `Below are its designs as last seen, on ${timeAt(Date.parse(listed))}. They open once it is back.`}
         </p>
       )}
-      <p class="od-home-away-since">Since {timeAt(Date.parse(away.since))}</p>
+      <p class="od-home-away-since">
+        {[
+          `Since ${timeAt(Date.parse(away.since))}`,
+          // With designs below, theirs is the date that counts.
+          ...(listed === null && lastSeen !== null
+            ? [`Last connected ${timeAt(Date.parse(lastSeen))}`]
+            : []),
+        ].join(" · ")}
+      </p>
       <div class="od-home-buttons">
         <Button variant={repair === null ? "primary" : "normal"} onClick={() => go.open(null)}>
           Work on {machine}

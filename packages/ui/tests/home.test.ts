@@ -826,11 +826,19 @@ const pickOf = async (h: ReturnType<typeof home>, name: string, value: string) =
   await h.click(h.container.querySelector<HTMLElement>(`.od-option[data-value="${value}"]`)!);
 };
 
-const server = (host: string, state: ServerEntry["state"]): ServerEntry => ({
+const server = (
+  host: string,
+  state: ServerEntry["state"],
+  link: Partial<ServerEntry["link"]> = {},
+): ServerEntry => ({
   ...SHOP,
   origin: `https://${host}`,
   state,
+  link: { ...SHOP.link, ...link },
 });
+const SINCE = "2026-12-14T11:30:00.000Z";
+const OUTAGE = { step: "network", since: SINCE, message: "No.", outage: true } as const;
+const TOO_OLD = { step: "server", since: SINCE, message: "It is too old." } as const;
 describe("the place of the window", () => {
   test("with no server, its menu is of the projects folder", async () => {
     const h = home();
@@ -878,11 +886,17 @@ describe("the place of the window", () => {
       report: placesOf({
         machine: { label: null, pinned: false, state: "failed" },
         servers: [
-          server("a.example", { is: "away" }),
+          server("a.example", { is: "away" }, { problem: OUTAGE }),
           server("b.example", { is: "signed-out" }),
-          server("c.example", { is: "refused", message: "It is too old." }),
+          server("c.example", { is: "refused", message: "It is too old." }, { problem: TOO_OLD }),
           server("d.example", { is: "unknown" }),
           { ...server("e.example", { is: "in", name: "Ann", until: "" }), projects: [] },
+          // One of its open designs said it first.
+          server("f.example", { is: "in", name: "Ann", until: "" }, { problem: OUTAGE }),
+          server("g.example", { is: "away" }, { problem: OUTAGE, paused: SINCE }),
+          // Whatever it does since, an access that ended is no outage.
+          server("h.example", { is: "signed-out", ended: true }, { problem: OUTAGE }),
+          { ...server("i.example", { is: "away" }, { problem: OUTAGE }), busy: true },
         ],
       }),
     });
@@ -894,7 +908,15 @@ describe("the place of the window", () => {
       ["c.example", "It is too old."],
       ["d.example", "Connecting…"],
       ["e.example", "Available"],
+      ["f.example", "Does not answer"],
+      ["g.example", "Reconnecting is paused"],
+      ["h.example", "Your access ended"],
+      ["i.example", "Trying now…"],
     ]);
+    expect(environments(h)[8]).toHaveLength(2);
+    await h.click(actionsOf(h, "g.example"));
+    expect(h.container.querySelector('.od-option[data-value="look"]')?.textContent).toBe("Resume");
+    await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "Escape");
     // Who is signed out is told of no project there.
     expect(environments(h)[2]).toHaveLength(2);
     expect(nav(h)?.textContent).toContain("No project for you there");
@@ -1010,7 +1032,7 @@ describe("the place of the window", () => {
     await h.click(h.card("Wallet"));
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await settle();
-    expect(h.cards()).toEqual([]);
+    expect(h.cards().length).toBe(0);
     expect(h.root()?.textContent).toContain("Reading your projects…");
     expect(h.container.querySelector("h1")?.textContent).toBe("Shop");
     h.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: true } });
@@ -1055,6 +1077,15 @@ describe("the place of the window", () => {
     ]);
     await h.click(h.button("Work on this computer")!);
     expect(h.sentOf("place-open")).toEqual([{ type: "place-open", place: null }]);
+    // Paused, it is no outage: nothing says that it does not answer, nor that it is asked.
+    const paused = { ...SHOP, link: { ...SHOP.link, paused: since } };
+    h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [paused], away }) });
+    await settle();
+    expect(text()).toContain("Reconnecting is paused");
+    expect(text()).not.toContain("does not answer");
+    expect(text()).not.toContain("automatically");
+    await h.click(h.button("Resume")!);
+    expect(h.sentOf("server-look")).toHaveLength(2);
     h.deliver({
       type: "places",
       report: placesOf({
@@ -1077,7 +1108,7 @@ describe("the place of the window", () => {
     expect(text()).toContain("Another sign-in page is in front of the server");
     expect(text()).toContain("Something asks for its own sign-in.");
     await h.click(h.button("Try now")!);
-    expect(h.sentOf("server-look")).toHaveLength(2);
+    expect(h.sentOf("server-look")).toHaveLength(3);
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await h.report();
     expect(h.cards()).toHaveLength(4);
@@ -1230,7 +1261,8 @@ describe("a search in every place", () => {
 
   test("says of a server that answers but cannot be used just that", async () => {
     const refused = { is: "refused", message: "It is too old." } as const;
-    const h = await searching("zzz", [SHOP, { ...LAB, state: refused }]);
+    const link = { ...LAB.link, problem: TOO_OLD };
+    const h = await searching("zzz", [SHOP, { ...LAB, state: refused, link }]);
     const shop = [list(SERVER, "5a0b", "there"), list(SERVER, "7c1d", "there")];
     await h.lists(...shop, list(LAB.origin, "9e", "away", [], null));
     expect(h.notes().at(-1)).toBe("Lab cannot be used now: not searched.");
@@ -1238,6 +1270,22 @@ describe("a search in every place", () => {
     expect(h.notes().at(-1)).toBe(
       `Lab cannot be used now: searched as last seen, on ${timeAt(NOW - HOUR)}.`,
     );
+  });
+
+  test("says of a server that is paused, or that ended the access, just that", async () => {
+    const link = { ...LAB.link, problem: OUTAGE, paused: SINCE };
+    const h = await searching("zzz", [SHOP, { ...LAB, link }]);
+    const shop = [list(SERVER, "5a0b", "there"), list(SERVER, "7c1d", "there")];
+    await h.lists(...shop, list(LAB.origin, "9e", "away", [], null));
+    expect(h.notes().at(-1)).toBe("Reconnecting to Lab is paused: not searched.");
+    await h.lists(...shop, list(LAB.origin, "9e", "away", [listed("a")]));
+    expect(h.notes().at(-1)).toBe(
+      `Reconnecting to Lab is paused: searched as last seen, on ${timeAt(NOW - HOUR)}.`,
+    );
+    const ended = { ...LAB, state: { is: "signed-out", ended: true } as const };
+    h.deliver({ type: "places", report: placesOf({ servers: [SHOP, ended] }) });
+    await h.lists(...shop);
+    expect(h.notes().at(-1)).toBe("Your access to Lab ended: not searched.");
   });
 
   test("a server Home cannot reach, and that is not in the list yet, is not said to be asked", async () => {
@@ -1277,12 +1325,13 @@ describe("a search in every place", () => {
       type: "places",
       report: placesOf({
         here: "5a0b",
-        servers: [SHOP],
-        away: { step: "network", since, message: "It does not answer." },
+        servers: [{ ...SHOP, link: { ...SHOP.link, problem: OUTAGE, lastSeen: since } }],
+        away: OUTAGE,
       }),
     });
     await settle();
     expect(h.root()?.textContent).toContain(`as last seen, on ${timeAt(NOW - HOUR)}`);
+    expect(h.root()?.textContent).not.toContain("Last connected");
     expect(environments(h)[1]![1]).toBe("Does not answer");
     const card = (name: string) => h.cards().find((one) => one.title && h.names().includes(name))!;
     expect(h.names()).toEqual(["Cart", "Page"]);
@@ -1298,6 +1347,7 @@ describe("a search in every place", () => {
     await h.lists();
     expect(h.cards()).toEqual([]);
     expect(h.root()?.textContent).toContain("Its designs show here once it is back.");
+    expect(h.root()?.textContent).toContain(`Last connected ${timeAt(Date.parse(since))}`);
     // Back, its own list is what shows.
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await h.report();

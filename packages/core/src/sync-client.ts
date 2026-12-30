@@ -70,13 +70,14 @@ export type SyncTransport = {
 
 /**
  * `connecting`: with no link, or reading the document: what is shown is the last known. `stuck`: where
- * the last try stopped, once one did: no link to the host, or one, and no text through it. `reread`: the
+ * the last try stopped, once one did: no link to the host, or one, and no text through it. `linked`: the
+ * host answers on this try, and the document as it is now is on its way. `reread`: the
  * link holds, and the file was only read again on the host. `live`: every
  * change comes as it is made. `closed`: the document was closed on the host, or the client was.
  * `failed`: the host refused for good, or what it says makes no sense: trying again is useless.
  */
 export type SyncStatus =
-  | { state: "connecting"; stuck?: "link" | "text"; reread?: true }
+  | { state: "connecting"; stuck?: "link" | "text"; linked?: true; reread?: true }
   | { state: "live" }
   | { state: "closed" }
   | { state: "failed"; reason: SyncRefusalReason; message: string };
@@ -242,9 +243,11 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
   const over = () => status.state === "closed" || status.state === "failed";
 
   function become(next: SyncStatus): void {
-    const same = status.state === next.state;
-    if (same && !(isConnecting(status) && isConnecting(next) && status.stuck !== next.stuck))
-      return;
+    const isSame =
+      isConnecting(status) && isConnecting(next)
+        ? status.stuck === next.stuck && status.linked === next.linked
+        : status.state === next.state;
+    if (isSame) return;
     status = next;
     options.onStatus?.(next);
   }
@@ -464,6 +467,7 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     latest = revision;
     // Still where the last try stopped, until the text is there.
     if (status.state !== "connecting") become({ state: "connecting", reread: true });
+    else if (status.stuck !== "text") become({ state: "connecting", linked: true });
     const timer = timers.setTimeout(() => {
       if (link === own && scope === asked) relink("text");
     }, SNAPSHOT_TIMEOUT_MS);

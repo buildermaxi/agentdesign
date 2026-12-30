@@ -11,6 +11,7 @@ export const SHOP: ServerEntry = {
   busy: false,
   label: null,
   pinned: false,
+  link: { lastSeen: null, problem: null, nextTry: null, paused: null },
 };
 
 /** Home lists this machine, or the project `here` of `SHOP`. */

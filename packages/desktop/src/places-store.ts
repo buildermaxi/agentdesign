@@ -11,7 +11,12 @@ import {
   type ServerProject,
 } from "@opendesign/core";
 
-export type KeptServer = EnvironmentMark & { origin: string; projects: ServerProject[] };
+export type KeptServer = EnvironmentMark & {
+  origin: string;
+  projects: ServerProject[];
+  /** When it last let this app in, ISO 8601. */
+  seen?: string;
+};
 type Kept = { servers: KeptServer[]; last: RemotePlace | null; machine: EnvironmentMark };
 const NO_MARK: EnvironmentMark = { label: null, pinned: false };
 
@@ -23,7 +28,7 @@ export type PlacesStore = {
   /** What the person calls this machine, and where they want it. */
   readonly machine: EnvironmentMark;
   /** Adds a server at the end, or changes the projects of one there. */
-  keep(server: Pick<KeptServer, "origin" | "projects">): void;
+  keep(server: Pick<KeptServer, "origin" | "projects" | "seen">): void;
   /** Names a server and pins it, or this machine with `null`. It goes with the server. */
   mark(origin: string | null, mark: EnvironmentMark): void;
   remove(origin: string): void;
@@ -97,16 +102,17 @@ function read(path: string): Kept {
   const { servers, last, machine } = (
     typeof kept === "object" && kept !== null ? kept : {}
   ) as Record<string, unknown>;
-  const seen = new Set<string>();
+  const known = new Set<string>();
   const place = readRemotePlace(last);
   return {
     // One that makes no sense takes no other with it.
     servers: (Array.isArray(servers) ? servers : []).slice(0, MAX_SERVERS).flatMap((one) => {
-      const { origin, projects } = (one ?? {}) as Record<string, unknown>;
-      if (!isServerOrigin(origin) || !URL.canParse(origin) || seen.has(origin)) return [];
-      seen.add(origin);
+      const { origin, projects, seen } = (one ?? {}) as Record<string, unknown>;
+      if (!isServerOrigin(origin) || !URL.canParse(origin) || known.has(origin)) return [];
+      known.add(origin);
+      const when = typeof seen === "string" && !Number.isNaN(Date.parse(seen)) ? { seen } : {};
       const mark = readMark(one);
-      return [{ origin, projects: readServerProjects(projects) ?? [], ...mark }];
+      return [{ origin, projects: readServerProjects(projects) ?? [], ...when, ...mark }];
     }),
     machine: readMark(machine),
     last: place !== undefined && URL.canParse(place.origin) ? place : null,

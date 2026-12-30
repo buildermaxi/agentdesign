@@ -446,6 +446,8 @@ async function farAway() {
 
 const saved = (name = "card") => fs.readFile(file(name), "utf8");
 const savedOnce = (text: string) => async () => (await saved()).split(text).length === 2;
+/** What the canvas says of a link that is down for long. */
+const outage = (page: Page) => page.locator(".od-connection", { hasText: "Reconnecting to" });
 const sharing = (page: Page) => page.locator(".od-sharing");
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 /** Ctrl and a click: the deepest layer there, not the artboard it is in. */
@@ -762,7 +764,7 @@ test("a link cut around a commit makes it once; a text someone else changed is k
   await page.keyboard.press("Escape");
   await until(savedOnce("Exactly once"));
   network.cut();
-  await page.getByText("The link to the server is down").waitFor();
+  await outage(page).waitFor();
   // Typed meanwhile, over what is known here, and sent once it is back.
   await pick(page, "Exactly once");
   await page.keyboard.press("Enter");
@@ -773,9 +775,9 @@ test("a link cut around a commit makes it once; a text someone else changed is k
   await until(savedOnce("Exactly once, and more"));
   expect(await layer(page, "Exactly once").count()).toBe(2);
 
-  await page.getByText("The link to the server is down").waitFor({ state: "hidden" });
+  await outage(page).waitFor({ state: "hidden" });
   network.cut();
-  await page.getByText("The link to the server is down").waitFor();
+  await outage(page).waitFor();
   await pick(page, "Hello");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+a");
@@ -818,7 +820,7 @@ test("a text changed on a board an agent deleted meanwhile: kept, it comes back 
   const page = await visit(`#${encodeURIComponent(file("card"))}`);
   await layer(page, "Hello").last().waitFor();
   network.cut();
-  await page.getByText("The link to the server is down").waitFor();
+  await outage(page).waitFor();
   await pick(page, "Hello");
   await page.keyboard.press("Enter");
   await page.keyboard.press("Control+a");
@@ -921,7 +923,7 @@ test("a page that missed changes, or a restart of the server, shows what the hos
   const cut = links;
   links = null;
   for (const link of cut) link.close();
-  await page.getByText("The link to the server is down").waitFor();
+  await outage(page).waitFor();
   await call("insert_html", { parent: board, html: words("Missed") });
   await call("set_styles", { nodeIds: [board], style: "background-color: #eeeeee" });
   expect(await layer(page, "Missed").count()).toBe(0);
@@ -934,12 +936,13 @@ test("a page that missed changes, or a restart of the server, shows what the hos
   await agent.close();
   server.child.kill("SIGKILL");
   await server.child.exited;
-  await page.getByText("The link to the server is down").waitFor();
+  await outage(page).waitFor();
   server = await start(port);
   agent = await connectAgent(server.url.href, "smoke");
   await call("open_file", { path: file("card") });
   await call("insert_html", { parent: board, html: words("After") });
   await layer(page, "After").last().waitFor();
+  await outage(page).waitFor({ state: "hidden" });
   expect(await page.locator(".od-notice:visible").count()).toBe(0);
   expect(await page.locator('.od-layer-row[aria-selected="true"]').textContent()).toBe("Hello");
   await same();
@@ -978,7 +981,7 @@ test("what was first shown while the link was down comes once it is back", async
   const cut = links;
   links = null;
   for (const link of cut) link.close();
-  await page.getByText("The link to the server is down").waitFor();
+  await outage(page).waitFor();
   await tab(page, "other").click();
   await page.locator(".od-canvas img[data-od-missing]").waitFor();
   links = [];

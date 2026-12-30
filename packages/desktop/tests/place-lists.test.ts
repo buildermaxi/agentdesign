@@ -79,6 +79,7 @@ function harness(options: Partial<PlaceListsOptions> = {}) {
     tokens,
     asked: [] as string[],
     refused: [] as string[],
+    paused: new Set<string>(),
     live: new Map<string, PlaceState>([["this", { is: "there" }]]),
     here: report(design("local", hash("e"))),
     server: (at: RemotePlace) => servers.get(keyOf(at))!,
@@ -121,6 +122,7 @@ function harness(options: Partial<PlaceListsOptions> = {}) {
       list: () => files(at),
       get: (target) => get(at, target),
     }),
+    isPaused: (origin) => h.paused.has(origin),
     onRefused: (origin) => void h.refused.push(origin),
     onChange: () => void h.changes++,
     now: () => clock,
@@ -207,6 +209,35 @@ describe("a search", () => {
     h.lists.again();
     await settle();
     expect(h.of(DEPOT)?.state).toBe("there");
+  });
+
+  test("a server that is paused is asked nothing, and what it had is looked in", async () => {
+    const h = harness();
+    h.lists.search(true);
+    await settle();
+    h.lists.search(false);
+    h.paused.add(STUDIO);
+    // One project of it still has its connection, which goes on.
+    h.live.set(keyOf(BANK), { is: "there" });
+    clock += 31_000;
+    h.asked.length = 0;
+    h.lists.search(true);
+    await settle();
+    expect(h.asked.filter((one) => one.split(" ")[0] === STUDIO)).toEqual([`${keyOf(BANK)} files`]);
+    expect(h.of(SHOP)).toMatchObject({ state: "away", listed: new Date(START).toISOString() });
+    expect(h.names(SHOP)).toEqual(["5a0b"]);
+    expect(h.of(BANK)?.state).toBe("there");
+    // Nor for a picture nobody had seen.
+    h.asked.length = 0;
+    expect(await h.lists.thumbnail(SHOP, hash("5"))).toBeNull();
+    clock += 5000;
+    h.lists.again();
+    await settle();
+    expect(h.asked).toEqual([]);
+    h.paused.clear();
+    h.lists.again();
+    await settle();
+    expect(h.of(SHOP)?.state).toBe("there");
   });
 
   test("a server signed in to meanwhile is searched too", async () => {

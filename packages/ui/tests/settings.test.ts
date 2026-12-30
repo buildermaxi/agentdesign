@@ -6,10 +6,12 @@ import {
   invitationLink,
   type MainMessage,
   type RendererMessage,
+  type ServerEntry,
 } from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
-import { page, settle } from "./helpers.ts";
+import { manualTimers, page, settle } from "./helpers.ts";
 import { placesOf, SHOP } from "./places.ts";
+import { timeAt } from "../src/time-ago.ts";
 
 const FILES = {
   type: "projects",
@@ -39,7 +41,10 @@ const TABS = {
   },
 } as const satisfies MainMessage;
 
-async function open(settings: AppSettings = { appearance: "system" }) {
+async function open(
+  settings: AppSettings = { appearance: "system" },
+  more: Partial<Parameters<typeof startRenderer>[0]> = {},
+) {
   const { window, container } = page();
   let listener: ((message: MainMessage) => void) | undefined;
   const sent: RendererMessage[] = [];
@@ -49,7 +54,7 @@ async function open(settings: AppSettings = { appearance: "system" }) {
       listener = callback;
     },
   };
-  startRenderer({ bridge, container });
+  startRenderer({ bridge, container, ...more });
   const deliver = async (message: MainMessage) => {
     listener?.(message);
     await settle();
@@ -170,8 +175,8 @@ test("on a server elsewhere, no folder of this machine is changed", async () => 
 });
 
 /** The Servers of the Settings, with `report`. */
-async function servers(report: Parameters<typeof placesOf>[0]) {
-  const s = await open();
+async function servers(report: Parameters<typeof placesOf>[0], more?: Parameters<typeof open>[1]) {
+  const s = await open(undefined, more);
   await s.deliver({ type: "places", report: placesOf(report) });
   s.button("Servers").click();
   await settle();
@@ -225,28 +230,132 @@ test("a server shows who the person is there, and its projects", async () => {
   expect(s.asked()).toEqual([{ type: "place-open", place: null }]);
 });
 
+/** An outage since 14:32, looked at again 8 s after `NOW`. */
+const NOW = Date.parse("2026-12-29T14:40:00.000Z");
+const OUTAGE = {
+  step: "network",
+  since: "2026-12-29T14:32:00.000Z",
+  message: `${SERVER} does not answer (ECONNREFUSED).`,
+  outage: true,
+} as const;
+const DOWN: ServerEntry["link"] = {
+  lastSeen: "2026-12-29T14:31:00.000Z",
+  problem: OUTAGE,
+  nextTry: new Date(NOW + 8_000).toISOString(),
+  paused: null,
+};
+
 test("each problem of a server says what to do about it", async () => {
-  const s = await servers({});
-  const show = (state: (typeof SHOP)["state"], more: object = {}) =>
+  const clock = manualTimers();
+  let now = NOW;
+  const s = await servers({}, { timers: clock.timers, now: () => now });
+  const show = (state: ServerEntry["state"], more: Partial<ServerEntry> = {}) =>
     s.deliver({
       type: "places",
       report: placesOf({ servers: [{ ...SHOP, state, ...more }] }),
     });
-  await show({ is: "away" });
-  expect(s.text()).toContain("Does not answer. It is tried again automatically.");
-  expect(s.q(".od-place-project")).toBeNull();
-  s.button("Try design.example.com now").click();
+  await show({ is: "away" }, { link: DOWN });
+  expect(s.text()).toContain("The server does not answer. It may be off, or on a network");
+  // How it failed is for who looks for it, not the main sentence.
+  expect(s.text()).not.toContain("ECONNREFUSED");
+  expect(s.text()).toContain(`Last connected ${timeAt(Date.parse(DOWN.lastSeen!))}`);
+  expect(s.text()).toContain("Next try in 8 s");
+  now += 3_000;
+  clock.advance(1_000);
+  await settle();
+  expect(s.text()).toContain("Next try in 5 s");
+  expect(s.q(".od-settings-content [role=status], .od-settings-content [aria-live]")?.textContent)
+    // Nothing counts down aloud.
+    .not.toContain("Next try");
+  expect(s.q(".od-place-project") === null).toBe(true);
+  s.button("Retry design.example.com now").click();
   expect(s.asked()).toEqual([{ type: "server-look", origin: SERVER }]);
-  await show({ is: "away" }, { busy: true });
-  expect(s.button("Try design.example.com now").textContent).toBe("Trying…");
+  await show({ is: "away" }, { busy: true, link: { ...DOWN, nextTry: null } });
+  expect(s.button("Retry design.example.com now").textContent).toBe("Trying…");
+  expect(s.text()).toContain("Trying now…");
+  await show({ is: "away" }, { link: { ...DOWN, problem: { ...OUTAGE, step: "server" } } });
+  expect(s.text()).toContain("The server is there, but it cannot answer now.");
+  await show({ is: "signed-out", ended: true });
+  expect(s.text()).toContain("Your access ended. Ask the owner of the server for a new code");
+  expect(s.button("Sign in to design.example.com").textContent).toBe("Sign in again");
+  expect(s.q(".od-place-project") === null).toBe(true);
+  // The person signed out: nothing ended by itself.
   await show({ is: "signed-out" });
-  expect(s.text()).toContain("Your access ended. Sign in with a new code to go on.");
-  expect(s.q(".od-place-project")).toBeNull();
-  await show({ is: "refused", message: "The server cannot be used: update it." });
-  expect(s.text()).toContain("The server cannot be used: update it.");
-  expect(s.button("Try design.example.com now")).toBeDefined();
+  expect(s.text()).toContain("You are not signed in here.");
+  expect(s.text()).not.toContain("ended");
+  const { outage: _, ...problem } = OUTAGE;
+  const message = "The server cannot be used: update it.";
+  await show(
+    { is: "refused", message },
+    { link: { ...DOWN, problem: { ...problem, step: "server", message } } },
+  );
+  expect(s.text()).toContain(message);
+  expect(s.button("Retry design.example.com now")).toBeDefined();
   await show({ is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" }, { projects: [] });
   expect(s.text()).toContain("No project yet: the owner of the server gives the access");
+});
+
+/** The names of the actions on the server, once its menu is open. */
+async function actionsOf(s: Awaited<ReturnType<typeof servers>>) {
+  s.button("Actions on design.example.com").click();
+  await settle();
+  return [...s.container.querySelectorAll(".od-option")].map((one) => one.textContent);
+}
+
+test("reconnecting is paused from the menu while there is a problem, and resumed in one press", async () => {
+  const down = { ...SHOP, state: { is: "away" }, link: DOWN } as const;
+  const s = await servers({ servers: [down] }, { now: () => NOW });
+  expect(await actionsOf(s)).toEqual([
+    "Pause reconnecting",
+    "Copy address",
+    "Sign out…",
+    "Forget on this device…",
+  ]);
+  s.q('.od-option[data-value="pause"]')!.click();
+  await settle();
+  expect(s.asked()).toEqual([{ type: "server-pause", origin: SERVER }]);
+  const paused = { ...DOWN, nextTry: null, paused: "2026-12-29T14:41:00.000Z" };
+  await s.deliver({
+    type: "places",
+    report: placesOf({ servers: [{ ...down, link: paused }] }),
+  });
+  expect(s.text()).toContain("Reconnecting is paused, until you resume it or agentdesign starts");
+  expect(s.text()).not.toContain("does not answer");
+  expect(s.text()).not.toContain("Next try");
+  expect(await actionsOf(s)).not.toContain("Pause reconnecting");
+  s.button("Resume reconnecting to design.example.com").click();
+  expect(s.asked().at(-1)).toEqual({ type: "server-look", origin: SERVER });
+});
+
+test("signing out is asked first, with the designs that may have what the server has not", async () => {
+  const s = await servers({ servers: [SHOP] });
+  const tabs = TABS.report.tabs.map((tab) => Object.assign({}, tab, { unsaved: true }));
+  await s.deliver({ ...TABS, report: { ...TABS.report, tabs } });
+  s.sent.length = 0;
+  // Connected, there is nothing to pause.
+  expect(await actionsOf(s)).not.toContain("Pause reconnecting");
+  s.q('.od-option[data-value="sign-out"]')!.click();
+  await settle();
+  const said = s.dialog()?.textContent;
+  expect(said).toContain("Sign out of design.example.com?");
+  expect(said).toContain("keeps the address");
+  expect(said).toContain("Forma Studio closes in this window.");
+  expect(said).toContain("Forma Studio has changes the server may not have.");
+  expect(said).not.toContain("Traverse");
+  expect(said).toContain("its agents go on");
+  expect(s.asked()).toEqual([]);
+  s.inDialog("Sign out").click();
+  expect(s.asked()).toEqual([{ type: "sign-out", origin: SERVER }]);
+});
+
+test("asked for from a canvas, Settings open on that server", async () => {
+  const s = await open();
+  await s.deliver({ type: "settings", settings: null });
+  await s.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
+  await s.deliver({ type: "settings", settings: { appearance: "system" }, server: SERVER });
+  expect(s.container.ownerDocument.activeElement?.getAttribute("aria-label")).toBe(
+    "design.example.com",
+  );
 });
 
 test("a project opens at once: nothing of this machine closes or ends for it", async () => {
@@ -259,7 +368,7 @@ test("a project opens at once: nothing of this machine closes or ends for it", a
   expect(s.asked()).toEqual([{ type: "place-open", place: { origin: SERVER, project: "5a0b" } }]);
 });
 
-test("removing a server is asked first", async () => {
+test("forgetting a server is asked first", async () => {
   const s = await servers({ servers: [SHOP], here: "5a0b" });
   await s.deliver(TABS);
   s.sent.length = 0;
@@ -267,17 +376,18 @@ test("removing a server is asked first", async () => {
   await settle();
   s.q('.od-option[data-value="remove"]')!.click();
   await settle();
-  expect(s.dialog()?.textContent).toContain("Remove design.example.com?");
+  expect(s.dialog()?.textContent).toContain("Forget design.example.com on this computer?");
+  expect(s.dialog()?.textContent).toContain("its agents go on");
   expect(s.dialog()?.textContent).toContain("Home goes back to the designs of this computer.");
   // Its designs alone.
   expect(s.dialog()?.textContent).toContain("Forma Studio closes in this window.");
   expect(s.dialog()?.textContent).not.toContain("Traverse");
   expect(s.asked()).toEqual([]);
-  s.inDialog("Remove server").click();
+  s.inDialog("Forget server").click();
   expect(s.asked()).toEqual([{ type: "server-remove", origin: SERVER }]);
 });
 
-test("two designs of one name say their project before their server is removed", async () => {
+test("two designs of one name say their project before their server is forgotten", async () => {
   const s = await servers({ servers: [SHOP], here: "5a0b" });
   const tab = TABS.report.tabs.find(({ source }) => source?.origin === SERVER);
   const bank = { ...tab!, id: 90, source: { ...tab!.source!, project: "ba4c", name: "Bank" } };
@@ -503,4 +613,10 @@ test("a dialog goes when the window has to sign in: the keys are for that", asyn
   });
   field.dispatchEvent(press as unknown as Event);
   expect(press.defaultPrevented).toBe(false);
+});
+
+test("a server the person named has its name beside its address", async () => {
+  const s = await servers({ servers: [{ ...SHOP, label: "Studio" }] });
+  const titles = [...s.container.querySelectorAll(".od-place h3")].map((one) => one.textContent);
+  expect(titles).toContain("Studio · design.example.com");
 });

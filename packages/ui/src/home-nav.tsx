@@ -9,6 +9,7 @@ import {
 import type { ReadonlySignal } from "@preact/signals";
 import {
   ChevronDown,
+  CirclePlay,
   Ellipsis,
   Folder,
   FolderOpen,
@@ -29,6 +30,7 @@ import {
   environmentsOf,
   hasEnvironments,
   isPlace,
+  isSignedOut,
   placeTitle,
 } from "./environments.ts";
 import type { HomePlaces } from "./home-place.tsx";
@@ -177,7 +179,7 @@ function EnvironmentItem(props: {
     root.current?.querySelector<HTMLElement>(".od-env-head .od-ui-button")?.focus();
   };
   const mark = (next: Partial<EnvironmentMark>) => go.mark(origin, { label, pinned, ...next });
-  const isOut = availability.is === "signed-out";
+  const isOut = isSignedOut(availability);
   const options: (Option & { value: EnvironmentAction })[] = [];
   if (environment.kept) {
     // Neither is of the server: another device of the person has its own.
@@ -196,6 +198,8 @@ function EnvironmentItem(props: {
   }
   if (origin !== null) {
     if (isOut) options.push({ value: "sign-in", label: "Sign in…", icon: LogIn, starts: true });
+    else if (availability.is === "paused")
+      options.push({ value: "look", label: "Resume", icon: CirclePlay, starts: true });
     else options.push({ value: "look", label: "Try now", icon: RefreshCw, starts: true });
     options.push({ value: "settings", label: "Server settings", icon: Settings });
   }

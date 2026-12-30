@@ -105,3 +105,22 @@ test("a name that cannot be one is none, and takes no server with it", async () 
   expect(store.servers).toEqual([{ origin: HOME, projects: [], ...NO_MARK }]);
   expect(store.machine).toEqual(NO_MARK);
 });
+
+test("when a server was last there is kept, and one kept before that was written is read as it was", async () => {
+  const store = createPlacesStore(path);
+  const seen = "2026-12-29T14:31:00.000Z";
+  store.keep({ origin: HOME, projects: [shop], seen });
+  store.keep({ origin: LAB, projects: [] });
+  expect(createPlacesStore(path).servers).toEqual([
+    { origin: HOME, projects: [shop], seen, ...NO_MARK },
+    { origin: LAB, projects: [], ...NO_MARK },
+  ]);
+  // What is no time takes nothing else with it.
+  const text = await fs.readFile(path, "utf8");
+  await fs.writeFile(path, text.replace(seen, "yesterday"));
+  expect(createPlacesStore(path).servers[0]).toEqual({
+    origin: HOME,
+    projects: [shop],
+    ...NO_MARK,
+  });
+});

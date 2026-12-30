@@ -19,7 +19,7 @@ import {
 import { describe, expect, test } from "bun:test";
 import type { Measure } from "../src/boxes.ts";
 import { EXPLAIN_AFTER_MS, FILES_EVERY_MS, startBrowserView } from "../src/browser.ts";
-import { QUIET_LINK_MS } from "../src/following.ts";
+import { BRIEF_OUTAGE_MS, QUIET_LINK_MS } from "../src/following.ts";
 import { createEditor } from "../src/editor.ts";
 import { THUMBNAIL_AGAIN_MS } from "../src/home.tsx";
 import { editor, manualTimers, page, settle } from "./helpers.ts";
@@ -281,6 +281,8 @@ function visit(
     },
     status: () => shownIn(".od-status"),
     notice: () => shownIn(".od-notice"),
+    connection: () => query(".od-connection-text")?.textContent ?? null,
+    said: () => query('.od-connection-area [role="status"]')?.textContent,
     tabs: () => [...container.querySelectorAll(".od-tab-label")].map((label) => label.textContent),
     active: () => query('.od-tab[data-active="true"]')?.textContent,
     texts: () =>
@@ -512,22 +514,40 @@ describe("what the page is told and tells", () => {
   test("a link that is down is said once it lasts, and what ends is explained", async () => {
     const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
     const link = v.link("card");
-    expect(v.notice()).toBeNull();
+    expect(v.connection()).toBeNull();
     v.clock.advance(QUIET_LINK_MS);
-    expect(v.notice()).toBe("Opening card…");
+    await settle();
+    expect(v.connection()).toBe("Opening card…");
     link.read();
-    expect(v.notice()).toBeNull();
+    await settle();
+    expect(v.connection()).toBeNull();
     link.become({ state: "connecting" });
+    v.clock.advance(BRIEF_OUTAGE_MS - 1);
     link.become({ state: "live" });
-    v.clock.advance(QUIET_LINK_MS);
-    expect(v.notice()).toBeNull();
+    v.clock.advance(BRIEF_OUTAGE_MS);
+    await settle();
+    expect(v.connection()).toBeNull();
+    expect(v.said()).toBe("");
     link.become({ state: "connecting" });
-    v.clock.advance(QUIET_LINK_MS);
-    expect(v.notice()).toContain("The link to the server is down");
+    v.clock.advance(BRIEF_OUTAGE_MS);
+    await settle();
+    expect(v.connection()).toContain("Reconnecting to 127.0.0.1:7431…");
+    // One notice: no bar takes room from the canvas for the same thing.
+    expect([v.notice(), v.status()]).toEqual([null, null]);
     expect(v.texts()).toEqual(["Hello"]);
     link.become({ state: "live" });
-    expect(v.notice()).toBeNull();
+    await settle();
+    expect(v.connection()).toBeNull();
+    expect(v.said()).toBe("Connected again: the design is up to date.");
 
+    // Taken back from the person, in a session that goes on: who can repair it, and no word of the code.
+    link.become({ state: "failed", reason: "access-ended", message: "It ended." });
+    await settle();
+    expect(v.status()).toBe(
+      "You no longer have access to card. The owner of the server can give it back. " +
+        "What shows here is how it was then.",
+    );
+    expect(v.connection()).toBeNull();
     link.become({ state: "failed", reason: "cannot-open", message: "It is no design." });
     expect(v.status()).toBe("card is no longer followed (cannot-open): It is no design.");
     await v.click(HOME_TAB);
@@ -545,23 +565,32 @@ describe("what the page is told and tells", () => {
     expect(v.tabs()).toEqual(["card"]);
   });
 
-  test("a link that is down says since when, and whether the server answers at all", async () => {
+  test("a link that is down says whether the design still shows, and the person may retry", async () => {
     const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
     const link = v.link("card");
     link.become({ state: "connecting", stuck: "link" });
     v.clock.advance(QUIET_LINK_MS);
-    expect(v.notice()).toBe("Could not reach the server to open card: trying again.");
+    await settle();
+    expect(v.connection()).toBe("Reconnecting to 127.0.0.1:7431…card opens once it answers.");
     link.become({ state: "connecting", stuck: "text" });
-    expect(v.notice()).toBe("The server answers, but does not give card: trying again.");
+    await settle();
+    expect(v.connection()).toContain("The server answers, but does not give the design yet.");
     link.read();
     link.become({ state: "connecting", stuck: "link" });
-    v.clock.advance(QUIET_LINK_MS);
-    const down = v.notice();
-    expect(down).toMatch(
-      /^The link to the server is down since .*\d\d.*: trying again\. card shows/,
-    );
-    link.become({ state: "connecting", stuck: "text" });
-    expect(v.notice()).toContain("The server answers, but has not given card as it is now since");
+    v.clock.advance(BRIEF_OUTAGE_MS);
+    await settle();
+    expect(v.connection()).toMatch(/card shows as it was on .*\d\d/);
+    // There is no screen of the servers in a browser.
+    const buttons = [...v.container.querySelectorAll(".od-connection button")];
+    expect(buttons.map((one) => one.textContent)).toEqual(["Retry now"]);
+    await v.click(".od-connection button");
+    expect(link.links).toEqual(["retry"]);
+    expect(v.query(".od-connection button")?.textContent).toBe("Trying…");
+    // It failed the same way: that is no news, and it may be asked again.
+    v.clock.advance(1_500);
+    await settle();
+    await settle();
+    expect(v.query(".od-connection button")?.textContent).toBe("Retry now");
   });
 
   test("with a network again, every design is asked for at once, though its link seems fine", async () => {

@@ -82,14 +82,15 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - **An agent of this machine is told nothing of a design elsewhere**: while one shows, no local document is the active one, as
   when Home shows.
 - **What one place lacks stops that place alone.** An outage is said on its own tabs. When its access is asked again, its designs are
-  hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them. Signing out or removing a server closes its tabs alone; one that cannot be
-  saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
+  hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them,
+  and an access that ended or was taken back never becomes one again. Signing out or forgetting a server closes its tabs alone, voids the
+  codes still on their way there, and touches nothing on the server; one tab that cannot be saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
 - **Home has the environments beside what it lists**, once there is a server: this machine and each server, how it is, its
   projects. What the person calls one, and whether it is pinned, is of this device (`places.json`), is told to no server and goes with
-  it. A search asks every place what it has (`place-lists.ts`) only while something is typed: through its link if the window has the place,
-  else by a request with no socket, a few at a time for each server. What was not searched is named with why: "no result" is never said of it. A
+  it: forgetting a server forgets them, signing out of it does not. How each is has the words of Settings, from the same report. A search asks every place what it has (`place-lists.ts`) only while something is typed: through its link if the window has the place,
+  else by a request with no socket, a few at a time for each server, and never of one the person paused. What was not searched is named with why: "no result" is never said of it. A
   design found opens in its own place, and Home goes on listing what it did, unless its server asks who the person is or does not answer:
-  one that is away opens nothing later.
+  one that is away or paused opens nothing later.
 - **What a place listed is kept in memory alone, never on the disk**, with the thumbnails Home drew: these are designs of other
   people's servers. While a server is away, Home shows them, each picture with when it was last seen; at a start with no network it has
   none, and says so. At most 64 MB of thumbnails (2 MB each) and 20,000 designs, all places together. All of it goes at sign-out, with the server, when a
@@ -126,6 +127,18 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   offers those it has: a remote project has only `open` and `new`.
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
   the rest is tested without it.
+
+### What is said of a connection
+- **The canvas says it once** (`link-notice.ts`, `connection-notice.tsx`), over the design, taking no room and no focus: Reconnecting,
+  then Catching up until the design is as on the server and the server has what the person did. An interruption under
+  `BRIEF_OUTAGE_MS` is not said. A pause, and what somebody has to repair, are said at once. A sign-in asked, or a design that is over, has
+  its own words and no such notice. A screen reader hears each kind once and the return, never a try.
+- **The page knows its design, the main process its server**: `PlaceConnection` gives the page the second, with no address but the host.
+  Where there is a screen of the servers, the notice opens it (`details`), unless the server is there and only the design's own link is not.
+- **Settings say when the server was last there** (`seen` in `places.json`), when it is asked next, why in plain words, and one thing to do.
+- **A pause is of one server**, offered while it has a problem. Nothing of it is asked by itself then, not when the machine wakes nor when
+  the network is back; its tabs and what was not sent stay. Retry, Resume, a sign-in, or opening a project of it from Home ends it. It is in
+  memory alone, so the app asks every server when it starts. Other servers, this machine and every agent go on.
 
 ## Reviewing what agents did
 The Agents panel shows, for the design in front, each agent's changes by board and by request (`agent-review.tsx`). The

@@ -87,6 +87,8 @@ export type PageRequestsOptions = {
 const LEFT = "Its place was left.";
 /** Said until the server is back. */
 export const NO_ANSWER = "agentdesign's server does not answer.";
+/** The same of a server the person has asked no more. */
+export const PAUSED = "Reconnecting to its server is paused: resume it in Settings.";
 /** `what` it is about, as in "This server does not …". */
 const absent = (what: string, remote: boolean) =>
   remote
