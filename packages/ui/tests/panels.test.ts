@@ -18,13 +18,16 @@ function mountShell() {
   const host = signal<PanelHost | null>(p.host);
   const canvas = window.document.createElement("div") as unknown as HTMLElement;
   render(h(Shell, { layout, host, canvas, toolbar: toolbarHost() }), container);
-  const key = (target: Element, name: string, shiftKey = false) =>
+  /** False once the page took it. */
+  const key = (target: Element, name: string, shiftKey = false, more: KeyboardEventInit = {}) =>
     target.dispatchEvent(
       new window.KeyboardEvent("keydown", {
         key: name,
         shiftKey,
         bubbles: true,
-      }) as unknown as Event,
+        cancelable: true,
+        ...more,
+      } as object) as unknown as Event,
     );
   return { container, layout, canvas, key };
 }
@@ -77,6 +80,26 @@ describe("shell", () => {
     await settle();
     expect(m.layout.left.width.value).toBe(PANEL_MIN_WIDTH);
     expect(splitter().getAttribute("aria-valuenow")).toBe(`${PANEL_MIN_WIDTH}`);
+  });
+
+  test("Alt and an arrow go back and forward, whichever of the two has the focus (#111)", async () => {
+    const m = mountShell();
+    await settle();
+    const reached: string[] = [];
+    m.container.addEventListener("keydown", (event) => reached.push(event.key));
+    const tab = m.container.querySelector('.od-panel-tab[data-panel-tab="design"]')!;
+    const targets = [tab, ...m.container.querySelectorAll(".od-splitter")];
+    expect(targets).toHaveLength(3);
+    for (const target of targets) {
+      for (const held of ["altKey", "ctrlKey", "metaKey"]) {
+        expect(m.key(target, "ArrowLeft", false, { [held]: true })).toBe(true);
+      }
+    }
+    await settle();
+    expect(reached).toHaveLength(9);
+    expect(tab.getAttribute("aria-selected")).toBe("true");
+    expect(m.layout.left.width.value).toBe(PANEL_DEFAULT_WIDTHS.left);
+    expect(m.layout.right.width.value).toBe(PANEL_DEFAULT_WIDTHS.right);
   });
 
   test("a collapsed panel keeps only its toggle, and opens back as it was", async () => {

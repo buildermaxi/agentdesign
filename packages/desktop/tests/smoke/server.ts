@@ -5,7 +5,7 @@
 
 import { getPages, openDocument } from "@opendesign/core";
 import { createHostClient, type HostClient, type HostIdentity } from "@opendesign/server";
-import { app } from "electron";
+import { app, Menu } from "electron";
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
@@ -300,6 +300,10 @@ export async function joinedChecks(
       assert(await running.openPath(path), "open failed");
       await waitFor("the design in the window", async () =>
         (await snapshot(running)).nodes.length > 0 ? true : undefined,
+      );
+      // Home showed first, though nobody asked for it (#111).
+      await waitFor("Back, to Home", async () =>
+        Menu.getApplicationMenu()?.getMenuItemById("back")?.enabled === true ? true : undefined,
       );
       // Only its folder is served: a file elsewhere is refused in words, not opened by the window.
       assertEqual(await running.openPath(fixture), false, "a file out of its folder");
