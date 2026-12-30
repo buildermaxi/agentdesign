@@ -23,6 +23,7 @@ import {
   type FileMeasurements,
   medianOpenings,
   type Opening,
+  openingFailures,
   openingTable,
   overBudget,
   parseBudgets,
@@ -105,7 +106,12 @@ async function measure(scratch: string, opens: number | undefined): Promise<Perf
     // oxlint-disable-next-line no-await-in-loop -- one app at a time, see above
     const code = await runElectron(
       "perf.mjs",
-      [`--file=${name}`, `--out=${out}`, ...(opens === undefined ? [] : ["--open-only"])],
+      [
+        `--file=${name}`,
+        `--out=${out}`,
+        `--folder=${scratch}`,
+        ...(opens === undefined ? [] : ["--open-only"]),
+      ],
       SCREEN,
     );
     if (code !== 0) {
@@ -184,16 +190,9 @@ async function main(): Promise<number> {
     const openings = medianOpenings(run.opens);
     if (openings.length === 0) return 1;
     console.log(openingTable(openings, budgets));
-    let over = false;
-    for (const { file, values } of openings) {
-      for (const [measurement, { median }] of Object.entries(values)) {
-        const budget = budgets[file]?.[measurement];
-        if (budget === undefined || median <= budget) continue;
-        over = true;
-        console.error(`✗ ${file}: the median ${measurement} is ${median}, above ${budget}.`);
-      }
-    }
-    return over || run.failures.length > 0 ? 1 : 0;
+    const problems = openingFailures(openings, budgets);
+    for (const problem of problems) console.error(`✗ ${problem}`);
+    return problems.length > 0 || run.failures.length > 0 ? 1 : 0;
   }
   if (process.argv.includes("--write-missing-budgets")) {
     budgets = withMissing(budgets, budgetsFrom(run.files));

@@ -270,6 +270,22 @@ export function medianOpenings(opens: readonly { file: string; open: Opening }[]
   });
 }
 
+/** Why openings do not pass: a median above its budget, or a cost that has none. */
+export function openingFailures(openings: readonly Openings[], budgets: Budgets): string[] {
+  return openings.flatMap(({ file, values }) =>
+    ["open.loadedMs", "open.paintedMs"].flatMap((name) => {
+      const { median } = values[name]!;
+      const budget = budgets[file]?.[name];
+      if (budget === undefined) {
+        return `${file}: ${name} has no budget (run without --opens, with --write-missing-budgets).`;
+      }
+      return median > budget
+        ? `${file}: the median ${name} is ${median}, above its budget of ${budget}.`
+        : [];
+    }),
+  );
+}
+
 /** The rows of `openingTable`: what happens, in its order, then the two costs that have a budget. */
 const OPENING_ROWS: readonly (readonly [name: string, label: string])[] = [
   ["loadMs", "file load"],

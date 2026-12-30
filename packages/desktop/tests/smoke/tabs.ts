@@ -482,6 +482,13 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
       const ready = () =>
         waitFor("a page that waits", async () => waiting().find((page) => !page.isLoading()));
       const page = await ready();
+      /** The keys go to the page the window shows, and stay there. */
+      const hasKeys = async (what: string) => {
+        const focused = () => running.page.executeJavaScript("document.hasFocus()");
+        await waitFor(`the keys ${what}`, async () => ((await focused()) ? true : undefined));
+        assertEqual(webContents.getFocusedWebContents()?.id, running.page.id, `the keys ${what}`);
+      };
+      await hasKeys("on Home, once a page waits");
       await restoringSize(running, async () => {
         // It began to load in a window of another size.
         await resizeContent(running, 1000, 600);
@@ -497,6 +504,22 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
       assertEqual(waiting().length, 1, "pages that wait on Home");
       tabs.activate(tab(0).id);
       await waitFor("the page to go", async () => (waiting().length === 0 ? true : undefined));
+      // No page waits behind a document: this one starts to load as its file is opened.
+      assert(await tabs.open(paths[1] as string), "open failed");
+      await hasKeys("in a design opened from another");
+      assert(await closeAll(running), "close was refused");
+      const crashed = await ready();
+      const gone = new Promise<void>((resolve) => {
+        crashed.once("render-process-gone", () => resolve());
+      });
+      crashed.forcefullyCrashRenderer();
+      await gone;
+      await hasKeys("on Home, once that page crashed");
+      assert(await tabs.open(paths[0] as string), "open failed");
+      assert(tabs.active?.page.contents.id !== crashed.id, "the tab has the page that crashed");
+      await waitForCamera(running, "at rest");
+      await hasKeys("in the page that replaced it");
+      assertEqual(waiting().length, 0, "pages left by the crash");
       assert(await closeAll(running), "close was refused");
     },
   );

@@ -4,8 +4,9 @@ import {
   type FileMeasurements,
   flatten,
   medianOpenings,
-  openingTable,
+  openingFailures,
   openingOf,
+  openingTable,
   overBudget,
   parseBudgets,
   table,
@@ -227,5 +228,23 @@ describe("perf report", () => {
       [250, 350, 300].map((painted) => ({ file: "a", open: openingOf({ ...OPENING, painted }) })),
     );
     expect(openingTable(openings, {})).toContain("| open.paintedMs, all of it | 300 (250–350) |");
+  });
+
+  test("openings fail on a median above its budget, and on a cost that has none", () => {
+    const openings = medianOpenings([{ file: "a", open: openingOf(OPENING) }]);
+    const enough = { "open.loadedMs": 212, "open.paintedMs": 283 };
+    expect(openingFailures(openings, { a: enough })).toEqual([]);
+    expect(openingFailures(openings, { a: { ...enough, "open.paintedMs": 224 } })).toEqual([
+      "a: the median open.paintedMs is 282.9, above its budget of 224.",
+    ]);
+    const why = "has no budget (run without --opens, with --write-missing-budgets).";
+    // The phases have none, and need none.
+    expect(openingFailures(openings, { a: { "open.loadedMs": 212 } })).toEqual([
+      `a: open.paintedMs ${why}`,
+    ]);
+    expect(openingFailures(openings, {})).toEqual([
+      `a: open.loadedMs ${why}`,
+      `a: open.paintedMs ${why}`,
+    ]);
   });
 });

@@ -374,8 +374,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   };
   type Receive = (message: RendererMessage) => void;
 
-  /** Starts listening to the page `contents`. `receive`: what of its messages is not every page's. */
-  function addPage(contents: WebContents, url: string, own: Receive): Page {
+  /**
+   * Starts listening to the page `contents`, loaded again after a crash if `again` says so. `own`: what of
+   * its messages is not every page's.
+   */
+  function addPage(contents: WebContents, url: string, again: () => boolean, own: Receive): Page {
     const channel = createPageChannel(
       (message) => {
         if (contents.isDestroyed() || contents.isCrashed()) return false;
@@ -398,7 +401,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     channel.tell({ type: "notice", message: told.notice });
     channel.tell({ type: "fonts", faces: told.fonts });
     channel.tell({ type: "unavailable", actions: told.unavailable });
-    guardPage(contents, url, () => {
+    guardPage(contents, url, again, () => {
       channel.gone();
       links.close();
     });
@@ -474,7 +477,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** A page of a document, which starts to load. */
   function loadDocumentPage(): LoadingPage {
-    const view = new WebContentsView({ webPreferences });
+    // It loads behind what the window shows, which has the keys: `focusShown` gives them to it later.
+    const view = new WebContentsView({
+      webPreferences: { ...webPreferences, focusOnNavigation: false },
+    });
     const contents = view.webContents;
     view.setBackgroundColor(windowColor());
     view.setVisible(false);
@@ -482,7 +488,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     window.contentView.addChildView(view);
     let at = "";
     let onState: ((state: TabState) => void) | null = null;
-    const page = addPage(contents, DOCUMENT_URL, (message) => {
+    // One that waits for its tab is replaced: loaded again, it would take the keys from what shows.
+    const hasTab = () => at !== "";
+    const page = addPage(contents, DOCUMENT_URL, hasTab, (message) => {
       switch (message.type) {
         case "ready":
           // A page loaded again shows no panel.
@@ -565,7 +573,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     return { page, settle, release, report, withdraw, destroy };
   }
 
-  const windowPage = addPage(windowContents, RENDERER_URL, (message) => {
+  const windowPage = addPage(windowContents, RENDERER_URL, always, (message) => {
     switch (message.type) {
       case "ready":
         // A page loaded again has no field left.
@@ -1399,6 +1407,9 @@ function titleOf(tab: Tab | null): string {
   return tab === null ? "agentdesign" : `${basename(tab.path)} — agentdesign`;
 }
 
+/** The window's own page is loaded again after a crash, whatever it shows. */
+const always = () => true;
+
 /** The window's color in the system's appearance now. */
 function windowColor(): string {
   return nativeTheme.shouldUseDarkColors ? WINDOW_COLORS.dark : WINDOW_COLORS.light;
@@ -1406,9 +1417,14 @@ function windowColor(): string {
 
 /**
  * Keeps a page of the renderer on its own files: it never navigates, opens no window, and is
- * loaded again after a crash.
+ * loaded again after a crash, if `again` says so.
  */
-function guardPage(contents: WebContents, url: string, onGone: () => void): void {
+function guardPage(
+  contents: WebContents,
+  url: string,
+  again: () => boolean,
+  onGone: () => void,
+): void {
   contents.on("will-navigate", (event) => event.preventDefault());
   contents.on("will-frame-navigate", (event) => event.preventDefault());
   contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -1426,7 +1442,7 @@ function guardPage(contents: WebContents, url: string, onGone: () => void): void
   });
   contents.on("render-process-gone", () => {
     onGone();
-    if (crashReloads < MAX_CRASH_RELOADS && !contents.isDestroyed()) {
+    if (again() && crashReloads < MAX_CRASH_RELOADS && !contents.isDestroyed()) {
       crashReloads++;
       void contents.loadURL(url).catch(() => undefined);
     }

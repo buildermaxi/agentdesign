@@ -1,6 +1,7 @@
 // The perf measurements, in real Electron: `bun run perf` runs this entry once per test file, each in
 // a fresh app, with `--file=<name>` (one of `PERF_FILES`) and `--out=<path>`, where it writes what it
-// measured as JSON (`FileMeasurements`, or only its `Opening` with `--open-only`). It starts the app through `startApp`, as the smoke test
+// measured as JSON (`FileMeasurements`, or only its `Opening` with `--open-only`). All it writes goes in
+// `--folder`, deleted by who gave it: Electron still writes in its data as it ends. It starts the app through `startApp`, as the smoke test
 // does, opens the generated file as an agent would, and drives the window and the MCP server.
 //
 // Times are milliseconds. A time measured from the main process to the renderer reads both clocks
@@ -16,8 +17,7 @@ import {
 import { PERF_FILES, perfDocument } from "@opendesign/core/testing";
 import { app, ipcMain, Menu, session, webContents } from "electron";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
@@ -770,8 +770,10 @@ async function run(): Promise<boolean> {
   }
   const name = argument("file");
   if (name === undefined) throw new Error("No --file.");
+  const within = argument("folder");
+  if (within === undefined) throw new Error("No --folder.");
   // Synchronous until `startApp`: it must run before the app is ready.
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), "opendesign-perf-")));
+  const folder = realpathSync(mkdtempSync(join(within, "app-")));
   const preload = join(folder, "frames.cjs");
   writeFileSync(preload, FRAMES_PRELOAD);
   // Before the app makes its first page.
@@ -799,7 +801,6 @@ async function run(): Promise<boolean> {
     await writeFile(out, `${JSON.stringify(measured, null, 2)}\n`);
   } finally {
     await running.tabs.prepareToQuit();
-    await rm(folder, { recursive: true, force: true });
   }
   return true;
 }
