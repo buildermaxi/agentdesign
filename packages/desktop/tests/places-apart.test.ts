@@ -186,6 +186,7 @@ function startWindow() {
       onChanged: () => undefined,
       onFailed: (place, message) => void said.push(`${nameOf(place)} ${message}`),
       report: (place, message) => void said.push(`${nameOf(place)} ${message}`),
+      tell: (place, message) => void said.push(`${nameOf(place)} ${message}`),
       withdraw: () => undefined,
     },
     leave: (leaving) => tabs.leaveAll(leaving),

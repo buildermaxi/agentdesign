@@ -381,6 +381,23 @@ export async function placesTogether(
     },
   );
 
+  await check("a tab closed for the person is told where they are, with whose it was", async () => {
+    await showTab(page, tabNamed("Shop"));
+    const design = running.tabs.list().find(({ path: at }) => at === file);
+    assert(design !== undefined, "the local design has no tab");
+    // As when another server takes its file. It was the only one of this machine, and Home is elsewhere.
+    assertEqual(running.places.home.at?.origin, shop.origin, "what Home lists");
+    local.tabs.closed(
+      { id: design.document, path: file },
+      "card.opendesign is open elsewhere now.",
+    );
+    const said = (await waitFor(
+      "the message",
+      async () => ((await running.page.executeJavaScript(STATUS)) as string | null) ?? undefined,
+    )) as string;
+    assertEqual(said, `${THIS}: card.opendesign is open elsewhere now.`, "what is said");
+  });
+
   await agent.close();
   assertEqual(local.link.now?.agents, agents, "this machine's server, all along");
   await check("Home is left on the Shop", async () => {

@@ -82,7 +82,7 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - **An agent of this machine is told nothing of a design elsewhere**: while one shows, no local document is the active one, as
   when Home shows.
 - **What one place lacks stops that place alone.** An outage is said on its own tabs. When its access is asked again, its designs are
-  hidden behind the question, below the tabs, which still work. Signing out or removing a server closes its tabs alone; one that cannot be
+  hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them. Signing out or removing a server closes its tabs alone; one that cannot be
   saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
 - **What is said of a server that cannot be used is the first step that fails**, in the order they are looked at: the
   network, what is in front of the server, the server itself (`AwayStep`), the access of the person, their project

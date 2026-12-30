@@ -356,6 +356,26 @@ describe("a paste on the canvas", () => {
     expect(message(e)).toBeNull();
   });
 
+  test("an image is not said to be missing while the server has not answered about the paste", async () => {
+    const link = { away: true };
+    const images: string[] = [];
+    const e = editorOn({}, { images, link });
+    await paste(e, { "text/html": `<img src="${ASSET}">` });
+    expect(message(e)).toBeNull();
+    // It comes back, with the image: it never lacked it.
+    link.away = false;
+    images.push(ASSET);
+    e.advance(1000);
+    await settle();
+    expect(message(e)).toBeNull();
+    link.away = true;
+    await paste(e, { "text/html": `<img src="${OTHER}">` });
+    link.away = false;
+    e.advance(1000);
+    await settle();
+    expect(message(e)?.lines).toHaveLength(1);
+  });
+
   test("what the selected frame cannot hold goes after it", async () => {
     const e = editorOn({ Line: { x: 60, y: 60, width: 30, height: 30 } });
     const line = e.run("createNode", { parent: e.ids.A, type: "Frame", tag: "p", name: "Line" });

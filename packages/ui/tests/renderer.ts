@@ -29,6 +29,8 @@ export function editorOn(
     blocks?: Record<string, Rect>;
     /** The images that load: happy-dom loads none. */
     images?: readonly string[];
+    /** While `away`, the server answers nothing about the changes. */
+    link?: { away: boolean };
   } = {},
 ) {
   const { window, container } = page();
@@ -55,7 +57,11 @@ export function editorOn(
   const names = new Map<string, string>();
   const clock = manualTimers();
   let time = 0;
-  const host = localHost(() => renderer, { now: () => time, timers: clock.timers });
+  const host = localHost(() => renderer, {
+    now: () => time,
+    timers: clock.timers,
+    link: options.link,
+  });
   const renderer: Renderer = startRenderer({
     bridge,
     container,

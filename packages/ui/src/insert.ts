@@ -14,6 +14,7 @@ import {
   type Tokens,
 } from "@opendesign/core";
 import { readPasted } from "./clipboard.ts";
+import type { HumanSession } from "./app.ts";
 import type { Editor, InsertedImage, InsertPlace } from "./editor.ts";
 
 /** What the canvas says about what was dropped or pasted on it (#171), until it is closed. */
@@ -24,7 +25,10 @@ export type CanvasMessage = {
 };
 
 /** The open document an insertion goes to: another one, or none, by the time it is ready drops it. */
-export type InsertTarget = { readonly session: { readonly document: Document }; editor: Editor };
+export type InsertTarget = {
+  readonly session: { readonly document: Document } & Pick<HumanSession, "opening">;
+  editor: Editor;
+};
 
 export type InserterHost = {
   /** The open document, the same object as long as it is open; `null` for none. */
@@ -49,6 +53,8 @@ export type Inserter = {
 
 /** How long an insertion takes before the canvas says that images are being added. */
 export const INSERT_WAIT_MS = 400;
+/** Between two looks at whether the server has what was pasted. */
+const ANSWER_LOOK_MS = 250;
 /** The most lines a message has: past them, it says how many more. */
 const MAX_LINES = 50;
 /** The most characters of an image's source a line quotes: a `data:` URL is its whole image. */
@@ -193,9 +199,16 @@ export function createInserter(host: InserterHost): Inserter {
     const sayChanges = () =>
       host.say(lines.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: capped(lines) });
     sayChanges();
-    // Only once it is in the design does its server give an image of it.
+    const isOver = () => insertion !== last || host.target() !== target;
+    // Only once it is in the design does its server give an image of it. While it is away, it gives none,
+    // which says nothing of its library.
+    while (target.session.opening()?.unanswered !== false) {
+      // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
+      await new Promise<void>((resolve) => host.timers.setTimeout(resolve, ANSWER_LOOK_MS));
+      if (isOver()) return;
+    }
     const missing = await target.editor.countMissingImages(nodeIds, new Set(added.values()));
-    if (missing === 0 || insertion !== last || host.target() !== target) return;
+    if (missing === 0 || isOver()) return;
     const [what, places] =
       missing === 1
         ? ["An image is", "its place is"]

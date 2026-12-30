@@ -75,6 +75,9 @@ export type Equipment = {
 
 type Told = {
   [K in keyof LinkEvents]: (place: Place, ...args: Parameters<LinkEvents[K]>) => void;
+} & {
+  /** What came of what the person did there, or of one of its tabs: they are told wherever they are. */
+  tell(place: Place, message: string): void;
 };
 
 export type PlacesOptions = {
@@ -244,7 +247,7 @@ export function createPlaces(options: PlacesOptions): Places {
       create: () => gear.requests.act("new", {}),
       leave: (document, discard) => gear.requests.leave(document, discard),
       quit: (discard) => link.quit(discard),
-      report: told.report,
+      report: heard((message) => events.tell(place, message)),
     };
     const remote = where === null ? null : elsewhere(where);
     const link: ServerLink = remote ?? options.local(place, told);

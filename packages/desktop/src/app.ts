@@ -744,6 +744,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     }
   }
 
+  /** The same of what the person did there: with no page of it left, on what shows, with where it was. */
+  function tellOf(place: Place, message: string): void {
+    const hasPage = windowPage.place === place || tabs.list().some((tab) => tab.place === place);
+    if (hasPage) return reportOf(place, message);
+    const source = sourceOf(place);
+    const machine = platform === "mac" ? "This Mac" : "This computer";
+    status(`${source === null ? machine : sourceText(source)}: ${message}`);
+  }
+
   // --- Settings -----------------------------------------------------------------------------------
 
   /** The Settings screen, while it shows: the window's own page has it, over the tab to go back to. */
@@ -1000,6 +1009,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       onChanged,
       onFailed,
       report: reportOf,
+      tell: tellOf,
       withdraw: takeAway,
     },
     leave: (left) => tabs.leaveAll(left),
@@ -1572,13 +1582,15 @@ async function askToJoin(
 function titleOf(tab: Tab<unknown, Place> | null): string {
   if (tab === null) return "agentdesign";
   const source = sourceOf(tab.place);
-  const of = source === null ? "" : ` — ${source.name}, on ${new URL(source.origin).host}`;
+  const of = source === null ? "" : ` — ${sourceText(source)}`;
   return `${basename(tab.path)}${of} — agentdesign`;
 }
 
 /** Where the designs of a place are, as its tabs say it; `null`: on this machine. */
 const sourceOf = ({ at, name }: Place): TabSource | null =>
   at === null ? null : { ...at, name: name ?? "A project" };
+
+const sourceText = ({ name, origin }: TabSource) => `${name}, on ${new URL(origin).host}`;
 
 /** Whether New makes a file there. */
 const makesIn = ({ link, at, account }: Place): boolean =>

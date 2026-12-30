@@ -149,6 +149,7 @@ function harness(first: RemoteAddress | string | null = null) {
       onChanged: (place, list) => void said.push(`${nameOf(place)} changed ${list}`),
       onFailed: (place, message) => void said.push(`${nameOf(place)} failed ${message}`),
       report: (place, message) => void said.push(`${nameOf(place)} report ${message}`),
+      tell: (place, message) => void said.push(`${nameOf(place)} tell ${message}`),
       withdraw: (place, message) => void said.push(`${nameOf(place)} withdraw ${message}`),
     },
     async leave(leaving) {
@@ -233,6 +234,19 @@ test("what a place that was left still says is heard by nobody", () => {
   expect(h.places.home.state).toEqual({ is: "connecting" });
   bank!.remote!.onAccount({ account: ann, project: "Bank", writes: false });
   expect(h.places.home.account).toEqual({ name: "Ann", project: "Bank", writes: false });
+});
+
+test("what came of what the person did in a place is told apart from what its link says", () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.said.length = 0;
+  // Its last tab may have gone with it: it is told all the same, where the person is.
+  h.places.local.report("The file is open elsewhere now: its tab closed.");
+  h.links[0]!.events.report("The server stopped.");
+  expect(h.said).toEqual([
+    "local tell The file is open elsewhere now: its tab closed.",
+    "local report The server stopped.",
+  ]);
 });
 
 test("another sign-in page in front of one place is said there alone", () => {
