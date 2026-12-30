@@ -29,6 +29,7 @@ import {
   check,
   closeAll,
   closeOthers,
+  goTo,
   live,
   newFile,
   openedDocument,
@@ -490,9 +491,11 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
           "document info",
         );
         assertEqual(info.appVersion, BUILD_VERSION, "the app's version, not Electron's");
+        await goTo(running, created);
         const made = serializeDocument(await openedDocument(running));
 
         assertEqual(output(await call("open_file", { path: other })), { path: other }, "open");
+        await goTo(running, other);
         assertEqual(
           serializeDocument(await openedDocument(running)),
           await readFile(other, "utf8"),
@@ -504,6 +507,7 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
         // Two are open: a call that names none of their nodes says which.
         assertEqual(failure(await call("get_tree")), "file-required", "no file given");
         assertEqual(output(await call("open_file", { path: created })), { path: created }, "back");
+        await goTo(running, created);
         const { pages } = output<{ pages: TreeEntry[] }>(
           await call("get_tree", { depth: 3, file: created }),
         );
@@ -543,6 +547,7 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
         /** A page and an artboard in the new file at `path`: their IDs. */
         const build = async (path: string) => {
           const { pageId } = output<{ pageId: string }>(await call("create_file", { path }));
+          await goTo(running, path);
           assert(await closeOthers(running), "close was refused");
           const { nodeId } = output<{ nodeId: string }>(
             await call("create_artboard", { pageId, name: "Board", width: 100, height: 100 }),
@@ -592,7 +597,8 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
         const other = join(folder, "reopened.opendesign");
         await writeFile(other, empty);
         output(await agent.call("open_file", { path: other }));
-        assertEqual(controller.path, other, "the file shown");
+        assert(running.tabs.at(other) !== undefined, "the other file has no tab");
+        assertEqual(controller.path, path, "the file shown");
         const info = output<{ document: { lastSave: unknown } }>(
           await agent.call("get_document_info", { file: path }),
         );

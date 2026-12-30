@@ -39,9 +39,8 @@ const native: NativeSide = {
     asked.push(`trash ${path}`);
     throw new Error("The Trash is full.");
   },
-  async show({ id, path }) {
-    asked.push(`show ${path}`);
-    app.shown(id);
+  async agentOpened({ path }) {
+    asked.push(`opened ${path}`);
   },
   settle: async () => null,
   resume: ({ path }) => void asked.push(`resume ${path}`),
@@ -80,7 +79,7 @@ test("the server starts, asks the window for what only it can do, and ends with 
   await fs.writeFile(path, newDocument().text);
   const agent = await connectAgent(`${started.origin}/mcp`, "tester");
   await agent.call("open_file", { path });
-  expect(asked).toEqual([`show ${path}`]);
+  expect(asked).toEqual([`opened ${path}`]);
   const info = await agent.call("get_document_info", {});
   expect(info.structuredContent).toMatchObject({ document: { path } });
   await agent.close();

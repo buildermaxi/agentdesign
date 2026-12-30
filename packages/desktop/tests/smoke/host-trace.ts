@@ -22,7 +22,7 @@ import {
   designPathFor,
   openZip,
 } from "@opendesign/server";
-import { assert, assertEqual, check, closeAll, waitFor } from "./harness.ts";
+import { assert, assertEqual, check, closeAll, goTo, waitFor } from "./harness.ts";
 
 /** The record has the reason of a refusal, not its words. */
 const stepped = (result: { ok: true } | { ok: false; reason: string }): HistoryStep =>
@@ -50,6 +50,7 @@ async function appHost(running: RunningApp, url: string, folder: string): Promis
     save: async (file) => (await opened(file).controller.flush()).ok,
     requestReached: (file, request) => opened(file).controller.host.requestReached(request),
     human: {
+      goTo: (file) => goTo(running, file),
       run: inside.human,
       undo: async (file) => stepped(await inside.undo(file)),
       redo: async (file) => stepped(await inside.redo(file)),
@@ -63,7 +64,8 @@ async function appHost(running: RunningApp, url: string, folder: string): Promis
       },
       close: (file) => tabs.close(opened(file).id),
       async exportBundle(file) {
-        assertEqual(tabs.active?.path, file, "the file shown, which Export Bundle is about");
+        // Export Bundle is about the file shown.
+        await goTo(running, file);
         await running.exportBundle();
         return bundlePathFor(file);
       },

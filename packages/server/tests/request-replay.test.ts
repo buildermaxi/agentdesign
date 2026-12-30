@@ -88,7 +88,7 @@ async function playOnApp(
         renderer: NO_RENDERS,
         shrink: nothing,
         trash: async () => {},
-        show: async () => {},
+        agentOpened: async () => {},
         settle: nothing,
         resume() {},
         closed() {},

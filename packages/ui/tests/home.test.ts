@@ -370,6 +370,32 @@ describe("the Home screen", () => {
     if (opened === null) expect(h.root()?.textContent).toContain("Drop an .opendesign file");
   });
 
+  test("the first file, an agent's say, leaves the keys on what does the same (#94)", async () => {
+    for (const [pressed, then] of [
+      ["New file", "New file"],
+      ["Open file", "Open file"],
+      ["Connect an agent…", null],
+    ] as const) {
+      const h = home();
+      /* oxlint-disable no-await-in-loop -- one Home after the other */
+      await h.report({ ...REPORT, projects: [] });
+      const first = [...h.container.querySelectorAll<HTMLElement>(".od-home-first button")];
+      first.find((button) => button.textContent === pressed)!.focus();
+      await h.report();
+      /* oxlint-enable no-await-in-loop */
+      expect(h.container.querySelector(".od-home-first")).toBeNull();
+      const { activeElement } = h.container.ownerDocument;
+      expect(activeElement).toBe(then === null ? h.root() : (h.button(then) ?? null));
+    }
+    // Elsewhere, the keys stay where they are.
+    const h = home();
+    await h.report({ ...REPORT, projects: [] });
+    const header = h.container.querySelector<HTMLElement>(".od-home-header button")!;
+    header.focus();
+    await h.report();
+    expect(h.container.ownerDocument.activeElement).toBe(header);
+  });
+
   test("Home is an action from a document only", async () => {
     const h = home();
     await settle();

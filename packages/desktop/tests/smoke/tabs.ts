@@ -489,6 +489,23 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
         assertEqual(webContents.getFocusedWebContents()?.id, running.page.id, `the keys ${what}`);
       };
       await hasKeys("on Home, once a page waits");
+      const state = await page.executeJavaScript("document.visibilityState");
+      assertEqual(state, "hidden", "the state of the page that waits");
+      // An agent's file has a page of its own, behind Home: the one that waits is for the person.
+      const theirs = join(inside, "from-an-agent.opendesign");
+      const agent = await connect(url, "opening-agent");
+      try {
+        output(await agent.call("create_file", { path: theirs }));
+        await waitFor("a tab for the agent's file", async () => tabs.at(theirs));
+      } finally {
+        await agent.close();
+      }
+      assertEqual(tabs.active, null, "the tab shown after the agent's opening");
+      assertEqual(
+        waiting().map(({ id }) => id),
+        [page.id],
+        "the pages that wait after the agent's opening",
+      );
       await restoringSize(running, async () => {
         // It began to load in a window of another size.
         await resizeContent(running, 1000, 600);
