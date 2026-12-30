@@ -312,8 +312,8 @@ test("what a link is for takes nothing off what the page said", async () => {
   v.server.session = null;
   v.links[0]!.become({ state: "failed", reason: "access-ended", message: "It ended." });
   await settle();
-  expect(v.text()).toContain("as Ann");
-  expect(v.problem()).toBe("Your session ended. Sign in again to go on.");
+  expect(v.gate()?.textContent).toContain("as Ann");
+  expect(v.problem()).toBe("Your session ended.");
 });
 
 test("a page with no link asks for a code or a token", async () => {
@@ -390,7 +390,10 @@ test("a session that ends is asked for again over the page, which goes on after"
   v.server.session = null;
   v.links[0]!.become({ state: "failed", reason: "access-ended", message: "It ended." });
   await settle();
-  expect(v.problem()).toBe("Your session ended. Sign in again to go on.");
+  expect(v.title()).toBe("Sign in again to design.example.com");
+  expect(v.problem()).toBe("Your session ended.");
+  // Nothing is reconnecting: somebody has to sign in.
+  expect(v.container.querySelector(".od-connection") === null).toBe(true);
   // The page behind takes nothing, and is still there.
   expect(v.container.querySelector(".od-stage")?.hasAttribute("inert")).toBe(true);
   expect(v.links).toHaveLength(1);

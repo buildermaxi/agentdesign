@@ -425,7 +425,7 @@ export async function returnToRemote(
     waitFor("that the server does not answer, in the window", async () => {
       // On the design in front, or in the place of Home's cards.
       const text = (await running.page.executeJavaScript(
-        `[...document.querySelectorAll(".od-home-away, .od-status")].map((one) => one.textContent).join()`,
+        `[...document.querySelectorAll(".od-home-away, .od-connection")].map((one) => one.textContent).join()`,
       )) as string;
       return text.includes(hostOf(place)) ? text : undefined;
     });

@@ -69,6 +69,7 @@ body::before,
 .od-tabs,
 .od-status,
 .od-notice,
+.od-connection-area,
 .od-sharing,
 .od-empty,
 .od-settings-area,
@@ -232,6 +233,67 @@ body::before {
   background: var(--od-ui-notice-surface);
   color: var(--od-ui-notice);
   white-space: pre-wrap;
+}
+
+/*
+ * What is said of the connection of the design shown (`connection-notice.tsx`): over the top of the canvas,
+ * and of the Library screen, so that nothing moves as it comes and goes.
+ */
+.od-connection-area {
+  position: absolute;
+  top: 14px;
+  z-index: 6;
+  display: flex;
+  justify-content: center;
+  padding: 0 12px;
+  pointer-events: none;
+}
+
+.od-connection {
+  box-sizing: border-box;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  max-width: 560px;
+  padding: 7px 8px 7px 14px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 14px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 24px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  pointer-events: auto;
+}
+
+.od-connection > .od-icon {
+  flex: none;
+  color: var(--od-ui-icon);
+}
+
+.od-connection[data-kind="unusable"] > .od-icon {
+  color: var(--od-ui-danger);
+}
+
+.od-connection-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.od-connection-text > p {
+  margin: 0;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+}
+
+.od-connection-text > .od-connection-title {
+  color: var(--od-ui-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.od-connection .od-ui-button {
+  height: 32px;
 }
 
 /* Who edits the design, and what of the person's it did not take (#267), under the notice. */

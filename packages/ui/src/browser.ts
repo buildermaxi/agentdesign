@@ -20,16 +20,17 @@ import { signal } from "@preact/signals";
 import { h, render } from "preact";
 import { type Renderer, type RendererOptions, startRenderer } from "./app.ts";
 import { readWork } from "./away-work.ts";
+import { ConnectionNotice } from "./connection-notice.tsx";
 import type { Capabilities } from "./capabilities.ts";
 import {
   copyText,
   type Following,
   followDocument,
-  lateness,
   NOT_SHARED,
   randomSuffix,
   trouble,
 } from "./following.ts";
+import { createShownLinkNotice, linkNotice } from "./link-notice.ts";
 import type { PageAccount } from "./home.tsx";
 import {
   describeMissing,
@@ -353,6 +354,14 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     if (client.status.state === "connecting") client.retry();
   }
 
+  /** All of them have one server. */
+  function retryAll(): void {
+    if (paused) return;
+    for (const tab of tabs) retryLink(tab);
+    options.onRefused?.();
+    if (active === null) void readFiles();
+  }
+
   let refusedTimer: unknown = null;
   /** Says that the access may have ended, and again as long as the link is down. */
   function refused(): void {
@@ -548,8 +557,18 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   function tellLink(): void {
     const following = active?.following;
     const name = active?.name ?? "";
-    const late = following === undefined ? null : lateness(following, name);
-    tell({ type: "notice", message: copied ?? late });
+    tell({ type: "notice", message: copied });
+    if (following === undefined) shownNotice.show(null, null, true);
+    else {
+      const notice = linkNotice(following, name, {
+        server: view.location.host,
+        // Who signs in again has all the page: nothing is reconnecting meanwhile.
+        is: paused ? "asks" : "there",
+        away: null,
+        trying: false,
+      });
+      shownNotice.show(String(active!.id), notice, following.link.is === "there");
+    }
     const said = following === undefined ? null : trouble(following, name);
     if (said !== null) tell({ type: "status", message: said });
     // Not of another document, whose word went with it.
@@ -558,6 +577,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   }
 
   let troubleTold: string | null = null;
+  const shownNotice = createShownLinkNotice();
 
   const sharing = signal<Sharing>(NOT_SHARED);
 
@@ -735,7 +755,10 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   }
   dom.addEventListener("visibilitychange", () => {
     lookAtTab();
-    if (dom.visibilityState !== "hidden" && active === null) void readFiles();
+    if (dom.visibilityState === "hidden") return;
+    // The machine may have slept: a link that is down need not wait for its turn.
+    if (!paused) for (const tab of tabs) if (tab.following.link.is === "down") retryLink(tab);
+    if (active === null) void readFiles();
   });
   view.addEventListener("focus", () => {
     // Another window, visible too, may have been the one looked at.
@@ -775,6 +798,11 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   const bar = dom.createElement("div");
   container.querySelector(".od-stage")?.before(bar);
   render(h(SharingBar, { sharing, actions: sharingActions }), bar);
+  const connectionArea = container.querySelector(".od-connection-area");
+  if (connectionArea !== null) {
+    const notice = { shown: shownNotice, retry: retryAll, details: null, timers };
+    render(h(ConnectionNotice, notice), connectionArea);
+  }
 
   const path = pathInAddress();
   const reopen = remembered();
@@ -811,6 +839,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     },
     pause() {
       paused = true;
+      tellLink();
       for (const { following } of tabs) following.shared.client.pause();
     },
   };

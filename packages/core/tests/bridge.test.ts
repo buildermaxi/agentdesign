@@ -80,9 +80,17 @@ const PLACES = {
       projects: [{ id: "5a0b", name: "Shop", writes: true }],
       state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
       busy: false,
+      link: { lastSeen: null, problem: null, nextTry: null, paused: null },
     },
   ],
 };
+const AWAY = {
+  step: "network",
+  since: "2026-12-29T14:32:00.000Z",
+  message: "It does not answer.",
+  outage: true,
+};
+const CONNECTION = { server: "design.example.com", is: "away", away: AWAY, trying: false };
 
 /** What is asked of the person for one place. */
 const ASKED = {
@@ -107,6 +115,9 @@ describe("parseMainMessage", () => {
     { type: "status", message: "Could not open" },
     { type: "notice", message: "The MCP server is off." },
     { type: "notice", message: null },
+    { type: "connection", connection: CONNECTION },
+    { type: "connection", connection: { ...CONNECTION, is: "paused", away: null } },
+    { type: "connection", connection: { ...CONNECTION, server: null, is: "there", away: null } },
     ...RENDERER_ACTIONS.map((action) => ({ type: "menu", action })),
     { type: "unavailable", actions: [] },
     { type: "unavailable", actions: ["copy-mcp-url"] },
@@ -227,6 +238,17 @@ describe("parseMainMessage", () => {
     { type: "sign-in", ask: { ...ASKED, origin: "file:///a" } },
     { type: "account" },
     { type: "account", account: { name: "Ann", project: "Shop" } },
+    { type: "connection" },
+    { type: "connection", connection: { ...CONNECTION, is: "slow" } },
+    { type: "connection", connection: { ...CONNECTION, trying: 1 } },
+    { type: "connection", connection: { ...CONNECTION, away: { ...AWAY, outage: "yes" } } },
+    { type: "connection", connection: { ...CONNECTION, token: "x" } },
+    { type: "sign-in", ask: { ...ASKED, why: "expired" } },
+    { type: "settings", settings: { appearance: "dark" }, server: "design.example.com" },
+    {
+      type: "places",
+      report: { ...PLACES, servers: [{ ...PLACES.servers[0], link: undefined }] },
+    },
     { type: "settings" },
     { type: "settings", settings: {} },
     { type: "settings", settings: { appearance: "sepia" } },
@@ -410,6 +432,10 @@ describe("parseRendererMessage", () => {
     { type: "place-copy", what: { origin: SERVER } },
     { type: "server-guide" },
     { type: "server-look", origin: SERVER },
+    { type: "server-pause", origin: SERVER },
+    { type: "reconnect" },
+    { type: "connection-details" },
+    { type: "online" },
     { type: "server-remove", origin: `${SERVER}:8443` },
     { type: "server-code", ask: 1, use: false, ...GIVEN },
     { type: "server-code", ask: 2, use: true, ...GIVEN },
@@ -446,6 +472,11 @@ describe("parseRendererMessage", () => {
     { type: "place-copy", what: { origin: "file:///etc/passwd" } },
     { type: "server-guide", url: "https://a.example" },
     { type: "server-look" },
+    { type: "server-pause" },
+    { type: "server-pause", origin: "design.example.com" },
+    // A page says nothing of which server it is of: the main process knows.
+    { type: "reconnect", origin: SERVER },
+    { type: "connection-details", origin: SERVER },
     { type: "server-remove", origin: "javascript:alert(1)" },
     { type: "server-code", ask: 0, use: true, ...GIVEN },
     { type: "server-code", ask: 1, ...GIVEN },
@@ -564,6 +595,8 @@ test.each([
   { type: "sign-in", ask: null },
   { type: "status-gone", message: null },
   { type: "sign-in", ask: { ...ASKED, busy: true } },
+  { type: "sign-in", ask: { ...ASKED, why: "ended" } },
+  { type: "sign-in", ask: { ...ASKED, why: "removed", project: "Shop" } },
   { type: "account", account: { name: "Ann", project: "Shop", writes: false } },
   { type: "account", account: null },
   { type: "places", report: PLACES },
@@ -576,12 +609,26 @@ test.each([
       servers: [
         { is: "unknown" },
         { is: "signed-out" },
+        { is: "signed-out", ended: true },
         { is: "away" },
         { is: "refused", message: "It is too old." },
       ].map((state) => Object.assign({}, PLACES.servers[0], { state })),
     },
   },
   { type: "places", report: { ...PLACES, servers: [], keeps: null } },
+  {
+    type: "places",
+    report: {
+      ...PLACES,
+      servers: [
+        {
+          ...PLACES.servers[0],
+          link: { lastSeen: AWAY.since, problem: AWAY, nextTry: AWAY.since, paused: AWAY.since },
+        },
+      ],
+    },
+  },
+  { type: "settings", settings: { appearance: "light" }, server: SERVER },
   { type: "server-code", ask: 1, answer: { is: "good", invitation: INVITATION } },
   { type: "server-code", ask: 1, answer: { is: "in" } },
   { type: "server-code", ask: 2, answer: { is: "refused", of: "code", message: "It was used." } },

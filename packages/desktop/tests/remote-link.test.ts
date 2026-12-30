@@ -46,6 +46,8 @@ let guardSaw: string[];
 let dead: Set<Socket>;
 let streams: ServerResponse[];
 let links: ReturnType<typeof createRemoteLink>[];
+/** The server goes down as soon as it refused a token. */
+let downOnceRefused: boolean;
 
 function answer(req: IncomingMessage, res: ServerResponse): void {
   asked.push(req);
@@ -60,7 +62,11 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   }
   const token = /^Bearer (.*)$/.exec(req.headers.authorization ?? "")?.[1];
   const person = state.tokens[token ?? ""];
-  if (person === undefined) return void give(401, refusal("Not signed in."));
+  if (person === undefined) {
+    give(401, refusal("Not signed in."));
+    if (token !== undefined && downOnceRefused) state.down = 503;
+    return;
+  }
   const projects = state.granted ? [{ id: "5a0b", name: "Shop", writes: true }] : [];
   if (req.url === SESSION_PATH) {
     if (state.unsure) return void give(500, "{}");
@@ -113,6 +119,7 @@ beforeEach(async () => {
     unsure: false,
   };
   dead = new Set();
+  downOnceRefused = false;
   [asked, guardSaw, streams, links] = [[], [], [], []];
   await listen();
 });
@@ -129,7 +136,7 @@ async function until(holds: () => boolean): Promise<void> {
 function link(kept: string | null = null, options: Partial<RemoteLinkOptions> = {}) {
   const told = {
     kept,
-    asks: [] as ({ message: string | null; busy: boolean } | null)[],
+    asks: [] as Parameters<RemoteLinkOptions["ask"]>[0][],
     accounts: [] as { name: string; project: string; writes: boolean }[],
     reached: [] as boolean[],
     away: [] as (PlaceAway | null)[],
@@ -219,10 +226,14 @@ test("a look still on its way when a code is sent says nothing while it is used"
   await until(() => asked.length > before);
   const entering = one.signIn(CODE);
   await new Promise((resolve) => setTimeout(resolve, 50));
-  expect(one.told.asks.at(-1)).toEqual({ message: null, busy: true });
+  expect(one.told.asks.at(-1)).toEqual({ message: null, busy: true, why: "removed" });
   used.resolve({ is: "refused", of: "code", message: "This code expired." });
   await entering;
-  expect(one.told.asks.at(-1)).toEqual({ message: "This code expired.", busy: false });
+  expect(one.told.asks.at(-1)).toEqual({
+    message: "This code expired.",
+    busy: false,
+    why: "removed",
+  });
   // It is looked at again, as before.
   state.granted = true;
   await until(() => one.now !== null);
@@ -293,12 +304,64 @@ test("the access of a window that ends leaves the new one given meanwhile, and g
   expect([one.told.reached, one.told.asks, one.told.kept]).toEqual([[false, true], [], "od_ann2"]);
 });
 
+test("an access that ends once Settings signed in as someone else asks, and is no outage", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  one.told.kept = "od_eve";
+  delete state.tokens.od_ann;
+  streams[0]!.destroy();
+  await until(() => one.told.asks.length > 0 || one.told.away.length > 0);
+  expect(one.told.away).toEqual([]);
+  expect(one.told.asks.at(-1)?.message).toContain("another person's");
+  expect(one.now).toBeNull();
+  // The one who was signed in there since keeps their access.
+  expect(one.told.kept).toBe("od_eve");
+});
+
+test("an access that ended is asked for again, though the server goes before it takes another", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  one.told.kept = "od_eve";
+  const { od_ann: ann } = state.tokens;
+  delete state.tokens.od_ann;
+  // It refuses the access, and is down for all that is asked next.
+  downOnceRefused = true;
+  streams[0]!.destroy();
+  await until(() => one.told.asks.length > 0 || one.told.away.length > 0);
+  expect(one.told.away).toEqual([]);
+  expect(one.told.asks.at(-1)).toMatchObject({ busy: false, why: "ended" });
+  downOnceRefused = false;
+  state.down = null;
+  state.tokens.od_ann2 = ann!;
+  one.told.kept = "od_ann2";
+  one.tryNow();
+  await until(() => one.now !== null);
+  expect(one.told.asks.at(-1)).toBeNull();
+});
+
+test("another person signed in from Settings during an outage does not have the designs open", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  state.down = 503;
+  streams[0]!.destroy();
+  await until(() => one.told.away.length > 0);
+  one.told.kept = "od_eve";
+  state.down = null;
+  one.tryNow();
+  await until(() => one.told.asks.length > 0);
+  expect(one.told.asks.at(-1)?.message).toContain("another person's");
+  expect(one.told.away.at(-1)).toBeNull();
+});
+
 test("a project taken back is looked for again, with the same token", async () => {
   state.granted = false;
   const one = link("od_ann");
   void one.start();
   await until(() => one.told.asks.length > 0);
-  expect(one.told.asks[0]?.message).toContain("No such project.");
+  expect(one.told.asks[0]?.message).toContain("The owner of the server can give it back.");
   expect(one.told.kept).toBe("od_ann");
   state.granted = true;
   await until(() => one.now !== null);
@@ -315,7 +378,7 @@ test("once it asks, only the person's own access ends the question, whatever the
   state.down = 502;
   await until(() => last()?.message?.includes("asked again") === true);
   state.down = null;
-  await until(() => last()?.message?.includes("No such project.") === true);
+  await until(() => last()?.message?.includes("can give it back") === true);
   state.guarded = true;
   await until(() => last()?.message?.includes("Ask the server's owner to remove it") === true);
   expect(one.told.away).toEqual([]);
@@ -383,6 +446,89 @@ test("a server the person asks for is tried at once, not at the next look", asyn
   one.tryNow();
   await until(() => one.now !== null);
   expect(one.told.away.at(-1)).toBeNull();
+});
+
+/** A clock the test moves: what waits runs once its time came. */
+function clock() {
+  let time = Date.parse("2026-12-30T12:00:00.000Z");
+  const waiting = new Map<object, { at: number; run: () => void }>();
+  return {
+    now: () => time,
+    timers: {
+      setTimeout(run: () => void, ms: number) {
+        const key = {};
+        waiting.set(key, { at: time + ms, run });
+        return key;
+      },
+      clearTimeout: (key: unknown) => void waiting.delete(key as object),
+    },
+    advance(ms: number) {
+      time += ms;
+      for (const [key, { at, run }] of waiting) if (at <= time && waiting.delete(key)) run();
+    },
+  };
+}
+
+test("it says when it is asked next, later each time, and that it is being asked", async () => {
+  const time = clock();
+  state.down = 503;
+  const told: (number | null)[] = [];
+  const one = link("od_ann", {
+    timers: time.timers,
+    now: time.now,
+    retryMs: 1000,
+    onTry: () => void told.push(one.trying ? null : one.nextTry! - time.now()),
+  });
+  await one.start();
+  expect([one.trying, one.nextTry]).toEqual([false, time.now() + 1000]);
+  time.advance(1000);
+  expect([one.trying, one.nextTry]).toEqual([true, null]);
+  await until(() => !one.trying);
+  expect(told).toEqual([null, 1000, null, 2000]);
+  // The same absence, whatever the number of tries: it is told once.
+  expect(one.told.away).toHaveLength(1);
+  expect(one.told.away[0]).toMatchObject({ since: "2026-12-30T12:00:00.000Z", outage: true });
+  one.tryNow();
+  time.advance(0);
+  state.down = null;
+  await until(() => one.now !== null || !one.trying);
+  if (one.now === null) time.advance(1000);
+  await until(() => one.now !== null);
+  expect([one.trying, one.nextTry]).toEqual([false, null]);
+});
+
+test("paused, the server is asked nothing until the person says so, not even as the machine wakes", async () => {
+  const time = clock();
+  state.down = 503;
+  const one = link("od_ann", { timers: time.timers, now: time.now, retryMs: 1000 });
+  await one.start();
+  one.pause();
+  expect(one.nextTry).toBeNull();
+  const { length } = asked;
+  time.advance(60_000);
+  one.wake();
+  time.advance(60_000);
+  expect([asked.length, one.trying, one.nextTry]).toEqual([length, false, null]);
+  state.down = null;
+  one.tryNow();
+  time.advance(0);
+  await until(() => one.now !== null);
+  expect(one.told.away.at(-1)).toBeNull();
+});
+
+test("a look on its way as it is paused says nothing", async () => {
+  const time = clock();
+  state.down = 503;
+  const one = link("od_ann", { timers: time.timers, now: time.now, retryMs: 1000 });
+  await one.start();
+  state.down = null;
+  time.advance(1000);
+  expect(one.trying).toBe(true);
+  one.pause();
+  const { length } = asked;
+  await until(() => asked.length > length || asked.length > 1);
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect([one.now, one.trying, one.told.reached]).toEqual([null, false, []]);
 });
 
 test("as the machine wakes the server is looked at on new connections, not on those of before", async () => {
@@ -507,7 +653,7 @@ test("the first step that fails is the one said, with since when, and no secret"
   expect(one.told.asks.at(-1)?.message).toContain("Your access ended");
   state.tokens = tokens;
   await one.signIn("od_ann");
-  expect(one.told.asks.at(-1)?.message).toContain("No such project.");
+  expect(one.told.asks.at(-1)?.message).toContain("can give it back");
   state.granted = true;
   await one.signIn("od_ann");
   expect(one.told.asks.at(-1)?.message).toContain("The server cannot be used");

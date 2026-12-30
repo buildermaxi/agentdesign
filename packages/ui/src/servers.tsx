@@ -1,21 +1,26 @@
 /** @jsxImportSource preact */
 import {
+  type PlaceAway,
   type PlacesReport,
   type PlaceText,
   type Platform,
   type RemotePlace,
   SERVER_COMMANDS,
   type ServerEntry,
+  type Timers,
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
 import {
   Check,
   CircleAlert,
+  CirclePause,
   Copy,
   Ellipsis,
   File,
   Laptop,
+  KeyRound,
   LayoutGrid,
+  LogOut,
   type LucideIcon,
   Plus,
   RefreshCw,
@@ -23,11 +28,14 @@ import {
   Trash2,
 } from "lucide-preact";
 import type { ComponentChildren } from "preact";
+import { useEffect, useState } from "preact/hooks";
 import { Button } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { Icon } from "./icon.tsx";
 import { MenuButton } from "./menu-button.tsx";
 import { hostOf, namesOf, thisMachine, ThisMachine } from "./place-names.ts";
+import type { Option } from "./popup.tsx";
+import { timeAt } from "./time-ago.ts";
 
 /** The last text of the section copied, or that could not be; `null` a moment after. */
 export type CopiedPlace = { what: PlaceText; ok: boolean };
@@ -41,7 +49,17 @@ export type ServersProps = {
   /** Lists the designs of a project in Home, or of this machine with `null`. */
   open(place: RemotePlace | null): void;
   copy(what: PlaceText): void;
+  /** Asks it now, and by itself again if it was paused. */
   look(origin: string): void;
+  /** Has it asked no more by itself. */
+  pause(origin: string): void;
+  askSignOut(origin: string): void;
+  /** The one the person came to see. */
+  asked: ReadonlySignal<string | null>;
+  /** This machine has a network, as far as it knows. */
+  online: ReadonlySignal<boolean>;
+  now(): number;
+  timers: Timers;
   /** Asks for the address of one more, and a code. */
   add(): void;
   /** Asks for a new code. */
@@ -91,17 +109,22 @@ export function Servers(props: ServersProps) {
 
 function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesReport }) {
   const { server, report } = props;
-  const { origin, projects, state, busy } = server;
+  const { origin, projects, state, busy, link } = server;
   const host = hostOf(origin);
   const here = report.here?.origin === origin ? report.here.project : null;
   // With a problem, there is nothing to open: only what Home lists still says so.
-  const listed = state.is === "in" || state.is === "unknown" ? projects : [];
+  const hasProblem = link.problem !== null || link.paused !== null;
+  const listed = !hasProblem && (state.is === "in" || state.is === "unknown") ? projects : [];
   const shown = listed.length > 0 ? listed : projects.filter(({ id }) => id === here);
   return (
     <PlaceCard
       icon={Server}
       title={host}
-      problem={state.is === "signed-out" || state.is === "refused"}
+      asked={props.asked.value === origin}
+      problem={
+        state.is === "signed-out" ||
+        (link.paused === null && link.problem !== null && link.problem.outage !== true)
+      }
       rows={shown.map(({ id, name, writes }) => (
         <li key={id} class="od-place-project">
           <span class="od-place-name" title={name}>
@@ -121,23 +144,29 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
         </li>
       ))}
     >
-      <ServerLine server={server} />
-      {state.is === "away" || state.is === "refused" ? (
-        <Button aria-label={`Try ${host} now`} disabled={busy} onClick={() => props.look(origin)}>
-          {busy ? "Trying…" : "Try now"}
-        </Button>
-      ) : state.is === "signed-out" ? (
+      <ServerLine {...props} />
+      {state.is === "signed-out" ? (
         <Button aria-label={`Sign in to ${host}`} onClick={() => props.askCode(origin)}>
-          Sign in
+          {state.ended === true ? "Sign in again" : "Sign in"}
+        </Button>
+      ) : link.paused !== null ? (
+        <Button aria-label={`Resume reconnecting to ${host}`} onClick={() => props.look(origin)}>
+          Resume
+        </Button>
+      ) : link.problem !== null ? (
+        <Button aria-label={`Retry ${host} now`} disabled={busy} onClick={() => props.look(origin)}>
+          {busy ? "Trying…" : "Retry now"}
         </Button>
       ) : null}
       <MenuButton
         label={`Actions on ${host}`}
         icon={Ellipsis}
         menu="od-end-menu"
-        options={SERVER_ACTIONS}
+        options={actionsOn(server)}
         onPick={(action) => {
           if (action === "copy") props.copy({ origin });
+          else if (action === "pause") props.pause(origin);
+          else if (action === "sign-out") props.askSignOut(origin);
           else if (action === "remove") props.askRemove(origin);
         }}
       />
@@ -145,13 +174,47 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
   );
 }
 
-const SERVER_ACTIONS = [
-  { value: "copy", label: "Copy address", icon: Copy },
-  { value: "remove", label: "Remove server…", icon: Trash2, starts: true, danger: true },
-];
+function actionsOn({ state, link }: ServerEntry): Option[] {
+  const isOut = state.is === "signed-out";
+  return [
+    ...(isOut || link.problem === null || link.paused !== null
+      ? []
+      : [{ value: "pause", label: "Pause reconnecting", icon: CirclePause }]),
+    { value: "copy", label: "Copy address", icon: Copy },
+    ...(isOut ? [] : [{ value: "sign-out", label: "Sign out…", icon: LogOut, starts: true }]),
+    { value: "remove", label: "Forget on this device…", icon: Trash2, starts: isOut, danger: true },
+  ];
+}
 
-/** How the server is, in one line. */
-function ServerLine({ server: { state, projects } }: { server: ServerEntry }) {
+/** How the server is, in one line, and with a problem, since when and what the app does about it. */
+function ServerLine(props: ServersProps & { server: ServerEntry }) {
+  const { state, projects, link } = props.server;
+  if (state.is !== "signed-out" && link.paused !== null) {
+    return (
+      <>
+        <PlaceLine icon={CirclePause}>
+          Reconnecting is paused, until you resume it or agentdesign starts again. What is open
+          stays open, and what you change is sent once it is back.
+        </PlaceLine>
+        <LinkFacts {...props} />
+      </>
+    );
+  }
+  if (state.is !== "signed-out" && link.problem !== null) {
+    const isOutage = link.problem.outage === true;
+    return (
+      <>
+        <PlaceLine
+          icon={isOutage ? RefreshCw : CircleAlert}
+          problem={!isOutage}
+          title={isOutage ? link.problem.message : undefined}
+        >
+          {explained(link.problem, props.online.value, props.platform)}
+        </PlaceLine>
+        <LinkFacts {...props} />
+      </>
+    );
+  }
   switch (state.is) {
     case "unknown":
       return <PlaceLine>Not asked yet</PlaceLine>;
@@ -169,21 +232,60 @@ function ServerLine({ server: { state, projects } }: { server: ServerEntry }) {
       );
     case "signed-out":
       return (
-        <PlaceLine icon={CircleAlert} problem>
-          Your access ended. Sign in with a new code to go on.
+        <PlaceLine icon={KeyRound} problem>
+          {state.ended === true
+            ? "Your access ended. Ask the owner of the server for a new code, then sign in again."
+            : "You are not signed in here. The owner of the server gives a code for it."}
         </PlaceLine>
       );
+    // Each has its problem, but while it is asked again.
     case "away":
-      return (
-        <PlaceLine icon={RefreshCw}>Does not answer. It is tried again automatically.</PlaceLine>
-      );
     case "refused":
-      return (
-        <PlaceLine icon={CircleAlert} problem>
-          {state.message}
-        </PlaceLine>
-      );
+      return <PlaceLine icon={RefreshCw}>Trying now…</PlaceLine>;
   }
+}
+
+/** What keeps the server away, in words that ask for no knowledge of networks. */
+function explained(problem: PlaceAway, online: boolean, platform: Platform): string {
+  const { step, outage, message } = problem;
+  const machine = ThisMachine(platform);
+  if (step === "edge") {
+    return (
+      "Another sign-in page is in front of this server, and this app cannot pass it. Ask the owner of the " +
+      "server to remove it."
+    );
+  }
+  if (outage !== true) return message;
+  if (!online)
+    return `${machine} has no network. The server is asked again as soon as there is one.`;
+  return step === "network"
+    ? `The server does not answer. It may be off, or on a network ${thisMachine(platform)} is not on.`
+    : "The server is there, but it cannot answer now. It may be starting again.";
+}
+
+const SECOND_MS = 1_000;
+
+/** When it was last there, and when it is asked next. */
+function LinkFacts(props: ServersProps & { server: ServerEntry }) {
+  const { timers } = props;
+  const { lastSeen, nextTry, paused } = props.server.link;
+  const [now, setNow] = useState(() => props.now());
+  useEffect(() => {
+    if (nextTry === null) return undefined;
+    let timer: unknown;
+    const tick = () => {
+      setNow(props.now());
+      timer = timers.setTimeout(tick, SECOND_MS);
+    };
+    tick();
+    return () => timers.clearTimeout(timer);
+  }, [nextTry]);
+  const left = nextTry === null ? 0 : Math.ceil((Date.parse(nextTry) - now) / SECOND_MS);
+  const facts = [
+    lastSeen === null ? "Never connected yet" : `Last connected ${timeAt(Date.parse(lastSeen))}`,
+    ...(paused !== null ? [] : [left > 0 ? `Next try in ${left} s` : "Trying now…"]),
+  ];
+  return <PlaceLine>{facts.join(" · ")}</PlaceLine>;
 }
 
 /** `28 Mar 2027`, where the person is. */
@@ -197,13 +299,20 @@ function PlaceCard(props: {
   icon: LucideIcon;
   title: string;
   problem?: boolean;
+  /** The person came to see it. */
+  asked?: boolean;
   rows?: readonly ComponentChildren[];
   children: [ComponentChildren, ...ComponentChildren[]];
 }) {
   const [line, ...controls] = props.children;
   const { rows = [] } = props;
   return (
-    <section class="od-settings-card od-place" aria-label={props.title}>
+    <section
+      class="od-settings-card od-place"
+      aria-label={props.title}
+      tabIndex={-1}
+      data-asked={props.asked === true ? "" : undefined}
+    >
       <div class="od-place-head">
         <span class="od-place-icon" data-problem={props.problem === true ? "" : undefined}>
           <Icon of={props.icon} size={20} />
@@ -304,28 +413,34 @@ function Command(props: ServersProps & { what: "install" | "up"; label: string }
 
 // --- What is asked first ----------------------------------------------------------------------------
 
-export function RemoveServerDialog(props: {
+export function LeaveServerDialog(props: {
+  /** Only signs out of it, or forgets it. */
+  act: "sign-out" | "remove";
   origin: string;
   /** Home lists one of its projects. */
   here: boolean;
   /** The names of its designs that are open. */
   open: readonly string[];
+  /** Those of them with changes that are not known to be saved there. */
+  unsaved: readonly string[];
   platform: Platform;
   confirm(): void;
   close(): void;
 }) {
   const machine = thisMachine(props.platform);
+  const forgets = props.act === "remove";
+  const host = hostOf(props.origin);
   return (
     <Dialog
-      title={`Remove ${hostOf(props.origin)}?`}
-      icon={Trash2}
+      title={forgets ? `Forget ${host} on ${machine}?` : `Sign out of ${host}?`}
+      icon={forgets ? Trash2 : LogOut}
       danger
       width={460}
       buttons={
         <>
           <Button onClick={props.close}>Cancel</Button>
           <Button variant="danger-fill" onClick={props.confirm}>
-            Remove server
+            {forgets ? "Forget server" : "Sign out"}
           </Button>
         </>
       }
@@ -333,7 +448,9 @@ export function RemoveServerDialog(props: {
     >
       <ul class="od-dialog-points">
         <Point icon={Laptop}>
-          {`${ThisMachine(props.platform)} forgets its address and your access.`}
+          {forgets
+            ? `${ThisMachine(props.platform)} forgets its address and your access.`
+            : `${ThisMachine(props.platform)} forgets your access, and keeps the address. Signing in again takes a new code.`}
         </Point>
         {props.open.length === 0 ? null : (
           <Point icon={File}>
@@ -342,10 +459,17 @@ export function RemoveServerDialog(props: {
               : `${namesOf(props.open)} close in this window.`}
           </Point>
         )}
+        {props.unsaved.length === 0 ? null : (
+          <Point icon={CircleAlert}>
+            {`${namesOf(props.unsaved)} ${props.unsaved.length === 1 ? "has" : "have"} changes the server may not have. You are told what would be lost before anything is.`}
+          </Point>
+        )}
         {props.here ? (
           <Point icon={LayoutGrid}>{`Home goes back to the designs of ${machine}.`}</Point>
         ) : null}
-        <Point icon={Server}>The designs stay on the server, for you and everyone else.</Point>
+        <Point icon={Server}>
+          The designs stay on the server, for you and everyone else, and its agents go on.
+        </Point>
       </ul>
     </Dialog>
   );

@@ -87,7 +87,7 @@ import { type Away, stepNodes } from "./away-work.ts";
 import { createDialogs } from "./dialog.tsx";
 import { folderLabel, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
-import { type CopiedPlace, isOnThisMachine, RemoveServerDialog } from "./servers.tsx";
+import { type CopiedPlace, isOnThisMachine, LeaveServerDialog } from "./servers.tsx";
 import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
 import { followSwipes } from "./swipe.ts";
@@ -364,7 +364,12 @@ export function startRenderer(options: RendererOptions): Renderer {
   const threadArea = dom.createElement("div");
   threadArea.className = "od-thread-area";
   threadArea.hidden = true;
+  // What a page says of its connection (`connection-notice.tsx`): over the top of the canvas, and of what
+  // covers it.
+  const connectionArea = dom.createElement("div");
+  connectionArea.className = "od-connection-area";
   stage.append(empty, settingsArea, documentArea, threadArea, libraryArea, agentsArea);
+  stage.append(connectionArea);
   if (inWindow) container.append(tabBar);
   container.append(notice, status, stage);
   // The canvas sits between the panels; the editor of each document draws into it.
@@ -376,6 +381,11 @@ export function startRenderer(options: RendererOptions): Renderer {
   // What takes the place of the right panel takes its width too.
   effect(() => {
     for (const area of [agentsArea, threadArea]) area.style.width = `${layout.right.width.value}px`;
+  });
+  // Between the panels, or over all the page before the design is there.
+  effect(() => {
+    const { left, right } = panels.value === null ? { left: 0, right: 0 } : canvasInsets(layout);
+    Object.assign(connectionArea.style, { left: `${left}px`, right: `${right}px` });
   });
   // What stands at the edge of the canvas stands beside the panel over it.
   effect(() => canvas.style.setProperty("--od-canvas-left", `${leftEnd(layout)}px`));
@@ -513,6 +523,9 @@ export function startRenderer(options: RendererOptions): Renderer {
   const settings = signal<AppSettings | null>(null);
   const settingsShown = computed(() => settings.value !== null);
   const settingsSection = signal<SettingsSectionId>("general");
+  /** The server whose connection the person asked Settings about. */
+  const serverAsked = signal<string | null>(null);
+  const online = signal(dom.defaultView?.navigator.onLine !== false);
   /** Where the window is, in the app, and the servers it may go to. */
   const placesReport = signal<PlacesReport | null>(null);
   const copiedPlace = signal<CopiedPlace | null>(null);
@@ -663,14 +676,18 @@ export function startRenderer(options: RendererOptions): Renderer {
     );
   }
   /** The names of the open designs of a server, or of one project of it: two of one name say theirs. */
-  const openFrom = (origin: string, project?: string): string[] => {
-    const shown = (tabsReport.peek()?.tabs ?? []).flatMap(({ name, source }) =>
+  const openFrom = (origin: string, project?: string, unsavedOnly = false): string[] => {
+    const shown = (tabsReport.peek()?.tabs ?? []).flatMap(({ name, source, unsaved }) =>
       source?.origin === origin && (project === undefined || source.project === project)
-        ? [{ name, of: source.name }]
+        ? [{ name, of: source.name, unsaved }]
         : [],
     );
-    return shown.map(({ name, of }) =>
-      shown.some((other) => other.name === name && other.of !== of) ? `${name} (${of})` : name,
+    return shown.flatMap(({ name, of, unsaved }) =>
+      unsavedOnly && !unsaved
+        ? []
+        : shown.some((other) => other.name === name && other.of !== of)
+          ? `${name} (${of})`
+          : name,
     );
   };
   if (inWindow) {
@@ -725,16 +742,19 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (!settingsShown.peek()) bridge.send({ type: "run-action", action: "settings" });
   }
 
-  function askRemove(origin: string): void {
+  /** Signs out of a server, or forgets it, once the person knows what goes with it. */
+  function askLeave(act: "sign-out" | "remove", origin: string): void {
     dialogs.show(
-      h(RemoveServerDialog, {
+      h(LeaveServerDialog, {
+        act,
         origin,
         here: placesReport.peek()?.here?.origin === origin,
         open: openFrom(origin),
+        unsaved: openFrom(origin, undefined, true),
         platform,
         confirm() {
           dialogs.hide();
-          bridge.send({ type: "server-remove", origin });
+          bridge.send({ type: act === "remove" ? "server-remove" : "sign-out", origin });
         },
         close: dialogs.hide,
       }),
@@ -796,13 +816,17 @@ export function startRenderer(options: RendererOptions): Renderer {
     actions.close();
     const { id, place, busy } = ask;
     const { answer } = codeTried.peek();
+    // The title says it when the access was removed.
+    const said = ask.why === "removed" ? null : ask.message;
     gate.show(
       h(SignIn, {
         // What was typed for one place is not kept for another.
         key: id,
         place,
         busy,
-        message: answer?.is === "refused" ? answer.message : ask.message,
+        message: answer?.is === "refused" ? answer.message : said,
+        why: ask.why,
+        project: ask.project,
         invitation: answer?.is === "good" ? answer.invitation : null,
         signIn: (token) => bridge.send({ type: "sign-in", id, token }),
         app: { machine: thisMachine(platform), typed: lookAtTyped },
@@ -840,8 +864,10 @@ export function startRenderer(options: RendererOptions): Renderer {
   };
 
   /** Shows the Settings screen with `shows`, or takes it away for what the window shows. */
-  function showSettings(shows: AppSettings | null): void {
+  function showSettings(shows: AppSettings | null, server: string | null): void {
     const shown = settingsShown.peek();
+    if (server !== null && !shown) settingsSection.value = "servers";
+    if (server !== null || shows === null) serverAsked.value = server;
     settings.value = shows;
     if (shown === (shows !== null)) return;
     settingsArea.hidden = shows === null;
@@ -879,9 +905,15 @@ export function startRenderer(options: RendererOptions): Renderer {
             open: goTo,
             copy: (what) => bridge.send({ type: "place-copy", what }),
             look: (origin: string) => bridge.send({ type: "server-look", origin }),
+            pause: (origin: string) => bridge.send({ type: "server-pause", origin }),
+            asked: serverAsked,
+            online,
+            now,
+            timers,
             add: () => askCode(null),
             askCode,
-            askRemove,
+            askSignOut: (origin: string) => askLeave("sign-out", origin),
+            askRemove: (origin: string) => askLeave("remove", origin),
             readGuide: () => bridge.send({ type: "server-guide" }),
           },
         }),
@@ -1797,7 +1829,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         if (message.ask === codeAsks) showCodeAnswer(message.answer);
         return;
       case "settings":
-        showSettings(message.settings);
+        showSettings(message.settings, message.server ?? null);
         return;
       case "account":
         account.value = message.account && {
@@ -1901,6 +1933,12 @@ export function startRenderer(options: RendererOptions): Renderer {
   bridge.send({ type: "ready" });
   if (inWindow) readProjects();
   if (inWindow && native) {
+    for (const type of ["online", "offline"] as const) {
+      view?.addEventListener(type, () => {
+        online.value = type === "online";
+        if (online.value) bridge.send({ type: "online" });
+      });
+    }
     // Listed once, by the window's page: what is installed does not change while the app runs.
     void (options.fonts?.list ?? (() => listInstalledFonts(view)))().then((result) =>
       bridge.send({ type: "installed-fonts", result }),

@@ -431,6 +431,19 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function tellPlace(page: Page): void {
     page.channel.tell({ type: "notice", message: page.place.notice });
     page.channel.tell({ type: "fonts", faces: page.place.fonts });
+    tellConnection(page);
+  }
+
+  /** What each page was last told of its server. */
+  const connectionTold = new WeakMap<Page, string>();
+  function tellConnection(page: Page): void {
+    // Home says it in the place of its cards.
+    if (page === windowPage) return;
+    const { connection } = page.place;
+    const text = JSON.stringify(connection);
+    if (connectionTold.get(page) === text) return;
+    connectionTold.set(page, text);
+    page.channel.tell({ type: "connection", connection });
   }
 
   /** What any page may say. */
@@ -541,6 +554,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
             page.channel.tell({ type: "document", path: at });
           }
           return onState?.(message);
+        case "reconnect":
+          if (place.at !== null) void places.tryNow(place.at.origin);
+          return;
+        case "connection-details":
+          if (place.at !== null && page === shownPage()) showServer(place.at.origin);
+          return;
         case "export-nodes": {
           const { id, request } = message;
           void exportFrom(page, request).then((outcome) =>
@@ -670,6 +689,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return void shell.openExternal(SERVER_GUIDE).catch(() => status(NO_BROWSER));
       case "server-look":
         return void places.tryNow(message.origin);
+      case "server-pause":
+        return places.pause(message.origin);
+      case "online":
+        return onWake();
       case "server-remove":
         return void places.remove(message.origin);
       case "server-code": {
@@ -735,12 +758,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
    * they show. Never on another's.
    */
   function reportOf(place: Place, message: string): void {
-    const { state } = place;
-    // Home says itself that a server is away, with what to do about it.
-    const isOnHome = state.is === "away" && state.message === message;
     const shown = shownPage();
     for (const page of shown.place === place ? [shown] : pagesOf(place)) {
-      if (page !== windowPage || !isOnHome) page.channel.report(message);
+      page.channel.report(message);
     }
   }
 
@@ -757,23 +777,33 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** The Settings screen, while it shows: the window's own page has it, over the tab to go back to. */
   let settingsOver: { tab: number | null } | null = null;
-  function tellSettings(): void {
+  function tellSettings(server?: string): void {
     noteShown();
     windowPage.channel.tell({
       type: "settings",
       settings: settingsOver === null ? null : settings.now,
+      ...(server === undefined ? {} : { server }),
     });
   }
 
   /** Shows the Settings screen, or leaves it. */
   function toggleSettings(): void {
-    if (settingsOver !== null) return closeSettings();
+    if (settingsOver !== null) closeSettings();
+    else openSettings();
+  }
+  /** Shows what Settings have of a server, over the design that asks. */
+  function showServer(origin: string): void {
+    if (settingsOver === null) openSettings(origin);
+  }
+
+  /** `server`: the one the person wants to see there. */
+  function openSettings(server?: string): void {
     if (editedTab !== null) endTabEdit();
     const tab = tabs.active?.id ?? null;
     settingsOver = { tab };
     // A document's page would hide it.
     tabs.activate(null);
-    tellSettings();
+    tellSettings(server);
     showAsked();
     places.servers.watch(true);
     focusShown();
@@ -860,6 +890,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
               place: new URL(at.origin).host,
               message: asked.message,
               busy: asked.busy,
+              ...(asked.why === undefined ? {} : { why: asked.why }),
+              ...(place.name === null ? {} : { project: place.name }),
             },
     });
     if (place === asking) return;
@@ -1060,6 +1092,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function placesChanged(): void {
     if (window.isDestroyed()) return;
     windowPage.channel.tell({ type: "places", report: places.report() });
+    for (const { page } of openPages.values()) tellConnection(page);
     tellAccount();
     showAsked();
     reportTabs();
@@ -1093,8 +1126,13 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     for (const { page } of openPages.values()) if (page.place.link.remote) page.links.cut();
     places.wake();
   };
+  const onSleep = () => places.sleep();
   powerMonitor.on("resume", onWake);
-  window.once("closed", () => powerMonitor.off("resume", onWake));
+  powerMonitor.on("suspend", onSleep);
+  window.once("closed", () => {
+    powerMonitor.off("resume", onWake);
+    powerMonitor.off("suspend", onSleep);
+  });
 
   async function answerCode(ask: number, use: boolean, given: GivenCode): Promise<void> {
     const answer = await places.code(given, use);
@@ -1600,7 +1638,12 @@ const makesIn = ({ link, at, account }: Place): boolean =>
 function serverStatus({ link, state, notice }: Place): AgentServerStatus {
   const agents = link.now?.agents;
   if (agents === undefined) {
-    const said = state.is === "away" || state.is === "failed" ? state.message : null;
+    const said =
+      state.is === "away" || state.is === "failed"
+        ? state.message
+        : state.is === "paused"
+          ? "Reconnecting to its server is paused: resume it in Settings."
+          : null;
     const message =
       notice ??
       said ??
