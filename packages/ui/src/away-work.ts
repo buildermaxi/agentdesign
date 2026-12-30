@@ -303,9 +303,14 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
     base = before === null ? was : base;
     // What was told and is again as it was before is no longer there to be seen.
     const stands = differences(base!, last!.document);
-    const former = (before?.steps ?? []).filter(
-      (step) => step.kind === "comment" || differs(stands, step.board),
-    );
+    const { comments: now } = last!.document;
+    const former = (before?.steps ?? []).filter((step) => {
+      // They are looking at it, and have their own view to go back to.
+      if (step.key === reviewing.peek()?.step) return true;
+      if (step.kind === "board") return differs(stands, step.board);
+      if (!Object.hasOwn(now, step.comment)) return false;
+      return step.did === "replied" || now[step.comment]!.resolved;
+    });
     const made = {
       steps: merged([...fresh, ...former]),
       whole: isWhole && before?.whole !== false,
@@ -442,12 +447,15 @@ function merged(steps: readonly AwayStep[]): AwayStep[] {
     found.set(step.key, known);
     for (const agent of step.agents) known.agents.add(agent);
     if (step.kind === "board") for (const id of step.nodeIds) known.nodeIds.add(id);
-    else if (step.did === "resolved") known.step = step;
   }
   const all: AwayStep[] = [];
   for (const { step, agents, nodeIds } of found.values()) {
-    if (step.kind === "comment") all.push({ ...step, agents: [...agents] });
-    else all.push({ ...step, agents: [...agents], nodeIds: [...nodeIds] });
+    if (step.kind === "comment") {
+      // Who resolved it did all there was to do: what they wrote with that is no other thing.
+      const resolved = found.get(`resolved ${step.comment}`)?.agents;
+      const own = [...agents].filter((agent) => step.did === "resolved" || !resolved?.has(agent));
+      if (own.length > 0) all.push({ ...step, agents: own });
+    } else all.push({ ...step, agents: [...agents], nodeIds: [...nodeIds] });
   }
   return all;
 }
@@ -466,16 +474,18 @@ function commentSteps(
   let whole = true;
   for (const [id, { resolved, replies }] of Object.entries(now.comments)) {
     const before = Object.hasOwn(was.comments, id) ? was.comments[id] : undefined;
-    const step = { key: `comment ${id}`, kind: "comment", comment: id } as const;
+    const step = (did: "resolved" | "replied", agent: string): AwayStep => {
+      return { key: `${did} ${id}`, kind: "comment", comment: id, did, agents: [agent] };
+    };
     if (resolved && before?.resolved !== true) {
       const by = resolvedBy.get(id);
       if (by === undefined) whole = false;
-      else if (by !== null) steps.push({ ...step, did: "resolved", agents: [by] });
+      else if (by !== null) steps.push(step("resolved", by));
     }
     for (const [reply, { author }] of Object.entries(replies)) {
       if (author.kind !== "agent" || seenReplies.has(reply)) continue;
       if (Object.hasOwn(before?.replies ?? {}, reply)) continue;
-      steps.push({ ...step, did: "replied", agents: [author.id] });
+      steps.push(step("replied", author.id));
     }
   }
   return { steps, whole };

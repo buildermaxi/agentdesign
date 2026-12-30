@@ -22,6 +22,7 @@ import {
   WORK_WAIT_MS,
   type WorkAnswer,
 } from "../src/away-work.ts";
+import type { ViewState } from "../src/editor.ts";
 import { editor, HUMAN, manualTimers, settle } from "./helpers.ts";
 
 const CLAUDE: Author = { kind: "agent", id: "claude" };
@@ -208,7 +209,7 @@ describe("what is told", () => {
     expect(a.steps()).toEqual([
       `board ${a.pay}`,
       `board ${a.cart}`,
-      ...a.comments.map((id) => `comment ${id}`),
+      ...a.comments.map((id) => `resolved ${id}`),
     ]);
     a.tracker.dismiss();
     a.cut();
@@ -317,7 +318,7 @@ describe("what is told", () => {
     a.reply(CLAUDE, a.comments[0], "Which blue?");
     await a.back();
     expect(a.say()).toBe("claude replied to 1 comment.");
-    expect(a.steps()).toEqual([`comment ${a.comments[0]}`]);
+    expect(a.steps()).toEqual([`replied ${a.comments[0]}`]);
     a.tracker.dismiss();
     a.cut();
     a.reply(CLAUDE, a.comments[1], "Done");
@@ -325,6 +326,16 @@ describe("what is told", () => {
     a.reply(CLAUDE, a.comments[0], "Still: which blue?");
     await a.back();
     expect(a.say()).toBe("claude resolved 1 comment and replied to 1 comment.");
+  });
+
+  test("who answered a comment and who resolved it, each for their own part", async () => {
+    const a = away();
+    a.hide();
+    a.reply(CLAUDE, a.comments[0], "Which blue?");
+    a.reply(CODEX, a.comments[0], "The first");
+    a.resolve(CODEX, a.comments[0]);
+    await a.back();
+    expect(a.say()).toBe("codex resolved 1 comment. claude replied to 1 comment.");
   });
 
   test("what an agent took back, only if the person had seen it", async () => {
@@ -571,6 +582,37 @@ describe("gone again", () => {
     b.rename(CLAUDE, b.pay, "Pay 2");
     await b.back();
     expect(b.steps()).toEqual([`board ${b.pay}`]);
+  });
+
+  test("with the card still there, a comment they opened again is no longer told", async () => {
+    const a = away();
+    a.hide();
+    for (const id of a.comments) a.resolve(CLAUDE, id);
+    await a.back();
+    a.change(HUMAN, "resolveComment", { commentId: a.comments[0], resolved: false });
+    a.hide();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await a.back();
+    expect(a.say()).toBe("claude changed 1 board and resolved 1 comment.");
+  });
+
+  test("the one they are at stays, with the way back, though it is as it was before", async () => {
+    const a = away();
+    a.hide();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await a.back();
+    const was = { page: null } as unknown as ViewState;
+    a.tracker.reviewing.value = { key: "x", was, step: `board ${a.cart}` };
+    a.rename(HUMAN, a.cart, "Cart");
+    a.hide();
+    a.rename(HUMAN, a.pay, "Mine");
+    await a.back();
+    expect(a.steps()).toEqual([`board ${a.cart}`]);
+    a.tracker.reviewing.value = null;
+    a.hide();
+    a.rename(HUMAN, a.pay, "Mine 2");
+    await a.back();
+    expect(a.say()).toBeNull();
   });
 
   test("it is said aloud once, not each time the design is in front again", async () => {
