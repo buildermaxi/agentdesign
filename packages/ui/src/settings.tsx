@@ -31,7 +31,7 @@ export type SettingsViewProps = {
   message: ReadonlySignal<string | null>;
   platform: Platform;
   setAppearance(appearance: Appearance): void;
-  /** For the designs of this machine, while the window is on it. */
+  /** Of the designs of this machine. */
   chooseFolder(): void;
   showShortcuts(): void;
   servers: Omit<ServersProps, "platform">;
@@ -76,7 +76,7 @@ export function SettingsView(props: SettingsViewProps) {
         ) : (
           <SettingsSection
             title="Servers"
-            about="Open designs kept on another machine. A window works in one place at a time."
+            about="Open designs kept on another machine, in tabs beside those of this one."
             action={
               // With none yet, their card has it.
               (props.servers.places.value?.servers.length ?? 0) === 0 ? null : (

@@ -4,13 +4,34 @@ import { basename } from "node:path";
 import type { Loss } from "./page-channel.ts";
 
 /**
+ * What a place (#108: this machine, or one project of a server) does for its tabs. What is asked of
+ * one is told on its own pages when it comes late.
+ */
+export type TabPlace = {
+  /** Opens a file there. Never throws. */
+  open(path: string): Promise<{ ok: true; document: HostDocument } | Failure>;
+  /** Creates an untitled file there and opens it. Never throws. */
+  create(): Promise<{ ok: true; document: HostDocument } | Failure>;
+  /**
+   * Leaves the document there, its changes on the disk but for those of `discard`. Never throws.
+   */
+  leave(document: string, discard: number | null): Promise<Left>;
+  /** Ends its server, or leaves it. Never throws. */
+  quit(discard: readonly Discarded[]): Promise<QuitOutcome>;
+  /** Tells the person something about it, on its pages and no other's. */
+  report(message: string): void;
+};
+
+/**
  * The documents open in the window, one per tab (#167): each has a page of the renderer of its own,
  * a view of the document the server has. Home is the first tab and is not one of them: it is what
  * shows when none is active (`null`). Nothing here knows Electron: `TabsDeps` makes the pages.
  */
-export type Tab<P = unknown> = {
+export type Tab<P = unknown, H extends TabPlace = TabPlace> = {
   /** Names the tab while the app runs. */
   readonly id: number;
+  /** Where its document is, for as long as it is open: all that is done for it is asked there. */
+  readonly place: H;
   /** The document, as the server names it now: a server started again gives it another name. */
   readonly document: string;
   /** Its file, symbolic links resolved. Another once it is renamed or moved (#168). */
@@ -44,34 +65,24 @@ export type TabState = Pick<Tab, "path" | "unsaved" | "agents">;
 
 export type Left = { ok: true } | { ok: false; message: string; change: number | null };
 
-export type TabsDeps<P> = {
+export type TabsDeps<P, H extends TabPlace> = {
+  /** Every place the window has now: the one whose server may refuse to end is the first. */
+  places(): readonly H[];
   /**
-   * A tab may open soon: its page loads while the server reads the file. The function given says that
-   * it did, or will not.
+   * A tab of `place` may open soon: its page loads while the server reads the file. The function given
+   * says that it did, or will not.
    */
-  prepare(): () => void;
+  prepare(place: H): () => void;
   /**
-   * Makes the page of a new tab. `behind`: it does not show next. `onState`: what the page says
-   * since.
+   * Makes the page of a new tab. `byAgent`: nobody waits for it. `onState`: what the page says since.
    */
   createPage(
-    id: number,
-    path: string,
-    behind: boolean,
+    tab: { id: number; place: H; path: string },
+    byAgent: boolean,
     onState: (state: TabState) => void,
   ): TabPage<P>;
-  /** Opens a file on the server. Never throws. */
-  open(path: string): Promise<{ ok: true; document: HostDocument } | Failure>;
-  /** Creates an untitled file there and opens it. Never throws. */
-  create(): Promise<{ ok: true; document: HostDocument } | Failure>;
-  /**
-   * Leaves the document there, its changes on the disk but for those of `discard`. Never throws.
-   */
-  leave(document: string, discard: number | null): Promise<Left>;
-  /** Ends the server, or leaves it. Never throws. */
-  quit(discard: readonly Discarded[]): Promise<QuitOutcome>;
   /** Another tab is shown (`null`: Home). `left` was, and is still open; `null` when there is none. */
-  onShow(shown: Tab<P> | null, left: Tab<P> | null): void;
+  onShow(shown: Tab<P, H> | null, left: Tab<P, H> | null): void;
   /** The tabs, their order, what they show or the one in front changed. */
   onChange(): void;
   /** Tells the user something, on what the window shows. */
@@ -86,14 +97,17 @@ export type TabsDeps<P> = {
 const CLOSE_WAIT_MS = 5_000;
 type Failure = { ok: false; message: string };
 
-export type Tabs<P = unknown> = {
-  /** The open documents, in the order of the bar. */
-  list(): readonly Tab<P>[];
-  /** The one shown, or `null` for Home. */
-  readonly active: Tab<P> | null;
+/**
+ * The tabs of one place. Two places may name two documents the same: a document is looked for among the
+ * tabs of its own place alone.
+ */
+export type PlaceTabs = {
+  /** It has a tab, or one is about to open. */
+  readonly inUse: boolean;
   /**
    * Opens the file at `path` in a new last tab and shows it, or shows its tab when it is open
-   * already. False when it could not be opened: the user is told why.
+   * already. False when it could not be opened: the user is told why. One who went to another tab while
+   * the server was slow to answer stays there, the new tab behind.
    */
   open(path: string): Promise<boolean>;
   /** New (#168): an untitled file, opened. */
@@ -107,6 +121,20 @@ export type Tabs<P = unknown> = {
   closed(document: HostDocument, message: string): void;
   /** Opens every document again on a server that was just started: the tabs stay. */
   reopen(): Promise<void>;
+  /**
+   * Does what the person is doing in the document's page first, for the server about to close it by
+   * itself: the page is held until `resume`, or `closed`. Gives why something of it would be lost.
+   */
+  settle(document: HostDocument): Promise<string | null>;
+  resume(document: HostDocument): void;
+};
+
+export type Tabs<P = unknown, H extends TabPlace = TabPlace> = {
+  /** The open documents, in the order of the bar. */
+  list(): readonly Tab<P, H>[];
+  /** The one shown, or `null` for Home. */
+  readonly active: Tab<P, H> | null;
+  of(place: H): PlaceTabs;
   /**
    * Closes the tab, its last changes saved. False when they could not be: the tab is shown, the
    * user told, and asking again discards them.
@@ -127,24 +155,18 @@ export type Tabs<P = unknown> = {
    */
   prepareToQuit(): Promise<boolean>;
   /**
-   * The same for a window that stays, and goes to another server: once true, every tab is closed.
-   * Nothing opens meanwhile.
+   * The same for `places` alone, which the window leaves for good: once true, their tabs are closed, and
+   * nothing opens there any more. One change that would be lost keeps them all.
    */
-  leaveAll(): Promise<boolean>;
+  leaveAll(places: readonly H[]): Promise<boolean>;
   /**
    * Does what the person is doing in the tab's page first (a text being typed), for an action on its
    * file. Gives why something of it is not in the document.
    */
   settled(id: number): Promise<string | null>;
-  /**
-   * The same for the server, about to close the document by itself: its page is held until `resume`,
-   * or `closed`.
-   */
-  settle(document: HostDocument): Promise<string | null>;
-  resume(document: HostDocument): void;
 };
 
-/** What loses changes once they were told of: a tab or the app that ends, or going elsewhere. */
+/** What loses changes once they were told of: a tab or the app that ends, or leaving a place. */
 type Way = "end" | "leave";
 /** What the user was told would be lost by `way`, and is when they ask for the same again. */
 type Warned = {
@@ -159,8 +181,12 @@ type Warned = {
 const isNews = (lost: Loss | null, seen: Warned | null) =>
   lost !== null && (lost.message !== seen?.lost?.message || lost.last !== seen.lost.last);
 
-export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
-  type Entry = { -readonly [K in keyof Tab<P>]: Tab<P>[K] } & {
+/** What was told of for the same thing: told for another, it is not what the user agrees to. */
+const toldFor = <T extends { way: Way }>(way: Way, told: T | null) =>
+  told?.way === way ? told : null;
+
+export function createTabs<P, H extends TabPlace>(deps: TabsDeps<P, H>): Tabs<P, H> {
+  type Entry = { -readonly [K in keyof Tab<P, H>]: Tab<P, H>[K] } & {
     view: TabPage<P>;
     warned: Warned | null;
     closing: Promise<boolean> | null;
@@ -173,41 +199,58 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
   let active: Entry | null = null;
   let lastId = 0;
   let quitting: Promise<boolean> | null = null;
-  let leaving: Promise<boolean> | null = null;
+  /** The places being left, and those that were: what they were asked to open gets no tab. */
+  const leaving = new Map<H, Promise<boolean>>();
+  const left = new WeakSet<H>();
   let gone = false;
-  /** Counts the servers left: what one was asked to open is nothing to the next. */
-  let serversLeft = 0;
-  /** What the server could not save when the window was asked to go, to nothing or elsewhere. */
-  let unsaved: { way: Way; discard: readonly Discarded[]; message: string | null } | null = null;
+  /** What is being opened, by its place. */
+  const openings = new Map<H, number>();
+  /**
+   * What the person asked to see, in order: `shownBy` is the last that shows. An opening that ends after a
+   * later one, or after they went to another tab, shows nothing.
+   */
+  let asks = 0;
+  let shownBy = 0;
+  /** What a server could not save when the window was asked to leave it. */
+  type Unsaved = { way: Way; discard: readonly Discarded[]; message: string | null };
+  const unsaved = new Map<H, Unsaved>();
 
   const entryOf = (id: number) => entries.find((entry) => entry.id === id);
   const isOpen = (entry: Entry) => entries.includes(entry);
-  const tabOf = ({ id }: HostDocument) => entries.find((entry) => entry.document === id);
+  const tabOf = (place: H, { id }: HostDocument) =>
+    entries.find((entry) => entry.place === place && entry.document === id);
+  const inUse = (place: H) => openings.has(place) || entries.some((entry) => entry.place === place);
 
   function show(entry: Entry | null): void {
     if (active === entry) return;
-    const left = active;
+    const former = active;
     active = entry;
-    deps.onShow(entry, left);
+    deps.onShow(entry, former);
     deps.onChange();
   }
 
-  /** The tab's document is closed: the bar loses it, and the next one shows, or the previous. */
-  function remove(entry: Entry): void {
-    const index = entries.indexOf(entry);
-    if (index < 0) return;
-    entries = entries.filter((other) => other !== entry);
-    if (active === entry) {
-      active = entries[index] ?? entries[index - 1] ?? null;
+  /** Shows it now, whatever is still being opened. */
+  function choose(entry: Entry | null): void {
+    shownBy = ++asks;
+    show(entry);
+  }
+
+  /** The documents are closed: the bar loses their tabs, and the next one shows, or the previous. */
+  function remove(...closed: readonly Entry[]): void {
+    const index = active === null ? -1 : entries.indexOf(active);
+    const next = [...entries.slice(index), ...entries.slice(0, Math.max(index, 0)).toReversed()];
+    entries = entries.filter((entry) => !closed.includes(entry));
+    if (active !== null && closed.includes(active)) {
+      active = next.find(isOpen) ?? null;
       deps.onShow(active, null);
     }
     deps.onChange();
-    entry.view.destroy();
+    for (const entry of closed) entry.view.destroy();
   }
 
-  function add({ id: document, path }: HostDocument, behind: boolean): Entry {
+  function add(place: H, { id: document, path }: HostDocument, byAgent: boolean): Entry {
     const id = ++lastId;
-    const view = deps.createPage(id, path, behind, (state) => {
+    const view = deps.createPage({ id, place, path }, byAgent, (state) => {
       if (!isOpen(entry)) return;
       // Changed since the user was told what the page would lose: the same again is news.
       if (state.unsaved && !entry.unsaved && entry.warned?.change === null) forget(entry);
@@ -218,6 +261,7 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     });
     const entry: Entry = {
       id,
+      place,
       document,
       path,
       unsaved: false,
@@ -255,43 +299,55 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
   }
 
   /** The tab of `document`, made last in the bar if there is none. `null`: there can be no more. */
-  function tabFor(document: HostDocument, behind: boolean): Entry | null {
-    return tabOf(document) ?? (entries.length >= MAX_TABS ? null : add(document, behind));
+  function tabFor(place: H, document: HostDocument, byAgent: boolean): Entry | null {
+    const there = tabOf(place, document);
+    return there ?? (entries.length >= MAX_TABS ? null : add(place, document, byAgent));
   }
 
-  async function opened(ask: TabsDeps<P>["create"], path?: string): Promise<boolean> {
-    if (gone || leaving !== null) return false;
+  type Ask = TabPlace["create"];
+  async function opened(place: H, ask: Ask, path?: string): Promise<boolean> {
+    if (gone || leaving.has(place) || left.has(place)) return false;
+    openings.set(place, (openings.get(place) ?? 0) + 1);
     // It has a page, or can have none.
-    if (entries.length >= MAX_TABS || entries.some((entry) => entry.path === path)) {
-      return askedFor(ask);
-    }
-    const done = deps.prepare();
+    const has = entries.some((entry) => entry.place === place && entry.path === path);
+    const done = entries.length >= MAX_TABS || has ? null : deps.prepare(place);
     try {
-      return await askedFor(ask);
+      return await askedFor(place, ask, ++asks);
     } finally {
-      done();
+      done?.();
+      const others = (openings.get(place) ?? 1) - 1;
+      if (others > 0) openings.set(place, others);
+      else openings.delete(place);
+      // Nothing may hold the place any more.
+      if (!inUse(place)) deps.onChange();
     }
   }
 
-  async function askedFor(ask: TabsDeps<P>["create"]): Promise<boolean> {
-    const server = serversLeft;
+  /** `turn`: its place among what the person asked to see. */
+  async function askedFor(place: H, ask: Ask, turn: number): Promise<boolean> {
     const found = await ask();
-    // It has its tab if the window stays.
-    await leaving;
-    if (gone || server !== serversLeft) return false;
+    // It has its tab if the window stays there.
+    await leaving.get(place);
+    if (gone || left.has(place)) return false;
+    // One who looks at something else since is told on the pages of the place.
+    const isHere = () => turn > shownBy;
+    const report = (message: string) => (isHere() ? deps : place).report(message);
     if (!found.ok) {
-      deps.report(found.message);
+      report(found.message);
       return false;
     }
-    const closing = tabOf(found.document)?.closing ?? null;
+    const closing = tabOf(place, found.document)?.closing ?? null;
     // Closed by the person just before: once it is, it opens again.
-    if (closing !== null && (await closing)) return askedFor(ask);
-    const entry = tabFor(found.document, false);
+    if (closing !== null && (await closing)) return askedFor(place, ask, turn);
+    const entry = tabFor(place, found.document, false);
     if (entry !== null) {
-      show(entry);
+      if (isHere()) {
+        shownBy = turn;
+        show(entry);
+      } else deps.onChange();
       return true;
     }
-    deps.report(
+    report(
       `${MAX_TABS} documents are open, the most there can be: close one first to open ` +
         `${basename(found.document.path)}.`,
     );
@@ -304,16 +360,12 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     entry.view.report(message);
   }
 
-  /** What was told of for the same thing: told for another, it is not what the user agrees to. */
-  const toldFor = <T extends { way: Way }>(way: Way, told: T | null) =>
-    told?.way === way ? told : null;
-
   async function closeEntry(entry: Entry): Promise<boolean> {
     // The warning the user had seen when they asked: one given since does not discard.
     const seen = toldFor("end", entry.warned);
     const refuse = (told: Omit<Warned, "message" | "way">, message: string) => {
       letGo(entry);
-      show(entry);
+      choose(entry);
       warn(entry, { ...told, way: "end" }, lossWarning([{ path: entry.path, message }]));
       return false;
     };
@@ -323,20 +375,22 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     if (lost !== null && isNews(lost, seen)) {
       return refuse({ lost, change: null, why: null }, lost.message);
     }
-    const left = await deps.leave(entry.document, seen?.change ?? null);
+    const outcome = await entry.place.leave(entry.document, seen?.change ?? null);
     if (!isOpen(entry)) return true;
     // With no change to name, only the same failure again is what they were told of.
-    if (left.ok || (left.change === null && seen?.why === left.message)) {
+    if (outcome.ok || (outcome.change === null && seen?.why === outcome.message)) {
       remove(entry);
       return true;
     }
     if (gone) return false;
-    return refuse({ lost, change: left.change, why: left.message }, left.message);
+    return refuse({ lost, change: outcome.change, why: outcome.message }, outcome.message);
   }
 
-  /** The tabs that close did, or take too long to. */
-  async function closesDone(): Promise<void> {
-    const closes = entries.flatMap(({ closing }) => closing ?? []);
+  /** The tabs of `places` that close did, or take too long to. */
+  async function closesDone(places: readonly H[]): Promise<void> {
+    const closes = entries.flatMap(({ place, closing }) =>
+      closing !== null && places.includes(place) ? [closing] : [],
+    );
     if (closes.length === 0) return;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise((resolve) => {
@@ -346,10 +400,9 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     clearTimeout(timer);
   }
 
-  async function preparing(way: Way): Promise<boolean> {
-    const all = entries;
+  async function preparing(way: Way, places: readonly H[]): Promise<boolean> {
+    const all = entries.filter(({ place }) => places.includes(place));
     const seen = new Map(all.map((entry) => [entry, toldFor(way, entry.warned)]));
-    const seenUnsaved = toldFor(way, unsaved);
     const losses = await Promise.all(
       all.map(async (entry) => ({ entry, lost: await hold(entry) })),
     );
@@ -362,7 +415,7 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
         warn(entry, { way, lost, change, why }, message);
       const [first] = files;
       if (first === undefined) deps.report(message);
-      else if (!files.some(({ entry }) => entry === active)) show(first.entry);
+      else if (!files.some(({ entry }) => entry === active)) choose(first.entry);
     };
     const open = losses.filter(({ entry }) => isOpen(entry));
     const news = open.filter(({ entry, lost }) => isNews(lost, seen.get(entry) ?? null));
@@ -376,30 +429,63 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       warnAll(files, lossWarning(said));
       return false;
     }
-    const discard = [
-      ...(seenUnsaved?.discard ?? []),
-      ...[...seen].flatMap(([{ document }, warned]) =>
-        typeof warned?.change !== "number" ? [] : [{ document, change: warned.change }],
-      ),
-    ];
-    const outcome = await deps.quit(discard);
-    if (outcome.ok) return true;
-    const failure = outcome.message ?? null;
-    // It failed otherwise than on a save, and the user was told so.
-    if (failure !== null && seenUnsaved?.message === failure) return true;
-    unsaved = { way, discard: outcome.unsaved, message: failure };
-    const files = outcome.unsaved.flatMap(({ document, change, message }) => {
-      const entry = entries.find((one) => one.document === document);
-      const lost = losses.find((one) => one.entry === entry)?.lost ?? null;
-      return entry === undefined ? [] : [{ entry, lost, change, why: message }];
-    });
-    warnAll(
-      files,
-      failure === null
-        ? lossWarning(outcome.unsaved)
-        : `agentdesign's server did not end well: ${failure}\nRepeat the action to go on all the same.`,
+    for (const place of places) {
+      const seenUnsaved = toldFor(way, unsaved.get(place) ?? null);
+      const discard = [
+        ...(seenUnsaved?.discard ?? []),
+        ...[...seen].flatMap(([{ document, place: of }, warned]) =>
+          of !== place || typeof warned?.change !== "number"
+            ? []
+            : [{ document, change: warned.change }],
+        ),
+      ];
+      // oxlint-disable-next-line no-await-in-loop -- one that refuses keeps the next from being left
+      const outcome = await place.quit(discard);
+      if (outcome.ok) continue;
+      const failure = outcome.message ?? null;
+      // It failed otherwise than on a save, and the user was told so.
+      if (failure !== null && seenUnsaved?.message === failure) continue;
+      unsaved.set(place, { way, discard: outcome.unsaved, message: failure });
+      const files = outcome.unsaved.flatMap(({ document, change, message }) => {
+        const entry = tabOf(place, { id: document, path: "" });
+        const lost = losses.find((one) => one.entry === entry)?.lost ?? null;
+        return entry === undefined ? [] : [{ entry, lost, change, why: message }];
+      });
+      warnAll(
+        files,
+        failure === null
+          ? lossWarning(outcome.unsaved)
+          : `agentdesign's server did not end well: ${failure}\nRepeat the action to go on all the same.`,
+      );
+      return false;
+    }
+    return true;
+  }
+
+  async function agentOpened(place: H, document: HostDocument): Promise<void> {
+    const closed = tabOf(place, document)?.closing ?? null;
+    if (closed !== null && (await closed)) return;
+    await leaving.get(place);
+    if (gone || left.has(place) || tabOf(place, document) !== undefined) return;
+    if (tabFor(place, document, true) !== null) return deps.onChange();
+    place.report(
+      `An agent opened ${basename(document.path)}, which has no tab: ${MAX_TABS} are open.`,
     );
-    return false;
+  }
+
+  async function reopen(place: H): Promise<void> {
+    const its = entries.filter((entry) => entry.place === place);
+    await Promise.all(
+      its.map(async (entry) => {
+        const found = await place.open(entry.path);
+        // Its page says why, when it could not be: it asks for the document too.
+        if (found.ok) entry.document = found.document.id;
+        // What was not saved went with the former server.
+        forget(entry);
+        while (entry.serverHolds > 0) letGoOfServer(entry);
+      }),
+    );
+    deps.onChange();
   }
 
   return {
@@ -407,38 +493,31 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     get active() {
       return active;
     },
-    open: (path) => opened(() => deps.open(path), path),
-    create: () => opened(deps.create),
-    async agentOpened(document) {
-      const closed = tabOf(document)?.closing ?? null;
-      if (closed !== null && (await closed)) return;
-      const server = serversLeft;
-      await leaving;
-      if (gone || server !== serversLeft || tabOf(document) !== undefined) return;
-      if (tabFor(document, true) !== null) return deps.onChange();
-      deps.report(
-        `An agent opened ${basename(document.path)}, which has no tab: ${MAX_TABS} are open.`,
-      );
-    },
-    closed(document, message) {
-      const entry = tabOf(document);
-      if (entry === undefined) return;
-      remove(entry);
-      deps.report(message);
-    },
-    async reopen() {
-      await Promise.all(
-        entries.map(async (entry) => {
-          const found = await deps.open(entry.path);
-          // Its page says why, when it could not be: it asks for the document too.
-          if (found.ok) entry.document = found.document.id;
-          // What was not saved went with the former server.
-          forget(entry);
-          while (entry.serverHolds > 0) letGoOfServer(entry);
-        }),
-      );
-      deps.onChange();
-    },
+    of: (place) => ({
+      get inUse() {
+        return inUse(place);
+      },
+      open: (path) => opened(place, () => place.open(path), path),
+      create: () => opened(place, place.create),
+      agentOpened: (document) => agentOpened(place, document),
+      closed(document, message) {
+        const entry = tabOf(place, document);
+        if (entry === undefined) return;
+        remove(entry);
+        place.report(message);
+      },
+      reopen: () => reopen(place),
+      async settle(document) {
+        const entry = tabOf(place, document);
+        if (entry === undefined) return null;
+        entry.serverHolds++;
+        return (await hold(entry))?.message ?? null;
+      },
+      resume(document) {
+        const entry = tabOf(place, document);
+        if (entry !== undefined) letGoOfServer(entry);
+      },
+    }),
     close(id) {
       const entry = entryOf(id);
       if (entry === undefined) return Promise.resolve(true);
@@ -448,18 +527,18 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     activate(id) {
       const entry = id === null ? null : entryOf(id);
       if (entry === undefined) return false;
-      show(entry);
+      choose(entry);
       return true;
     },
     activateAt(position) {
       const entry = position === 1 ? null : entries[position - 2];
       if (entry === undefined) return false;
-      show(entry);
+      choose(entry);
       return true;
     },
     step(by) {
       const bar = [null, ...entries];
-      show(bar[(bar.indexOf(active) + by + bar.length) % bar.length] ?? null);
+      choose(bar[(bar.indexOf(active) + by + bar.length) % bar.length] ?? null);
     },
     move(id, index) {
       const entry = entryOf(id);
@@ -471,31 +550,32 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       deps.onChange();
     },
     prepareToQuit() {
-      if (gone && leaving === null) return Promise.resolve(true);
-      // One that leaves a server ends first: the next one is ended in its turn.
-      quitting ??= Promise.resolve(leaving)
-        .then(closesDone)
-        .then(() => preparing("end"))
+      if (gone) return Promise.resolve(true);
+      // A place being left is first.
+      quitting ??= Promise.all(leaving.values())
+        .then(() => closesDone(deps.places()))
+        .then(() => preparing("end", deps.places()))
         .then((ready) => (gone = ready))
         .finally(() => (quitting = null));
       return quitting;
     },
-    leaveAll() {
+    leaveAll(places) {
       if (gone || quitting !== null) return Promise.resolve(false);
-      leaving ??= closesDone()
-        .then(() => preparing("leave"))
+      const already = places.map((place) => leaving.get(place)).find((one) => one !== undefined);
+      if (already !== undefined) return already;
+      const done = closesDone(places)
+        .then(() => preparing("leave", places))
         .then((ready) => {
           if (!ready) return false;
-          gone = true;
-          show(null);
-          for (const entry of entries) remove(entry);
-          unsaved = null;
-          serversLeft++;
-          gone = false;
+          for (const place of places) left.add(place);
+          remove(...entries.filter(({ place }) => places.includes(place)));
           return true;
         })
-        .finally(() => (leaving = null));
-      return leaving;
+        .finally(() => {
+          for (const place of places) leaving.delete(place);
+        });
+      for (const place of places) leaving.set(place, done);
+      return done;
     },
     async settled(id) {
       const entry = entryOf(id);
@@ -503,16 +583,6 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       const lost = await hold(entry);
       letGo(entry);
       return lost?.message ?? null;
-    },
-    async settle(document) {
-      const entry = tabOf(document);
-      if (entry === undefined) return null;
-      entry.serverHolds++;
-      return (await hold(entry))?.message ?? null;
-    },
-    resume(document) {
-      const entry = tabOf(document);
-      if (entry !== undefined) letGoOfServer(entry);
     },
   };
 }

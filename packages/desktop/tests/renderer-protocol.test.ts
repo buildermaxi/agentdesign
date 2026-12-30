@@ -5,6 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   CONTENT_SECURITY_POLICY,
+  documentUrl,
+  placeOrigin,
   RENDERER_ORIGIN,
   rendererHandler,
 } from "../src/renderer-protocol.ts";
@@ -91,4 +93,36 @@ test("with no server, or one that fails, the page is told so", async () => {
   expect((await get(IMAGE)).status).toBe(503);
   handle = rendererHandler(folder, () => ({ get: () => Promise.reject(new Error("cut")) }));
   expect((await get(IMAGE)).status).toBe(503);
+});
+
+// A page names its server by nothing it could get wrong: its own address says it (#108).
+test("what a page asks for goes to the server of its place, the window's own to that of Home", async () => {
+  const from = (name: string) => ({
+    get: async (target: string) => {
+      asked.push(`${name} ${target}`);
+      return given;
+    },
+  });
+  const places = new Map([
+    [1, from("local")],
+    [2, from("shop")],
+  ]);
+  handle = rendererHandler(join(folder, "renderer"), (place) =>
+    place === null ? from("home") : (places.get(place) ?? null),
+  );
+  const of = (origin: string) => handle(new Request(origin + IMAGE)).then(({ status }) => status);
+  expect(await of(placeOrigin(1))).toBe(200);
+  expect(await of(placeOrigin(2))).toBe(200);
+  expect(await of(RENDERER_ORIGIN)).toBe(200);
+  expect(asked).toEqual([`local ${IMAGE}`, `shop ${IMAGE}`, `home ${IMAGE}`]);
+  // One that was left has no server any more, and no page comes from another host.
+  expect(await of(placeOrigin(3))).toBe(503);
+  for (const host of ["place-0", "place-", "place-01", "place-1.example", "renderer.place-1"]) {
+    // oxlint-disable-next-line no-await-in-loop -- a few requests
+    expect(await of(`app://${host}`)).toBe(404);
+  }
+  expect(asked).toHaveLength(3);
+  expect((await handle(new Request(documentUrl(2)))).status).toBe(200);
+  // The policy names no other origin than the page's own.
+  expect(CONTENT_SECURITY_POLICY).not.toContain("app:");
 });

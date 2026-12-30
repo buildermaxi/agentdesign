@@ -82,14 +82,13 @@ import { AgentsItem, AgentsPanel, ConnectDialog, focusAgents } from "./agents-pa
 import type { CopiedText, SetupActions } from "./agent-setup.tsx";
 import type { ReviewedDesign } from "./agent-review.tsx";
 import { createDialogs } from "./dialog.tsx";
-import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
+import { folderLabel, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
 import {
   AccessDialog,
   type AccessTried,
   type CopiedPlace,
   isOnThisMachine,
-  OpenPlaceDialog,
   RemoveServerDialog,
 } from "./servers.tsx";
 import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
@@ -408,7 +407,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     actions: thereActions,
     menu: native,
     available: (id, focus) => available(id, focus),
-    covered: () => dialogs.shown,
+    covered: () => dialogs.shown || isAsked.peek(),
     clear: aboveOverlays,
     run: (id) => runAction(id),
     sendAvailability: (ids) => bridge.send({ type: "availability", available: ids }),
@@ -497,12 +496,15 @@ export function startRenderer(options: RendererOptions): Renderer {
   let copiedTimer: unknown = null;
   /** Opens the Agents panel, or closes it: the main process has it, for every page. */
   const toggleAgents = () => bridge.send({ type: "run-action", action: "agents" });
-  function drawTabBar(makes: boolean): void {
+  /** Whether the person is asked to sign in, in the place of what the window shows. */
+  const isAsked = signal(false);
+  function drawTabBar(): void {
     render(
       h(TabBar, {
         end: [
           h(PaletteItem, {
             platform: isMac ? "mac" : "other",
+            disabled: isAsked,
             open: () =>
               native ? bridge.send({ type: "open-palette" }) : actions.run("command-palette"),
           }),
@@ -514,12 +516,13 @@ export function startRenderer(options: RendererOptions): Renderer {
                   toggle: () => bridge.send({ type: "run-action", action: "settings" }),
                 }),
                 h("span", { class: "od-tabs-line", "aria-hidden": "true" }),
-                h(AgentsItem, { status: agentsStatus, toggle: toggleAgents }),
+                h(AgentsItem, { status: agentsStatus, disabled: isAsked, toggle: toggleAgents }),
               ]
             : []),
         ],
         report: tabsReport,
         covered: settingsShown,
+        platform: isMac ? "mac" : "other",
         // The app's bar is its window's title bar: a browser has its own.
         isMac: isMac && native,
         activate(id) {
@@ -531,9 +534,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         editing: tabEditing,
         ...(native
           ? {
-              ...(makes
-                ? { newFile: () => bridge.send({ type: "run-action", action: "new" }) }
-                : {}),
+              newFile: () => bridge.send({ type: "run-action", action: "new" }),
               edit: (id: number) => bridge.send({ type: "tab-edit", id }),
             }
           : {}),
@@ -551,7 +552,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       tabBar,
     );
   }
-  if (inWindow) drawTabBar(true);
+  if (inWindow) drawTabBar();
   // For `bun run perf` and the smoke test, which compare the canvas with culling on and off: a
   // number of nodes from which the open document's page is culled (0: always, `Infinity`: never,
   // none: the default). Nothing else reads or writes it.
@@ -592,7 +593,8 @@ export function startRenderer(options: RendererOptions): Renderer {
   };
   /** Who signed in, to a server elsewhere: the page's, or the window's once its main process says. */
   const account = signal<PageAccount | null>(options.account ?? null);
-  const gate = createGate(container);
+  // The tabs of the other places stay in use beside it.
+  const gate = createGate(stage, tabBar);
   const isElsewhere = () =>
     !isOnThisMachine(placesReport.peek()) || (native && account.peek() !== null);
   /** Another at each place: what was typed and selected in Home was about the files of the former. */
@@ -622,7 +624,10 @@ export function startRenderer(options: RendererOptions): Renderer {
                   settings: showServers,
                   look: (origin: string) => bridge.send({ type: "server-look", origin }),
                 },
-                hasOpen: () => (tabsReport.peek()?.tabs.length ?? 0) > 0,
+                hasOpen() {
+                  const { here = null } = placesReport.peek() ?? {};
+                  return here !== null && openFrom(here.origin, here.project).length > 0;
+                },
               },
             }
           : {}),
@@ -630,6 +635,17 @@ export function startRenderer(options: RendererOptions): Renderer {
       empty,
     );
   }
+  /** The names of the open designs of a server, or of one project of it: two of one name say theirs. */
+  const openFrom = (origin: string, project?: string): string[] => {
+    const shown = (tabsReport.peek()?.tabs ?? []).flatMap(({ name, source }) =>
+      source?.origin === origin && (project === undefined || source.project === project)
+        ? [{ name, of: source.name }]
+        : [],
+    );
+    return shown.map(({ name, of }) =>
+      shown.some((other) => other.name === name && other.of !== of) ? `${name} (${of})` : name,
+    );
+  };
   if (inWindow) {
     drawHome();
     // Back to the window: files may have changed on disk meanwhile.
@@ -651,9 +667,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     empty.hidden = !shown;
   }
 
-  // --- The place the window is in -----------------------------------------------------------------
+  // --- The place Home lists -----------------------------------------------------------------------
 
-  /** This machine's own folder, kept while the window is elsewhere. */
+  /** This machine's own folder, kept while Home lists another place. */
   const localFolder = signal<{ label: string; path: string } | null>(null);
   const platform = isMac ? "mac" : "other";
 
@@ -669,35 +685,12 @@ export function startRenderer(options: RendererOptions): Renderer {
     projectsMessage.value = null;
     projectsPending.value = false;
     drawHome();
-    drawTabBar(!isElsewhere() || account.peek()?.newFile !== undefined);
   }
 
+  /** Home lists `place`: what is open of the others stays. */
   function goTo(place: RemotePlace | null): void {
-    const report = placesReport.peek();
-    if (report === null || report.leaving) return;
-    const go = () => {
-      dialogs.hide();
-      bridge.send({ type: "place-open", place });
-    };
-    const tabs = tabsReport.peek()?.tabs ?? [];
-    // Leaving a server ends nothing there: only this machine's own is asked about.
-    if (place === null || !isOnThisMachine(report) || (tabs.length === 0 && !report.ends)) {
-      return go();
-    }
-    const project = report.servers
-      .find(({ origin }) => origin === place.origin)
-      ?.projects.find(({ id }) => id === place.project);
-    dialogs.show(
-      h(OpenPlaceDialog, {
-        project: project?.name ?? hostOf(place.origin),
-        open: tabs.map(({ name }) => name),
-        ends: report.ends,
-        platform,
-        confirm: go,
-        close: dialogs.hide,
-      }),
-      dialogs.hide,
-    );
+    dialogs.hide();
+    bridge.send({ type: "place-open", place });
   }
 
   function showServers(): void {
@@ -710,6 +703,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       h(RemoveServerDialog, {
         origin,
         here: placesReport.peek()?.here?.origin === origin,
+        open: openFrom(origin),
         platform,
         confirm() {
           dialogs.hide();
@@ -783,40 +777,46 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (lost) settingsArea.querySelector<HTMLElement>(".od-settings")?.focus();
   }
 
-  /** What is asked of the person where the window is, while it is. */
+  /** What is asked of the person in the place of what shows, while it is. */
   let signInAsked: SignInAsked | null = null;
   function showSignIn(ask: SignInAsked | null): void {
     // The keys are for it, and a dialog would keep them.
     if (ask !== null && signInAsked === null) dialogs.hide();
     // The same is asked again each time the server is looked at: what is said of the code typed stays,
     // until it is sent.
-    const goesOn = ask !== null && ask.place === signInAsked?.place && !ask.busy;
+    const goesOn = ask !== null && ask.id === signInAsked?.id && !ask.busy;
     if (ask !== signInAsked && !goesOn) giveCode(null);
     signInAsked = ask;
-    if (ask === null) return gate.hide();
+    isAsked.value = ask !== null;
+    if (ask === null) {
+      gate.hide();
+      return actions.changed();
+    }
+    actions.close();
+    const { id, place, busy } = ask;
     const { answer } = codeTried.peek();
     gate.show(
       h(SignIn, {
-        ...ask,
+        // What was typed for one place is not kept for another.
+        key: id,
+        place,
+        busy,
         message: answer?.is === "refused" ? answer.message : ask.message,
         invitation: answer?.is === "good" ? answer.invitation : null,
-        signIn: (token) => bridge.send({ type: "sign-in", token }),
+        signIn: (token) => bridge.send({ type: "sign-in", id, token }),
         app: { machine: thisMachine(platform), typed: lookAtTyped },
         leave: { label: `Work on ${thisMachine(platform)}`, run: () => goTo(null) },
       }),
     );
+    actions.changed();
   }
   function lookAtTyped(text: string): void {
     if (signInAsked === null) return;
-    const origin = placesReport.peek()?.here?.origin;
-    const code = origin === undefined ? undefined : readCodeFor(origin, text);
+    const { origin } = signInAsked;
+    const code = readCodeFor(origin, text);
     // What was refused is no longer what is there.
     signInAsked = { ...signInAsked, message: null };
-    giveCode(
-      origin !== undefined && code?.ok === true
-        ? { origin, code: code.value, clientId: "", clientSecret: "" }
-        : null,
-    );
+    giveCode(code.ok ? { origin, code: code.value, clientId: "", clientSecret: "" } : null);
     showSignIn(signInAsked);
   }
 
@@ -1214,8 +1214,10 @@ export function startRenderer(options: RendererOptions): Renderer {
     const field = textField(focus);
     // The Library screen covers the canvas: only what does not act on it runs.
     // A dialog covers everything.
+    if (mainUnavailable.has(id as MainActionId)) return false;
+    if (signInAsked !== null) return field !== null && isOfField(id) ? true : isBesideGate(id);
     if (dialogs.shown || (libraryShown && !OVER_LIBRARY.has(id)))
-      return id === "undo" || id === "redo" || id === "select-all" ? field !== null : false;
+      return isOfField(id) && field !== null;
     const current = open;
     if (current?.writable === false && WRITING.has(id) && field === null) return false;
     switch (id) {
@@ -1252,7 +1254,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "tab-7":
       case "tab-8":
       case "tab-9":
-        return !mainUnavailable.has(id);
+        return true;
       case "select-all":
         // In a field, its text; in the comments, nothing.
         return field !== null || (current !== null && !inComments(focus));
@@ -1298,6 +1300,12 @@ export function startRenderer(options: RendererOptions): Renderer {
         return only !== undefined && current?.session.document.nodes[only]?.type === "Text";
       }
     }
+  }
+
+  /** Whether `id` is the window's and not of what is behind the question to sign in. */
+  function isBesideGate(id: RunnableActionId): boolean {
+    if (id === "close" || id === "home") return (tabsReport.peek()?.active ?? null) !== null;
+    return readMainAction(id) !== undefined && !isOfField(id);
   }
 
   /** Runs action `id`, which may run: the main process's through the bridge. */
@@ -1679,7 +1687,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         showStatus(message.message);
         return;
       case "status-gone":
-        if (status.textContent === message.message) showStatus(null);
+        if (message.message === null || status.textContent === message.message) showStatus(null);
         return;
       case "notice":
         notice.textContent = message.message ?? "";
@@ -1690,6 +1698,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         return;
       case "unavailable":
         mainUnavailable = new Set(message.actions);
+        actions.changed();
         return;
       case "history":
         undoOrRedo(message.kind);
@@ -1712,6 +1721,8 @@ export function startRenderer(options: RendererOptions): Renderer {
         // What Home said is read once a document shows: it would still be there on the way back.
         if (message.report.active !== null) showStatus(null);
         showHome();
+        // Closing the tab in front, or going Home from it.
+        if (signInAsked !== null) actions.changed();
         return;
       case "agents-status":
         agentsStatus.value = message.status;
@@ -1729,10 +1740,12 @@ export function startRenderer(options: RendererOptions): Renderer {
           name: message.account.name,
           project: message.account.project,
           ...(message.account.writes ? { newFile: homeFiles.newFile } : {}),
-          signOut: () => bridge.send({ type: "sign-out" }),
+          signOut() {
+            const origin = placesReport.peek()?.here?.origin;
+            if (origin !== undefined) bridge.send({ type: "sign-out", origin });
+          },
         };
         drawHome();
-        drawTabBar(message.account?.writes ?? !isElsewhere());
         return;
       case "places":
         showPlaces(message.report);
@@ -1892,6 +1905,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     said: () => canvasMessage.peek(),
   };
 }
+
+/** Whether `id` is of the text field that has the focus, when one has. */
+const isOfField = (id: RunnableActionId) => id === "undo" || id === "redo" || id === "select-all";
 
 /** The actions that may run while the Library screen is shown: none acts on the canvas. */
 const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([

@@ -18,7 +18,7 @@ import {
 import type { Reached, ServerLink } from "./server-link.ts";
 
 /**
- * The project of a server elsewhere that a window works in. It is this one or none: a
+ * One project of a server elsewhere that a window has designs of. It is this one or none: a
  * server that does not answer, or no longer lets the person in, is waited for, and nothing asked
  * meanwhile goes anywhere else, least of all to a server of this machine.
  */
@@ -97,7 +97,7 @@ async function look(server: RemoteClient): Promise<Found> {
 export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   const { address, headers, tokens, retryMs = RETRY_MS } = options;
   let token: string | null = null;
-  /** Whose window it is, once one signed in: what it holds is theirs. */
+  /** Whose designs are open from here, once one signed in: what their pages hold is theirs. */
   let person: string | null = null;
   let now: Reached | null = null;
   const first = Promise.withResolvers<Reached | null>();
@@ -235,7 +235,10 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
 
   function whyNot({ identity, account }: Extract<Found, { is: "there" }>): string | null {
     if (person !== null && account.id !== person) {
-      return `This window is another person's: close it, and start it again to be ${account.name}.`;
+      return (
+        `The designs open here are another person's: close them, and open this project again to be ` +
+        `${account.name}.`
+      );
     }
     const why = incompatibility(identity);
     if (why !== undefined) return `The server cannot be used: ${why}`;
@@ -316,7 +319,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       first.resolve(null);
       return { ok: true };
     },
-    drop: () => undefined,
+    drop: () => void (now = null),
   };
 }
 

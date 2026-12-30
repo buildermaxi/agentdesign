@@ -3,6 +3,7 @@ import {
   artboardPlacer,
   ArtboardWidths,
   assetHash,
+  backgroundAssetReferences,
   checkNesting,
   childrenIndex,
   clampSize,
@@ -125,7 +126,7 @@ import {
   type NodeMetrics,
 } from "./metrics.ts";
 import { OVERLAY_ATTRIBUTE } from "./palette.tsx";
-import { type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
+import { imageUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
 import {
   createImageSizes,
   domImageSize,
@@ -250,6 +251,11 @@ export type Editor = {
     place: InsertPlace,
     pasted?: { html: string; added: ReadonlyMap<string, string> },
   ): Promise<void> | null;
+  /**
+   * How many images that `nodeIds` and what they hold show, those of `added` aside, do not load: a
+   * reference pasted from another project may name an image that this one's library lacks.
+   */
+  countMissingImages(nodeIds: readonly NodeId[], added: ReadonlySet<string>): Promise<number>;
   /** Runs `moveNodes` for a panel, as one history entry: what becomes an artboard overlaps none. */
   moveNodes(input: { nodeIds: readonly NodeId[]; parent: ParentId; index: number }): CommandRun;
   /** Asks again for the images that did not load. */
@@ -640,10 +646,8 @@ export function createEditor(
     clearTimeout: (handle) => clearTimeout(handle as ReturnType<typeof setTimeout>),
   };
 
-  const imageSizes = createImageSizes(
-    timers,
-    options.imageSize ?? domImageSize(container.ownerDocument),
-  );
+  const readImageSize = options.imageSize ?? domImageSize(container.ownerDocument);
+  const imageSizes = createImageSizes(timers, readImageSize);
 
   let selection: NodeId[] = [];
   /** The selection last reported to `onSelection`. */
@@ -2674,6 +2678,23 @@ export function createEditor(
     return images.size === 0 ? null : imageSizes.read(images);
   }
 
+  async function countMissingImages(
+    nodeIds: readonly NodeId[],
+    added: ReadonlySet<string>,
+  ): Promise<number> {
+    const children = childrenIndex(doc);
+    const shown = new Set<string>();
+    for (const id of nodeIds.flatMap((root) => [root, ...getDescendants(doc, root, children)])) {
+      const node = doc.nodes[id];
+      if (node === undefined) continue;
+      if (node.type === "Image") shown.add(node.src);
+      for (const src of backgroundAssetReferences(node)) shown.add(src);
+    }
+    const asked = [...shown].filter((src) => assetHash(src) !== undefined && !added.has(src));
+    const sizes = await Promise.all(asked.map((src) => readImageSize(imageUrl(resources, src))));
+    return sizes.filter((size) => size === null).length;
+  }
+
   /** Of artboards `ids`, those whose width must be measured: a culled one keeps its box, in one mode. */
   function artboardsToMeasure(ids: readonly NodeId[]): NodeId[] {
     if (layoutModes(doc.tokens).length > 1) return [...ids];
@@ -3455,6 +3476,7 @@ export function createEditor(
     insertImages,
     insertMarkup,
     readImageSizes,
+    countMissingImages,
     moveNodes,
     interrupt() {
       dropGestureDrag();

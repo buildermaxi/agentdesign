@@ -1,10 +1,12 @@
 import {
-  type Account,
+  type CachedFontFace,
   type CodeAnswer,
   type GivenCode,
   MAX_SERVERS,
+  type PlaceAway,
   type PlacesReport,
   type RemotePlace,
+  type SignedInAs,
 } from "@opendesign/core";
 import {
   type createInvitationClient,
@@ -14,16 +16,66 @@ import {
 } from "@opendesign/server";
 import type { Credentials } from "./credentials.ts";
 import { createInvitations } from "./invitations.ts";
+import type { PageRequests } from "./page-requests.ts";
+import type { PlaceAgents } from "./place-agents.ts";
 import type { PlacesStore } from "./places-store.ts";
 import type { RemoteLink, RemoteLinkOptions } from "./remote-link.ts";
 import type { ServerLink, ServerLinkOptions } from "./server-link.ts";
 import { CANNOT_WRITE, createServers, type Servers } from "./servers.ts";
+import type { PlaceTabs, TabPlace } from "./tabs.ts";
 
-/** What the link of a place says, while the window is there. */
+/** What the link of a place says, for as long as the window has the place. */
 export type LinkEvents = Pick<
   ServerLinkOptions,
   "onReached" | "onChanged" | "onFailed" | "report" | "withdraw"
 >;
+
+/**
+ * How a place is: the one thing to say of it, whatever shows (#108). `connecting`: its server has not
+ * answered yet, or its connection ended just now. `failed`: there will be no server, for good.
+ */
+export type PlaceState =
+  | { is: "connecting" }
+  | { is: "there" }
+  | ({ is: "away" } & PlaceAway)
+  | { is: "asks"; message: string | null; busy: boolean }
+  | { is: "failed"; message: string };
+
+/**
+ * Where designs are: this machine, or one project of a server elsewhere. The window has several at once,
+ * each with its own link and its own way to ask it anything. A tab has one for as long as it is open, and
+ * all that is done in it goes through that one: nothing here gives the place that "shows now", so an
+ * answer that comes late, or a slow server, is never taken for another's.
+ */
+export type Place = TabPlace & {
+  /** Names it while the app runs, and is never another's. */
+  readonly id: number;
+  /** `null`: this machine, or an address that is no project's (`link.remote`). */
+  readonly at: RemotePlace | null;
+  /** The project, by its name there, once known. */
+  readonly name: string | null;
+  readonly link: ServerLink;
+  readonly state: PlaceState;
+  /** Who is signed in there. */
+  readonly account: SignedInAs | null;
+  /** The window left it for good. */
+  readonly isLeft: boolean;
+  /** Said on each of its pages while it lasts. */
+  notice: string | null;
+  /** The downloaded fonts of its server. */
+  fonts: CachedFontFace[];
+} & Equipment;
+
+/** What the window makes for a place, with it. */
+export type Equipment = {
+  readonly requests: PageRequests;
+  readonly tabs: PlaceTabs;
+  readonly agents: PlaceAgents;
+};
+
+type Told = {
+  [K in keyof LinkEvents]: (place: Place, ...args: Parameters<LinkEvents[K]>) => void;
+};
 
 export type PlacesOptions = {
   store: PlacesStore;
@@ -31,76 +83,85 @@ export type PlacesOptions = {
   look: typeof lookAtServer;
   invitation: typeof createInvitationClient;
   /**
-   * Where the window starts: a project of a server elsewhere, or why the one asked for is none;
-   * `null` for this machine, on the server `join` names or one of its own.
+   * What Home lists first: a project of a server elsewhere, or why the one asked for is none; `null`
+   * for this machine.
    */
   first: RemoteAddress | string | null;
-  /** The link of this machine. `join`: of the first start alone. */
-  local(events: LinkEvents, first: boolean): ServerLink;
+  /** The link of this machine: there is one, from the start to the end. */
+  local(place: Place, events: LinkEvents): ServerLink;
   remote(options: RemoteLinkOptions): RemoteLink;
-  events: LinkEvents;
-  /** Asks the person to sign in at `place`, or no longer does (`null`). */
-  ask(place: string, asked: { message: string | null; busy: boolean } | null): void;
-  onAccount(account: { name: string; project: string; writes: boolean }): void;
-  /** Saves and closes all that is open, and ends or leaves the server. False: something stays. */
-  leave(): Promise<boolean>;
-  /** The window is in another place, where nothing is open: what was known of the former goes. */
-  onArrived(): void;
-  /** `report` gives another one. */
+  /** Called once for each place, before its link says anything. */
+  equip(place: Place): Equipment;
+  /** Of a place the window still has. */
+  events: Told;
+  /** Saves and closes the tabs of these places, which are left for good. False: they all stay. */
+  leave(places: readonly Place[]): Promise<boolean>;
+  /** Tells the person of a server they just acted on, on what shows. */
+  say(message: string): void;
+  /** Home lists another place. */
+  onHome(place: Place): void;
+  /** `report` gives another one, or the state of a place is another. */
   onChange(): void;
 };
 
-/**
- * Where the window works, one place at a time, and the servers it may go to. Its link is another at
- * each place: what the former one still says is heard by nobody, and what was asked of it goes to
- * no other.
- */
+/** The places the window has, the one Home lists, and the servers the person may go to. */
 export type Places = {
-  readonly link: ServerLink;
-  /** Why the server of the place cannot be used now. */
-  readonly away: PlacesReport["away"];
-  /** It is going to another. */
-  readonly leaving: boolean;
+  /** This machine. Its server starts with the window and ends with it, whatever shows. */
+  readonly local: Place;
+  /** The one whose designs Home lists. */
+  readonly home: Place;
+  /** Every one there is, this machine first. */
+  all(): readonly Place[];
+  /** `undefined`: it was left. */
+  byId(id: number): Place | undefined;
   readonly servers: Servers;
   report(): PlacesReport;
+  /** Starts this machine's server, and looks for that of Home. */
   start(): Promise<void>;
-  /** Goes to `at`, `null` for this machine. False: the window stays where it is, or it is there. */
-  goTo(at: RemotePlace | null): Promise<boolean>;
-  /** Looks at a server now, for the window too when it is on it. */
+  /** Home lists `at`, `null` for this machine. Nothing closes. False: it does already, or cannot. */
+  goTo(at: RemotePlace | null): boolean;
+  /** Lets go of the places with no tab that Home does not list: each costs its connections. */
+  sweep(): void;
+  /** Looks at a server now, for its places too. */
   tryNow(origin: string): Promise<void>;
-  /** The machine slept: the window looks at its server again, wherever that is but here. */
+  /** The machine slept: each server elsewhere is looked at again. */
   wake(): void;
-  /** Signs in where the window is, with a code or a token. */
-  signIn(typed: string): void;
+  /** Signs in for the place `id`, if it asks, with a code or a token. */
+  signIn(id: number, typed: string): void;
   /** Says what a one-time code is for, or with `use`, signs in with it and keeps its server. */
   code(given: GivenCode, use: boolean): Promise<CodeAnswer>;
-  /** Goes back to this machine, and forgets who the person is there. */
-  signOut(): Promise<void>;
-  /** Forgets a server, the window back on this machine first when it is there. */
+  /** Closes what is open of a server, and forgets who the person is there. */
+  signOut(origin: string): Promise<void>;
+  /** The same, and forgets the server. */
   remove(origin: string): Promise<void>;
 };
 
-type Place = {
-  at: RemotePlace | null;
-  link: ServerLink;
-  /** The same, on a server elsewhere. */
+/** A place, with what only this file does with it. */
+type Kept = {
+  place: Place;
   remote: RemoteLink | null;
-  away: PlacesReport["away"];
+  /** Nothing of it is heard any more, and nothing runs on for it. */
+  letGo(): void;
 };
 
 export function createPlaces(options: PlacesOptions): Places {
   const { store, credentials, events, onChange } = options;
-  let leaving = false;
+  let lastId = 0;
+  let all: Kept[] = [];
+  /** The servers whose places are being left: Home goes to none of them meanwhile. */
+  const leaving = new Set<string>();
+
+  const keptOn = (origin: string) => all.filter(({ place }) => place.at?.origin === origin);
+  const tryPlaces = (origin: string) => {
+    for (const { remote } of keptOn(origin)) remote?.tryNow();
+  };
   const servers = createServers({
     store,
     credentials,
     look: options.look,
     onChange,
-    onAccess(origin) {
-      if (current.at?.origin === origin) current.remote?.tryNow();
-    },
+    onAccess: tryPlaces,
   });
-
   const invitations = createInvitations({
     credentials,
     client: options.invitation,
@@ -111,125 +172,220 @@ export function createPlaces(options: PlacesOptions): Places {
         : `This app keeps ${MAX_SERVERS} servers at most: remove one first.`,
     onEntered(origin, account) {
       servers.signedIn(origin, account);
-      // It may be waiting there for just that.
-      if (current.at?.origin === origin) current.remote?.tryNow();
+      // They may be waiting for just that.
+      tryPlaces(origin);
     },
   });
   /** Something is about to be kept: whether the system can is worth asking it. */
   let keeping = false;
 
-  function placeOf(where: RemoteAddress | string | null, first: boolean): Place {
-    /** Said to the window while it is there. */
-    const here =
-      <A extends unknown[]>(say: (...args: A) => void) =>
+  function make(where: RemoteAddress | string | null): Kept {
+    const at =
+      where === null || typeof where === "string"
+        ? null
+        : { origin: where.origin, project: where.project };
+    const id = ++lastId;
+    let state: PlaceState = { is: "connecting" };
+    let account: SignedInAs | null = null;
+    let serves: string | null = null;
+    let isLeft = false;
+    let gear: Equipment;
+    /** Its link says it for as long as the window has the place. */
+    const heard =
+      <A extends unknown[]>(hear: (...args: A) => void) =>
       (...args: A) => {
-        if (current === place) say(...args);
+        if (!isLeft) hear(...args);
       };
-    const heard: LinkEvents = {
-      onReached: here(events.onReached),
-      onChanged: here(events.onChanged),
-      onFailed: here(events.onFailed),
-      report: here(events.report),
-      withdraw: here(events.withdraw),
+    const told: LinkEvents = {
+      onReached: heard((reached, again) => {
+        state = { is: "there" };
+        serves = reached.serves;
+        events.onReached(place, reached, again);
+      }),
+      onChanged: heard((list) => events.onChanged(place, list)),
+      onFailed: heard((message) => {
+        state = { is: "failed", message };
+        events.onFailed(place, message);
+      }),
+      report: heard((message) => events.report(place, message)),
+      withdraw: heard((message) => events.withdraw(place, message)),
     };
-    const place: Place =
-      where === null
-        ? { at: null, link: options.local(heard, first), remote: null, away: null }
-        : elsewhere(where);
-    return place;
+    const place: Place = {
+      id,
+      at,
+      get name() {
+        const { projects = [] } = store.servers.find(({ origin }) => origin === at?.origin) ?? {};
+        return projects.find((project) => project.id === at?.project)?.name ?? serves;
+      },
+      get link() {
+        return link;
+      },
+      get state() {
+        const isLost = state.is === "there" && link.now === null;
+        return isLost ? { is: "connecting" as const } : state;
+      },
+      get account() {
+        return account;
+      },
+      get isLeft() {
+        return isLeft;
+      },
+      notice: null,
+      fonts: [],
+      get requests() {
+        return gear.requests;
+      },
+      get tabs() {
+        return gear.tabs;
+      },
+      get agents() {
+        return gear.agents;
+      },
+      open: (path) => gear.requests.act("open", { path }),
+      create: () => gear.requests.act("new", {}),
+      leave: (document, discard) => gear.requests.leave(document, discard),
+      quit: (discard) => link.quit(discard),
+      report: told.report,
+    };
+    const remote = where === null ? null : elsewhere(where);
+    const link: ServerLink = remote ?? options.local(place, told);
+    gear = options.equip(place);
+    const kept: Kept = {
+      place,
+      remote,
+      letGo() {
+        isLeft = true;
+        gear.agents.close();
+        void link.quit([]);
+        link.drop();
+      },
+    };
+    all.push(kept);
+    return kept;
 
-    function elsewhere(address: RemoteAddress | string): Place {
-      const isNone = typeof address === "string";
-      const { headers, tokens } = credentials.of(isNone ? "" : address.origin);
-      const remote = options.remote({
+    function elsewhere(address: RemoteAddress | string): RemoteLink {
+      const origin = typeof address === "string" ? "" : address.origin;
+      const { headers, tokens } = credentials.of(origin);
+      return options.remote({
         address,
         headers,
         tokens,
-        enter: (code) =>
-          invitations.use({
-            origin: isNone ? "" : address.origin,
-            code,
-            clientId: "",
-            clientSecret: "",
-          }),
-        ask: here((asked) => options.ask(isNone ? address : address.place, asked)),
-        onAccount: here(({ account, project, writes }: SignedIn) => {
-          if (!isNone) servers.signedIn(address.origin, account);
-          options.onAccount({ name: account.name, project, writes });
-        }),
-        onAway: here((away: Place["away"]) => {
-          const before = place.away;
-          place.away = away;
-          if (before !== null) events.withdraw(before.message);
-          if (away !== null) events.report(away.message);
+        enter: (code) => invitations.use({ origin, code, clientId: "", clientSecret: "" }),
+        ask: heard((asked) => {
+          if (asked !== null) state = { is: "asks", ...asked };
+          else if (state.is === "asks") state = { is: "connecting" };
           onChange();
         }),
-        onReached: heard.onReached,
-        onChanged: heard.onChanged,
+        onAccount: heard(({ account: { name, ...who }, project, writes }) => {
+          account = { name, project, writes };
+          servers.signedIn(origin, { name, ...who });
+          // Another project of this server may ask the same: it is answered too.
+          for (const other of keptOn(origin)) {
+            if (other.place.state.is === "asks" && !other.place.state.busy) other.remote?.tryNow();
+          }
+          onChange();
+        }),
+        onAway: heard((away) => {
+          const before = state.is === "away" ? state.message : null;
+          if (away !== null) state = { is: "away", ...away };
+          else if (state.is === "away") state = { is: "connecting" };
+          if (before !== null) events.withdraw(place, before);
+          if (away !== null) events.report(place, away.message);
+          onChange();
+        }),
+        onReached: told.onReached,
+        onChanged: told.onChanged,
       });
-      const at = isNone ? null : { origin: address.origin, project: address.project };
-      return { at, link: remote, remote, away: null };
     }
   }
-  let current = placeOf(options.first, true);
 
-  const isHere = (at: RemotePlace | null) =>
+  const local = make(null);
+  let home = options.first === null ? local : make(options.first);
+
+  const isHome = (at: RemotePlace | null) =>
     at === null
-      ? current.remote === null
-      : current.at?.origin === at.origin && current.at.project === at.project;
+      ? home === local
+      : home.place.at?.origin === at.origin && home.place.at.project === at.project;
 
-  async function goTo(at: RemotePlace | null): Promise<boolean> {
-    if (leaving || isHere(at) || (at !== null && !URL.canParse(at.origin))) return false;
-    leaving = true;
-    onChange();
-    const left = await options.leave().finally(() => (leaving = false));
-    if (left) {
-      current.link.drop();
-      current = placeOf(at && remoteAddress(at.origin, at.project), false);
-      store.open(at);
-      options.onArrived();
-    }
+  function sweep(): void {
+    const unused = all.filter((kept) => kept !== local && kept !== home && !kept.place.tabs.inUse);
+    if (unused.length === 0) return;
+    all = all.filter((kept) => !unused.includes(kept));
+    for (const kept of unused) kept.letGo();
+  }
+
+  function goTo(at: RemotePlace | null): boolean {
+    if (isHome(at)) return false;
+    if (at !== null && (!URL.canParse(at.origin) || leaving.has(at.origin))) return false;
+    const there =
+      at === null ? local : keptOn(at.origin).find(({ place }) => place.at?.project === at.project);
+    home = there ?? make(remoteAddress(at!.origin, at!.project));
+    store.open(at);
+    sweep();
+    options.onHome(home.place);
     onChange();
     // Its own words say how it went.
-    if (left) void current.link.start();
-    return left;
+    if (there === undefined) void home.place.link.start();
+    return true;
+  }
+
+  /** Leaves every place of a server, or none. */
+  async function leaveServer(origin: string): Promise<boolean> {
+    if (leaving.has(origin)) return false;
+    const places = keptOn(origin);
+    if (places.length === 0) return true;
+    leaving.add(origin);
+    try {
+      if (!(await options.leave(places.map(({ place }) => place)))) return false;
+    } finally {
+      leaving.delete(origin);
+    }
+    if (places.includes(home)) goTo(null);
+    // Those with no tab went as Home left them.
+    sweep();
+    return true;
   }
 
   return {
-    get link() {
-      return current.link;
+    local: local.place,
+    get home() {
+      return home.place;
     },
-    get away() {
-      return current.away;
-    },
-    get leaving() {
-      return leaving;
-    },
+    all: () => all.map(({ place }) => place),
+    byId: (id) => all.find(({ place }) => place.id === id)?.place,
     servers,
     report() {
-      const { at, away, link } = current;
+      const { at, name, state } = home.place;
       const list = servers.list();
-      const project = list
-        .find(({ origin }) => origin === at?.origin)
-        ?.projects.find(({ id }) => id === at?.project);
       return {
-        here: at && { ...at, name: project?.name ?? null },
-        away,
-        ends: link.now?.owned === true,
-        leaving,
+        here: at && { ...at, name },
+        away:
+          state.is === "away"
+            ? { step: state.step, since: state.since, message: state.message }
+            : null,
         // Asking the system may ask the person: not before there is something to keep.
         keeps: list.length === 0 && !keeping ? null : credentials.kept,
         servers: list,
       };
     },
-    start: () => current.link.start(),
+    async start() {
+      // The one elsewhere may be slow to answer: nothing waits for it.
+      if (home !== local) void home.place.link.start();
+      await local.place.link.start();
+    },
     goTo,
+    sweep,
     async tryNow(origin) {
-      if (current.at?.origin === origin) current.remote?.tryNow();
+      tryPlaces(origin);
       await servers.tryNow(origin);
     },
-    wake: () => current.remote?.wake(),
-    signIn: (typed) => void current.remote?.signIn(typed),
+    wake() {
+      for (const { remote } of all) remote?.wake();
+    },
+    signIn(id, typed) {
+      const asks = all.find(({ place }) => place.id === id);
+      if (asks?.place.state.is === "asks") void asks.remote?.signIn(typed);
+    },
     code(given, use) {
       if (!keeping) {
         keeping = true;
@@ -237,18 +393,17 @@ export function createPlaces(options: PlacesOptions): Places {
       }
       return use ? invitations.use(given) : invitations.look(given);
     },
-    async signOut() {
-      const { at } = current;
-      if (at === null || !(await goTo(null))) return;
-      if (!credentials.of(at.origin).tokens.forget()) {
-        events.report(`Your access to ${hostOf(at.origin)} is still on the disk. ${CANNOT_WRITE}`);
+    async signOut(origin) {
+      if (!(await leaveServer(origin))) return;
+      if (!credentials.of(origin).tokens.forget()) {
+        options.say(`Your access to ${hostOf(origin)} is still on the disk. ${CANNOT_WRITE}`);
       }
-      await servers.tryNow(at.origin);
+      await servers.tryNow(origin);
     },
     async remove(origin) {
-      if (current.at?.origin === origin && !(await goTo(null))) return;
+      if (!(await leaveServer(origin))) return;
       if (servers.remove(origin)) return;
-      events.report(
+      options.say(
         `${hostOf(origin)} was not removed: what this app keeps to enter it is still on the disk. ` +
           CANNOT_WRITE,
       );
@@ -257,5 +412,3 @@ export function createPlaces(options: PlacesOptions): Places {
 }
 
 const hostOf = (origin: string) => new URL(origin).host;
-
-type SignedIn = { account: Account; project: string; writes: boolean };

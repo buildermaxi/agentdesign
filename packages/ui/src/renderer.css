@@ -387,6 +387,16 @@ body::before {
   white-space: nowrap;
 }
 
+/* The project of a design that is not on this machine, after its name. */
+.od-tab-source {
+  max-width: 120px;
+  overflow: hidden;
+  color: var(--od-ui-text-muted);
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* In place of the name, whose icon and text stay where they were. */
 .od-tab-rename {
   display: flex;
@@ -409,6 +419,11 @@ body::before {
   background: transparent;
   color: var(--od-ui-text-muted);
   -webkit-app-region: no-drag;
+}
+
+.od-bar-item:disabled,
+.od-agents-item:disabled {
+  opacity: 0.5;
 }
 
 .od-tab-new:hover {
@@ -5253,6 +5268,11 @@ body::before {
   padding: 16vh 16px 16px;
   outline: none;
   background: var(--od-ui-top);
+}
+
+/* In the app, below the tabs, which stay in use. */
+.od-stage > .od-gate {
+  position: absolute;
 }
 
 .od-gate-card {

@@ -8,10 +8,10 @@ import { createHostClient, type HostClient, type HostIdentity } from "@opendesig
 import { app } from "electron";
 import { copyFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
 import type { RunningApp } from "../driver.ts";
 import { startServer } from "./browser.ts";
 import {
+  DOCUMENT_URL,
   assert,
   assertEqual,
   check,

@@ -56,9 +56,13 @@ const SOURCE_CHARS = 80;
 /** The first bytes of a file, enough to tell what it is: the rest of a video is never read. */
 const HEAD_BYTES = 4096;
 
+const PASTED_WITH_CHANGES = "Pasted with changes";
 const IMAGE_FORMATS = "PNG, JPEG, WebP, GIF or AVIF";
 
 export function createInserter(host: InserterHost): Inserter {
+  /** The last insertion: what an earlier one finds out late is no longer said. */
+  let last = 0;
+
   /** The outcome of `work`, the canvas saying that images are being added if it takes a while. */
   async function waiting<T>(work: Promise<T>): Promise<T> {
     const timer = host.timers.setTimeout(
@@ -92,6 +96,7 @@ export function createInserter(host: InserterHost): Inserter {
     place: InsertPlace,
     target: InsertTarget,
   ): Promise<void> {
+    last += 1;
     host.say(null);
     const results = await waiting(Promise.all(files.map(addFile)));
     if (host.target() !== target || !(await sized(target, place))) return;
@@ -151,6 +156,7 @@ export function createInserter(host: InserterHost): Inserter {
     place: InsertPlace,
     target: InsertTarget,
   ): Promise<void> {
+    const insertion = ++last;
     host.say(null);
     const { tokens } = target.session.document;
     const sources = findImageSources(html, tokens);
@@ -182,8 +188,20 @@ export function createInserter(host: InserterHost): Inserter {
     ];
     if (nodeIds.length === 0) {
       host.say({ title: "Nothing of it can be pasted here", lines: capped(lines) });
-    } else if (lines.length === 0) host.say(null);
-    else host.say({ title: "Pasted with changes", lines: capped(lines) });
+      return;
+    }
+    const sayChanges = () =>
+      host.say(lines.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: capped(lines) });
+    sayChanges();
+    // Only once it is in the design does its server give an image of it.
+    const missing = await target.editor.countMissingImages(nodeIds, new Set(added.values()));
+    if (missing === 0 || insertion !== last || host.target() !== target) return;
+    const [what, places] =
+      missing === 1
+        ? ["An image is", "its place is"]
+        : [`${missing} images are`, "their places are"];
+    lines.unshift(`${what} not in the library of this design's project: ${places} empty.`);
+    sayChanges();
   }
 
   return {
@@ -210,6 +228,7 @@ export function createInserter(host: InserterHost): Inserter {
       const target = host.target();
       const place = target?.editor.insertPlace() ?? null;
       if (target === null || place === null) return;
+      last += 1;
       host.say(null);
       const chosen = await host.chooseImage();
       if (host.target() !== target) return;

@@ -806,7 +806,6 @@ describe("the place of the window", () => {
     await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "End");
     await h.key(h.container.querySelector<HTMLElement>(".od-options")!, "Enter");
     expect(h.sentOf("run-action").at(-1)).toEqual({ type: "run-action", action: "settings" });
-    // Nothing ends on this machine: it is not asked about.
     await h.pick("Place: /Documents/agentdesign", `${SERVER}/projects/5a0b`);
     expect(h.sentOf("place-open")).toEqual([
       { type: "place-open", place: { origin: SERVER, project: "5a0b" } },

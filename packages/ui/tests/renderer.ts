@@ -27,6 +27,8 @@ export function editorOn(
     animations?: boolean;
     metrics?: Record<string, Partial<NodeMetrics>>;
     blocks?: Record<string, Rect>;
+    /** The images that load: happy-dom loads none. */
+    images?: readonly string[];
   } = {},
 ) {
   const { window, container } = page();
@@ -62,8 +64,8 @@ export function editorOn(
     editor: {
       isMac: false,
       timers: clock.timers,
-      // happy-dom loads no image.
-      imageSize: async () => null,
+      imageSize: async (address) =>
+        options.images?.includes(address) === true ? { width: 10, height: 10 } : null,
       // happy-dom computes no style: each node has none, unless the test gives some by name. A
       // node given a containing block (its padding box in the scene, unscaled) is placed in it
       // where `layout` shows it.

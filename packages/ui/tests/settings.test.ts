@@ -29,10 +29,12 @@ const TABS = {
       id: index + 1,
       name,
       path: `/${name}.opendesign`,
+      source: index === 0 ? null : { origin: SERVER, project: "5a0b", name: "Shop" },
       unsaved: false,
       agents: [],
     })),
     active: null,
+    makes: { source: null },
     windowButtons: false,
   },
 } as const satisfies MainMessage;
@@ -181,7 +183,7 @@ test("with no server, the section says how to have one, and copies the commands"
   const s = await servers({});
   expect(s.text()).toContain("This computer");
   expect(s.text()).toContain("Documents / agentdesign");
-  expect(s.text()).toContain("In this window");
+  expect(s.text()).toContain("In Home");
   // A version is published: the two commands are the way, and nothing says to wait for one.
   expect(s.text()).toMatch(/Set one up on a Linux machine\s*curl .*agentdesign up/s);
   // Into a pipe, a download that fails would pass for a success. The last part has the shell of a new user
@@ -204,7 +206,7 @@ test("a server shows who the person is there, and its projects", async () => {
     [...s.container.querySelectorAll(".od-place-project")].map((one) => one.textContent),
   ).toEqual(["ShopCan editOpen", "BankView onlyOpen"]);
   await s.deliver({ type: "places", report: placesOf({ here: "7c1d", servers: [SHOP] }) });
-  expect(s.q(".od-place-project:last-child")?.textContent).toBe("BankView onlyIn this window");
+  expect(s.q(".od-place-project:last-child")?.textContent).toBe("BankView onlyIn Home");
   s.button("Open this computer").click();
   expect(s.asked()).toEqual([{ type: "place-open", place: null }]);
 });
@@ -235,39 +237,46 @@ test("each problem of a server says what to do about it", async () => {
   expect(s.text()).toContain("No project yet: the owner of the server gives the access");
 });
 
-test("opening a project says first what ends on this machine", async () => {
-  const s = await servers({ servers: [SHOP], ends: true });
+test("a project opens at once: nothing of this machine closes or ends for it", async () => {
+  const s = await servers({ servers: [SHOP] });
   await s.deliver(TABS);
   s.sent.length = 0;
   s.button("Open Shop, on design.example.com").click();
   await settle();
-  const said = s.dialog()?.textContent;
-  expect(said).toContain("Open Shop here?");
-  expect(said).toContain("Traverse and Forma Studio close in this window. They are saved on");
-  expect(said).toContain("Agents connected to this computer stop until you open it again.");
-  expect(s.asked()).toEqual([]);
-  await s.escape(s.dialog()!);
-  expect([s.dialog(), s.asked()]).toEqual([null, []]);
-  s.button("Open Shop, on design.example.com").click();
-  await settle();
-  s.inDialog("Open Shop").click();
-  expect(s.asked()).toEqual([{ type: "place-open", place: { origin: SERVER, project: "5a0b" } }]);
   expect(s.dialog()).toBeNull();
+  expect(s.asked()).toEqual([{ type: "place-open", place: { origin: SERVER, project: "5a0b" } }]);
 });
 
 test("removing a server is asked first", async () => {
   const s = await servers({ servers: [SHOP], here: "5a0b" });
+  await s.deliver(TABS);
+  s.sent.length = 0;
   s.button("Actions on design.example.com").click();
   await settle();
   s.q('.od-option[data-value="remove"]')!.click();
   await settle();
   expect(s.dialog()?.textContent).toContain("Remove design.example.com?");
-  expect(s.dialog()?.textContent).toContain(
-    "This window goes back to the designs of this computer.",
-  );
+  expect(s.dialog()?.textContent).toContain("Home goes back to the designs of this computer.");
+  // Its designs alone.
+  expect(s.dialog()?.textContent).toContain("Forma Studio closes in this window.");
+  expect(s.dialog()?.textContent).not.toContain("Traverse");
   expect(s.asked()).toEqual([]);
   s.inDialog("Remove server").click();
   expect(s.asked()).toEqual([{ type: "server-remove", origin: SERVER }]);
+});
+
+test("two designs of one name say their project before their server is removed", async () => {
+  const s = await servers({ servers: [SHOP], here: "5a0b" });
+  const tab = TABS.report.tabs.find(({ source }) => source?.origin === SERVER);
+  const bank = { ...tab!, id: 90, source: { ...tab!.source!, project: "ba4c", name: "Bank" } };
+  await s.deliver({ ...TABS, report: { ...TABS.report, tabs: [...TABS.report.tabs, bank] } });
+  s.button("Actions on design.example.com").click();
+  await settle();
+  s.q('.od-option[data-value="remove"]')!.click();
+  await settle();
+  expect(s.dialog()?.textContent).toContain(
+    `${tab!.name} (${tab!.source!.name}) and ${tab!.name} (Bank) close in this window.`,
+  );
 });
 
 test("the service token is only sent: refused, it says why, and once taken it is gone", async () => {
@@ -522,7 +531,13 @@ test("a dialog goes when the window has to sign in: the keys are for that", asyn
   const s = await codeDialog({}, "Add server");
   await s.deliver({
     type: "sign-in",
-    ask: { place: "design.example.com", message: "Your access ended.", busy: false },
+    ask: {
+      id: 2,
+      origin: SERVER,
+      place: "design.example.com",
+      message: "Your access ended.",
+      busy: false,
+    },
   });
   expect(s.dialog()).toBeNull();
   const field = s.q(".od-gate-field")!;

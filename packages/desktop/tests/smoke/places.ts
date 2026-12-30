@@ -1,17 +1,25 @@
-// The window that goes from a project of a server elsewhere to this machine and back, run at the end of
-// the second run of `remote.ts`, then a third one that starts with no command line, where it was left.
+// Designs of this machine and of two projects of a server elsewhere, open at once in one window (#108), run
+// at the end of the second run of `remote.ts`; then a third one that starts with no command line, where Home
+// was left.
 
+import { openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
 import { app, type WebContents } from "electron";
-import { chmod, mkdir, readdir, readFile } from "node:fs/promises";
+import { chmod, readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
-import { assert, assertEqual, check, menuAction, openedDocument, waitFor } from "./harness.ts";
+import { assert, assertEqual, check, menuAction, waitFor } from "./harness.ts";
 import { output } from "./mcp.ts";
 import { STATUS } from "./scripts.ts";
 
 /** The server, as these checks need it. */
 export type Shop = {
+  /** The names of the pages of the design there, or of the design file at `file`. */
+  pages(file?: string): Promise<string[]>;
+  /** Another project there, with a copy of the design: its file, and the ID of the project. */
+  addBank(): { project: string; file: string };
+  /** Signs in with a new code, where the window asks for one. */
+  signIn(page: WebContents): Promise<void>;
   origin: string;
   project: string;
   /** A design there. */
@@ -72,90 +80,227 @@ async function openServers(page: WebContents): Promise<void> {
   await press(page, "Servers");
 }
 
-const onIt = (running: RunningApp, remote: boolean) =>
-  waitFor(remote ? "the server elsewhere" : "a server of this machine", async () =>
-    running.link.remote === remote && running.link.now !== null ? true : undefined,
-  );
+/** Home lists the designs of a server elsewhere, or of this machine, whose server answers. */
+const homeOn = (running: RunningApp, remote: boolean) =>
+  waitFor(remote ? "a server elsewhere in Home" : "this machine in Home", async () => {
+    const { link } = running.places.home;
+    return link.remote === remote && link.now !== null ? true : undefined;
+  });
 
-/** Leaves the window on the project, everything kept for the next start. */
-export async function switchPlaces(running: RunningApp, shop: Shop, own: string): Promise<void> {
+const THIS = `This ${process.platform === "darwin" ? "Mac" : "computer"}`;
+
+/** Each tab of the bar, by the name a screen reader says. */
+const barOf = (page: WebContents) =>
+  page.executeJavaScript(
+    `[...document.querySelectorAll(".od-tab-name")].map(
+      (tab) => tab.getAttribute("aria-label") ?? tab.textContent,
+    )`,
+  ) as Promise<string[]>;
+
+/** Shows a tab by a press on its name, and waits until it is the one in front. */
+async function showTab(page: WebContents, name: string): Promise<void> {
+  await press(page, name);
+  await waitFor(`the tab “${name}” in front`, async () =>
+    (await page.executeJavaScript(`(() => {
+      const shown = document.querySelector('.od-tab-name[aria-current="page"]');
+      return (shown?.getAttribute("aria-label") ?? shown?.textContent) === ${JSON.stringify(name)};
+    })()`)) === true
+      ? true
+      : undefined,
+  );
+}
+
+const pageNamed = (file: string, name: string) =>
+  waitFor(`the page “${name}” in ${file}`, async () => {
+    const opened = openDocument(await readFile(file, "utf8"));
+    const names = opened.ok ? Object.values(opened.document.pages).map((page) => page.name) : [];
+    return names.includes(name) ? true : undefined;
+  });
+
+/** Leaves Home on the project, everything kept for the next start. */
+export async function placesTogether(
+  running: RunningApp,
+  shop: Shop & { stop(): Promise<void>; start(): Promise<void> },
+  own: string,
+): Promise<void> {
   const page = running.window.webContents;
   const { path } = shop;
+  const host = hostOf(shop);
   const designs = join(own, "projects");
+  const tabNamed = (project: string) => `card, ${project}, on ${host}`;
+  const mine = `card, ${THIS}`;
+  /** The local server never ends: it is the same one to the end. */
+  const { local } = running.places;
+  const agents = await waitFor("this machine's server", async () => {
+    const at = local.link.now?.agents;
+    return at?.on === true ? at : undefined;
+  });
+  const agent = await connectAgent(agents.url, "claude", {});
+  let file = "";
 
-  await check("the window goes to this machine, what was typed saved where it was", async () => {
+  await check("Home goes to this machine, and the design of the server stays open", async () => {
     await shop.rename(running.page, "Before leaving");
-    // At once: the server may not have it yet.
     menuAction("home");
-    await press(page, `Place: ${hostOf(shop)}`);
-    await press(page, `This ${process.platform === "darwin" ? "Mac" : "computer"}`);
-    await onIt(running, false);
-    await shop.saved("Before leaving");
-    assertEqual(running.tabs.list().length, 0, "the tabs open");
+    await press(page, `Place: ${host}`);
+    await press(page, THIS);
+    await homeOn(running, false);
     const home = await says(page, ".od-home", "Projects");
     assert(!home.includes("Ann"), "whose Home it is", home);
     assertEqual(await lastPlace(), null, "where the app starts next");
+    assertEqual(await barOf(page), [tabNamed("Shop")], "the tabs open");
+    await shop.saved("Before leaving");
   });
 
-  let local = "";
-  await check("there, it has its own files, and agents reach it", async () => {
-    const agents = running.link.now?.agents;
-    assert(agents?.on === true, "the MCP server is off", agents);
-    const agent = await connectAgent(agents.url, "claude", {});
-    const made = output<{ path: string }>(await agent.call("create_file", { name: "here" }));
-    await agent.close();
-    local = made.path;
-    assertEqual((await readdir(designs)).includes("here.opendesign"), true, "the design here");
-    assertEqual(await running.openPath(path), false, "a design of the server left");
+  await check("a local agent has its own designs, and nothing of the server in front", async () => {
+    await showTab(page, tabNamed("Shop"));
+    const made = output<{ path: string }>(await agent.call("create_file", { name: "card" }));
+    file = made.path;
+    await waitFor("its tab", async () => ((await barOf(page)).length === 2 ? true : undefined));
+    // Two designs of one name: each says where it is.
+    assertEqual(await barOf(page), [tabNamed("Shop"), mine], "the tabs");
+    assertEqual(running.tabs.active?.path, path, "the design in front");
+    const info = await agent.call("get_document_info");
+    const text = JSON.stringify(info);
+    // Its only document is what it would work in, and it is told that nobody looks at that one.
+    assert(text.includes('\\"active\\":false'), "what is in front, for a local agent", text);
+    assert(!text.includes('\\"active\\":true'), "what is in front, for a local agent", text);
+    assert(!text.includes(shop.project) && !text.includes("Before leaving"), "what is told", text);
+    const asked = await agent.call("get_tree", { file: path });
+    assert(JSON.stringify(asked).includes('"isError":true'), "a design of the server", asked);
+    await showTab(page, mine);
+    const now = output<{ file: string }>(await agent.call("get_selection"));
+    assertEqual(now.file, file, "the design in front, once it is one of this machine");
   });
 
-  await check("a design that cannot be written keeps the window there, and is named", async () => {
-    assert(await running.openPath(local), "open was refused");
-    await openedDocument(running);
-    await chmod(designs, 0o555);
-    try {
-      await shop.rename(running.page, "Not on the disk");
+  const bank = shop.addBank();
+  await check(
+    "a second project of the server opens beside them, its design of the same ID",
+    async () => {
       await openServers(page);
-      await says(page, ".od-settings-content", "Connected · Signed in as Ann");
-      await press(page, `Open Shop, on ${hostOf(shop)}`);
-      const asked = await says(page, ".od-dialog", "Open Shop here?");
-      assert(asked.includes("here closes in this window"), "what closes", asked);
-      assert(asked.includes("Agents connected to"), "what stops", asked);
-      await press(page, "Open Shop");
-      await waitFor("why, on the design", async () => {
-        const said = (await running.page.executeJavaScript(STATUS)) as string | null;
-        return said?.includes("Could not save here.opendesign") === true ? said : undefined;
+      await press(page, `Try ${host} now`).catch(() => undefined);
+      await press(page, `Open Bank, on ${host}`);
+      await homeOn(running, true);
+      await says(page, ".od-home", "Bank");
+      const there = await waitFor("the card of the Bank's design", async () => {
+        const card = `document.querySelector(".od-home-card")?.title ?? ""`;
+        const title = (await page.executeJavaScript(card)) as string;
+        return title.includes(bank.project) ? title : undefined;
       });
-    } finally {
-      await chmod(designs, 0o755);
-    }
-    assertEqual([running.link.remote, running.tabs.list().length], [false, 1], "where it is");
+      assert(await running.openPath(there), "the design of the Bank did not open");
+      assertEqual(await barOf(page), [tabNamed("Shop"), mine, tabNamed("Bank")], "the tabs");
+    },
+  );
+
+  await check("each edit goes to its own design, and undo too", async () => {
+    await shop.rename(running.page, "Of the Bank");
+    await pageNamed(bank.file, "Of the Bank");
+    await showTab(page, tabNamed("Shop"));
+    await shop.rename(running.page, "Of the Shop");
+    // At once: the servers may not have them yet.
+    await showTab(page, mine);
+    await shop.rename(running.page, "Of this machine");
+    await shop.saved("Of the Shop");
+    await pageNamed(file, "Of this machine");
+    assertEqual(await shop.pages(bank.file), ["Of the Bank"], "the pages of the Bank's");
+    assertEqual(await shop.pages(), ["Of the Shop"], "the pages of the Shop's");
+    await showTab(page, tabNamed("Bank"));
+    // The canvas has the keys, not the field.
+    await running.page.executeJavaScript("document.activeElement.blur()");
+    menuAction("undo");
+    await pageNamed(bank.file, "Before leaving");
+    assertEqual(await shop.pages(), ["Of the Shop"], "the Shop's, after an undo in the Bank's");
+    assertEqual(await shop.pages(file), ["Of this machine"], "the local one");
   });
 
-  await check("back on the project, this machine's server ends", async () => {
-    const agents = running.link.now?.agents;
-    assert(agents?.on === true, "the MCP server is off", agents);
-    await openServers(page);
-    await press(page, `Open Shop, on ${hostOf(shop)}`);
-    await press(page, "Open Shop");
-    await onIt(running, true);
-    await says(page, ".od-home", "Signed in as Ann");
-    // The disk took it this time: asking again discards only what still cannot be saved.
-    assert((await readFile(local, "utf8")).includes("Not on the disk"), "what was typed is lost");
-    assertEqual(
-      await fetch(agents.url, { signal: AbortSignal.timeout(5000) }).then(
-        () => "answers",
-        () => "gone",
-      ),
-      "gone",
-      "the server of this machine",
+  await check("with the server away, this machine's design and agents go on", async () => {
+    await showTab(page, tabNamed("Shop"));
+    await running.page.executeJavaScript(`document.querySelector(".od-viewport").id = "before"`);
+    await shop.stop();
+    await waitFor("the design in front to say so", async () => {
+      const said = (await running.page.executeJavaScript(STATUS)) as string | null;
+      return said?.includes(host) === true ? said : undefined;
+    });
+    await showTab(page, mine);
+    const said = await running.page.executeJavaScript(STATUS);
+    assertEqual(said, null, "what the local design says of it");
+    await shop.rename(running.page, "While it is away");
+    await pageNamed(file, "While it is away");
+    const tree = await agent.call("get_tree", { file });
+    assert(!JSON.stringify(tree).includes('"isError":true'), "a local agent", tree);
+    await shop.start();
+    await showTab(page, tabNamed("Shop"));
+    await waitFor(
+      "the Shop again",
+      async () => (running.link.remote && running.link.now !== null ? true : undefined),
+      Date.now() + 40_000,
     );
+    // The server read the file again: its page opens it anew, and a field typed in before that goes.
+    const isBefore = `document.getElementById("before") !== null`;
+    await waitFor("the Shop's design, opened again", async () =>
+      (await running.page.executeJavaScript(isBefore)) === true ? undefined : true,
+    );
+    await running.agree();
+    await shop.rename(running.page, "Back from an outage");
+    await shop.saved("Back from an outage");
+  });
+
+  await check("an access that ended covers the designs of its server alone", async () => {
+    shop.endAccess();
+    await says(page, ".od-gate", `Sign in to ${host}`);
+    assertEqual((await barOf(page)).length, 3, "the tabs, in use beside the question");
+    const makes = `document.querySelector(".od-tab-new") !== null`;
+    assertEqual(await page.executeJavaScript(makes), false, "whether a file can be made there");
+    await showTab(page, mine);
+    await waitFor("no question", async () =>
+      (await textOf(page, ".od-gate")) === "" ? true : undefined,
+    );
+    await shop.rename(running.page, "Never asked");
+    await pageNamed(file, "Never asked");
+    await showTab(page, tabNamed("Bank"));
+    await says(page, ".od-gate", `Sign in to ${host}`);
+    await shop.signIn(page);
+    // Of one server: the other project asks no more either.
+    await showTab(page, tabNamed("Shop"));
+    await waitFor("the Shop, without a question", async () =>
+      running.link.now !== null && running.page !== page ? true : undefined,
+    );
+    await shop.rename(running.page, "Signed in once");
+    await shop.saved("Signed in once");
+  });
+
+  await check(
+    "a local design that cannot be written keeps the app open, and is named",
+    async () => {
+      await showTab(page, mine);
+      await chmod(designs, 0o555);
+      try {
+        await shop.rename(running.page, "Not on the disk");
+        await showTab(page, tabNamed("Shop"));
+        assertEqual(await running.tabs.prepareToQuit(), false, "the quit");
+        assertEqual(running.tabs.active?.path, file, "the design shown");
+        const said = (await running.page.executeJavaScript(STATUS)) as string | null;
+        assert(said?.includes("Could not save card.opendesign") === true, "why", said);
+      } finally {
+        await chmod(designs, 0o755);
+      }
+      await showTab(page, tabNamed("Shop"));
+      await shop.rename(running.page, "No server was left");
+      await shop.saved("No server was left");
+    },
+  );
+
+  await agent.close();
+  assertEqual(local.link.now?.agents, agents, "this machine's server, all along");
+  await check("Home is left on the Shop", async () => {
+    await openServers(page);
+    await press(page, `Open Shop, on ${host}`);
+    await homeOn(running, true);
+    await says(page, ".od-home", "Shop");
     assertEqual(
       await lastPlace(),
       { origin: shop.origin, project: shop.project },
       "the last place",
     );
-    assert(await running.openPath(path), "the design did not open");
   });
 
   if (shop.pass !== null) await giveAccess(page, shop, shop.pass);
@@ -247,9 +392,7 @@ async function addServer(running: RunningApp, shop: Shop): Promise<void> {
 
   await check("the project of a server added opens and is edited", async () => {
     await press(page, `Open Shop, on ${hostOf(shop)}`);
-    // Asked first only when something of this machine ends.
-    await press(page, "Open Shop");
-    await onIt(running, true);
+    await homeOn(running, true);
     await says(page, ".od-home", "Signed in as Ann");
     assert(await running.openPath(shop.path), "the design did not open");
     await shop.rename(running.page, "On a server added");
@@ -262,7 +405,7 @@ export async function startOnAdded(running: RunningApp, shop: Shop): Promise<voi
   const page = running.window.webContents;
 
   await check("the app starts on the project of the server that was added", async () => {
-    await onIt(running, true);
+    await homeOn(running, true);
     await says(page, ".od-home", "Signed in as Ann");
     assert(await running.openPath(shop.path), "the design did not open");
     await shop.rename(running.page, "Added, and back");
@@ -272,11 +415,15 @@ export async function startOnAdded(running: RunningApp, shop: Shop): Promise<voi
   await check("an access that ended is had again with a new code, from Settings", async () => {
     menuAction("home");
     await press(page, `Place: ${hostOf(shop)}`);
-    await press(page, `This ${process.platform === "darwin" ? "Mac" : "computer"}`);
-    await onIt(running, false);
+    await press(page, THIS);
+    await homeOn(running, false);
     shop.endAccess();
     await openServers(page);
     await says(page, ".od-settings-content", "Your access ended.");
+    // The design still open there asks too, behind the Settings.
+    await waitFor("the end of what is open there", async () =>
+      running.places.all().some(({ state }) => state.is === "asks") ? true : undefined,
+    );
     await press(page, `Sign in to ${hostOf(shop)}`);
     const link = shop.invite();
     await fill(page, { Code: link });
@@ -285,8 +432,7 @@ export async function startOnAdded(running: RunningApp, shop: Shop): Promise<voi
     await dialogGone(page);
     await says(page, ".od-settings-content", "Connected · Signed in as Ann");
     await press(page, `Open Shop, on ${hostOf(shop)}`);
-    await press(page, "Open Shop");
-    await onIt(running, true);
+    await homeOn(running, true);
     assert(await running.openPath(shop.path), "the design did not open");
     await shop.rename(running.page, "With a new code");
     await shop.saved("With a new code");
@@ -326,7 +472,7 @@ export async function startOnLast(running: RunningApp, shop: Shop, own: string):
   const page = running.window.webContents;
 
   await check("the app starts on the project it was left on, signed in", async () => {
-    await onIt(running, true);
+    await homeOn(running, true);
     const home = await says(page, ".od-home", "Signed in as Ann");
     assert(home.includes("Shop"), "whose Home it is", home);
     assert(await running.openPath(shop.path), "the design did not open");
@@ -334,25 +480,36 @@ export async function startOnLast(running: RunningApp, shop: Shop, own: string):
     await shop.saved("Back again");
   });
 
-  await check("removing the server takes the window back, and leaves nothing of it", async () => {
-    await mkdir(own, { recursive: true });
-    await openServers(page);
-    await press(page, `Actions on ${hostOf(shop)}`);
-    await press(page, "Remove server…");
-    await says(page, ".od-dialog", `Remove ${hostOf(shop)}?`);
-    await press(page, "Remove server");
-    await onIt(running, false);
-    await says(page, ".od-settings-content", "No server yet");
-    assertEqual(
-      [await kept("servers.json"), await kept("server-headers.json")],
-      ["", ""],
-      "secrets",
-    );
-    assertEqual(JSON.parse(await kept("places.json")), { servers: [], last: null }, "places");
-    menuAction("settings");
-    const home = await says(page, ".od-home", "here");
-    assert(!home.includes("Ann"), "whose Home it is", home);
-  });
+  await check(
+    "removing the server closes its designs alone, and leaves nothing of it",
+    async () => {
+      const mine = join(own, "projects", "card.opendesign");
+      assert(await running.openPath(mine), "the design of this machine did not open");
+      await openServers(page);
+      await press(page, `Actions on ${hostOf(shop)}`);
+      await press(page, "Remove server…");
+      const asked = await says(page, ".od-dialog", `Remove ${hostOf(shop)}?`);
+      assert(asked.includes("card closes in this window"), "what closes", asked);
+      await press(page, "Remove server");
+      await homeOn(running, false);
+      await says(page, ".od-settings-content", "No server yet");
+      assertEqual(
+        [await kept("servers.json"), await kept("server-headers.json")],
+        ["", ""],
+        "secrets",
+      );
+      assertEqual(JSON.parse(await kept("places.json")), { servers: [], last: null }, "places");
+      assertEqual(
+        running.tabs.list().map((tab) => tab.path),
+        [mine],
+        "the designs still open",
+      );
+      menuAction("settings");
+      menuAction("home");
+      const home = await says(page, ".od-home", "card");
+      assert(!home.includes("Ann"), "whose Home it is", home);
+    },
+  );
 
   await addServer(running, shop);
 }

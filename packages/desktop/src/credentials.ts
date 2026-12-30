@@ -23,8 +23,8 @@ export type Credentials = {
 
 /**
  * The secrets of each server, under its origin, so that none is sent to another: encrypted on the
- * disk where the system can keep them, and in any case in this process until the app ends. A window
- * that goes to another place and comes back asks for nothing again.
+ * disk where the system can keep them, and in any case in this process until the app ends: a project
+ * closed and opened again asks for nothing.
  */
 export function createCredentials(paths: {
   tokens: string;

@@ -1,16 +1,22 @@
 import type { Account, RemotePlace } from "@opendesign/core";
 import { readRemoteAddress, type RemoteAddress } from "@opendesign/server";
 import { expect, test } from "bun:test";
+import type { PageRequests } from "../src/page-requests.ts";
+import type { PlaceAgents } from "../src/place-agents.ts";
 import type { PlacesStore } from "../src/places-store.ts";
-import { createPlaces, type LinkEvents } from "../src/places.ts";
+import { createPlaces, type LinkEvents, type Place } from "../src/places.ts";
 import type { RemoteLink, RemoteLinkOptions } from "../src/remote-link.ts";
-import type { Reached, ServerLink } from "../src/server-link.ts";
+import type { Reached } from "../src/server-link.ts";
+import type { PlaceTabs } from "../src/tabs.ts";
 import { fakeCredentials } from "./fake-credentials.ts";
 
 const HOME = "https://design.example.com";
+const OTHER = "https://studio.example.net";
 const SHOP: RemotePlace = { origin: HOME, project: "5a0b" };
 const SINCE = "2026-12-29T14:32:00.000Z";
 const BANK: RemotePlace = { origin: HOME, project: "7c1d" };
+/** Another server's, with the ID the Shop has on the first. */
+const DEPOT: RemotePlace = { origin: OTHER, project: "5a0b" };
 const ann: Account = {
   id: "a1",
   name: "Ann",
@@ -33,22 +39,32 @@ const given = (origin: string) => ({
   clientSecret: "",
 });
 
+/** What a link was given, and what was done with it. */
 type Link = {
   /** Where it is: `null` for this machine. */
   at: string | null;
   events: LinkEvents;
   remote: RemoteLinkOptions | null;
-  first: boolean;
+  now: Reached | null;
   started: boolean;
   tried: number;
+  woken: number;
   dropped: boolean;
 };
 
+/** What a server answers once it is reached, enough for its place. */
+const reached = (serves: string) => ({ owned: false, serves }) as unknown as Reached;
+
+const nameOf = (place: Place) => place.at?.project ?? "local";
+
 function harness(first: RemoteAddress | string | null = null) {
-  const fake = fakeCredentials({ [HOME]: "od_1" });
+  const fake = fakeCredentials({ [HOME]: "od_1", [OTHER]: "od_o" });
   const said: string[] = [];
   const links: Link[] = [];
-  let kept = [{ origin: HOME, projects: ann.projects }];
+  let kept = [
+    { origin: HOME, projects: ann.projects },
+    { origin: OTHER, projects: [{ ...ann.projects[0]!, name: "Depot" }] },
+  ];
   let last: RemotePlace | null = null;
   const store: PlacesStore = {
     get servers() {
@@ -57,26 +73,52 @@ function harness(first: RemoteAddress | string | null = null) {
     get last() {
       return last;
     },
-    keep: (server) => void (kept = [server]),
+    keep(server) {
+      const at = kept.findIndex(({ origin }) => origin === server.origin);
+      kept = at < 0 ? [...kept, server] : kept.with(at, server);
+    },
     remove: (origin) => void (kept = kept.filter((one) => one.origin !== origin)),
     open: (place) => void (last = place),
   };
-  const make = (link: Omit<Link, "started" | "tried" | "dropped">): ServerLink => {
-    const made = Object.assign(link, { started: false, tried: 0, dropped: false });
+  const make = (what: Pick<Link, "at" | "events" | "remote">) => {
+    const made: Link = {
+      ...what,
+      now: null,
+      started: false,
+      tried: 0,
+      woken: 0,
+      dropped: false,
+    };
     links.push(made);
-    return {
-      now: link.remote === null ? ({ owned: true } as Reached) : null,
-      joined: link.remote !== null,
-      remote: link.remote !== null,
-      reach: async () => null,
+    const link: RemoteLink = {
+      get now() {
+        return made.now;
+      },
+      joined: what.remote !== null,
+      remote: what.remote !== null,
+      reach: async () => made.now,
       start: async () => void (made.started = true),
       shown: () => undefined,
       installedFonts: () => undefined,
       quit: async () => ({ ok: true }),
       drop: () => void (made.dropped = true),
+      signIn: async (token) => void said.push(`sign in ${what.at} ${token}`),
+      tryNow: () => void made.tried++,
+      wake: () => void made.woken++,
     };
+    return link;
   };
-  const h = Object.assign(fake, { said, links, store, leaves: true, look: 0 });
+  /** The places with a tab, by their index in `links`. */
+  const inUse = new Set<number>();
+  const h = Object.assign(fake, {
+    said,
+    links,
+    store,
+    inUse,
+    leaves: true,
+    look: 0,
+    left: [] as string[][],
+  });
   const places = createPlaces({
     store,
     credentials: fake.credentials,
@@ -89,159 +131,281 @@ function harness(first: RemoteAddress | string | null = null) {
       accept: async () => ({ ok: true, token: "od_2", account: ann }),
     }),
     first,
-    local: (events, isFirst) => make({ at: null, events, remote: null, first: isFirst }),
+    local: (_, events) => make({ at: null, events, remote: null }),
     remote(options) {
       const { address } = options;
       const at = typeof address === "string" ? address : address.base;
-      const link = make({ at, events: options as never, remote: options, first: false });
-      return Object.assign(link, {
-        signIn: async (token: string) => void said.push(`sign in ${token}`),
-        tryNow: () => void links.at(-1)!.tried++,
-      }) as RemoteLink;
+      return make({ at, events: options as never, remote: options });
+    },
+    equip() {
+      const index = links.length - 1;
+      return {
+        requests: {} as PageRequests,
+        agents: { close: () => undefined } as PlaceAgents,
+        tabs: {
+          get inUse() {
+            return inUse.has(index);
+          },
+        } as PlaceTabs,
+      };
     },
     events: {
-      onReached: () => void said.push("reached"),
-      onChanged: (list) => void said.push(`changed ${list}`),
-      onFailed: (message) => void said.push(`failed ${message}`),
-      report: (message) => void said.push(`report ${message}`),
-      withdraw: (message) => void said.push(`withdraw ${message}`),
+      onReached: (place) => void said.push(`${nameOf(place)} reached`),
+      onChanged: (place, list) => void said.push(`${nameOf(place)} changed ${list}`),
+      onFailed: (place, message) => void said.push(`${nameOf(place)} failed ${message}`),
+      report: (place, message) => void said.push(`${nameOf(place)} report ${message}`),
+      withdraw: (place, message) => void said.push(`${nameOf(place)} withdraw ${message}`),
     },
-    ask: (place) => void said.push(`ask ${place}`),
-    onAccount: ({ name, project }) => void said.push(`${name} in ${project}`),
-    leave: async () => h.leaves,
-    onArrived: () => void said.push("arrived"),
+    async leave(leaving) {
+      h.left.push(leaving.map(nameOf));
+      // Their tabs close, and no other's.
+      if (h.leaves) {
+        for (const [index, { at }] of links.entries()) {
+          if (leaving.some((place) => at?.startsWith(place.at!.origin))) inUse.delete(index);
+        }
+      }
+      return h.leaves;
+    },
+    say: (message) => void said.push(message),
+    onHome: (place) => void said.push(`home ${nameOf(place)}`),
     onChange: () => undefined,
   });
   return Object.assign(h, { places });
 }
 
-test("the window goes to a project and back, on another link each time", async () => {
+const SHOP_AT = `${HOME}/projects/5a0b`;
+const BANK_AT = `${HOME}/projects/7c1d`;
+const AWAY = { step: "network", since: SINCE, message: "It does not answer." } as const;
+
+test("Home goes from place to place; the link of this machine is one, and stays", () => {
   const h = harness();
-  expect(h.places.report()).toMatchObject({ here: null, away: null, ends: true, leaving: false });
-  const going = h.places.goTo(SHOP);
-  expect(h.places.report().leaving).toBe(true);
-  expect(await h.places.goTo(BANK)).toBe(false);
-  expect(await going).toBe(true);
+  expect(h.places.report()).toMatchObject({ here: null, away: null });
+  expect(h.places.goTo(SHOP)).toBe(true);
   expect(h.links.map(({ at, started }) => [at, started])).toEqual([
     [null, false],
-    [`${HOME}/projects/5a0b`, true],
+    [SHOP_AT, true],
   ]);
-  expect(h.said).toEqual(["arrived"]);
-  expect(h.links.map(({ dropped }) => dropped)).toEqual([true, false]);
+  expect(h.said).toEqual(["home 5a0b"]);
+  expect(h.links[0]!.dropped).toBe(false);
   expect(h.store.last).toEqual(SHOP);
-  expect(h.places.report()).toMatchObject({ here: { ...SHOP, name: "Shop" }, ends: false });
+  expect(h.places.report()).toMatchObject({ here: { ...SHOP, name: "Shop" } });
   // It is there already.
-  expect(await h.places.goTo({ ...SHOP })).toBe(false);
-  expect(await h.places.goTo(null)).toBe(true);
+  expect(h.places.goTo({ ...SHOP })).toBe(false);
+  expect(h.places.goTo(null)).toBe(true);
   expect(h.store.last).toBeNull();
-  // `--join` names a server for the first start alone.
-  expect(h.links.map(({ first }) => first)).toEqual([true, false, false]);
+  // Nothing of it was open: its connections go. This machine's server was never left.
+  expect(h.links.map(({ dropped }) => dropped)).toEqual([false, true]);
+  expect(h.places.all()).toEqual([h.places.local]);
+  expect(h.left).toEqual([]);
 });
 
-test("what a former place still says is heard by nobody", async () => {
+test("a place stays for as long as it has a tab, and is found again by Home", () => {
   const h = harness();
-  await h.places.goTo(SHOP);
-  await h.places.goTo(BANK);
+  h.places.goTo(SHOP);
+  h.inUse.add(1);
+  h.places.goTo(BANK);
+  h.places.goTo(DEPOT);
+  // Two projects of one ID, on two servers.
+  expect(h.places.all().map(({ at }) => at)).toEqual([null, SHOP, DEPOT]);
+  expect(h.links.map(({ dropped }) => dropped)).toEqual([false, false, true, false]);
+  const shop = h.places.all()[1]!;
+  h.places.goTo(SHOP);
+  expect(h.places.home).toBe(shop);
+  expect(h.links).toHaveLength(4);
+  h.places.goTo(null);
+  h.places.sweep();
+  expect(h.places.byId(shop.id)).toBe(shop);
+  h.inUse.clear();
+  h.places.sweep();
+  expect(h.places.byId(shop.id)).toBeUndefined();
+  expect([shop.isLeft, h.links[1]!.dropped]).toEqual([true, true]);
+  // The number of a place is never another's.
+  h.places.goTo(SHOP);
+  expect(h.places.home.id).toBeGreaterThan(shop.id);
+});
+
+test("what a place that was left still says is heard by nobody", () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.places.goTo(BANK);
   h.said.length = 0;
-  const [local, shop, bank] = h.links;
-  local!.events.onReached({} as Reached, false);
-  local!.events.report("late");
+  const [, shop, bank] = h.links;
+  shop!.events.onReached(reached("Shop"), false);
   shop!.remote!.ask({ message: null, busy: false });
-  shop!.remote!.onAway({ step: "network", since: SINCE, message: "late" });
+  shop!.remote!.onAway(AWAY);
   shop!.remote!.onAccount({ account: ann, project: "Shop", writes: true });
-  expect(h.said).toEqual([]);
-  expect(h.places.away).toBeNull();
+  expect([h.said, h.look]).toEqual([[], 0]);
+  expect(h.places.home.state).toEqual({ is: "connecting" });
   bank!.remote!.onAccount({ account: ann, project: "Bank", writes: false });
-  expect(h.said).toEqual(["Ann in Bank"]);
+  expect(h.places.home.account).toEqual({ name: "Ann", project: "Bank", writes: false });
 });
 
-test("a file that cannot be saved keeps the window where it is", async () => {
+test("how one place is says nothing of the others", () => {
   const h = harness();
-  h.leaves = false;
-  expect(await h.places.goTo(SHOP)).toBe(false);
-  expect(h.links).toHaveLength(1);
-  expect([h.said, h.store.last]).toEqual([[], null]);
-  expect(h.places.report()).toMatchObject({ here: null, leaving: false });
-  await h.places.remove(HOME);
-  expect(h.store.servers).toEqual([]);
+  h.places.goTo(SHOP);
+  h.inUse.add(1);
+  h.places.goTo(DEPOT);
+  h.inUse.add(2);
+  const states = () => h.places.all().map(({ state }) => state.is);
+  const reach = (index: number, name: string) => {
+    h.links[index]!.now = reached(name);
+    h.links[index]!.events.onReached(reached(name), false);
+  };
+  reach(0, "local");
+  reach(1, "Shop");
+  h.links[2]!.remote!.ask({ message: "Your access ended.", busy: false });
+  expect(states()).toEqual(["there", "there", "asks"]);
+  h.links[1]!.remote!.onAway(AWAY);
+  expect(states()).toEqual(["there", "away", "asks"]);
+  // Home is on the other: what is away is not its server.
+  expect(h.places.report()).toMatchObject({ here: DEPOT, away: null });
+  h.links[1]!.remote!.onAway(null);
+  reach(1, "Shop");
+  h.links[2]!.remote!.ask(null);
+  expect(states()).toEqual(["there", "there", "connecting"]);
+  // Its connection ended, before anything says why.
+  h.links[1]!.now = null;
+  expect(states()).toEqual(["there", "connecting", "connecting"]);
+  h.links[0]!.events.onFailed("It cannot start.");
+  expect(h.places.local.state).toEqual({ is: "failed", message: "It cannot start." });
 });
 
-test("a server that is away is told, until it is back", () => {
-  const at = readRemoteAddress(`${HOME}/projects/5a0b`);
-  const h = harness(at);
-  const { onAway } = h.links[0]!.remote!;
-  const away = { step: "network", since: SINCE, message: "It does not answer." } as const;
-  onAway(away);
-  expect(h.places.report().away).toEqual(away);
+test("a server that is away is told on the pages of its place, until it is back", () => {
+  const h = harness(readRemoteAddress(SHOP_AT));
+  const { onAway } = h.links[1]!.remote!;
+  onAway(AWAY);
+  expect(h.places.report().away).toEqual(AWAY);
   onAway({ step: "server", since: SINCE, message: "Something else does." });
   onAway(null);
   expect(h.places.report().away).toBeNull();
   expect(h.said).toEqual([
-    "report It does not answer.",
-    "withdraw It does not answer.",
-    "report Something else does.",
-    "withdraw Something else does.",
+    "5a0b report It does not answer.",
+    "5a0b withdraw It does not answer.",
+    "5a0b report Something else does.",
+    "5a0b withdraw Something else does.",
   ]);
 });
 
-test("an address that is no project's is told as such, with this machine to go to", async () => {
+test("the start waits for this machine's server, not for one elsewhere", async () => {
+  const h = harness(readRemoteAddress(SHOP_AT));
+  await h.places.start();
+  expect(h.links.map(({ at, started }) => [at, started])).toEqual([
+    [null, true],
+    [SHOP_AT, true],
+  ]);
+  expect(h.places.home.at).toEqual(SHOP);
+});
+
+test("an address that is no project's is told as such, with this machine to go to", () => {
   const h = harness("https://design.example.com is not the address of a project.");
-  h.links[0]!.remote!.onAway({ step: "server", since: SINCE, message: "It is not one." });
+  h.links[1]!.remote!.onAway({ step: "server", since: SINCE, message: "It is not one." });
   expect(h.places.report()).toMatchObject({ here: null, away: { message: "It is not one." } });
-  expect(await h.places.goTo(null)).toBe(true);
+  expect(h.places.goTo(null)).toBe(true);
   expect(h.places.report().away).toBeNull();
 });
 
-test("signing out goes back to this machine, then forgets the token alone", async () => {
+test("a code typed for one place signs in there, and lets in the others of its server", () => {
   const h = harness();
-  await h.places.goTo(SHOP);
-  h.leaves = false;
-  await h.places.signOut();
-  expect(h.tokens).toEqual({ [HOME]: "od_1" });
-  h.leaves = true;
-  await h.places.signOut();
-  expect(h.places.report()).toMatchObject({
-    here: null,
-    servers: [{ origin: HOME, state: { is: "signed-out" } }],
-  });
-  expect([h.tokens, h.look]).toEqual([{}, 0]);
+  for (const [index, place] of [SHOP, BANK, DEPOT].entries()) {
+    h.places.goTo(place);
+    h.inUse.add(index + 1);
+    h.links[index + 1]!.remote!.ask({ message: null, busy: false });
+  }
+  h.said.length = 0;
+  const [, , bank] = h.places.all();
+  h.places.signIn(bank!.id, "od_new");
+  expect(h.said).toEqual([`sign in ${BANK_AT} od_new`]);
+  h.links[2]!.remote!.ask(null);
+  h.links[2]!.remote!.onAccount({ account: ann, project: "Bank", writes: false });
+  expect(h.links.map(({ tried }) => tried)).toEqual([0, 1, 0, 0]);
+  // It asks no more: what is typed late goes nowhere.
+  h.places.signIn(bank!.id, "od_late");
+  h.places.signIn(99, "od_late");
+  expect(h.said).toHaveLength(1);
 });
 
-test("removing the server the window is on takes the window back first", async () => {
+test("signing out closes what is open of that server alone, then forgets the token", async () => {
   const h = harness();
-  await h.places.goTo(SHOP);
+  h.places.goTo(DEPOT);
+  h.inUse.add(1);
+  h.places.goTo(SHOP);
+  h.inUse.add(2);
+  h.places.goTo(BANK);
+  h.leaves = false;
+  await h.places.signOut(HOME);
+  expect(h.tokens).toEqual({ [HOME]: "od_1", [OTHER]: "od_o" });
+  expect(h.places.all()).toHaveLength(4);
+  h.leaves = true;
+  await h.places.signOut(HOME);
+  expect(h.left).toEqual([
+    ["5a0b", "7c1d"],
+    ["5a0b", "7c1d"],
+  ]);
+  expect(h.places.report()).toMatchObject({
+    here: null,
+    servers: [{ origin: HOME, state: { is: "signed-out" } }, { origin: OTHER }],
+  });
+  expect(h.links.map(({ dropped }) => dropped)).toEqual([false, false, true, true]);
+  expect([h.tokens, h.look]).toEqual([{ [OTHER]: "od_o" }, 0]);
+});
+
+test("a server being left opens nothing in Home meanwhile, and the others do", async () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.inUse.add(1);
+  h.places.goTo(null);
+  const leaving = h.places.signOut(HOME);
+  expect(h.places.goTo(BANK)).toBe(false);
+  expect(h.places.goTo(DEPOT)).toBe(true);
+  await leaving;
+  expect(h.places.home.at).toEqual(DEPOT);
+  expect(h.places.all()).toHaveLength(2);
+});
+
+test("removing a server takes Home back first, or keeps it all", async () => {
+  const h = harness();
+  h.places.goTo(SHOP);
   h.leaves = false;
   await h.places.remove(HOME);
-  expect(h.store.servers).toHaveLength(1);
+  expect(h.store.servers).toHaveLength(2);
+  expect(h.places.home.at).toEqual(SHOP);
   h.leaves = true;
   await h.places.remove(HOME);
-  expect([h.store.servers, h.tokens, h.store.last]).toEqual([[], {}, null]);
+  expect([h.store.servers.map(({ origin }) => origin), h.store.last]).toEqual([[OTHER], null]);
+  expect(h.tokens).toEqual({ [OTHER]: "od_o" });
   expect(h.places.report().here).toBeNull();
 });
 
-test("what the person changes for a server is tried by the window on it too", async () => {
+test("what the person changes for a server is tried by every place on it", async () => {
   const h = harness();
-  await h.places.goTo(SHOP);
+  for (const [index, place] of [SHOP, BANK, DEPOT].entries()) {
+    h.places.goTo(place);
+    h.inUse.add(index + 1);
+  }
+  const tried = () => h.links.map((link) => link.tried);
   await h.places.tryNow(HOME);
-  expect(h.links[1]!.tried).toBe(1);
+  expect(tried()).toEqual([0, 1, 1, 0]);
   expect(await h.places.servers.setAccess(HOME, "id", "s3cret")).toBeNull();
-  expect(h.links[1]!.tried).toBe(2);
+  expect(tried()).toEqual([0, 2, 2, 0]);
+  h.places.wake();
+  expect(h.links.map(({ woken }) => woken)).toEqual([0, 1, 1, 1]);
 });
 
-test("a code is told of, then adds its server, and lets in the window that waits there", async () => {
+test("a code is told of, then adds its server, and lets in the place that waits there", async () => {
   const h = harness();
   h.store.remove(HOME);
+  h.store.remove(OTHER);
   // The system may ask the person for its keeper: not before something is to be kept.
   expect(h.places.report().keeps).toBeNull();
   expect(await h.places.code(given(HOME), false)).toEqual({ is: "good", invitation: INVITATION });
   expect(h.places.report()).toMatchObject({ keeps: true, servers: [] });
-  expect(h.tokens).toEqual({ [HOME]: "od_1" });
+  expect(h.tokens[HOME]).toBe("od_1");
   expect(await h.places.code(given(HOME), true)).toEqual({ is: "in" });
-  expect(h.tokens).toEqual({ [HOME]: "od_2" });
+  expect(h.tokens[HOME]).toBe("od_2");
   expect(h.places.report().servers).toMatchObject([
     { origin: HOME, state: { is: "in", name: "Ann" }, projects: ann.projects },
   ]);
-  await h.places.goTo(SHOP);
+  h.places.goTo(SHOP);
   expect(await h.places.code(given(HOME), true)).toEqual({ is: "in" });
   expect(h.links[1]!.tried).toBe(1);
   expect(await h.links[1]!.remote!.enter("4HN80VC5RJ2D")).toEqual({ is: "in" });
@@ -251,10 +415,10 @@ test("a server whose secrets stay on the disk is told of, and stays", async () =
   const h = harness();
   h.stuck = true;
   await h.places.remove(HOME);
-  expect(h.store.servers).toHaveLength(1);
-  await h.places.goTo(SHOP);
+  expect(h.store.servers).toHaveLength(2);
+  h.places.goTo(SHOP);
   h.said.length = 0;
-  await h.places.signOut();
+  await h.places.signOut(HOME);
   expect(h.said.filter((said) => said.includes("still on"))).toHaveLength(1);
   expect(h.places.report().here).toBeNull();
 });

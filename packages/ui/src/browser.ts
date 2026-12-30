@@ -455,8 +455,16 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     tell({
       type: "tabs",
       report: {
-        tabs: tabs.map(({ id, name, path }) => ({ id, name, path, unsaved: false, agents: [] })),
+        tabs: tabs.map(({ id, name, path }) => ({
+          id,
+          name,
+          path,
+          source: null,
+          unsaved: false,
+          agents: [],
+        })),
         active: active?.id ?? null,
+        makes: null,
         windowButtons: false,
       },
     });

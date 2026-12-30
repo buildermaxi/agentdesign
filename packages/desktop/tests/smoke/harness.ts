@@ -16,6 +16,7 @@ import { writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { ipcMain, Menu, type WebContents } from "electron";
 import { TO_MAIN } from "../../src/channels.ts";
+import { documentUrl, placeOrigin } from "../../src/renderer-protocol.ts";
 import type { RunReport } from "../../../../scripts/smoke-report.ts";
 import type { RunningApp } from "../driver.ts";
 import { broughtToFront, frontState, watchFront } from "./front.ts";
@@ -23,6 +24,9 @@ import { processesLately } from "./processes.ts";
 import { CAMERA_STATE, FOCUSED_VALUE, HOME_SHOWN, NEXT_FRAMES, SNAPSHOT } from "./scripts.ts";
 
 export const AGENT: Author = { kind: "agent", id: "smoke" };
+/** The pages of the designs of this machine: it is the first place the window has. */
+export const LOCAL_ORIGIN = placeOrigin(1);
+export const DOCUMENT_URL = documentUrl(1);
 /** Layout boxes may differ by sub-pixel rounding, never by more. */
 export const TOLERANCE_PX = 0.01;
 

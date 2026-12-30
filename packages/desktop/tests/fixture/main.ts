@@ -218,7 +218,8 @@ async function replay(running: RunningApp, scene: Scene): Promise<boolean> {
         const path = join(designs, `${name}.opendesign`);
         await writeFile(path, text);
         const file = await scene.nameOf(path);
-        if (!(await running.openPath(file))) throw new Error(`The window did not open ${file}.`);
+        if (!(await running.places.home.tabs.open(file)))
+          throw new Error(`The window did not open ${file}.`);
         return { file, path };
       },
       async edit(edit) {
@@ -319,7 +320,8 @@ async function main(): Promise<boolean> {
     const running = await start();
     if (replaying) return replay(running.app, running.scene);
     const path = sceneDesign();
-    if (!(await running.app.openPath(await running.scene.nameOf(path)))) {
+    const name = await running.scene.nameOf(path);
+    if (!(await running.app.places.home.tabs.open(name))) {
       throw new Error(`${path} did not open.`);
     }
     window = running.app.window;

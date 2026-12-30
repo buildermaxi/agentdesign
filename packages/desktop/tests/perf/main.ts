@@ -28,7 +28,7 @@ import {
   openingOf,
 } from "../../../../scripts/perf-report.ts";
 import { TO_MAIN } from "../../src/channels.ts";
-import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
+import { documentUrl } from "../../src/renderer-protocol.ts";
 import { type RunningApp, startApp } from "../driver.ts";
 import { runEntry } from "../entry.ts";
 import { checkLayout, LOD_SHOWN_PX, SETTLED } from "../culling-check.ts";
@@ -562,7 +562,7 @@ async function measureDrag(running: RunningApp): Promise<FileMeasurements["drag"
 const nextPageWaits = async () =>
   webContents
     .getAllWebContents()
-    .some((contents) => contents.getURL() === DOCUMENT_URL && !contents.isLoading());
+    .some((contents) => contents.getURL() === documentUrl(1) && !contents.isLoading());
 
 /** Writes the file `name` in `folder` and opens it from Home. */
 async function openFile(
