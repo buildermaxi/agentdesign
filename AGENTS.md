@@ -64,11 +64,12 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run serve --remote <data folder> --url <https URL>`: the same for agents and people of other machines, who
   authenticate; `bun run access <data folder> …` says who they are. The rules: `docs/server.md`. On a server of
   one's own: `docs/self-hosting.md`, and `bun run build:serve`, which builds that alone.
-- `bun run release <version> [--arch=x64]`: what `scripts/install.sh` installs on a server, into `out/release`; a tag `v<version>`
-  publishes it (`release.yml`). `docs/remote-access.md` is its guide, `packages/server/src/installed-command.ts` its `agentdesign`
-  command. `scripts/smoke-install.sh out/release` runs it all, on a machine to throw away: CI does.
+- `bun run release <version> [--arch=x64]`: what `scripts/install.sh` installs on a server, into `out/release`. Merging the
+  release pull request publishes it, and nothing else does (`docs/releasing.md`): it is the owner's to merge, and alone changes
+  the version. `bun run release-pr` says what it would be. `docs/remote-access.md` is the guide of what is installed,
+  `packages/server/src/installed-command.ts` its `agentdesign` command. `scripts/smoke-install.sh out/release` runs it all, on a machine to throw away: CI does.
 - `bun run verify-release <version> [--install]`: a published version as anyone gets it, read only. `verify-release.yml` runs it
-  after a release, on x64 and arm64: never a check of a pull request.
+  after a release, on x64 and arm64, or by hand: never a check of a pull request.
 - `bun run smoke:serve [<file>] [-t <test>]`: that server end to end, with a real MCP client and that Chromium, the page
   included, and `dev:fixture`, in Electron. A gate when `packages/server`, `packages/ui`, `packages/mcp/evals` or that
   fixture changes, and CI runs it. A new file goes in
@@ -128,7 +129,8 @@ for what is new, then run the gates of "Commands". `dev:fixture` shows the chang
 | connecting an agent, its first read | `docs/server.md`, "Reviewing what agents did" | `packages/desktop/tests/agent-setup.test.ts`, `packages/server/tests/document-work.test.ts`; `packages/server/tests/help.test.ts` for each `--help`; `smoke -- --only=agents` |
 | joining, signing in, access | `docs/server.md`, "The app and its server", "Signing in a device" | `packages/server/tests/invitation.test.ts`, `packages/server/tests/access-store.test.ts`, `packages/desktop/tests/places.test.ts`; `smoke -- --only=joined,remote` |
 | rendering | `docs/server.md`, "Rendering" | `packages/server/tests/capture.test.ts`; `parity` |
-| a release, the installed command | `docs/remote-access.md` | `packages/server/tests/installed-command.test.ts`; `scripts/smoke-install.sh`, which CI runs |
+| the installed command | `docs/remote-access.md` | `packages/server/tests/installed-command.test.ts`; `scripts/smoke-install.sh`, which CI runs |
+| how a release is made | `docs/releasing.md` | `scripts/release.test.ts`, `scripts/ci.test.ts` |
 
 One change often has several clients: a person in the app or a browser, an agent here or elsewhere, one who only reads. Say
 in the PR who can start it, who sees it, and how each recovers.
@@ -153,6 +155,9 @@ in the PR who can start it, who sees it, and how each recovers.
 - Run `bun run check` and read the actual output before claiming work is done.
 - Never weaken `check`, add unjustified lint/type suppressions, or bypass hooks (`--no-verify`).
 - Never run `git add -A` blindly and never commit `.env` or secrets.
+- The title of a PR, and of a commit, starts with what it is: `feat:`, `fix:`, `perf:`, `revert:` for who uses agentdesign, else
+  `docs:`, `refactor:`, `test:`, `ci:`, `build:` or `chore:`; `!` before the colon for what breaks something. After it, what
+  changed for that person, as they would say it: it is a line of the release notes. CI checks it (`scripts/titles.ts`).
 - Follow `.github/PULL_REQUEST_TEMPLATE.md` for PRs, including with `gh pr create --body`. List only commands
   actually run on `HEAD`.
 - When fixing a bug, write a failing test first and confirm it fails before implementing the fix.

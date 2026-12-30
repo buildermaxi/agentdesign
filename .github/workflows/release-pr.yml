@@ -1,0 +1,38 @@
+# Keeps the release pull request ready: each time `main` changes, the next version and its notes, from the titles
+# of what was merged since the last one that is public (`scripts/release-pr.ts`). Merging it publishes (`release.yml`).
+# It needs a setting: `docs/releasing.md`, "Settings of the repository".
+name: Release pull request
+on:
+  push:
+    branches: [main]
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-pull-request
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      # To ask for the checks of its branch.
+      actions: write
+      contents: write
+      pull-requests: write
+    steps:
+      # `main` as it is now, which may be past what started this.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          fetch-depth: 0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      # It installs nothing: the script has no dependency.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run release-pr --update

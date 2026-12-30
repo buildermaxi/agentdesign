@@ -1,59 +1,137 @@
-# Publishes what `scripts/install.sh` installs, from a tag such as `v0.2.0` on a commit of `main` that
-# passed CI. `releases/latest/download/install.sh` then gives this one, but for a version with a dash
-# (`v0.2.0-rc.1`), which only who asks for it gets.
-# `verify-release.yml` then looks at what is public.
+# Publishes a version: what `scripts/install.sh` installs. Merging the release pull request starts it
+# (`release-pr.yml`), once CI passed on that commit of `main`, and nothing else does. By hand, it starts again one
+# that failed, with the workflow of now, or rehearses: it then builds any commit and publishes nothing.
+# `docs/releasing.md` is the guide.
+#
+# After CI and not on a tag: a tag that a workflow makes with its own token starts no other.
 # Servers run what this makes: the actions are pinned to a commit, and what builds cannot publish.
 name: Release
 on:
-  push:
-    tags: ["v*"]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      commit:
+        description: The full commit of the merged release pull request, or any one to rehearse
+        required: true
+      publish:
+        description: Publish it. Without this, it only builds, and says what the release would be
+        type: boolean
+        default: false
 
 permissions: {}
 
+env:
+  COMMIT: ${{ inputs.commit || github.event.workflow_run.head_sha }}
+
 jobs:
+  find:
+    # A pull request may come from a branch of a fork that is called `main` too.
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read
+      pull-requests: read
+    outputs:
+      version: ${{ steps.find.outputs.version }}
+    steps:
+      # The scripts of `main`, which look at the commit without running anything of it.
+      - &history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - &bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.5
+      - id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REHEARSE: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish && '--rehearse' || '' }}
+        run: bun scripts/release-commit.ts "$COMMIT" $REHEARSE
+
   build:
+    needs: find
+    if: needs.find.outputs.version != ''
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
-      checks: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          fetch-depth: 0
+          ref: ${{ env.COMMIT }}
           persist-credentials: false
-      - name: The commit is on main, and passed CI
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=check" \
-            | jq -e 'any(.check_runs[]; .app.slug == "github-actions" and .conclusion == "success")'
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-        with:
-          bun-version: 1.4.5
+      - *bun
       - run: bun install --frozen-lockfile
-      - run: bun run release "${GITHUB_REF_NAME#v}"
+      - env:
+          VERSION: ${{ needs.find.outputs.version }}
+        run: bun run release "$VERSION"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: release
           path: out/release
           if-no-files-found: error
 
-  publish:
-    needs: build
+  # What `publish` would do, with no right to.
+  rehearse:
+    needs: [find, build]
+    if: github.event_name == 'workflow_dispatch' && !inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
-      contents: write
+      contents: read
     steps:
-      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+      - *history
+      - *bun
+      - &files
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: release
-          path: release
+          path: out/release
       - env:
           GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          case "$GITHUB_REF_NAME" in *-*) kind="--prerelease --latest=false" ;; *) kind=--latest ;; esac
-          gh release create "$GITHUB_REF_NAME" release/* --verify-tag --generate-notes $kind
+          VERSION: ${{ needs.find.outputs.version }}
+        run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release
+
+  # It installs nothing: `scripts/publish-release.ts` has no dependency.
+  publish:
+    needs: [find, build]
+    if: github.event_name == 'workflow_run' || inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - *history
+      - *bun
+      - *files
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.find.outputs.version }}
+        run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release --publish
+
+  verify:
+    needs: [find, publish]
+    permissions:
+      contents: read
+    uses: ./.github/workflows/verify-release.yml
+    with:
+      version: ${{ needs.find.outputs.version }}
+
+  # What was merged while this version was on its way is of the next one.
+  next:
+    needs: publish
+    permissions:
+      actions: write
+      contents: write
+      pull-requests: write
+    uses: ./.github/workflows/release-pr.yml
