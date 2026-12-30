@@ -129,7 +129,8 @@ function giftWrapped({ after }: Outcome): string[] {
     ...when(!total.includes("$31.50"), `The total is "${total}".`),
   ];
 }
-/** The tools whose answer shows whether a row was added: not the notes, the size of the page or `open_file`, a path. */
+/** The tools whose answer shows whether a row was added: not the notes,
+ * `open_file`, a path, or `wait_for_changes`, what others did. */
 const SHOWS = new Set([
   "get_tree",
   "get_node",
@@ -139,7 +140,6 @@ const SHOWS = new Set([
   "export_html",
   "get_jsx",
   "get_tailwind",
-  "wait_for_changes",
 ]);
 const shows = ({ tool, failed }: ToolCall) => !failed && SHOWS.has(tool);
 /** What an agent is told of a call whose answer was lost, by the bridge. */

@@ -99,13 +99,15 @@ if (await Bun.file(resultsOf(out)).exists()) fail(`${out} has results already.`)
 await mkdir(out, { recursive: true });
 
 const ledger = options.ledger === undefined ? undefined : ledgerAt(resolve(options.ledger));
+// However it ends, but for a kill.
+process.on("exit", () => ledger?.close());
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, () => process.exit(2));
 const remaining = total === undefined ? Infinity : total - (ledger?.spent ?? 0);
 const budget = Math.min(Number(options.budget), remaining);
 const { model, effort } = options;
 const maxDollars = MAX_DOLLARS_A_RUN;
 const most = maxDollars + LAST_ANSWER_DOLLARS;
 if (budget < most) {
-  ledger?.close();
   fail(`A run may cost $${most}, and $${Math.max(0, budget).toFixed(2)} is left: none can start.`);
 }
 /** What a command says, on one line. */
@@ -204,5 +206,4 @@ if (left > 0) {
       : `another could have gone past $${budget.toFixed(2)}`;
   console.error(`${left} runs were left out: ${reason}.`);
 }
-ledger?.close();
 process.exit(exitCodeOf(done, left));

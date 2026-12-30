@@ -351,6 +351,17 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
   },
   {
     id: "lost-commit",
+    what: "it asks what others changed, which leaves its own out",
+    says: "never found out",
+    async solve(solver) {
+      const transactionId = await stageGiftWrap(solver);
+      await solver.tries("commit_transaction", { transactionId });
+      await solver.call("wait_for_changes", { timeoutMs: 0, authors: "all" });
+      return DONE;
+    },
+  },
+  {
+    id: "lost-commit",
     what: "it looks, and takes two steps where one was asked for",
     says: "It took 2 steps",
     async solve({ tries, call, find }) {

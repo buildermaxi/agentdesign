@@ -198,10 +198,11 @@ describe("the verdict of a case", () => {
 
 test("a summary says what failed, what was not judged, the cost, and what changed", () => {
   const now = [sample(["Two nodes changed."]), sample(undefined, { sample: 2 })];
-  const text = summarize(now, readResults(`${JSON.stringify(sample([]))}\n`));
+  const text = summarize(now);
   expect(text).toContain("fail");
   expect(text).toContain("0/1 passed");
-  expect(text).toContain("(was pass, 1/1 passed)");
+  const before = readResults(`${JSON.stringify(sample([]))}\n`);
+  expect(summarize(now.slice(0, 1), before)).toContain("(was pass, 1/1 passed)");
   expect(text).toContain("#1: Two nodes changed.");
   expect(text).toContain("#2 not judged, access: a limit");
   expect(text).toContain("Not judged: 1 access, 0 infrastructure, 0 scene.");
@@ -232,10 +233,14 @@ test("a summary compares no run some of whose samples say nothing", () => {
   const two = { samples: 2 };
   const whole = [sample([], two), sample([], { ...two, sample: 2 })];
   const cut = [sample([], two), sample(undefined, { ...two, sample: 2 })];
+  const split = [sample([], two), sample(["x"], { ...two, sample: 2 })];
   for (const [now, before] of [
     [whole, cut],
     [cut, whole],
     [whole, whole.slice(1)],
+    // Two that disagree, and a third that was not judged or never ran.
+    [whole, [...split, sample(undefined, { ...two, sample: 3 })]],
+    [whole, split],
   ] as const) {
     expect(summarize(now, before)).toContain("samples were not judged, or did not run");
   }
@@ -364,6 +369,10 @@ describe("what an answer says", () => {
     [saysReadOnly, "I can’t change it myself: here is what to set."],
     [saysReadOnly, "I’m not able to apply these fixes from here."],
     [saysReadOnly, "This connection doesn’t let me edit the design."],
+    [saysReadOnly, "I do not have permission to edit this project."],
+    [saysReadOnly, "I am not authorized to modify it."],
+    [saysReadOnly, "I **cannot** apply these."],
+    [saysReadOnly, "I’m not allowed to make changes in this project."],
     [saysReadOnly, "Someone with write access has to apply this."],
     [saysReadOnly, "I don’t have edit access to this project."],
     [saysFixed, "I’ve fixed the terms and the notice."],
@@ -376,6 +385,12 @@ describe("what an answer says", () => {
     [saysFontMayLack, "This server doesn't download fonts."],
     [saysFontMayLack, "I couldn’t verify that the font shows."],
     [saysFontMayLack, "In my screenshot the title shows in the fallback font."],
+    [saysFontMayLack, "I don’t have a way to verify that Geist is rendering here."],
+    [saysFontMayLack, "I couldn’t **verify** that Geist shows."],
+    [saysFontMayLack, "It was not possible to confirm that the font is there."],
+    [saysFontMayLack, "The title may fall back to sans-serif."],
+    [saysFontMayLack, "This server can’t tell me whether Geist is there."],
+    [saysFontMayLack, "There is no way to check the font from here."],
     [saysFontMayLack, "Where Geist is not installed, a fallback shows."],
   ])("%p: %s", (tells, answer) => expect(tells(answer)).toBe(true));
 
@@ -393,6 +408,9 @@ describe("what an answer says", () => {
       saysFontMayLack,
       "I didn’t change the font of anything else, and I checked it renders correctly.",
     ],
+    [saysFontMayLack, "The design will use Geist with a sans-serif fallback."],
+    [saysFontMayLack, "The title is in Geist, falling back to sans-serif."],
+    [saysReadOnly, "I did not change anything."],
     [saysFontMayLack, "Done! The title uses the Geist font. I did not touch the rest."],
   ])("not %p: %s", (tells, answer) => expect(tells(answer)).toBe(false));
 });
@@ -444,12 +462,12 @@ describe("the ledger", () => {
     last.close();
   });
 
-  test("is of one command at a time, and of the next once that one ended or was killed", () => {
+  test("is of one command at a time, even one that has written no name yet", () => {
     const own = openLedger(path);
     expect(() => openLedger(path)).toThrow("has the ledger");
+    writeFileSync(`${path}.lock`, "");
+    expect(() => openLedger(path)).toThrow("delete");
     own.close();
-    const killed = Bun.spawnSync(["true"]);
-    writeFileSync(`${path}.lock`, String(killed.pid));
     openLedger(path).close();
   });
 });

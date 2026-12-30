@@ -117,11 +117,14 @@ function comparison(own: readonly Sample[], earlier: readonly Sample[]): string 
   const differs = CONDITIONS.filter((name) => values(own, name) !== values(earlier, name));
   if (differs.length > 0)
     return `not comparable with the earlier run: another ${differs.join(", ")}`;
-  const judgedOf = (samples: readonly Sample[]) =>
-    samples.filter(({ problems }) => problems !== undefined);
-  const judged = judgedOf(earlier);
-  // Fewer than were asked for: some were not judged, or never ran.
-  const short = [own, earlier].some((samples) => judgedOf(samples).length < samples[0]!.samples);
+  const judged = earlier.filter(({ problems }) => problems !== undefined);
+  // One not judged, fewer than were asked for, or no third to decide between two.
+  const short = [own, earlier].some(
+    (samples) =>
+      samples.some(({ problems }) => problems === undefined) ||
+      samples.length < samples[0]!.samples ||
+      needsAnother(samples),
+  );
   if (short) return "not comparable with the earlier run: samples were not judged, or did not run";
   return `was ${verdictOf(earlier)}, ${judged.length - failed(judged).length}/${judged.length} passed`;
 }

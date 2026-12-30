@@ -19,16 +19,19 @@ export type Ledger = {
 /** `run`: an ID of that start alone. A run done again under the same name takes nothing off the first. */
 type Line = { run: string; name: string; most: number } | { run: string; dollars: number };
 
-/** Throws when another command has it. A command that was killed no longer does. */
+/**
+ * Throws when another command has it. A command that was killed still does, until someone who looked deletes
+ * its lock: to take it over by oneself, two commands at once could both do.
+ */
 export function openLedger(path: string): Ledger {
   const lock = `${path}.lock`;
-  if (existsSync(lock)) {
-    const owner = Number(readFileSync(lock, "utf8"));
-    if (isRunning(owner)) throw new Error(`Another command (${owner}) has the ledger ${path}.`);
-    rmSync(lock, { force: true });
+  try {
+    writeFileSync(lock, String(process.pid), { flag: "wx" });
+  } catch {
+    throw new Error(
+      `Another command has the ledger ${path}, or was killed: once none runs, delete ${lock}.`,
+    );
   }
-  // `wx`: of two that come at once, one gets it, and the other throws.
-  writeFileSync(lock, String(process.pid), { flag: "wx" });
   const runs = new Map<string, number>();
   const take = (line: Line) => runs.set(line.run, "most" in line ? line.most : line.dollars);
   const text = existsSync(path) ? readFileSync(path, "utf8") : "";
@@ -49,12 +52,4 @@ export function openLedger(path: string): Ledger {
     },
     close: () => rmSync(lock, { force: true }),
   };
-}
-
-function isRunning(pid: number): boolean {
-  try {
-    return pid > 0 && process.kill(pid, 0);
-  } catch {
-    return false;
-  }
 }
