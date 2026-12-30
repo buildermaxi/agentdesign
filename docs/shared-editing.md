@@ -119,6 +119,9 @@ is back would pass the lost ones, and the older text would win.
 - cut before it arrived: it runs now, or is refused if someone wrote the same thing meanwhile;
 - arrived twice: the host answers as the first time and runs nothing.
 
+The person goes on meanwhile, with their tab, view, selection and what they type. The canvas says a cut that lasts, then that it is catching
+up until all of the above is done: `docs/server.md`, "What is said of a connection".
+
 ## Measured
 
 `bun run latency` drives the page in real Chromium with real input, its host 0 then 150 ms away. Three

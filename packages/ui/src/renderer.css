@@ -275,9 +275,14 @@ body::before {
 }
 
 .od-connection-text {
-  flex: 1 1 180px;
   min-width: 0;
+  padding-right: 6px;
   overflow-wrap: anywhere;
+}
+
+/* Beside its buttons, it wraps before they go under it; alone, it stays beside the icon. */
+.od-connection-text:not(:last-child) {
+  flex: 1 1 180px;
 }
 
 .od-connection-text > p {

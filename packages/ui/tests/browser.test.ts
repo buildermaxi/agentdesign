@@ -540,6 +540,14 @@ describe("what the page is told and tells", () => {
     expect(v.connection()).toBeNull();
     expect(v.said()).toBe("Connected again: the design is up to date.");
 
+    // Taken back from the person, in a session that goes on: who can repair it, and no word of the code.
+    link.become({ state: "failed", reason: "access-ended", message: "It ended." });
+    await settle();
+    expect(v.status()).toBe(
+      "You no longer have access to card. The owner of the server can give it back. " +
+        "What shows here is how it was then.",
+    );
+    expect(v.connection()).toBeNull();
     link.become({ state: "failed", reason: "cannot-open", message: "It is no design." });
     expect(v.status()).toBe("card is no longer followed (cannot-open): It is no design.");
     await v.click(HOME_TAB);

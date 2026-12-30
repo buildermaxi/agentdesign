@@ -158,7 +158,7 @@ const gateOf = (page: WebContents) =>
 /** Types `secret`, a token or a code, where `page` asks for one, on `place`. */
 async function signIn(page: WebContents, place: string, secret: string): Promise<void> {
   const asked = await waitFor("the sign-in", async () => (await gateOf(page)) ?? undefined);
-  assert(asked.includes(`Sign in to ${place}`), "what is asked", asked);
+  assert(/Sign in (again )?to /.test(asked) && asked.includes(place), "what is asked", asked);
   await waitFor("its field", async () =>
     (await page.executeJavaScript(
       `document.activeElement?.classList.contains("od-gate-field")`,

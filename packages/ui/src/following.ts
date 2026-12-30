@@ -499,6 +499,10 @@ export function trouble({ shared }: Following, name: string): string | null {
   const { status, state } = shared.client;
   if (status.state === "failed") {
     const { reason, message } = status;
+    if (reason === "access-ended") {
+      const then = shared.document === null ? "" : " What shows here is how it was then.";
+      return `You no longer have access to ${name}. The owner of the server can give it back.${then}`;
+    }
     const what =
       reason === "unsupported-protocol" || reason === "unsupported-schema"
         ? "The server is of another version than this page: reload the page"

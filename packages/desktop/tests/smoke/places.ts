@@ -360,14 +360,15 @@ export async function placesTogether(
       const asked = await says(page, ".od-dialog", `Sign out of ${host}?`);
       assert(asked.includes("has changes the server may not have"), "what may be lost", asked);
       await press(page, "Sign out");
+      // On the design it is about, in the place of the Settings.
       await waitFor("what would be lost", async () =>
-        ((await page.executeJavaScript(STATUS)) as string | null)?.includes("card") === true
+        running.tabs.active?.path === path &&
+        ((await running.page.executeJavaScript(STATUS)) as string | null)?.includes("card") === true
           ? true
           : undefined,
       );
+      assertEqual(await textOf(page, ".od-settings"), "", "the Settings, over the warning");
       assertEqual((await barOf(page)).length, 3, "the tabs still open");
-
-      await showTab(page, tabNamed("Shop"));
       await press(running.page, "Resume");
       // The server read the file again since: the person says whether the change still stands.
       await press(running.page, "Keep mine");

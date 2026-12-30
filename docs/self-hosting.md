@@ -206,7 +206,8 @@ own, a device in `access list`, kept with the system's keeper of secrets. Where 
 next start takes another code. The same once it ended or was revoked: "Sign in", beside the server, takes a new code.
 
 The server is listed with its projects: open one there or from the menu of Home, and come back to this computer the same
-way. The app starts again where it was left. "…" beside the server removes it with all this app keeps of it. The device stays valid on the server until it ends: `access revoke` ends
+way. The app starts again where it was left. "…" beside the server signs out of it, or forgets it with all this app keeps of it. While
+it does not answer, it pauses the tries too, until you resume them or the app starts again. The device stays valid on the server until it ends: `access revoke` ends
 it before.
 
 A command line opens a project too, for that start alone:
