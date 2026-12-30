@@ -153,20 +153,14 @@ describe("a caller who may only read", () => {
     const { guide } = output<{ guide: string }>(await call("get_guide"));
     expect(guide).toContain("## How to inspect");
     expect(guide).not.toContain("## How to work");
-    expect(guide).not.toContain("## Supported CSS");
+    expect(guide).not.toContain("`css`");
     const { prompts } = await client.listPrompts();
     expect(prompts.map((prompt) => prompt.name)).toEqual(["design-review"]);
   });
 
   test("is told in `review` what to report, never to change it", () => {
     const review = buildGuide("review", PROFILES.remoteReader.connection);
-    for (const words of [
-      "Set them with",
-      "do not guess a height",
-      "what you left",
-      "is done",
-      "use them for",
-    ]) {
+    for (const words of ["Fix", "set_styles", "insert_html", "what you left", "set `height"]) {
       expect(review).not.toContain(words);
       expect(buildGuide("review")).toContain(words);
     }

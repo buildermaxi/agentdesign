@@ -457,7 +457,7 @@ export { encodePng } from "../src/testing/png.ts";
  * texts, all together. Past it, shorten a text or move a detail to a topic of the guide; raise it
  * only in a PR that says what the new text is worth to an agent that does not use the tool.
  */
-export const TEXT_BUDGET = 25_650;
+export const TEXT_BUDGET = 24_950;
 
 export type ListedTool = { name: string; description?: string | undefined; inputSchema: unknown };
 

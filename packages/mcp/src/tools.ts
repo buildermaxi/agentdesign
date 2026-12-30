@@ -985,15 +985,8 @@ async function runCommand(
 const QUOTED_IMAGE_FAILURES = 5;
 
 const CSS_RULE =
-  "Styles are inline CSS only, in a subset of properties and values, with `var(--token)` as a " +
-  `whole value or inside one (${see("css")}): what is unsupported comes back ` +
-  "in `diagnostics` with the reason, never silently dropped.";
-
-/** What every tool that names or waits for a font says of it: the rule is the guide's. */
-const FONTS = `Fonts: ${see("workflow")}.`;
-
-/** What every tool that returns images says of them, and of the fonts they wait for. */
-const CAPTURES = `Image size, \`region\` and fonts: ${see("workflow")}.`;
+  "Styles are inline CSS only, in a subset, with `var(--token)` as a whole value or inside one " +
+  `(${see("css")}): what is refused comes back in \`diagnostics\`, with why and what to write instead.`;
 
 const id = (what: string) => z.string().describe(what);
 const modeArg = z.string().optional().describe("A token mode, e.g. `dark`. Default: the first.");
@@ -1004,8 +997,8 @@ const exportInput = z.strictObject({
   mode: modeArg,
 });
 const modeName = (what: string) => z.string().describe(`${what}, 1 to 64 characters.`);
-/** What every `index` says of one past the end: the rule is the guide's. */
-const PAST_END = `Past the end: ${see("workflow")}.`;
+/** What every `index` says of one past the end. */
+const PAST_END = "Past the end counts as the end.";
 const index = z
   .number()
   .optional()
@@ -1099,8 +1092,8 @@ const STYLE_FORMS = {
 const updatesOf = <U extends z.ZodType>(update: U) =>
   z.array(update).min(1).max(MAX_BATCH_ENTRIES).optional();
 
-/** What each `updates` says: its rules are the guide's. */
-const UPDATES = `Several different changes at once, instead of the rest (${see("workflow")}).`;
+/** What each `updates` says. */
+const UPDATES = "Several different changes at once, as one undo step, instead of the rest.";
 
 /**
  * The refusal of a call that gives both `updates` and one of `fields`, those of a single change, the
@@ -1141,7 +1134,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         ? "An `<img>` `src` is an `asset://<sha256>` (add_image), `https` or `data:` URL. "
         : "An `<img>` `src` is an `asset://<sha256>` a design has already: no image is added here. ") +
       "An inline `<svg>` is one icon: draw with `currentColor`. Names, clones, images, icons: " +
-      `${see("import")}. ${FONTS}`,
+      `${see("import")}.`,
     inputSchema: z
       .strictObject({
         parent: id("The page or Frame to insert under. Or `replace`.").optional(),
@@ -1267,7 +1260,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Downloads a Google Fonts family into the app. Returns `family`, the name to write " +
       "in `font-family`, its `faces` and `downloaded` (false if it was there already). " +
       "Writing the family in a style downloads it too: use this to do it ahead, or to " +
-      `learn why it fails. ${FONTS}`,
+      "learn why it fails.",
     inputSchema: z.strictObject({
       family: z.string().describe("Its name, in any case, e.g. `Inter`."),
     }),
@@ -1292,9 +1285,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       `Properties not mentioned are kept. ${CSS_RULE} ` +
       (services.has("assets")
         ? "A background `url()` may be an " +
-          "`asset://` image, or an `https` or `data:` URL, downloaded into the library. "
-        : "A background `url()` is an `asset://` image a design has already. ") +
-      `${FONTS}`,
+          "`asset://` image, or an `https` or `data:` URL, downloaded into the library."
+        : "A background `url()` is an `asset://` image a design has already."),
     inputSchema: z
       .strictObject({
         nodeIds: z.array(z.string()).optional().describe("The nodes to style."),
@@ -1344,7 +1336,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Replaces the text of a Text node: give `text`, which keeps its styled ranges, or " +
       "`html`, inline markup that replaces them, and " +
       "returns `diagnostics`. Or several texts with `updates`. " +
-      `Rich text, spaces and fonts: ${see("workflow")}.`,
+      `Rich text: ${see("workflow")}.`,
     inputSchema: z
       .strictObject({
         nodeId: id("A Text node.").optional(),
@@ -1389,7 +1381,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "`declarations`, set over the styles the part has. Text styles only: color, font-*, " +
       "letter-spacing, word-spacing, text-decoration-*, text-underline-offset, text-transform, " +
       "text-shadow, -webkit-text-stroke, background-color, " +
-      `vertical-align. Returns \`diagnostics\`, the declarations refused. ${FONTS}`,
+      "vertical-align. Returns `diagnostics`, the declarations refused.",
     inputSchema: z
       .strictObject({
         nodeId: id("A Text node."),
@@ -1482,7 +1474,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Adds an artboard to a page, right of the others: a white flex column of the given " +
       `size (its default styles: ${see("workflow")}). Returns \`nodeId\`, and with \`style\` ` +
       "`diagnostics`, the declarations refused. insert_html with the page as `parent` " +
-      `makes an artboard and its content in one call. ${FONTS}`,
+      "makes an artboard and its content in one call.",
     inputSchema: z.strictObject({
       pageId: id("The page."),
       name: z.string().describe("The artboard's name, e.g. `Home · mobile`."),
@@ -1578,12 +1570,11 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "screenshot",
     annotations: READ_ONLY,
     needs: ["document", "renderer"],
-    description: (connection) =>
+    description:
       "Renders a node as the canvas shows it, clipped from its artboard, and returns its " +
-      "image, with `width`, `height` and `scale` (image pixels per CSS pixel)" +
-      (connection.writes ? ": look at it after each set of writes. " : ". ") +
+      "image, with `width`, `height` and `scale` (image pixels per CSS pixel). " +
       "With `nodeIds`, one image per node, in order, and " +
-      `\`screenshots\`. ${CAPTURES}`,
+      "`screenshots`.",
     inputSchema: z
       .strictObject({
         nodeId: id("An artboard, or a node inside one. Or `nodeIds`.").optional(),
@@ -1754,7 +1745,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Measures nodes as Chrome lays them out. Returns `nodes`, in order: `id`, `box` " +
       "(CSS pixels from its artboard's corner), `offsetBox` (the " +
       "same from where `left` and `top` count, node `containingBlock`: to place an overlay), " +
-      `\`overflows\` and \`styles\` (computed); or \`error\`. In full: ${see("lint")}. ${FONTS}`,
+      `\`overflows\` and \`styles\` (computed); or \`error\`. In full: ${see("lint")}.`,
     inputSchema: z.strictObject({
       nodeIds: z
         .array(z.string())
@@ -1808,7 +1799,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "`invisible-text`, `outside-artboard`, `alignment` (siblings a pixel or two off), " +
       "`tap-target` (too small), `missing-image`, `missing-font`. An `error` is broken, a " +
       "`warning` probably a mistake, an `info` undecided: judge it on a screenshot. Run it " +
-      `in each token mode. Thresholds, exemptions and causes: ${see("lint")}. ${FONTS}`,
+      `in each token mode. In full: ${see("lint")}.`,
     inputSchema: z.strictObject({
       nodeId: id("An artboard, or a node inside one."),
       rules: z
@@ -1882,7 +1873,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "Returns `breakpoints`, per width: `width`, `renderedWidth`, " +
       "`height`, `contentHeight` (over `height`, the content does not fit), lint's " +
       "`findings`, and its image's size (`screenshot`); then the images, in order. In full: " +
-      `${see("lint")}. ${CAPTURES}`,
+      `${see("lint")}.`,
     inputSchema: z
       .strictObject({
         artboardId: id("An artboard: a frame directly under a page."),
@@ -1984,7 +1975,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       "Renders an artboard in each token mode (light, dark, brands…): one image per mode, " +
       "in order, and `modes`, each `{ mode, width, height, scale }`. lint with `mode` " +
-      `gives a mode's findings. ${CAPTURES}`,
+      "gives a mode's findings.",
     inputSchema: z
       .strictObject({
         artboardId: id("An artboard: a frame directly under a page."),
@@ -2032,8 +2023,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     needs: ["document", "renderer"],
     description:
       "Returns `tree`, what assistive technology gets of a node, as Chrome builds it: " +
-      "entries of `role`, `name`, `nodeId` and `children`. Check its headings, buttons and " +
-      "names. Roles come from tags and names from text: the document stores no `aria-*`, " +
+      "entries of `role`, `name`, `nodeId` and `children`. Roles come from tags and names from text: the document stores no `aria-*`, " +
       `\`alt\` or \`href\`, so images are absent. In full: ${see("lint")}.`,
     inputSchema: z.strictObject({
       nodeId: id("An artboard, or a node inside one."),
@@ -2076,7 +2066,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     description:
       "Creates a design token, with the same value in every mode, or changes the value of " +
       "an existing one in `mode`; its type cannot change. Refused if a style that uses it " +
-      `would become invalid. ${FONTS}`,
+      "would become invalid.",
     inputSchema: z.strictObject({
       name: z.string().describe("`--` then letters, digits, `_` or `-`."),
       type: z.string().describe(`One of: ${TOKEN_TYPES.join(", ")}.`),
@@ -2100,7 +2090,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     annotations: writes(true, true, true),
     description:
       "Does set_token for each of `tokens`, all or nothing, in one undo step: a whole " +
-      `palette with its modes. ${FONTS}`,
+      "palette with its modes.",
     inputSchema: z.strictObject({
       tokens: z
         .array(
@@ -2142,8 +2132,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     annotations: writes(false, true),
     description:
       "Adds a token mode after the others (`dark`, a brand), with every token's value in " +
-      "the first mode: change them with set_tokens. Dark mode is a mode: there are no media " +
-      "queries.",
+      "the first mode: change them with set_tokens.",
     inputSchema: z.strictObject({ name: modeName("The new mode's name") }),
     run: (args, context) => runCommand(context, "addMode", args),
   }),
@@ -2310,8 +2299,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     annotations: READ_ONLY,
     description: (connection) =>
       (connection.writes
-        ? "Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and " +
-          "the list of its topics. Read it once before your first write. "
+        ? "Returns `guide`, Markdown for agents: how to work here, and the list of its topics. " +
+          "Read it once before your first write. "
         : "Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its " +
           "topics. Read it once first. ") +
       "With `topic`, that topic alone." +
@@ -2322,16 +2311,14 @@ export const TOOLS: readonly ToolDefinition[] = [
       topic: z
         .enum(GUIDE_TOPIC_NAMES)
         .optional()
-        .describe("Default: `workflow`, `css` and what the others hold."),
+        .describe("Default: `workflow` and what the others hold."),
     }),
     narrowed: (connection) =>
       z.strictObject({
         topic: z
           .enum([...guideTopics(connection).keys()])
           .optional()
-          .describe(
-            `Default: \`workflow\`, ${connection.writes ? "`css` " : ""}and what the others hold.`,
-          ),
+          .describe("Default: `workflow` and what the others hold."),
       }),
     run: async ({ topic }, { connection }) => ({
       ok: true,
@@ -2352,7 +2339,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "`pages` with their `artboards` (place, size), " +
       "`fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and " +
       "`lastSave` (`ok: false`: last changes not on disk). Long lists are cut and flagged. " +
-      `Headless: also \`session\` and \`drafts\`. In full: ${see("workflow")}.`,
+      `Headless: also \`session\` and \`drafts\`. See ${see("workflow")}.`,
     inputSchema: z.strictObject({}),
     run: async (_, { host, document, documents, app, author, renderer, fonts }) => {
       if (app === undefined) return fileError({ reason: "read-failed", message: NO_APP });
@@ -2427,7 +2414,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         ? "Opens a design file for your calls: the user sees it once they open it too. "
         : "Opens a design file in a background tab: the user goes on seeing theirs. ") +
       `Returns \`path\`: pass it as \`file\` to every call about it. At most ${MAX_TABS} files ` +
-      `may be open: then ask the user to close some. ${FONTS}`,
+      "may be open: then ask the user to close some.",
     inputSchema: z.strictObject({
       path: z.string().describe(`An absolute path ending in \`${FILE_EXTENSION}\`.`),
     }),
@@ -2672,7 +2659,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     annotations: writes(false, false),
     description:
       "Marks this moment of your work. Returns `checkpointId`: " +
-      `undo_my_changes with it as \`to\` goes back here. How long it lasts: ${see("workflow")}.`,
+      "undo_my_changes with it as `to` goes back here.",
     inputSchema: z.strictObject({
       name: z.string().regex(/\S/).max(MAX_CHECKPOINT_NAME_LENGTH).describe("What is done so far."),
     }),

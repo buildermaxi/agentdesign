@@ -25,6 +25,7 @@ import {
   matchesGrammar,
   mathVariants,
   MVP_PROPERTIES,
+  notValidMessage,
   unsupportedPropertyMessage,
   validateDeclaration,
   MAX_FALLBACK_DEPTH,
@@ -594,6 +595,16 @@ function valuesIn(
   return { ok: true, values };
 }
 
+/** The token that holds the value of `name` in `mode`: itself, or where its aliases lead. It resolves. */
+function aliasEnd(tokens: Readonly<Tokens>, name: string, mode: string): string {
+  let end = name;
+  for (;;) {
+    const alias = tokenReference(tokens.items[end]?.values[mode] ?? "");
+    if (alias === undefined) return end;
+    end = alias;
+  }
+}
+
 /**
  * Validates one stored style: an MVP longhand whose value is a literal accepted by
  * `validateDeclaration`, or holds `var(--name)`s, as the whole value or anywhere in it
@@ -642,9 +653,23 @@ export function validateStyle(property: string, value: string, tokens: Tokens): 
     if (checked.ok) continue;
     // A unit or a function the subset refuses is so whatever the tokens hold.
     const { reason, message } = checked.diagnostic;
+    // The token to set, past aliases: one of `0` that is enough by itself, and may be a length.
+    const ends = new Map(names.map((name) => [name, aliasEnd(tokens, name, mode)]));
+    const zero = [...new Set(ends.values())].find((end) => {
+      const token = tokens.items[end];
+      if (token?.type !== "dimension" || token.values[mode] !== "0") return false;
+      const inPx = replaceVarUses(value, uses, ({ name }) =>
+        ends.get(name) === end ? "0px" : (values.get(name) as string),
+      );
+      return validateDeclaration(property, inPx).ok;
+    });
+    const hint =
+      zero === undefined
+        ? ""
+        : ` \`${zero}\` is \`0\`, which \`calc()\` does not add to a length: set the token to \`0px\`, or use another that is.`;
     return fail(
       reason === "invalid-value" ? "token-mismatch" : reason,
-      `${where}read as ${withoutSeparators(message)}`,
+      `${where}read as ${withoutSeparators(message)}${hint}`,
       only,
     );
   }
@@ -733,7 +758,8 @@ function expandShorthand(property: Shorthand, value: string, tokens: Tokens): Ex
       (name) => `\`${name}\` is a ${(tokens.items[name] as Token).type} token`,
     );
     const hint = types.length === 0 ? "" : ` (${types.join(", ")})`;
-    return fail(pairs.reason, pairs.message.replace(/\.$/, `${hint}.`));
+    // After the first sentence: what follows it is what to write instead.
+    return fail(pairs.reason, pairs.message.replace(/\.(?= |$)/, `${hint}.`));
   }
 
   const longhands: [string, string][] = [];
@@ -763,7 +789,10 @@ function shorthandPairs(property: Exclude<Shorthand, OtherName>, ast: CssNode): 
       return {
         ok: false,
         reason: "invalid-value",
-        message: `not a valid value for \`${property}\`.`,
+        message: notValidMessage(property, ast, (given) => {
+          const read = shorthandPairs(property, given);
+          return read.ok && read.pairs.every(([name, text]) => validateDeclaration(name, text).ok);
+        }),
       };
     }
     // Chrome's own system fonts, which css-tree 3.2.1's grammar does not know.

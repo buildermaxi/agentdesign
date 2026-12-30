@@ -56,16 +56,16 @@ beforeAll(async () => {
  * reading alone, so it has its own. Raise one only in a PR that says what the new text is worth.
  */
 const WRITER: ContextTotals = {
-  instructions: 3_600,
-  tools: 55_600,
-  defaultGuide: 34_500,
-  largestTopic: 19_800,
+  instructions: 3_250,
+  tools: 54_700,
+  defaultGuide: 9_900,
+  largestTopic: 9_300,
 };
 const READER: ContextTotals = {
   instructions: 2_000,
-  tools: 20_500,
-  defaultGuide: 6_500,
-  largestTopic: 6_500,
+  tools: 20_200,
+  defaultGuide: 4_400,
+  largestTopic: 4_000,
 };
 const ceilingOf = (name: ProfileName) => (PROFILES[name].connection.writes ? WRITER : READER);
 const PARTS = Object.keys(WRITER) as (keyof ContextTotals)[];
