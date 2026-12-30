@@ -55,7 +55,23 @@ const BRIDGE_INFO: Implementation = { name: "agentdesign-stdio", version: BUILD_
 const isHere = ({ hostname }: URL) => hostname === "127.0.0.1" || hostname === "localhost";
 
 /** What `cause` says, which may quote the address. */
-const said = (url: URL, cause: unknown) => redactor(url)(asError(cause).message);
+function said(url: URL, cause: unknown): string {
+  const redact = redactor(url);
+  const { message } = asError(cause);
+  const answer = answerOf(cause)?.trim() ?? "";
+  // The SDK quotes it, but at the opening.
+  if (answer === "" || message.includes(answer)) return redact(message);
+  // Cut once it is redacted: half a secret would not be known.
+  return `${redact(message)} It answered: ${redact(answer).slice(0, MAX_ANSWER_SAID)}`;
+}
+const MAX_ANSWER_SAID = 500;
+
+/** What was answered in place of what was asked, when it is known. */
+function answerOf(cause: unknown): string | undefined {
+  if (cause instanceof NotTheServer) return cause.body;
+  const text = cause instanceof SdkHttpError ? cause.data.text : undefined;
+  return typeof text === "string" ? text : undefined;
+}
 
 function withoutSecrets(url: URL, { code, message, data }: ProtocolError): ProtocolError {
   const redact = redactor(url);
@@ -91,7 +107,7 @@ const refusedInstructions = (url: URL, cause: unknown) =>
   ].join("\n");
 
 const IN_FRONT =
-  "Something in front of the server asks for a sign-in or a check of its own, which an agent cannot pass: the server's owner removes it, as agentdesign asks for the token itself.";
+  "Something in front of the server refuses this connection, or asks for a sign-in or a check of its own, which an agent cannot pass: the server's owner removes it, as agentdesign asks for the token itself.";
 
 const NOT_THE_SERVER =
   "What answers there is not the agentdesign server: the address is another one's, or a page is in front of it. The server's owner finds which.";
@@ -104,11 +120,8 @@ function whyRefused(cause: unknown): string | undefined {
 
 /** Whether another sign-in page refused, before the headers were given or since. */
 function isFromInFront(cause: unknown): boolean {
-  if (cause instanceof NotTheServer) return isInFront(cause.status, cause.body);
-  if (!(cause instanceof SdkHttpError)) return false;
-  const { text } = cause.data;
   // With no text kept, only a redirect says it.
-  return isInFront(cause.status, typeof text === "string" ? text : NO_WORDS);
+  return isInFront(statusOf(cause) ?? 0, answerOf(cause) ?? NO_WORDS);
 }
 /** A refusal in the server's form, for one whose own text is not known. */
 const NO_WORDS = JSON.stringify({ jsonrpc: "2.0", error: { message: "" } });

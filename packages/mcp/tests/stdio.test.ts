@@ -523,6 +523,8 @@ test.each([
   const { reason, message } = toolError(result);
   expect(reason).toBe(why === null ? "app-not-running" : "request-refused");
   if (why !== null) expect(message).toContain(why);
+  // Its own reason too, which the agent may act on.
+  expect(message).toContain(body);
   if (why === IN_FRONT) expect(message).toContain("the server's owner removes it");
   expect(seen.length).toBeGreaterThan(0);
   expect(followed).toBe(0);

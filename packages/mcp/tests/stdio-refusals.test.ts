@@ -153,8 +153,7 @@ describe("a secret of the address", () => {
     });
     state.answer = {
       when: "before",
-      // Not 401 nor 403: one of another sign-in page ends the connection, and its text is not kept.
-      status: 413,
+      status: 403,
       body: ({ search, searchParams }) =>
         `Unknown key t0ken-1, next ${searchParams.get("next")} of ${search} for s3cret-pass.`,
     };
