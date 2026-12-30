@@ -4490,6 +4490,228 @@ body::before {
   }
 }
 
+/* The environments of the person, beside what Home lists (`home-nav.tsx`). */
+.od-env-nav {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  box-sizing: border-box;
+  width: 264px;
+  min-height: 0;
+  border-right: 1px solid var(--od-ui-border-soft);
+  background: var(--od-ui-surface);
+}
+
+.od-env-toggle {
+  display: none;
+  gap: 8px;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 9px;
+  background: var(--od-ui-surface);
+  color: inherit;
+  font: inherit;
+  cursor: default;
+}
+
+.od-env-toggle:hover {
+  background: var(--od-ui-surface-hover);
+}
+
+.od-env-toggle:focus-visible,
+.od-env-project:focus-visible {
+  outline: 2px solid var(--od-ui-accent);
+  outline-offset: -1px;
+}
+
+.od-env-label {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.od-env-list {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  margin: 0;
+  padding: 18px 10px 24px;
+  overflow: auto;
+  list-style: none;
+}
+
+.od-env-head {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  padding: 0 0 4px 8px;
+}
+
+.od-env-head > .od-icon {
+  flex: none;
+  margin-top: 6px;
+  color: var(--od-ui-icon);
+}
+
+.od-env-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  padding-top: 4px;
+}
+
+.od-env-name {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.od-env-name .od-icon-named {
+  flex: none;
+  color: var(--od-ui-text-muted);
+}
+
+.od-env-line {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  margin: 0;
+  color: var(--od-ui-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+
+.od-env-line[data-state="refused"] {
+  color: var(--od-ui-danger);
+}
+
+.od-env-dot {
+  flex: none;
+  align-self: flex-start;
+  box-sizing: border-box;
+  width: 7px;
+  height: 7px;
+  margin-top: 6px;
+  border: 1px solid var(--od-ui-text-muted);
+  border-radius: 50%;
+}
+
+.od-env-line[data-state="available"] .od-env-dot {
+  border-color: var(--od-ui-online);
+  background: var(--od-ui-online);
+}
+
+.od-env-line[data-state="refused"] .od-env-dot {
+  border-color: var(--od-ui-danger);
+  background: var(--od-ui-danger);
+}
+
+.od-env-projects {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.od-env-project {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  box-sizing: border-box;
+  width: 100%;
+  height: 32px;
+  padding: 0 10px 0 32px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+
+.od-env-project .od-icon {
+  flex: none;
+  color: var(--od-ui-icon);
+}
+
+.od-env-project:hover {
+  background: var(--od-ui-surface-hover);
+}
+
+.od-env-project[aria-current] {
+  background: var(--od-ui-accent-soft);
+  color: var(--od-ui-accent-text);
+  font-weight: 600;
+}
+
+.od-env-project[aria-current] .od-icon {
+  color: inherit;
+}
+
+.od-env-hint {
+  flex: none;
+  margin-left: auto;
+  color: var(--od-ui-text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.od-env-sign-in,
+.od-env-none {
+  padding: 4px 8px 0 32px;
+}
+
+/* What Home lists: what floats over its cards sits in it. */
+.od-home-area {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Above the cards in a narrow window, one line until it is opened. */
+@media (max-width: 860px) {
+  .od-empty {
+    flex-direction: column;
+  }
+
+  .od-env-nav {
+    width: auto;
+    padding: 8px 32px;
+    border-right: 0;
+    border-bottom: 1px solid var(--od-ui-border-soft);
+  }
+
+  .od-env-toggle {
+    display: flex;
+    align-self: flex-start;
+  }
+
+  .od-env-list {
+    display: none;
+    max-height: 50vh;
+    padding: 14px 0 6px;
+  }
+
+  .od-env-nav[data-open] .od-env-list {
+    display: flex;
+  }
+}
+
 /* Home: every project as a card, in a column that stops growing at three of them. Its end leaves room
    for the bar that floats over it, and so does what scrolls into view (a card that takes the focus). */
 .od-home {
@@ -4600,6 +4822,21 @@ body::before {
   text-align: center;
 }
 
+/* Over the designs its server had when it was last there. */
+.od-home-away[data-above] {
+  align-items: flex-start;
+  max-width: none;
+  margin: 0 0 28px;
+  padding: 20px 24px;
+  border-radius: 14px;
+  box-shadow: none;
+  text-align: left;
+}
+
+.od-home-away[data-above] > .od-place-icon {
+  display: none;
+}
+
 .od-home-away h2 {
   margin: 20px 0 8px;
   font-size: 20px;
@@ -4621,6 +4858,19 @@ body::before {
 
 .od-home-away .od-home-buttons {
   justify-content: center;
+}
+
+.od-home-away[data-above] h2 {
+  margin-top: 0;
+  font-size: 16px;
+}
+
+.od-home-away[data-above] p {
+  margin-bottom: 6px;
+}
+
+.od-home-away[data-above] .od-home-away-since {
+  margin: 0 0 14px;
 }
 
 /* A line of text that opens a menu (`menu-button.tsx`). Its box shows around it under the pointer. */
@@ -4697,6 +4947,28 @@ body::before {
   margin: 20px 0 12px;
   padding-top: 20px;
   border-top: 1px solid var(--od-ui-border-soft);
+}
+
+/* What a search finds in one place. */
+.od-home-found {
+  margin-bottom: 40px;
+}
+
+.od-home-found-title {
+  margin: 0 0 14px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+/* How far it got. */
+.od-home-notes {
+  margin-bottom: 20px;
+  color: var(--od-ui-text-secondary);
+  line-height: 20px;
+}
+
+.od-home-notes p {
+  margin: 0;
 }
 
 .od-home-tools {
@@ -4877,6 +5149,20 @@ body::before {
   object-position: top;
   border-radius: 0;
   box-shadow: none;
+}
+
+/* When what the picture shows was seen, over its corner. */
+.od-home-seen {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  padding: 2px 8px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 7px;
+  background: var(--od-ui-surface);
+  color: var(--od-ui-text-secondary);
+  font-size: 12px;
+  line-height: 18px;
 }
 
 .od-home-placeholder {

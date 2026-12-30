@@ -146,3 +146,14 @@ test("a server whose secrets stay on the disk stays in the list, to be removed a
   expect(h.all.remove(HOME)).toBe(true);
   expect(h.list()).toEqual([]);
 });
+
+test("one that still answered as it went is looked at again soon, not a minute later", async () => {
+  const h = harness();
+  h.all.watch(true);
+  await until(() => h.state()?.is === "in");
+  // Its last answer, as it ends: something of it said already that it is gone.
+  await h.all.lookSoon(HOME);
+  expect(h.state()?.is).toBe("in");
+  h.answer = async () => not("nothing");
+  await until(() => h.state()?.is === "away");
+});

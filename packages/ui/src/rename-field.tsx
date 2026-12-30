@@ -9,6 +9,7 @@ import { keepDraft } from "./drafts.ts";
  */
 export function RenameField(props: {
   name: string;
+  maxLength?: number;
   onDone(name: string): void;
   onCancel(): void;
   onGone?(name: string): void;
@@ -56,6 +57,7 @@ export function RenameField(props: {
       ref={input}
       class="od-rename"
       aria-label="Name"
+      maxLength={props.maxLength}
       spellcheck={false}
       onKeyDown={(event) => {
         if (event.key === "Enter") {

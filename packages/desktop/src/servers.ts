@@ -135,7 +135,13 @@ export function createServers(options: ServersOptions): Servers {
       if (isKept(origin)) await lookBusy(origin);
     },
     async lookSoon(origin) {
-      if (watching && isKept(origin) && !of(origin).busy) await lookAt(origin);
+      const one = of(origin);
+      if (!watching || !isKept(origin) || one.busy) return;
+      await lookAt(origin);
+      // A server that ends may still have answered that.
+      if (!watching || one.state.is !== "in") return;
+      clearTimeout(one.timer);
+      one.timer = setTimeout(() => void lookAt(origin), retryMs);
     },
     signedIn(origin, account) {
       const one = of(origin);

@@ -1,6 +1,8 @@
 /** @jsxImportSource preact */
 import {
   actionById,
+  environmentName,
+  type PlacesReport,
   type Platform,
   shortcutLabel,
   type TabEntry,
@@ -10,8 +12,8 @@ import type { ReadonlySignal } from "@preact/signals";
 import { File, LayoutGrid, Plus, Server, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { machineName } from "./environments.ts";
 import { Icon } from "./icon.tsx";
-import { hostOf, ThisMachine } from "./place-names.ts";
 import { RenameField } from "./rename-field.tsx";
 
 /**
@@ -24,6 +26,8 @@ export type TabBarProps = {
   /** Settings are in the place of what every tab shows: none is the one shown. */
   covered?: ReadonlySignal<boolean>;
   platform: Platform;
+  /** Where the designs are, by the names the person gave; none in a page of a browser. */
+  places?: ReadonlySignal<PlacesReport | null>;
   /** The bar is the window's title bar (a Mac): it moves the window where nothing is. */
   isMac: boolean;
   activate(id: number | null): void;
@@ -74,15 +78,18 @@ export type SourceNames = { short: string; full: string };
 export function sourceNames(
   tabs: readonly TabEntry[],
   platform: Platform,
+  /** What the person calls each environment. */
+  places: PlacesReport | null = null,
 ): ReadonlyMap<number, SourceNames> {
   const names = new Map<number, SourceNames>();
+  const machine = machineName(places, platform);
   for (const { id, name, source } of tabs) {
     if (source === null) {
       const isAlone = tabs.every((other) => other.name !== name || other.source === null);
-      if (!isAlone) names.set(id, { short: ThisMachine(platform), full: ThisMachine(platform) });
+      if (!isAlone) names.set(id, { short: machine, full: machine });
       continue;
     }
-    const host = hostOf(source.origin);
+    const host = environmentName(places?.servers ?? [], source.origin);
     const others = tabs.flatMap(({ source: other }) =>
       other?.name === source.name &&
       (other.origin !== source.origin || other.project !== source.project)
@@ -106,7 +113,7 @@ export function TabBar(props: TabBarProps) {
   const active = report?.active ?? null;
   const home = active === null && !covered;
   const editing = props.editing.value;
-  const sources = sourceNames(tabs, props.platform);
+  const sources = sourceNames(tabs, props.platform, props.places?.value ?? null);
   const made = report?.makes?.source ?? null;
   const newLabel = made === null ? "New file" : `New file in ${made.name}`;
   const list = useRef<HTMLDivElement>(null);

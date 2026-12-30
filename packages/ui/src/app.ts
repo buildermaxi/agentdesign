@@ -1,4 +1,6 @@
 import {
+  listedThumbnailPath,
+  type PlaceList,
   actionById,
   type AgentClient,
   type AgentsReport,
@@ -89,6 +91,9 @@ import { folderLabel, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
 import { type CopiedPlace, isOnThisMachine, RemoveServerDialog } from "./servers.tsx";
 import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
+import { HomeFrame, type HomeNavProps } from "./home-nav.tsx";
+import type { HomePlaces } from "./home-place.tsx";
+import { isPlace } from "./environments.ts";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
 import { followSwipes } from "./swipe.ts";
 import { PaletteItem, TabBar } from "./tabs.tsx";
@@ -528,6 +533,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   function drawTabBar(): void {
     render(
       h(TabBar, {
+        places: placesReport,
         end: [
           h(PaletteItem, {
             platform: isMac ? "mac" : "other",
@@ -624,43 +630,70 @@ export function startRenderer(options: RendererOptions): Renderer {
   const gate = createGate(stage, tabBar);
   const isElsewhere = () =>
     !isOnThisMachine(placesReport.peek()) || (native && account.peek() !== null);
+  const placeLists = signal<readonly PlaceList[]>([]);
+  const homePlaces: HomePlaces = {
+    open: goTo,
+    settings: showServers,
+    look: (origin) => bridge.send({ type: "server-look", origin }),
+    signIn: askCode,
+    mark: (origin, mark) => bridge.send({ type: "environment-mark", origin, ...mark }),
+  };
+  /** The other places are of the window alone: a page in a browser is one. */
+  const homeNav: HomeNavProps | null = native
+    ? {
+        places: placesReport,
+        platform: isMac ? "mac" : "other",
+        go: homePlaces,
+        chooseFolder: homeFiles.chooseFolder,
+      }
+    : null;
   /** Another at each place: what was typed and selected in Home was about the files of the former. */
   let homeKey = "";
   function drawHome(): void {
-    render(
-      h(HomeView, {
-        key: homeKey,
-        report: projectsReport,
-        message: projectsMessage,
-        pending: projectsPending,
-        isMac,
-        now,
-        timers,
-        open: (path) => bridge.send({ type: "projects-open", path }),
-        thumbnailUrl: (hash) => resources.thumbnail(hash),
-        copyMcpUrl: () => actions.run("copy-mcp-url"),
-        // Those of a server elsewhere are not files of this machine.
-        files: native && !isElsewhere() ? homeFiles : null,
-        account,
-        ...(native
-          ? {
-              places: {
-                report: placesReport,
-                go: {
-                  open: goTo,
-                  settings: showServers,
-                  look: (origin: string) => bridge.send({ type: "server-look", origin }),
-                },
-                hasOpen() {
-                  const { here = null } = placesReport.peek() ?? {};
-                  return here !== null && openFrom(here.origin, here.project).length > 0;
-                },
+    const lists = h(HomeView, {
+      key: homeKey,
+      report: projectsReport,
+      message: projectsMessage,
+      pending: projectsPending,
+      isMac,
+      now,
+      timers,
+      open: (path) => bridge.send({ type: "projects-open", path }),
+      thumbnailUrl(hash) {
+        const { here = null } = placesReport.peek() ?? {};
+        // Seen from here, it can show while its server is away.
+        return here === null ? resources.thumbnail(hash) : listedThumbnailPath(here, hash);
+      },
+      copyMcpUrl: () => actions.run("copy-mcp-url"),
+      // Those of a server elsewhere are not files of this machine.
+      files: native && !isElsewhere() ? homeFiles : null,
+      account,
+      ...(native
+        ? {
+            places: {
+              report: placesReport,
+              go: homePlaces,
+              lists: placeLists,
+              search: (on: boolean) => bridge.send({ type: "places-search", on }),
+              openDesign: (place: RemotePlace | null, path: string) =>
+                bridge.send({ type: "place-design", place, path }),
+              tabOf(place: RemotePlace | null, path: string) {
+                const tab = tabsReport.value?.tabs.find(
+                  (one) => one.path === path && isPlace(one.source, place),
+                );
+                return tab === undefined
+                  ? null
+                  : () => bridge.send({ type: "tab-activate", id: tab.id });
               },
-            }
-          : {}),
-      }),
-      empty,
-    );
+              hasOpen() {
+                const { here = null } = placesReport.peek() ?? {};
+                return here !== null && openFrom(here.origin, here.project).length > 0;
+              },
+            },
+          }
+        : {}),
+    });
+    render(h(HomeFrame, { nav: homeNav, children: lists }), empty);
   }
   /** The names of the open designs of a server, or of one project of it: two of one name say theirs. */
   const openFrom = (origin: string, project?: string): string[] => {
@@ -1813,6 +1846,9 @@ export function startRenderer(options: RendererOptions): Renderer {
         return;
       case "places":
         showPlaces(message.report);
+        return;
+      case "place-lists":
+        placeLists.value = message.lists;
         return;
       case "place-copied":
         showCopiedPlace({ what: message.what, ok: message.ok });

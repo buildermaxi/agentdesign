@@ -2,10 +2,15 @@
 import {
   actionById,
   checkProjectName,
+  environmentName,
+  type ListedDesign,
+  listedThumbnailPath,
+  type PlaceList,
   type PlacesReport,
   type Platform,
   type ProjectEntry,
   type ProjectsReport,
+  type RemotePlace,
   type Shortcut,
   shortcutLabel,
   type Timers,
@@ -22,20 +27,29 @@ import {
   ListX,
   Pencil,
   Plus,
-  Search,
+  Search as SearchIcon,
+  Server,
   Trash2,
 } from "lucide-preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { AgentMark } from "./agent-mark.tsx";
 import { Button, Select, TextInput } from "./controls.tsx";
+import {
+  environmentsOf,
+  hasEnvironments,
+  isPlace,
+  placeTitle,
+  type Search,
+  searchIn,
+} from "./environments.ts";
 import { FloatingBarLine } from "./floating-bar.tsx";
 import { type HomePlaces, PlaceMenu, ServerAway } from "./home-place.tsx";
 import { Icon } from "./icon.tsx";
 import { MenuButton } from "./menu-button.tsx";
-import { folderLabel } from "./place-names.ts";
+import { folderLabel, hostOf, namesOf } from "./place-names.ts";
 import type { Option } from "./popup.tsx";
 import { type ClickPlace, SelectionBar } from "./selection-bar.tsx";
-import { timeAgo } from "./time-ago.ts";
+import { timeAgo, timeAt } from "./time-ago.ts";
 
 /**
  * The Home screen (#166): what the window shows with no document open, every
@@ -67,13 +81,28 @@ export type HomeViewProps = {
   /** Who signed in, and to which project; `null` where nobody does. */
   account: ReadonlySignal<PageAccount | null>;
   /** Where the window is, in the app, and where it may go. */
-  places?: { report: ReadonlySignal<PlacesReport | null>; go: HomePlaces; hasOpen(): boolean };
+  places?: PlacesOfHome;
   /** What acts on the files; `null` where the page only shows them (a browser, #266). */
   files: HomeFiles | null;
   /** The address of a thumbnail, by its hash. */
   thumbnailUrl(hash: string): string;
   /** Copies the address agents connect to: shown with no design, where there is no Agents panel. */
   copyMcpUrl(): void;
+};
+
+export type PlacesOfHome = {
+  report: ReadonlySignal<PlacesReport | null>;
+  go: HomePlaces;
+  /** What the others have while Home searches, and this one had while its server is away. */
+  lists: ReadonlySignal<readonly PlaceList[]>;
+  /** Asks every place what it has, for as long as someone searches. */
+  search(on: boolean): void;
+  /** Opens a design of another place: Home goes on listing its own. */
+  openDesign(place: RemotePlace | null, path: string): void;
+  /** Shows the tab of a design, if it has one: what works while its server is away. */
+  tabOf(place: RemotePlace | null, path: string): (() => void) | null;
+  /** Designs of the place Home lists are open. */
+  hasOpen(): boolean;
 };
 
 export type PageAccount = {
@@ -144,18 +173,19 @@ const SEARCH_SHORTCUT: Readonly<Record<Platform, { label: string; keys: string }
 type CardAction = "open" | "rename" | "duplicate" | "reveal" | "trash" | "forget";
 type CardOption = Option & { value: CardAction };
 
+const OPEN: CardOption = { value: "open", label: "Open", icon: ExternalLink };
+
 function cardOptions(
   project: ProjectEntry,
   files: boolean,
   reveal: string,
   pending: boolean,
 ): CardOption[] {
-  const open: CardOption = { value: "open", label: "Open", icon: ExternalLink };
-  if (!files) return project.missing ? [] : [open];
+  if (!files) return project.missing ? [] : [OPEN];
   if (project.missing)
     return [{ value: "forget", label: "Remove from list", icon: ListX, disabled: pending }];
   return [
-    open,
+    OPEN,
     { value: "rename", label: "Rename", icon: Pencil, disabled: pending },
     { value: "duplicate", label: "Duplicate", icon: Copy, disabled: pending },
     { value: "reveal", label: reveal, icon: Folder },
@@ -164,11 +194,11 @@ function cardOptions(
 }
 
 /** `projects` in the order `sort` says, those whose name holds `query` (case ignored). */
-export function shownProjects(
-  projects: readonly ProjectEntry[],
+export function shownProjects<Entry extends ProjectEntry>(
+  projects: readonly Entry[],
   sort: HomeSort,
   query: string,
-): ProjectEntry[] {
+): Entry[] {
   const needle = query.trim().toLowerCase();
   const kept =
     needle === "" ? [...projects] : projects.filter((p) => p.name.toLowerCase().includes(needle));
@@ -179,6 +209,11 @@ export function shownProjects(
     return newest(a.modified, b.modified) || byName(a, b);
   });
 }
+
+/** The most cards a search shows of one place besides the one Home lists. */
+export const MAX_FOUND = 48;
+const keyOf = (place: RemotePlace | null) =>
+  place === null ? "" : `${place.origin} ${place.project}`;
 
 const DESIGN_DROP = /\.opendesign(\.zip)?$/;
 
@@ -213,18 +248,35 @@ export function HomeView(props: HomeViewProps) {
   const platform = props.isMac ? "mac" : "other";
   const places = props.places?.report.value ?? null;
   const away = (places?.away ?? null) !== null;
+  const here = places?.here ?? null;
+  const lists = props.places?.lists.value ?? [];
+  /** The search is in every place, once there is more than one. */
+  const searchesAll = places !== null && hasEnvironments(places);
+  const isSearching = searchesAll && query.trim() !== "";
+  const kept =
+    away && here !== null
+      ? lists.find((one) => one.listed !== null && isPlace(one.place, here))
+      : undefined;
+  /** The card of another place that is selected: it only opens. */
+  const [other, setOther] = useState<string | null>(null);
+  const searchEverywhere = props.places?.search;
+  useEffect(() => {
+    if (!isSearching) return undefined;
+    searchEverywhere?.(true);
+    return () => searchEverywhere?.(false);
+  }, [isSearching]);
   const reveal = props.isMac ? "Reveal in Finder" : "Show in Folder";
 
   // The bar or the confirmation left with the button that had the keys: they are Home's again.
-  const floating = { bar: chosen.length > 0, confirm: confirming !== null };
-  const floated = useRef(floating);
+  const floats = { bar: chosen.length > 0, confirm: confirming !== null };
+  const floated = useRef(floats);
   useEffect(() => {
     const before = floated.current;
-    floated.current = floating;
-    if ((!before.bar || floating.bar) && (!before.confirm || floating.confirm)) return;
+    floated.current = floats;
+    if ((!before.bar || floats.bar) && (!before.confirm || floats.confirm)) return;
     const focused = root.current?.ownerDocument.activeElement ?? null;
     if (focused === null || focused.localName === "body") root.current?.focus();
-  }, [floating.bar, floating.confirm]);
+  }, [floats.bar, floats.confirm]);
 
   // The first file takes away how to start, which may have the keys: an agent creates one while Home
   // shows (#94). They go to the button of the header that does the same, or else to Home. Read before
@@ -241,11 +293,13 @@ export function HomeView(props: HomeViewProps) {
   }, [isFirst]);
 
   function clearSelection(): void {
+    setOther(null);
     setConfirming(null);
     setSelected([]);
   }
 
   function select(path: string, event: MouseEvent): void {
+    setOther(null);
     const toggle = props.isMac ? event.metaKey : event.ctrlKey;
     // `detail` counts the clicks: none for the one Space makes.
     clicked.current = event.detail === 0 ? null : { x: event.clientX, y: event.clientY };
@@ -335,6 +389,176 @@ export function HomeView(props: HomeViewProps) {
   }
 
   const message = props.message.value;
+  const listsHere = !away && report !== null && projects.length > 0;
+  const floating = (
+    <>
+      {/* Both float over the cards. Before them here, so Shift+Tab goes there from the first
+              ones, the last opened: after them, Tab would go through every card. */}
+      {chosen.length === 0 ? null : (
+        <SelectionBar
+          count={chosen.length}
+          label="Selected files"
+          clear={clearSelection}
+          clicked={clicked.current}
+        >
+          <Button
+            quiet
+            icon={ExternalLink}
+            title="Open"
+            disabled={singlePresent === undefined}
+            onClick={() => singlePresent !== undefined && props.open(singlePresent.path)}
+          >
+            Open
+          </Button>
+          {files === null ? null : (
+            <>
+              <Button
+                quiet
+                icon={Pencil}
+                title="Rename"
+                disabled={singlePresent === undefined || pending}
+                onClick={() => singlePresent !== undefined && setRenaming(singlePresent.path)}
+              >
+                Rename
+              </Button>
+              <Button
+                quiet
+                icon={Copy}
+                title="Duplicate"
+                disabled={singlePresent === undefined || pending}
+                onClick={() => singlePresent !== undefined && files.duplicate(singlePresent.path)}
+              >
+                Duplicate
+              </Button>
+              <Button
+                quiet
+                icon={Folder}
+                title={reveal}
+                disabled={singlePresent === undefined}
+                onClick={() => singlePresent !== undefined && files.reveal(singlePresent.path)}
+              >
+                {reveal}
+              </Button>
+              <FloatingBarLine />
+              <Button
+                quiet
+                variant="danger"
+                icon={Trash2}
+                title="Move to Trash…"
+                disabled={present.length === 0 || pending}
+                onClick={askTrash}
+              >
+                Move to Trash…
+              </Button>
+              {missing.length === 0 ? null : (
+                <Button
+                  quiet
+                  icon={ListX}
+                  title="Remove from list"
+                  disabled={pending}
+                  onClick={() => files.forget(missing.map((project) => project.path))}
+                >
+                  Remove from list
+                </Button>
+              )}
+            </>
+          )}
+        </SelectionBar>
+      )}
+      {confirming === null || files === null ? null : (
+        <ConfirmTrash
+          paths={confirming}
+          byPath={byPath}
+          pending={pending}
+          confirm={() => {
+            files.trash([...confirming]);
+            clearSelection();
+          }}
+          cancel={() => setConfirming(null)}
+        />
+      )}
+    </>
+  );
+  const grid = (
+    <ul class="od-home-grid" aria-label="Projects">
+      {shown.map((project) => (
+        <Card
+          key={project.path}
+          project={project}
+          now={props.now()}
+          selected={chosen.includes(project.path)}
+          renaming={renaming === project.path}
+          select={(event) => select(project.path, event)}
+          open={() => !project.missing && props.open(project.path)}
+          options={cardOptions(project, files !== null, reveal, pending)}
+          act={(action) => act(project, action)}
+          thumbnailUrl={props.thumbnailUrl}
+          timers={props.timers}
+          rename={(name) => {
+            setRenaming(null);
+            if (name !== project.name && !pending) files?.rename(project.path, name);
+            root.current?.focus();
+          }}
+          cancelRename={() => {
+            setRenaming(null);
+            root.current?.focus();
+          }}
+        />
+      ))}
+    </ul>
+  );
+  const environments = places === null ? [] : environmentsOf(places, platform);
+  const search = searchIn(environments, isSearching ? lists : [], {
+    here,
+    except: !away && report !== null,
+  });
+  const others = isSearching
+    ? search.found.map((found) => {
+        const all = shownProjects(found.designs, sort, query);
+        return { found, designs: all.slice(0, MAX_FOUND), all: all.length };
+      })
+    : [];
+  const hereTitle = placeTitle(
+    environments.find(({ origin }) => origin === (here?.origin ?? null))?.name ?? "",
+    here === null ? null : (here.name ?? "A project"),
+  );
+  /** The cards of another place, or of this one while its server is away: they open, and nothing more. */
+  const gridOf = (place: RemotePlace | null, designs: readonly ListedDesign[], old: boolean) => (
+    <ul class="od-home-grid" aria-label="Projects">
+      {designs.map((design) => {
+        const key = `${keyOf(place)} ${design.path}`;
+        const show = props.places?.tabOf(place, design.path) ?? null;
+        // A server that does not answer opens nothing: what is open already shows.
+        const canOpen = !design.missing && (!old || show !== null);
+        const open = () => {
+          if (show !== null) show();
+          else if (canOpen) props.places?.openDesign(place, design.path);
+        };
+        return (
+          <Card
+            key={key}
+            project={design}
+            now={props.now()}
+            selected={other === key}
+            renaming={false}
+            seen={old ? design.pictured : null}
+            closed={!canOpen}
+            select={() => {
+              clearSelection();
+              setOther(key);
+            }}
+            open={open}
+            options={canOpen ? [OPEN] : []}
+            act={open}
+            thumbnailUrl={(hash) => listedThumbnailPath(place, hash)}
+            timers={props.timers}
+            rename={() => undefined}
+            cancelRename={() => undefined}
+          />
+        );
+      })}
+    </ul>
+  );
   return (
     <div
       class="od-home"
@@ -355,13 +579,21 @@ export function HomeView(props: HomeViewProps) {
           <h1 class="od-home-title">{account?.project ?? places?.here?.name ?? "Projects"}</h1>
           {places !== null && props.places !== undefined ? (
             <div class="od-home-where">
-              <PlaceMenu
-                places={places}
-                report={report}
-                platform={platform}
-                go={props.places.go}
-                chooseFolder={() => files?.chooseFolder()}
-              />
+              {!searchesAll ? (
+                <PlaceMenu
+                  report={report}
+                  platform={platform}
+                  go={props.places.go}
+                  chooseFolder={() => files?.chooseFolder()}
+                />
+              ) : here !== null ? (
+                <p class="od-home-place" title={hostOf(here.origin)}>
+                  <Icon of={Server} size={16} />
+                  <span class="od-home-path">{environmentName(places.servers, here.origin)}</span>
+                </p>
+              ) : report !== null && !away ? (
+                <FolderPlace folder={report.folder} home={report.home} />
+              ) : null}
               {account === null ? null : (
                 <span class="od-home-account">Signed in as {account.name}</span>
               )}
@@ -398,20 +630,22 @@ export function HomeView(props: HomeViewProps) {
           </div>
         )}
       </header>
-      {projects.length === 0 || away ? null : (
+      {!searchesAll && (projects.length === 0 || away) ? null : (
         <div class="od-home-tools">
           <TextInput
             type="search"
             class="od-home-search"
-            icon={Search}
+            icon={SearchIcon}
             hint={SEARCH_SHORTCUT[platform].label}
-            placeholder="Search files"
-            aria-label="Search files"
+            placeholder={searchesAll ? "Search all files" : "Search files"}
+            aria-label={searchesAll ? "Search all files" : "Search files"}
             aria-keyshortcuts={SEARCH_SHORTCUT[platform].keys}
             value={query}
             onInput={(event) => setQuery((event.currentTarget as HTMLInputElement).value)}
           />
-          <span class="od-home-files">{plural(projects.length, "file")}</span>
+          <span class="od-home-files">
+            {away || report === null ? "" : plural(projects.length, "file")}
+          </span>
           <Select
             quiet
             icon={ArrowDownWideNarrow}
@@ -434,13 +668,45 @@ export function HomeView(props: HomeViewProps) {
           {message}
         </p>
       )}
-      {away && places !== null && props.places !== undefined ? (
-        <ServerAway
-          places={places}
-          open={props.places.hasOpen()}
-          platform={platform}
-          go={props.places.go}
-        />
+      {isSearching && props.places !== undefined && places !== null ? (
+        <>
+          {listsHere ? floating : null}
+          <SearchNotes
+            search={search}
+            query={query.trim()}
+            none={(!listsHere || shown.length === 0) && others.every(({ all }) => all === 0)}
+          />
+          {listsHere && shown.length > 0 ? (
+            <section class="od-home-found" aria-label={hereTitle}>
+              <h2 class="od-home-found-title">{hereTitle}</h2>
+              {grid}
+            </section>
+          ) : null}
+          {others.map(({ found, designs, all }) =>
+            all === 0 ? null : (
+              <section key={keyOf(found.place)} class="od-home-found" aria-label={found.title}>
+                <h2 class="od-home-found-title">{found.title}</h2>
+                {gridOf(found.place, designs, found.away)}
+                {designs.length === all ? null : (
+                  <p class="od-home-note">
+                    {all - designs.length} more there: type more of the name to see them.
+                  </p>
+                )}
+              </section>
+            ),
+          )}
+        </>
+      ) : away && places !== null && props.places !== undefined ? (
+        <>
+          <ServerAway
+            places={places}
+            listed={kept?.listed ?? null}
+            open={props.places.hasOpen()}
+            platform={platform}
+            go={props.places.go}
+          />
+          {kept === undefined ? null : gridOf(here, shownProjects(kept.designs, sort, ""), true)}
+        </>
       ) : report === null ? (
         <p class="od-home-note">Reading your projects…</p>
       ) : projects.length === 0 && files === null ? (
@@ -471,122 +737,11 @@ export function HomeView(props: HomeViewProps) {
         </section>
       ) : (
         <>
-          {/* Both float over the cards. Before them here, so Shift+Tab goes there from the first
-              ones, the last opened: after them, Tab would go through every card. */}
-          {chosen.length === 0 ? null : (
-            <SelectionBar
-              count={chosen.length}
-              label="Selected files"
-              clear={clearSelection}
-              clicked={clicked.current}
-            >
-              <Button
-                quiet
-                icon={ExternalLink}
-                title="Open"
-                disabled={singlePresent === undefined}
-                onClick={() => singlePresent !== undefined && props.open(singlePresent.path)}
-              >
-                Open
-              </Button>
-              {files === null ? null : (
-                <>
-                  <Button
-                    quiet
-                    icon={Pencil}
-                    title="Rename"
-                    disabled={singlePresent === undefined || pending}
-                    onClick={() => singlePresent !== undefined && setRenaming(singlePresent.path)}
-                  >
-                    Rename
-                  </Button>
-                  <Button
-                    quiet
-                    icon={Copy}
-                    title="Duplicate"
-                    disabled={singlePresent === undefined || pending}
-                    onClick={() =>
-                      singlePresent !== undefined && files.duplicate(singlePresent.path)
-                    }
-                  >
-                    Duplicate
-                  </Button>
-                  <Button
-                    quiet
-                    icon={Folder}
-                    title={reveal}
-                    disabled={singlePresent === undefined}
-                    onClick={() => singlePresent !== undefined && files.reveal(singlePresent.path)}
-                  >
-                    {reveal}
-                  </Button>
-                  <FloatingBarLine />
-                  <Button
-                    quiet
-                    variant="danger"
-                    icon={Trash2}
-                    title="Move to Trash…"
-                    disabled={present.length === 0 || pending}
-                    onClick={askTrash}
-                  >
-                    Move to Trash…
-                  </Button>
-                  {missing.length === 0 ? null : (
-                    <Button
-                      quiet
-                      icon={ListX}
-                      title="Remove from list"
-                      disabled={pending}
-                      onClick={() => files.forget(missing.map((project) => project.path))}
-                    >
-                      Remove from list
-                    </Button>
-                  )}
-                </>
-              )}
-            </SelectionBar>
-          )}
-          {confirming === null || files === null ? null : (
-            <ConfirmTrash
-              paths={confirming}
-              byPath={byPath}
-              pending={pending}
-              confirm={() => {
-                files.trash([...confirming]);
-                clearSelection();
-              }}
-              cancel={() => setConfirming(null)}
-            />
-          )}
+          {floating}
           {shown.length === 0 ? (
             <p class="od-home-note">No file name holds “{query.trim()}”.</p>
           ) : (
-            <ul class="od-home-grid" aria-label="Projects">
-              {shown.map((project) => (
-                <Card
-                  key={project.path}
-                  project={project}
-                  now={props.now()}
-                  selected={chosen.includes(project.path)}
-                  renaming={renaming === project.path}
-                  select={(event) => select(project.path, event)}
-                  open={() => !project.missing && props.open(project.path)}
-                  options={cardOptions(project, files !== null, reveal, pending)}
-                  act={(action) => act(project, action)}
-                  thumbnailUrl={props.thumbnailUrl}
-                  timers={props.timers}
-                  rename={(name) => {
-                    setRenaming(null);
-                    if (name !== project.name && !pending) files?.rename(project.path, name);
-                    root.current?.focus();
-                  }}
-                  cancelRename={() => {
-                    setRenaming(null);
-                    root.current?.focus();
-                  }}
-                />
-              ))}
-            </ul>
+            grid
           )}
         </>
       )}
@@ -594,7 +749,25 @@ export function HomeView(props: HomeViewProps) {
   );
 }
 
-/** The folder of the designs, under Home's title: a server's, in a browser. */
+/** How far a search of every place got: what is still asked, and what it could not look in. */
+function SearchNotes(props: { search: Search; query: string; none: boolean }) {
+  const { asking, notes } = props.search;
+  return (
+    <div class="od-home-notes" role="status">
+      {asking.length === 0 ? null : <p>Searching {namesOf(asking)}…</p>}
+      {props.none && asking.length === 0 ? (
+        <p>
+          No file name holds “{props.query}”{notes.length === 0 ? "" : " where it was searched"}.
+        </p>
+      ) : null}
+      {notes.map((note) => (
+        <p key={note}>{note}</p>
+      ))}
+    </div>
+  );
+}
+
+/** The folder of the designs, under Home's title. */
 function FolderPlace({ folder, home }: { folder: string; home: string }) {
   return (
     <p class="od-home-place" title={folder}>
@@ -649,6 +822,10 @@ function Card(props: {
   now: number;
   selected: boolean;
   renaming: boolean;
+  /** When its thumbnail was last seen, while its server is away. */
+  seen?: string | null;
+  /** It cannot be opened now, as its server is away. */
+  closed?: boolean;
   select(event: MouseEvent): void;
   open(): void;
   options: readonly Option[];
@@ -658,7 +835,7 @@ function Card(props: {
   thumbnailUrl(hash: string): string;
   timers: Timers;
 }) {
-  const { project, timers } = props;
+  const { project, timers, seen = null, closed = false } = props;
   /** The thumbnail that could not be had, as it is only rendered once asked, and how many times. */
   const [failed, setFailed] = useState({ hash: "", times: 0, waits: false });
   const thumbnail = failed.waits && project.thumbnail === failed.hash ? null : project.thumbnail;
@@ -683,7 +860,8 @@ function Card(props: {
       data-selected={props.selected ? "" : undefined}
       data-missing={project.missing ? "" : undefined}
       tabIndex={0}
-      title={project.path}
+      data-closed={closed && !project.missing ? "" : undefined}
+      title={closed && !project.missing ? "It opens once its server is back" : project.path}
       aria-selected={props.selected}
       onClick={props.select}
       onDblClick={props.open}
@@ -727,6 +905,7 @@ function Card(props: {
             draggable={false}
           />
         )}
+        {seen === null ? null : <span class="od-home-seen">Seen {timeAt(Date.parse(seen))}</span>}
       </div>
       <div class="od-home-card-head">
         {props.renaming ? (
