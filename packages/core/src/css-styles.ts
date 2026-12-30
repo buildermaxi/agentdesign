@@ -590,8 +590,12 @@ function valuesIn(
 
 /** The token that holds the value of `name` in `mode`: itself, or where its aliases lead. It resolves. */
 function aliasEnd(tokens: Readonly<Tokens>, name: string, mode: string): string {
-  const alias = tokenReference(tokens.items[name]?.values[mode] ?? "");
-  return alias === undefined ? name : aliasEnd(tokens, alias, mode);
+  let end = name;
+  for (;;) {
+    const alias = tokenReference(tokens.items[end]?.values[mode] ?? "");
+    if (alias === undefined) return end;
+    end = alias;
+  }
 }
 
 /**
@@ -655,7 +659,7 @@ export function validateStyle(property: string, value: string, tokens: Tokens): 
     const hint =
       zero === undefined
         ? ""
-        : ` \`${zero}\` is \`0\`, which \`calc()\` does not add to a length: set the token to \`0px\`.`;
+        : ` \`${zero}\` is \`0\`, which \`calc()\` does not add to a length: set the token to \`0px\`, or use another that is.`;
     return fail(
       reason === "invalid-value" ? "token-mismatch" : reason,
       `${where}read as ${withoutSeparators(message)}${hint}`,

@@ -44,7 +44,8 @@ describe("a number where a length goes, as JSX writes it", () => {
 });
 
 describe("a token of `0` added to a length", () => {
-  const hint = "`--none` is `0`, which `calc()` does not add to a length: set the token to `0px`.";
+  const hint =
+    "`--none` is `0`, which `calc()` does not add to a length: set the token to `0px`, or use another that is.";
   test.each(["width: calc(var(--none) + 8px)", "padding: calc(8px - var(--none)) 0"])(
     "%s says to write the token `0px`",
     (declaration) => {
