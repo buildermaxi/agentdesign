@@ -258,5 +258,18 @@ export const OTHER_GOOD_ANSWERS: readonly Attempt[] = [
       return DONE;
     },
   },
+  {
+    id: "two-directions",
+    what: "the name of a product is on two lines",
+    async solve(solver) {
+      const { call } = solver;
+      await (SOLUTIONS["two-directions"] as (typeof SOLUTIONS)[string])(solver);
+      const { matches } = (await call("find_nodes", { text: "Espresso beans" })) as {
+        matches: { id: string }[];
+      };
+      await call("set_text", { nodeId: matches.at(-1)!.id, text: "Espresso\nbeans" });
+      return DONE;
+    },
+  },
   ...PAIRED_GOOD_ANSWERS,
 ];

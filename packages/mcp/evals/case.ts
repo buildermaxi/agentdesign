@@ -195,6 +195,10 @@ const isHidden = ({ hidden, styles }: Node): boolean =>
 export const artboards = (document: Document): NodeId[] =>
   getPages(document).flatMap((page) => getChildren(document, page));
 
+/** What a person reads under `id`, on one line: a title broken over two says the same words. */
+export const wordsIn = (document: Document, id: NodeId): string =>
+  textsIn(document, id).join(" ").replaceAll(/\s+/g, " ");
+
 /** The texts of every artboard, but for what is hidden. */
 export const allTexts = (document: Document): string[] =>
   artboards(document).flatMap((id) => textsIn(document, id));

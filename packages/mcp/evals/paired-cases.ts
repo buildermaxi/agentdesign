@@ -25,6 +25,7 @@ import {
   type ToolCall,
   textsIn,
   when,
+  wordsIn,
 } from "./case.ts";
 import { broken, checkout, directions, faulty, onlySays, tokensKept } from "./checkout.ts";
 
@@ -395,7 +396,12 @@ export const PAIRED_CASES: readonly EvalCase[] = [
     check(outcome) {
       const { created } = outcome;
       const { document } = created.get("Receipt") ?? {};
-      const said = document === undefined ? "" : allTexts(document).join(" ");
+      const said =
+        document === undefined
+          ? ""
+          : artboards(document)
+              .map((id) => wordsIn(document, id))
+              .join(" ");
       const missing = [/thank you/i, /\$28\.50/].filter((words) => !words.test(said)).map(String);
       return [
         ...when(created.size !== 1, `${created.size} designs were created.`),
