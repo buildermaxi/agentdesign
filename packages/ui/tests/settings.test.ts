@@ -614,3 +614,9 @@ test("a dialog goes when the window has to sign in: the keys are for that", asyn
   field.dispatchEvent(press as unknown as Event);
   expect(press.defaultPrevented).toBe(false);
 });
+
+test("a server the person named has its name beside its address", async () => {
+  const s = await servers({ servers: [{ ...SHOP, label: "Studio" }] });
+  const titles = [...s.container.querySelectorAll(".od-place h3")].map((one) => one.textContent);
+  expect(titles).toContain("Studio · design.example.com");
+});

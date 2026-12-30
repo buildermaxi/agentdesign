@@ -92,6 +92,23 @@ const homeOn = (running: RunningApp, remote: boolean) =>
 
 const THIS = `This ${process.platform === "darwin" ? "Mac" : "computer"}`;
 
+/** What the app keeps of the places with no server. */
+const PLACES_LEFT = { servers: [], machine: { label: null, pinned: false }, last: null };
+
+/** Types in the search field of Home. */
+const search = (page: WebContents, text: string) =>
+  page.executeJavaScript(`(() => {
+    const field = document.querySelector(".od-home-search input");
+    field.value = ${JSON.stringify(text)};
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+
+/** The pictures of Home's cards that are drawn. */
+const picturesIn = (page: WebContents) =>
+  page.executeJavaScript(
+    `[...document.querySelectorAll(".od-home-thumb img")].filter((one) => one.naturalWidth > 0).length`,
+  ) as Promise<number>;
+
 /** Each tab of the bar, by the name a screen reader says. */
 const barOf = (page: WebContents) =>
   page.executeJavaScript(
@@ -170,8 +187,7 @@ export async function placesTogether(
   await check("Home goes to this machine, and the design of the server stays open", async () => {
     await shop.rename(running.page, "Before leaving");
     menuAction("home");
-    await press(page, `Place: ${host}`);
-    await press(page, THIS);
+    await press(page, "Projects folder");
     await homeOn(running, false);
     const home = await says(page, ".od-home", "Projects");
     assert(!home.includes("Ann"), "whose Home it is", home);
@@ -540,9 +556,104 @@ export async function placesTogether(
     assertEqual(said, `${THIS}: card.opendesign is open elsewhere now.`, "what is said");
   });
 
+  await check("a search in Home finds the designs of every place, and opens one", async () => {
+    const there = await shop.agent("claude", shop.project);
+    output(await there.call("create_file", { name: "Checkout found" }));
+    await there.close();
+    menuAction("home");
+    await press(page, "Projects folder");
+    await homeOn(running, false);
+    await waitFor("the search field", async () =>
+      (await page.executeJavaScript(`document.querySelector(".od-home-search") !== null`)) === true
+        ? true
+        : undefined,
+    );
+    // A name typed is kept as the person goes on to another field, which has the keys.
+    await press(page, `Actions for ${host}`);
+    await press(page, "Rename…");
+    // It takes the keys once drawn, with the name it had: what is typed before is lost.
+    await waitFor("the name field to have the keys", async () =>
+      (await page.executeJavaScript(
+        `document.activeElement?.matches(".od-env input") === true`,
+      )) === true
+        ? true
+        : undefined,
+    );
+    const hasKeys = (await page.executeJavaScript(`(() => {
+      document.querySelector(".od-env input").value = "Studio";
+      const field = document.querySelector(".od-home-search input");
+      field.focus();
+      return document.activeElement === field;
+    })()`)) as boolean;
+    assertEqual(hasKeys, true, "whether the search field has the keys");
+    await says(page, ".od-env-nav", "Studio");
+    running.places.mark(shop.origin, { label: null, pinned: false });
+    await waitFor("its address again", async () =>
+      (await textOf(page, ".od-env-nav")).includes("Studio") ? undefined : true,
+    );
+    await search(page, "card");
+    for (const title of [THIS, `Shop · ${host}`, `Bank · ${host}`]) {
+      const section = `.od-home-found[aria-label="${title}"]`;
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await says(page, section, "card");
+    }
+    await search(page, "checkout");
+    await says(page, `.od-home-found[aria-label="Shop · ${host}"]`, "Checkout found");
+    await press(page, "Actions for Checkout found");
+    await press(page, "Open");
+    await waitFor("the design found, in front", async () =>
+      running.tabs.active?.path.includes("Checkout") === true ? true : undefined,
+    );
+    assertEqual(running.tabs.active?.place.at?.project, shop.project, "where it is");
+    assertEqual(running.places.home.at, null, "what Home lists");
+    assertEqual(await lastPlace(), null, "where the app starts next");
+  });
+
+  await check(
+    "Home shows the last pictures of a server that is away, with their dates",
+    async () => {
+      menuAction("home");
+      await press(page, "Shop");
+      await homeOn(running, true);
+      // The design just made is empty, and has none.
+      const pictures = await waitFor(
+        "a picture of the Shop's design",
+        async () => (await picturesIn(page)) || undefined,
+        Date.now() + 30_000,
+      );
+      await shop.stop();
+      await says(page, ".od-home", "as last seen, on");
+      await says(page, ".od-env-nav", "Does not answer");
+      await waitFor("the same pictures", async () =>
+        (await picturesIn(page)) === pictures ? true : undefined,
+      );
+      const seen = `document.querySelectorAll(".od-home-seen").length`;
+      assertEqual(await page.executeJavaScript(seen), pictures, "the dates");
+      // This machine works as usual.
+      await press(page, "Projects folder");
+      await says(page, ".od-home-grid", "card");
+      await press(page, "Shop");
+      await says(page, ".od-home", "as last seen, on");
+      shop.endAccess();
+      await shop.start();
+      await says(page, ".od-gate", `Sign in again to ${host}`);
+      assertEqual(running.places.lists.report(), [], "what is kept of it");
+      await shop.signIn(page);
+      await waitFor("the designs of the Shop", async () =>
+        (await textOf(page, ".od-gate")) === "" &&
+        (await textOf(page, ".od-home-grid")).includes("Checkout found")
+          ? true
+          : undefined,
+      );
+      assertEqual(await page.executeJavaScript(seen), 0, "the dates, once it is back");
+    },
+  );
+
   await agent.close();
   assertEqual(local.link.now?.agents, agents, "this machine's server, all along");
   await check("Home is left on the Shop", async () => {
+    await press(page, "Projects folder");
+    await homeOn(running, false);
     await openServers(page);
     await press(page, `Open Shop, on ${host}`);
     await homeOn(running, true);
@@ -678,8 +789,7 @@ export async function startOnAdded(running: RunningApp, shop: Shop): Promise<voi
 
   await check("an access that ended is had again with a new code, from Settings", async () => {
     menuAction("home");
-    await press(page, `Place: ${hostOf(shop)}`);
-    await press(page, THIS);
+    await press(page, "Projects folder");
     await homeOn(running, false);
     shop.endAccess();
     await openServers(page);
@@ -731,7 +841,7 @@ export async function startOnLast(running: RunningApp, shop: Shop, own: string):
       await homeOn(running, false);
       await says(page, ".od-settings-content", "No server yet");
       assertEqual(await kept("servers.json"), "", "what lets it in");
-      assertEqual(JSON.parse(await kept("places.json")), { servers: [], last: null }, "places");
+      assertEqual(JSON.parse(await kept("places.json")), PLACES_LEFT, "places");
       assertEqual(
         running.tabs.list().map((tab) => tab.path),
         [mine],

@@ -18,6 +18,8 @@ export type ServersOptions = {
   store: PlacesStore;
   credentials: Credentials;
   look: typeof lookAtServer;
+  /** Who is signed in on a server, and their projects there; `null`: nobody is let in. */
+  onAccount(origin: string, account: Account | null): void;
   onChange(): void;
   /** One that had a problem answers again. */
   onBack?(origin: string): void;
@@ -95,6 +97,7 @@ export function createServers(options: ServersOptions): Servers {
     const { name, expiresAt: until, projects } = account;
     Object.assign(of(origin), { state: { is: "in", name, until }, problem: null });
     store.keep({ origin, projects, seen: isoNow() });
+    options.onAccount(origin, account);
   }
 
   function stop(one: Watched): void {
@@ -111,6 +114,7 @@ export function createServers(options: ServersOptions): Servers {
     if (token.read() === null) {
       if (one.state.is !== "signed-out") one.state = { is: "signed-out" };
       one.problem = null;
+      options.onAccount(origin, null);
     } else {
       const there = await look(origin, token.read);
       if (one.looks !== looks || !isKept(origin)) return;
@@ -120,7 +124,10 @@ export function createServers(options: ServersOptions): Servers {
         const isOut = there.reason === "signed-out";
         one.problem = isOut ? null : { ...awayOf(there), since: one.problem?.since ?? isoNow() };
         // It lets nobody in any more: the person gives another.
-        if (isOut) token.forget();
+        if (isOut) {
+          token.forget();
+          options.onAccount(origin, null);
+        }
       }
     }
     one.failures = one.state.is === "in" ? 0 : one.failures + 1;
@@ -149,7 +156,7 @@ export function createServers(options: ServersOptions): Servers {
 
   return {
     list: () =>
-      store.servers.map(({ origin, projects, seen }) => {
+      store.servers.map(({ origin, projects, seen, label, pinned }) => {
         const { state, busy, problem, nextTry, paused } = of(origin);
         const link = {
           lastSeen: seen ?? null,
@@ -157,7 +164,7 @@ export function createServers(options: ServersOptions): Servers {
           nextTry: problem === null || nextTry === null ? null : new Date(nextTry).toISOString(),
           paused,
         };
-        return { origin, projects, state, busy, link };
+        return { origin, projects, state, busy, link, label, pinned };
       }),
     watch(on) {
       if (watching === on) return;
@@ -206,6 +213,7 @@ export function createServers(options: ServersOptions): Servers {
       stop(one);
       const state = { is: "signed-out", ended: true };
       Object.assign(one, { state, busy: false, problem: null, paused: null });
+      options.onAccount(origin, null);
       onChange();
     },
     remove(origin) {

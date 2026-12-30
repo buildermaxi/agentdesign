@@ -74,8 +74,11 @@ const PLACES = {
   here: { origin: SERVER, project: "5a0b", name: "Shop" },
   away: null,
   keeps: true,
+  machine: { label: null, pinned: false, state: "there" },
   servers: [
     {
+      label: "Studio",
+      pinned: true,
       origin: SERVER,
       projects: [{ id: "5a0b", name: "Shop", writes: true }],
       state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
@@ -91,6 +94,26 @@ const AWAY = {
   outage: true,
 };
 const CONNECTION = { server: "design.example.com", is: "away", away: AWAY, trying: false };
+
+/** What a place has, for Home. */
+const LISTED = {
+  place: { origin: SERVER, project: "5a0b" },
+  state: "away",
+  listed: "2026-12-29T14:32:00.000Z",
+  designs: [
+    {
+      path: "opendesign://5a0b/x/card.opendesign",
+      name: "card",
+      modified: null,
+      opened: null,
+      pages: 1,
+      missing: false,
+      empty: false,
+      thumbnail: "ab".repeat(32),
+      pictured: "2026-12-29T14:32:00.000Z",
+    },
+  ],
+};
 
 /** What is asked of the person for one place. */
 const ASKED = {
@@ -268,6 +291,19 @@ describe("parseMainMessage", () => {
       type: "places",
       report: { ...PLACES, servers: [{ ...PLACES.servers[0], token: "x" }] },
     },
+    {
+      type: "places",
+      report: { ...PLACES, servers: [{ ...PLACES.servers[0], label: "x".repeat(61) }] },
+    },
+    { type: "places", report: { ...PLACES, machine: { label: null, pinned: false, state: "x" } } },
+    { type: "place-lists" },
+    { type: "place-lists", lists: [{ ...LISTED, place: { origin: "file:///", project: "5a0b" } }] },
+    { type: "place-lists", lists: [{ ...LISTED, state: "lost" }] },
+    { type: "place-lists", lists: [{ ...LISTED, listed: "yesterday" }] },
+    {
+      type: "place-lists",
+      lists: [{ ...LISTED, designs: [{ ...LISTED.designs[0], token: "x" }] }],
+    },
     { type: "place-copied", what: "rm", ok: true },
     { type: "server-code", ask: 1 },
     { type: "server-code", ask: 0, answer: { is: "in" } },
@@ -428,6 +464,11 @@ describe("parseRendererMessage", () => {
     { type: "place-open", place: null },
     { type: "place-open", place: { origin: SERVER, project: "5a0b" } },
     { type: "place-open", place: { origin: "http://localhost:8080", project: "5a0b" } },
+    { type: "places-search", on: true },
+    { type: "place-design", place: null, path: "/a/b.opendesign" },
+    { type: "place-design", place: { origin: SERVER, project: "5a0b" }, path: "opendesign://a/b" },
+    { type: "environment-mark", origin: null, label: null, pinned: true },
+    { type: "environment-mark", origin: SERVER, label: "Studio", pinned: false },
     { type: "place-copy", what: "install" },
     { type: "place-copy", what: { origin: SERVER } },
     { type: "server-guide" },
@@ -468,6 +509,12 @@ describe("parseRendererMessage", () => {
     { type: "place-open", place: { origin: "http://design.example.com", project: "5a0b" } },
     { type: "place-open", place: { origin: `${SERVER}/`, project: "5a0b" } },
     { type: "place-open", place: { origin: "https://ann@design.example.com", project: "5a0b" } },
+    { type: "places-search", on: "x" },
+    { type: "place-design", path: "/a/b.opendesign" },
+    { type: "place-design", place: { origin: "http://a.example", project: "5a0b" }, path: "/a" },
+    { type: "environment-mark", origin: "a.example", label: null, pinned: true },
+    { type: "environment-mark", origin: SERVER, label: "a\nb", pinned: true },
+    { type: "environment-mark", origin: SERVER, label: "Studio" },
     { type: "place-copy", what: "rm -rf ~" },
     { type: "place-copy", what: { origin: "file:///etc/passwd" } },
     { type: "server-guide", url: "https://a.example" },
@@ -616,6 +663,11 @@ test.each([
     },
   },
   { type: "places", report: { ...PLACES, servers: [], keeps: null } },
+  { type: "place-lists", lists: [] },
+  {
+    type: "place-lists",
+    lists: [LISTED, { place: null, state: "asking", listed: null, designs: [] }],
+  },
   {
     type: "places",
     report: {

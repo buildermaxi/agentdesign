@@ -453,6 +453,15 @@ describe("what a person does to files", () => {
     expect(trashed).toEqual([file("b")]);
   });
 
+  test("a rename says where the file is, for who still has its former name", async () => {
+    const path = await put("a");
+    await client.list("files");
+    expect(await client.act("rename-file", { path, name: "b" })).toEqual({
+      message: "Renamed a.opendesign to b.opendesign.",
+      path: file("b"),
+    });
+  });
+
   test("a duplicate of an open design has its last changes", async () => {
     const { path } = await open(await put("a"));
     await client.list("files");

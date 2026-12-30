@@ -1,4 +1,9 @@
-import { parseHostResource, parseSyncResource } from "@opendesign/core";
+import {
+  parseHostResource,
+  parseListedThumbnail,
+  parseSyncResource,
+  type RemotePlace,
+} from "@opendesign/core";
 import type { HostClient } from "@opendesign/server";
 import { readFile } from "node:fs/promises";
 import { extname, isAbsolute, relative, resolve } from "node:path";
@@ -46,11 +51,20 @@ const HEADERS = {
 const answer = (status: number, message: string) =>
   new Response(message, { status, headers: { ...HEADERS, "content-type": "text/plain" } });
 
+export type PageSources = {
+  /** That of the place, or of what Home lists (`null`), for the window's own page. `null`: there is none. */
+  server(place: number | null): Pick<HostClient, "get"> | null;
+  /** A thumbnail of any place, for the window's own page alone: Home shows them together (#108). */
+  listed(
+    place: RemotePlace | null,
+    hash: string,
+  ): Promise<{ type: string; bytes: Uint8Array } | null>;
+};
+
 /** The files of `rendererDir`, and what the server of a page's place says to a `GET` of a view. */
 export function rendererHandler(
   rendererDir: string,
-  /** That of the place, or of what Home lists (`null`), for the window's own page. `null`: there is none. */
-  server: (place: number | null) => Pick<HostClient, "get"> | null,
+  { server, listed }: PageSources,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     const url = new URL(request.url);
@@ -62,6 +76,15 @@ export function rendererHandler(
       return request.method === "GET"
         ? passOn(target, server(own ? null : place))
         : answer(405, "Only GET");
+    }
+    const thumbnail = parseListedThumbnail(target);
+    if (thumbnail !== undefined) {
+      const given = own ? await listed(thumbnail.place, thumbnail.hash) : null;
+      if (given === null || !GIVEN.test(given.type)) return answer(404, "Not found");
+      return new Response(given.bytes as Uint8Array<ArrayBuffer>, {
+        // The app forgets it with the access: no cache of the page keeps it.
+        headers: { ...HEADERS, "content-type": given.type, "cache-control": "no-store" },
+      });
     }
     let path: string;
     try {

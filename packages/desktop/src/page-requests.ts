@@ -51,6 +51,8 @@ export type PageRequests = {
   agents(): Promise<AgentsActivity | null>;
   work(): Promise<AgentWork | null>;
   fonts(): Promise<CachedFontFace[] | null>;
+  /** What Home lists of it. */
+  files(): Promise<ProjectsReport | null>;
   /** Handles a message of a page, `answer` reaching that page. False when it is not one of these. */
   receive(message: RendererMessage, answer: Answer): boolean;
   /** Sends Home its list, after what it asked before. */
@@ -75,6 +77,8 @@ export type PageRequestsOptions = {
   openPath(path: string): void;
   /** Reaches Home, while it lists the designs of this place. */
   home: Answer;
+  /** Its server said what it has. */
+  onListed(report: ProjectsReport): void;
   /** Shows a failure on what the window shows. */
   report(message: string): void;
 };
@@ -83,6 +87,8 @@ export type PageRequestsOptions = {
 const LEFT = "Its place was left.";
 /** Said until the server is back. */
 export const NO_ANSWER = "agentdesign's server does not answer.";
+/** The same of a server the person has asked no more. */
+export const PAUSED = "Reconnecting to its server is paused: resume it in Settings.";
 /** `what` it is about, as in "This server does not …". */
 const absent = (what: string, remote: boolean) =>
   remote
@@ -124,11 +130,21 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   let libraryQueue: Promise<unknown> = Promise.resolve();
   /** The last list Home was given: only its files are shown in the file manager. */
   let listed: ProjectsReport | null = null;
+  /**
+   * Where each file asked to be renamed is once that is done: Home shows the former name until its next
+   * list, and what the person opens there is that file.
+   */
+  const renaming = new Map<string, Promise<string>>();
 
   async function act<A extends HostAction>(
     action: A,
     input: ActionInput<A>,
   ): Promise<ActionOutput<A> | ActionFailure> {
+    if (action === "open") {
+      const { path } = input as ActionInput<"open">;
+      const renamed = renaming.get(path);
+      if (renamed !== undefined) input = { path: await renamed } as ActionInput<A>;
+    }
     const reached = await link.reach();
     if (reached === null) return failure(NO_ANSWER);
     const names = action === "open" ? (input as ActionInput<"open">).path : null;
@@ -183,12 +199,17 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   async function sendProjects(message: string | null): Promise<void> {
     const projects = await list("files", readProjectsReport);
     if (isLeft()) return;
-    if (projects !== null) listed = projects;
+    if (projects !== null) {
+      listed = projects;
+      options.onListed(projects);
+    }
     if (listed === null) return report(NO_ANSWER);
     home({ type: "projects", report: listed, message });
   }
 
-  async function answerProjects(message: Projects): Promise<void> {
+  async function answerProjects(
+    message: Exclude<Projects, { type: "projects-rename" }>,
+  ): Promise<void> {
     switch (message.type) {
       case "projects-read":
         // Always answered: a document opening may fail, and Home must not wait for a list.
@@ -211,13 +232,23 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         return sendProjects((await act("duplicate", { path: message.path })).message);
       case "projects-forget":
         return sendProjects((await act("forget", { paths: message.paths })).message);
-      case "projects-rename": {
-        const { path, name } = message;
-        return sendProjects((await act("rename-file", { path, name })).message);
-      }
       case "projects-trash":
         return sendProjects((await act("trash", { paths: message.paths })).message);
     }
+  }
+
+  function rename({ path, name }: Extract<Projects, { type: "projects-rename" }>): void {
+    const done = Promise.withResolvers<string>();
+    renaming.set(path, done.promise);
+    homeQueue = after(homeQueue, async () => {
+      const renamed = await act("rename-file", { path, name });
+      done.resolve(("path" in renamed ? renamed.path : undefined) ?? path);
+      await sendProjects(renamed.message);
+    }).finally(() => {
+      // It may never have been asked.
+      done.resolve(path);
+      if (renaming.get(path) === done.promise) renaming.delete(path);
+    });
   }
 
   // --- The Library screen -------------------------------------------------------------------------
@@ -308,6 +339,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     leave,
     agents: () => list("agents", readAgentsActivity),
     work: () => list("work", readAgentWork),
+    files: () => list("files", readProjectsReport),
     // Checked by the page, face by face.
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),
     listHome() {
@@ -320,8 +352,10 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
           if (isOpenablePath(message.path)) options.openPath(message.path);
           else homeQueue = after(homeQueue, () => answerProjects(message));
           return true;
-        case "projects-read":
         case "projects-rename":
+          rename(message);
+          return true;
+        case "projects-read":
         case "projects-duplicate":
         case "projects-reveal":
         case "projects-trash":

@@ -205,7 +205,7 @@ and to what, before it uses it. The app then has an access of its
 own, a device in `access list`, kept with the system's keeper of secrets. Where there is none, it lasts until the app ends, and the
 next start takes another code. The same once it ended or was revoked: "Sign in", beside the server, takes a new code.
 
-The server is listed with its projects: open one there or from the menu of Home, and come back to this computer the same
+The server is listed with its projects: open one there or from Home, beside its files, and come back to this computer the same
 way. The app starts again where it was left. "…" beside the server signs out of it, or forgets it with all this app keeps of it. While
 it does not answer, it pauses the tries too, until you resume them or the app starts again. The device stays valid on the server until it ends: `access revoke` ends
 it before.

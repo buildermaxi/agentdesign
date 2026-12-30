@@ -9,6 +9,8 @@ export const SHOP: ServerEntry = {
   ],
   state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
   busy: false,
+  label: null,
+  pinned: false,
   link: { lastSeen: null, problem: null, nextTry: null, paused: null },
 };
 
@@ -22,6 +24,7 @@ export function placesOf({
     here: project ? { origin: SHOP.origin, project: project.id, name: project.name } : null,
     away: null,
     keeps: true,
+    machine: { label: null, pinned: false, state: "there" },
     servers: [],
     ...rest,
   };

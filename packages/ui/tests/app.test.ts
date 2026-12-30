@@ -12,6 +12,7 @@ import { options as preactOptions } from "preact";
 import { type RendererOptions, startRenderer } from "../src/app.ts";
 import { HUMAN, page, settle } from "./helpers.ts";
 import { type Asked, localHost } from "./local-host.ts";
+import { placesOf } from "./places.ts";
 
 const AGENT = { kind: "agent", id: "claude" } as const;
 
@@ -213,7 +214,7 @@ describe("renderer", () => {
     const here = { origin, project: "5a0b", name: "Shop" };
     r.deliver({
       type: "places",
-      report: { here, away: null, keeps: true, servers: [] },
+      report: { ...placesOf(), here },
     });
     // It says what the code is for, once it is whole, and of the last one typed alone.
     await type("4hn8-0vc5");
