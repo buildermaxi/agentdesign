@@ -62,4 +62,14 @@ describe("what a paste on the canvas brings", () => {
     );
     expect(markupOf("<header>a</header>")).toBe("<header>a</header>");
   });
+
+  test("long HTML with parts that never close is read in a moment, and kept", () => {
+    const before = process.cpuUsage();
+    for (const open of ["<!--", "<style", "<title>", "<", "<head ", "<head>", "<meta ", "<html "]) {
+      const html = `${open.repeat(20_000)}a`;
+      expect(readPasted(clipboard({ "text/html": html }, [PNG]))).toEqual({ kind: "markup", html });
+    }
+    // CPU time in microseconds: about 70 ms alone.
+    expect(process.cpuUsage(before).user).toBeLessThan(4_000_000);
+  }, 60_000);
 });

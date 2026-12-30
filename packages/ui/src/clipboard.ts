@@ -50,23 +50,53 @@ export function markupOf(html: string): string {
     start === -1
       ? html
       : html.slice(start + FRAGMENT_START.length, end > start ? end : html.length);
-  return fragment
-    .replace(/<head(?:\s[^>]*)?>([\s\S]*?)<\/head>/i, (_, head: string) =>
-      (head.match(/<style[\s\S]*?<\/style>/gi) ?? []).join(""),
-    )
-    .replaceAll(/<meta(?:\s[^>]*)?>|<\/?html(?:\s[^>]*)?>|<body\s*>|<\/body\s*>/gi, "")
-    .replaceAll(FRAGMENT_END, "");
+  return cut(withoutHead(fragment), WRAPPING, () => ">").rest.replaceAll(FRAGMENT_END, "");
 }
 
 const FRAGMENT_START = "<!--StartFragment-->";
 const FRAGMENT_END = "<!--EndFragment-->";
+/** What starts a tag of the page: a `<body>` with attributes is not one. */
+const WRAPPING = /<(?:(?:meta|\/?html)(?=[\s>])|\/?body(?=\s*>))/gi;
+
+/** `html` with the style sheets of its `<head>` in its place. */
+function withoutHead(html: string): string {
+  const start = html.search(/<head[\s>]/i);
+  const inside = start === -1 ? 0 : html.indexOf(">", start) + 1;
+  if (inside === 0) return html;
+  const head = html.slice(inside);
+  const end = /<\/head>/i.exec(head);
+  if (end === null) return html;
+  const { parts } = cut(head.slice(0, end.index), /<style/gi, () => "</style>");
+  return html.slice(0, start) + parts.join("") + head.slice(end.index + end[0].length);
+}
 
 /** Whether `html` shows any text, tags and comments aside. */
 function holdsText(html: string): boolean {
-  const text = html
-    .replaceAll(/<!--[\s\S]*?-->/g, "")
-    .replaceAll(/<(style|script|title)\b[\s\S]*?<\/\1>/gi, "")
-    .replaceAll(/<[^>]*>/g, "")
-    .replaceAll(/&nbsp;|\s/g, "");
-  return text !== "";
+  const shown = cut(html, /<!--/g, () => "-->").rest;
+  const text = cut(shown, /<(?:style|script|title)\b/gi, (open) => `</${open.slice(1)}>`).rest;
+  return cut(text, /</g, () => ">").rest.replaceAll(/&nbsp;|\s/g, "") !== "";
+}
+
+/**
+ * `text` cut at each of its parts that go from a match of `open` to the first `closeOf` it, in any
+ * case, as `/open[^]*?close/gi` finds them. A close that is not there is looked for once, where that
+ * expression looks for it again from each `open`: the time of a long text would grow as its square.
+ */
+function cut(text: string, open: RegExp, closeOf: (open: string) => string) {
+  const parts: string[] = [];
+  const missing = new Set<string>();
+  let rest = "";
+  let end = 0;
+  for (const { 0: opened, index } of text.matchAll(open)) {
+    const close = closeOf(opened.toLowerCase());
+    if (index < end || missing.has(close)) continue;
+    const closing = new RegExp(close, "gi");
+    closing.lastIndex = index + opened.length;
+    if (closing.test(text)) {
+      rest += text.slice(end, index);
+      end = closing.lastIndex;
+      parts.push(text.slice(index, end));
+    } else missing.add(close);
+  }
+  return { parts, rest: rest + text.slice(end) };
 }
