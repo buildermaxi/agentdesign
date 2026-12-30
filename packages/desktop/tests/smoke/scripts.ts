@@ -790,53 +790,31 @@ export const STATUS = `(() => {
   return status !== null && !status.hidden ? status.textContent : null;
 })()`;
 
-/** The tab bar's Agents item (#172), in the window's own page, or `null`. */
-export const AGENTS_ITEM = `(() => {
-  const item = document.querySelector(".od-agents-item");
-  if (item === null) return null;
-  const box = item.getBoundingClientRect();
+/** Settings → MCP (#138), in the window's own page, or `null` while it does not show. */
+export const MCP_SETTINGS = `(() => {
+  const shown = document.querySelector('.od-settings-content > section[aria-label="MCP"]');
+  if (shown === null || !shown.checkVisibility()) return null;
+  const log = shown.querySelector('[aria-label="Tool calls, the newest first"]');
   return {
-    text: item.textContent,
-    title: item.title,
-    open: item.getAttribute("aria-expanded") === "true",
-    dot: item.querySelector(".od-agents-dot").dataset.state,
-    center: [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)],
+    server: shown.querySelector(".od-place")?.textContent ?? "",
+    agents: Array.from(shown.querySelectorAll(".od-agents-seen > li"), (row) => row.textContent),
+    // Listed once asked for.
+    calls: log && Array.from(log.children, (row) => ({
+      state: row.dataset.state,
+      text: row.textContent,
+    })),
+    // The client being connected, from the copy of its snippet.
+    setup: ((card) => card && { state: card.dataset.state, text: card.textContent })(
+      shown.querySelector(".od-setup"),
+    ),
   };
 })()`;
 
-/** The Agents panel of the page, or `null` while it is closed. */
-export const AGENTS_PANEL = `(() => {
-  const panel = document.querySelector(".od-agents");
-  if (panel === null || !panel.checkVisibility()) return null;
-  const center = (element) => {
-    const box = element.getBoundingClientRect();
-    return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];
-  };
-  return {
-    server: panel.querySelector(".od-agents-server").textContent,
-    focused: panel.contains(document.activeElement),
-    // What opens the dialog below; none with the server off.
-    connect: Array.from(panel.querySelectorAll(".od-agents-foot button"), center)[0] ?? null,
-    agents: Array.from(
-      panel.querySelectorAll('[aria-label="Connected agents"] > li'),
-      (row) => row.textContent,
-    ),
-    calls: Array.from(
-      panel.querySelectorAll('[aria-label="Tool calls, the newest first"] > li'),
-      (row) => ({ state: row.dataset.state, text: row.textContent }),
-    ),
-    // The client being connected, from the copy of its snippet.
-    setup: ((card) => card && { state: card.dataset.state, text: card.textContent })(
-      panel.querySelector(".od-setup"),
-    ),
-    // What agents changed in the design shown, by agent and board.
-    review: Array.from(panel.querySelectorAll(".od-review-group"), (group) => ({
-      label: group.getAttribute("aria-label"),
-      text: group.textContent,
-      checks: group.querySelectorAll(".od-review-check").length,
-    })),
-  };
-})()`;
+/** The agents said to work on a design, by the page that shows it: on its canvas and in its layers. */
+export const WORKING = `Array.from(
+  document.querySelectorAll(".od-layer-working"),
+  (mark) => mark.textContent,
+)`;
 
 /** The dialog that connects an agent, over the page, or `null` while it is closed. */
 export const CONNECT_DIALOG = `(() => {
@@ -847,7 +825,10 @@ export const CONNECT_DIALOG = `(() => {
     return [Math.round(box.left + box.width / 2), Math.round(box.top + box.height / 2)];
   };
   const snippet = dialog.querySelector(".od-connect-snippet");
+  if (snippet === null) return null;
+  const setup = dialog.querySelector(".od-setup");
   return {
+    setup: setup && { state: setup.dataset.state, text: setup.textContent },
     clients: Array.from(dialog.querySelectorAll(".od-segment"), (segment) => ({
       label: segment.textContent,
       picked: segment.getAttribute("aria-pressed") === "true",

@@ -5,8 +5,6 @@ import { AlignStartVertical } from "lucide-preact";
 import type { TargetedPointerEvent } from "preact";
 import type { ArrangeActionId } from "./arrange.ts";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
-import type { ReviewedDesign } from "./agent-review.tsx";
-import { AwayCard } from "./away-card.tsx";
 import { Button } from "./controls.tsx";
 import type { Arrangeable, CanvasTool } from "./editor.ts";
 import { ACTION_ICONS } from "./action-icons.ts";
@@ -36,10 +34,6 @@ export type ToolbarHost = {
   run(id: BarActionId): void;
   /** Closes the message. */
   dismiss(): void;
-  /** The design, for what agents did in it since the person last saw it. */
-  readonly design: ReadonlySignal<ReviewedDesign | null>;
-  /** Opens the Agents panel; `null` where there is none. */
-  readonly openAgents: (() => void) | null;
 };
 
 type ToolItem = { id: RendererActionId; tool?: CanvasTool };
@@ -150,7 +144,6 @@ export function CanvasBars({ host }: { host: ToolbarHost }) {
   return (
     <div class="od-bars">
       <div class="od-canvas-message-area">
-        <AwayCard design={host.design} openPanel={host.openAgents} />
         <CanvasMessageArea host={host} />
       </div>
       <div class="od-bars-side">

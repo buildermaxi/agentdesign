@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import {
   type AgentCall,
   type AgentRead,
+  type AgentReads,
   type AgentsActivity,
-  type AgentWork,
   MAX_AGENT_CALLS,
   MAX_SETUP_CANDIDATES,
 } from "@opendesign/core";
@@ -46,21 +46,13 @@ function setups() {
     }),
     calls: calls.slice(-MAX_AGENT_CALLS).toReversed(),
   });
-  const work = (): AgentWork =>
-    [...reads].map(([document, own]) => ({
-      document,
-      generation: 1,
-      revision: 0,
-      requests: [],
-      checks: [],
-      failures: [],
-      reads: own,
-    }));
+  const told = (): AgentReads =>
+    [...reads].map(([document, own]) => ({ document, generation: 1, reads: own }));
   return {
     at,
     all,
     activity,
-    work,
+    told,
     /** A call of `agent`: a read of `document`, a failure, or neither. */
     call(agent: string, how: { read?: string; failure?: string } = {}) {
       const { read, failure } = how;
@@ -80,7 +72,7 @@ function setups() {
       reads.clear();
       id = 0;
     },
-    tell: () => all.ask()(activity(), work()),
+    tell: () => all.ask()(activity(), told()),
   };
 }
 
@@ -145,7 +137,7 @@ describe("the first read of a client being connected", () => {
     // Asked before the copy, answered after it.
     const late = s.all.ask();
     void s.all.begin("claude-code");
-    late(s.activity(), s.work());
+    late(s.activity(), s.told());
     s.tell();
     expect(s.all.report()).toMatchObject({ read: null, candidates: [], missed: null });
   });
@@ -312,7 +304,7 @@ describe("while it waits", () => {
     s.call("claude-code", { read: "d-card" });
     s.tell();
     expect(s.all.report()).toMatchObject({ read: null, candidates: [{ agent: "claude-code" }] });
-    // The same when the panel heard of nothing before: the list begins too late to say it is new.
+    // The same when the app heard of nothing before: the list begins too late to say it is new.
     const late = setups();
     late.call("claude-code");
     for (let i = 0; i < MAX_AGENT_CALLS; i++) late.call("codex-mcp-client");
@@ -347,11 +339,11 @@ describe("while it waits", () => {
     void s.all.begin("claude-code");
     s.tell();
     const late = s.all.ask();
-    const [activity, work] = [s.activity(), s.work()];
+    const [activity, told] = [s.activity(), s.told()];
     s.restart("two");
     s.at.tabs[0]!.document = "d-card-2";
     // The former one's answer is of the past.
-    late(activity, work);
+    late(activity, told);
     s.call("claude-code", { read: "d-card-2" });
     s.tell();
     expect(s.all.report()?.read).toMatchObject({ call: 1, agent: "claude-code" });
@@ -372,7 +364,7 @@ describe("while it waits", () => {
     s.all.end(null);
     expect([s.all.active, s.all.report()]).toEqual([false, null]);
     s.call("claude-code", { read: "d-card" });
-    late(s.activity(), s.work());
+    late(s.activity(), s.told());
     expect(s.all.report()).toBeNull();
     void s.all.begin("codex");
     s.tell();
@@ -430,17 +422,17 @@ describe("on a server elsewhere, whose clock is its own", () => {
   test("once the design closed, a read of the next one from before is not offered", async () => {
     const s = away();
     await s.all.begin("claude-code");
-    // The list of calls was asked before the read, that of the work after it.
+    // The list of calls was asked before the read, that of the reads after it.
     const [tell, before] = [s.all.ask(), s.activity()];
     s.call("claude", { read: "d-home" });
-    tell(before, s.work());
+    tell(before, s.told());
     expect(s.all.report()?.missed).toMatchObject({ kind: "elsewhere", agent: "claude" });
     const asked = s.all.ask();
     s.at.tabs.shift();
     s.at.front = 2;
     s.all.follow();
     // Asked before it closed, it may lack what was read then: it says nothing of where to start.
-    asked(before, s.work());
+    asked(before, s.told());
     expect(s.offered()).toEqual([]);
     s.tell();
     expect(s.offered()).toEqual([]);

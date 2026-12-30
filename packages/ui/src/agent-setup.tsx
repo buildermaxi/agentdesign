@@ -14,7 +14,7 @@ import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
 
 /**
- * The client being connected (#32), in the dialog that gives its snippet and in the Agents panel: what
+ * The client being connected (#32), in the dialog that gives its snippet and in Settings → MCP: what
  * to ask it first, and what is known of it, until it has read the design. It moves nothing on the canvas.
  */
 export type SetupActions = {
@@ -22,6 +22,8 @@ export type SetupActions = {
   copy(client: AgentClient): void;
   /** `agent`, which read the design, is the one connected; `null`: it is followed no more. */
   end(agent: string | null): void;
+  /** Goes to Home for the design it is to read. */
+  choose(): void;
 };
 
 /** The last text copied, or that could not be. */
@@ -42,9 +44,9 @@ export function SetupCard(props: {
   const { setup, copied, actions } = props;
   const { client, project, design, read } = setup;
   const card = useRef<HTMLElement>(null);
-  /** What was pressed goes with what it ended: the keys stay in the dialog or the panel around it. */
+  /** What was pressed goes with what it ended: the keys stay in the dialog or the screen around it. */
   const end = (agent: string | null) => {
-    card.current?.closest<HTMLElement>(".od-agents, .od-dialog")?.focus();
+    card.current?.closest<HTMLElement>(".od-dialog, .od-settings")?.focus();
     actions.end(agent);
   };
   return (
@@ -101,7 +103,16 @@ function Waiting(props: {
   const { setup, copied, actions, end } = props;
   const { client, design, candidates, missed, tells } = setup;
   if (design === null) {
-    return <p class="od-agents-note">Open the design it should read first, in this window.</p>;
+    return (
+      <>
+        <p class="od-agents-note">
+          Open the design it should read first: this goes on once it shows.
+        </p>
+        <div>
+          <Button onClick={actions.choose}>Choose a design</Button>
+        </div>
+      </>
+    );
   }
   const done = copied?.client === client && copied.form === "request" ? copied : null;
   return (

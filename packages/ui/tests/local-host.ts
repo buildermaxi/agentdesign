@@ -17,31 +17,14 @@ import {
   WORKING_MARK_TTL_MS,
 } from "@opendesign/core";
 import type { HumanSession, Renderer } from "../src/app.ts";
-import { createAway } from "../src/away-work.ts";
 import { HUMAN } from "./helpers.ts";
 
-/** The ID of the document shown, as its server would have it. */
-export const LOCAL_DOCUMENT = "local";
-
-/**
- * The person never leaves the design: `away-work.test.ts` has what they missed. One for each document: a
- * signal that they shared would keep every editor that listens to it.
- */
+/** One for each document: a signal that they shared would keep every editor that listens to it. */
 const noOverlap = () => ({
   shown: signal(null),
   keep: () => undefined,
   keepTheirs: () => undefined,
 });
-
-const nobodyAway = () =>
-  createAway({
-    client: () => {
-      throw new Error("Nobody left.");
-    },
-    inFront: () => false,
-    read: async () => null,
-    timers: { setTimeout: () => 0, clearTimeout: () => {} },
-  });
 
 /** What is asked of the document: the person's Undo goes through the page, the rest beside it. */
 export type Asked =
@@ -156,12 +139,7 @@ export function localHost(
         if (result.ok) follow(HUMAN, result.patches);
         return result.ok ? { ok: true, undone: result.patches.length > 0 } : result;
       },
-      opening: () => ({
-        document: LOCAL_DOCUMENT,
-        generation: 1,
-        revision: made,
-        unanswered: own.gesture !== null || link?.away === true,
-      }),
+      answered: () => own.gesture === null && link?.away !== true,
     };
   }
 
@@ -247,7 +225,6 @@ export function localHost(
       renderer().follow({
         generation: ++generation,
         session: handOf(session),
-        away: nobodyAway(),
         overlap: noOverlap(),
       });
     },

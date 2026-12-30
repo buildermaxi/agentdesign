@@ -3,8 +3,6 @@ import {
   type PlaceList,
   actionById,
   type AgentClient,
-  type AgentsReport,
-  type AgentsStatus,
   type AppSettings,
   type Author,
   type BridgeApi,
@@ -43,6 +41,8 @@ import {
   TAB_BAR_HEIGHT,
   type TabsReport,
   type Timers,
+  type McpReport,
+  type McpWatch,
 } from "@opendesign/core";
 import {
   type CommandRefusal,
@@ -58,7 +58,6 @@ import {
 } from "./editor.ts";
 import { actionsFor, APP_CAPABILITIES, type Capabilities, WRITING } from "./capabilities.ts";
 import { fontUrl, type ResourceUrls, SERVER_RESOURCES } from "./resources.ts";
-import { type ChangedBoards, createChangedBoards } from "./changed-boards.ts";
 import { CodeDialog, type CodeTried } from "./code-dialog.tsx";
 import { ExportDialog, type ExportTried, exportedNodes } from "./export-dialog.tsx";
 import { createGate, SignIn } from "./sign-in.tsx";
@@ -85,10 +84,8 @@ import type { OverlapShown } from "./overlap-words.ts";
 import { createPanelStore, type PanelStore } from "./panel-store.ts";
 import { Shell } from "./panels.tsx";
 import type { ToolbarHost } from "./toolbar.tsx";
-import { AgentsItem, AgentsPanel, ConnectDialog, focusAgents } from "./agents-panel.tsx";
+import { ConnectDialog } from "./connect-dialog.tsx";
 import type { CopiedText, SetupActions } from "./agent-setup.tsx";
-import type { ReviewedDesign } from "./agent-review.tsx";
-import { type Away, stepNodes } from "./away-work.ts";
 import { createDialogs } from "./dialog.tsx";
 import { folderLabel, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
@@ -213,8 +210,6 @@ export type Followed = {
   /** Its document is changed in place before each `followed`. */
   session: HumanSession;
   view?: ViewState | undefined;
-  /** What agents did in it since the person last saw it, for as long as it is followed. */
-  away: Away;
   /** What the person made that someone else's change stands against, and the choice between them. */
   overlap: OverlapActions & { shown: ReadonlySignal<OverlapShown | null> };
 };
@@ -247,23 +242,13 @@ export type HumanSession = Pick<
   claimedBy(id: CommentId): string | undefined;
   /** What can still be undone of what was made for comment `id` (#206). */
   commentWork(id: CommentId): CommentWork;
-  /** Which opening of the document it is on its server, once that is known. */
-  opening(): Opening | null;
+  /** Its server is there, and has all that the person changed. */
+  answered(): boolean;
   /** Undoes it, whoever made it, as the person's own change. */
   undoComment(id: CommentId): Promise<UndoCommentRun>;
 };
 
-/** An opening of a document on its server, and how far the page is with it. */
-export type Opening = {
-  document: string;
-  generation: number;
-  /** The last change of the server's that the page shows. */
-  revision: number;
-  /** The person changed something that the server did not answer: only the page has it. */
-  unanswered: boolean;
-};
-
-/** How long the Agents panel says that a snippet was copied. */
+/** How long it is said that a text was copied. */
 export const COPIED_MS = 2000;
 
 type Open = {
@@ -279,8 +264,6 @@ type Open = {
   /** What the panels read: the document from patches, the editor's state as signals. */
   store: PanelStore;
   notes: NotesDraft;
-  /** Which boards changed, for what the server tells of them. */
-  boards: ChangedBoards;
   selection: Signal<readonly NodeId[]>;
   shownPage: Signal<PageId | null>;
   /** The token mode the canvas shows: view state, never saved. */
@@ -288,7 +271,6 @@ type Open = {
   working: Signal<ReadonlyMap<NodeId, readonly string[]>>;
   /** The part of a text selected in the text editor. */
   selectedText: Signal<SelectedText | null>;
-  away: Away;
   overlap: Followed["overlap"];
   /** The choice beside a layer goes, with the editor it is over. */
   endOverlap: () => void;
@@ -369,10 +351,6 @@ export function startRenderer(options: RendererOptions): Renderer {
   // The stage, below the banners: the Library screen covers it, never the status or the notice.
   const stage = dom.createElement("div");
   stage.className = "od-stage";
-  // The Agents panel (#172): at the right, over any of them, which stay in use.
-  const agentsArea = dom.createElement("div");
-  agentsArea.className = "od-agents-area";
-  agentsArea.hidden = true;
   // A comment's thread: in the place of the right panel, of the design's own.
   const threadArea = dom.createElement("div");
   threadArea.className = "od-thread-area";
@@ -381,7 +359,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   // covers it.
   const connectionArea = dom.createElement("div");
   connectionArea.className = "od-connection-area";
-  stage.append(empty, settingsArea, documentArea, threadArea, libraryArea, agentsArea);
+  stage.append(empty, settingsArea, documentArea, threadArea, libraryArea);
   stage.append(connectionArea);
   if (inWindow) container.append(tabBar);
   container.append(notice, status, stage);
@@ -393,7 +371,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   const panels = signal<PanelHost | null>(null);
   // What takes the place of the right panel takes its width too.
   effect(() => {
-    for (const area of [agentsArea, threadArea]) area.style.width = `${layout.right.width.value}px`;
+    threadArea.style.width = `${layout.right.width.value}px`;
   });
   // Between the panels, or over all the page before the design is there.
   effect(() => {
@@ -402,34 +380,20 @@ export function startRenderer(options: RendererOptions): Renderer {
   });
   // What stands at the edge of the canvas stands beside the panel over it.
   effect(() => canvas.style.setProperty("--od-canvas-left", `${leftEnd(layout)}px`));
-  /**
-   * What the canvas's bars take of its bottom: more in a small window, where they take several lines, and
-   * under the card that takes the person through what agents did.
-   */
+  /** What the canvas's bars take of its bottom: more in a small window, where they take several lines. */
   const barsHeight = (): number => {
-    const bars = documentArea.querySelector(".od-away-card, .od-bars:not(:has(.od-away-card))");
+    const bars = documentArea.querySelector(".od-bars");
     return bars === null
       ? 0
       : canvas.getBoundingClientRect().bottom - bars.getBoundingClientRect().top;
   };
-  // One of the two at a time: the thread is kept, what is written in it too, under the Agents panel.
   effect(() => {
-    threadArea.hidden = !layout.thread.value || layout.agents.value;
+    threadArea.hidden = !layout.thread.value;
   });
-  /** The Agents panel was closed here, and the main process does not say so yet. */
-  let agentsClosing = false;
-  /**
-   * Set at once, not in the next render: the thread's field takes the focus as it opens. The Agents
-   * panel gives it its place.
-   */
+  /** Set at once, not in the next render: the thread's field takes the focus as it opens. */
   const thread = {
     element: threadArea,
     shown(shows: boolean) {
-      if (shows && layout.agents.peek()) {
-        showAgents(null, false);
-        agentsClosing = true;
-        toggleAgents();
-      }
       layout.thread.value = shows;
     },
   };
@@ -469,17 +433,6 @@ export function startRenderer(options: RendererOptions): Renderer {
     arrangeable: () => open?.editor.arrangeable("align-left") ?? "few",
     run: (id) => actions.run(id),
     dismiss: () => ((canvasMessage.peek() === null ? hostMessage : canvasMessage).value = null),
-    // Read once a document shows.
-    get design() {
-      return reviewed;
-    },
-    openAgents: native
-      ? () => {
-          if (agentsArea.hidden) toggleAgents();
-          // Once it has what it was opened for.
-          else timers.setTimeout(() => focusAgents(agentsArea), 0);
-        }
-      : null,
   };
   render(
     h(Shell, {
@@ -488,7 +441,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       canvas,
       toolbar,
       isMac,
-      start: native ? { connectAgent: () => homeFiles.connectAgent() } : {},
+      start: native ? { connectAgent: () => showConnect("here") } : {},
     }),
     documentArea,
   );
@@ -545,12 +498,27 @@ export function startRenderer(options: RendererOptions): Renderer {
   const placesReport = signal<PlacesReport | null>(null);
   const copiedPlace = signal<CopiedPlace | null>(null);
   let copiedPlaceTimer: unknown = null;
-  const agentsStatus = signal<AgentsStatus | null>(null);
-  const agentsReport = signal<AgentsReport | null>(null);
   const copiedSnippet = signal<CopiedText | null>(null);
   let copiedTimer: unknown = null;
-  /** Opens the Agents panel, or closes it: the main process has it, for every page. */
-  const toggleAgents = () => bridge.send({ type: "run-action", action: "agents" });
+  /** The server that Settings → MCP shows: that of what the window showed before, until another is picked. */
+  const mcpPicked = signal<McpWatch>("here");
+  /** The one an agent is being connected to, while the dialog shows. */
+  const mcpConnecting = signal<McpWatch | null>(null);
+  const mcpReport = signal<McpReport | null>(null);
+  const mcpShown = computed<McpWatch | null>(() => {
+    if (mcpConnecting.value !== null) return mcpConnecting.value;
+    return settingsShown.value && settingsSection.value === "mcp" ? mcpPicked.value : null;
+  });
+  let mcpAsked: McpWatch | null = null;
+  effect(() => {
+    const of = mcpShown.value;
+    if (of === mcpAsked) return;
+    mcpAsked = of;
+    // What is known of one server is not said of the next.
+    mcpReport.value = null;
+    copiedSnippet.value = null;
+    bridge.send({ type: "mcp-watch", of });
+  });
   /** Whether the person is asked to sign in, in the place of what the window shows. */
   const isAsked = signal(false);
   function drawTabBar(): void {
@@ -571,8 +539,6 @@ export function startRenderer(options: RendererOptions): Renderer {
                   platform: isMac ? "mac" : "other",
                   toggle: () => bridge.send({ type: "run-action", action: "settings" }),
                 }),
-                h("span", { class: "od-tabs-line", "aria-hidden": "true" }),
-                h(AgentsItem, { status: agentsStatus, disabled: isAsked, toggle: toggleAgents }),
               ]
             : []),
         ],
@@ -637,12 +603,6 @@ export function startRenderer(options: RendererOptions): Renderer {
     forget: (paths) => projectsAction({ type: "projects-forget", paths }),
     newFile: () => bridge.send({ type: "run-action", action: "new" }),
     openPicker: () => bridge.send({ type: "run-action", action: "open" }),
-    connectAgent() {
-      connecting = true;
-      // The panel has what the dialog shows: opened first, it is behind it once one is connected.
-      if (agentsReport.peek() === null) toggleAgents();
-      else showConnect();
-    },
     chooseFolder: () => bridge.send({ type: "projects-folder" }),
     pathForFile: (file) => bridge.pathForFile?.(file) ?? "",
     say: (text) => (projectsMessage.value = text),
@@ -688,6 +648,7 @@ export function startRenderer(options: RendererOptions): Renderer {
         return here === null ? resources.thumbnail(hash) : listedThumbnailPath(here, hash);
       },
       copyMcpUrl: () => actions.run("copy-mcp-url"),
+      connectAgent: native ? () => showConnect("here") : null,
       // Those of a server elsewhere are not files of this machine.
       files: native && !isElsewhere() ? homeFiles : null,
       account,
@@ -768,6 +729,12 @@ export function startRenderer(options: RendererOptions): Renderer {
   function showPlaces(report: PlacesReport): void {
     const before = placesReport.peek();
     placesReport.value = report;
+    const picked = mcpPicked.peek();
+    const isThere = (origin: string) => report.servers.some((server) => server.origin === origin);
+    // Forgotten since: there may be nothing left to pick another with.
+    if (picked !== "here" && picked.origin !== null && !isThere(picked.origin)) {
+      mcpPicked.value = "here";
+    }
     const { here } = report;
     const key = here === null ? "" : `${here.origin} ${here.project}`;
     const moved = key !== homeKey || isOnThisMachine(before) !== isOnThisMachine(report);
@@ -785,8 +752,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     bridge.send({ type: "place-open", place });
   }
 
-  function showServers(): void {
+  function showServers(origin: string | null = null): void {
     settingsSection.value = "servers";
+    serverAsked.value = origin;
     if (!settingsShown.peek()) bridge.send({ type: "run-action", action: "settings" });
   }
 
@@ -938,6 +906,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       view?.removeEventListener("keydown", settingsKeys);
       render(null, settingsArea);
       settingsSection.value = "general";
+      mcpPicked.value = "here";
       showHome();
       if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
     } else {
@@ -975,6 +944,18 @@ export function startRenderer(options: RendererOptions): Renderer {
             askRemove: (origin: string) => askLeave("remove", origin),
             readGuide: () => bridge.send({ type: "server-guide" }),
           },
+          mcp: {
+            report: mcpReport,
+            places: placesReport,
+            copied: copiedPlace,
+            copiedText: copiedSnippet,
+            setup: setupActions,
+            pick: (origin) => (mcpPicked.value = { origin }),
+            copy: (what) => bridge.send({ type: "place-copy", what }),
+            connect: () => showConnect(mcpPicked.peek()),
+            showServer: showServers,
+            now,
+          },
         }),
         settingsArea,
       );
@@ -1000,14 +981,10 @@ export function startRenderer(options: RendererOptions): Renderer {
     event.stopImmediatePropagation();
     if (event.key === "Escape") {
       event.preventDefault();
-      // The Agents panel is over the screen: with the focus in it, it closes first.
-      if (agentsArea.contains(event.target as Node | null)) toggleAgents();
-      else closeLibrary();
+      closeLibrary();
     }
   };
 
-  /** What connects an agent shows once the Agents panel's report comes. */
-  let connecting = false;
   const pickClient = (client: AgentClient) => bridge.send({ type: "agents-client", client });
 
   const copyText = (client: AgentClient, form: SetupText) =>
@@ -1015,13 +992,20 @@ export function startRenderer(options: RendererOptions): Renderer {
   const setupActions: SetupActions = {
     copy: (client) => copyText(client, "request"),
     end: (agent) => bridge.send({ type: "agent-setup", agent }),
+    choose() {
+      // First: it is about the server of the dialog, which the main process forgets once it is hidden.
+      bridge.send({ type: "choose-design" });
+      dialogs.hide();
+    },
   };
 
-  function showConnect(): void {
-    connecting = false;
+  /** What connects an agent to a server: that of what shows, or the one Settings show. */
+  function showConnect(of: McpWatch): void {
+    // The human is done with what they were typing or dragging.
+    if (open !== null) settleHuman(open);
     dialogs.show(
       h(ConnectDialog, {
-        report: agentsReport,
+        report: mcpReport,
         copied: copiedSnippet,
         pick: pickClient,
         copy: copyText,
@@ -1029,7 +1013,10 @@ export function startRenderer(options: RendererOptions): Renderer {
         close: dialogs.hide,
       }),
       dialogs.hide,
+      () => (mcpConnecting.value = null),
     );
+    // After what was shown before, which may have been this one too.
+    mcpConnecting.value = of;
   }
 
   /**
@@ -1045,99 +1032,6 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (refused === undefined) return true;
     canvasMessage.value = { title: "Correct this first", lines: [`${refused}.`] };
     return false;
-  }
-
-  /** The design the agents' work is told of, with where the person was before they looked at it: none under Home. */
-  const reviewed = computed<ReviewedDesign | null>(() => {
-    const shown = panels.value;
-    const target = open;
-    if (shown === null || target === null) return null;
-    const { away } = target;
-    const { reviewing } = away;
-    /** Shows `nodeIds`. `step`: the person goes through all that was done, and this is one of them. */
-    function lookAt(key: string, nodeIds: readonly NodeId[], step: string | null): void {
-      const { editor } = target!;
-      const before = reviewing.peek();
-      // From one change to the next, their own view is the one before the first; unless they went
-      // elsewhere by themselves meanwhile. Going through all of them, they may look around each.
-      const going = before !== null && before.step !== null;
-      const was = going || editor.stillRevealed() ? before?.was : undefined;
-      const from = was ?? editor.viewState();
-      const shows = nodeIds.length > 0 && editor.reveal(nodeIds);
-      if (nodeIds.length > 0 && !shows) {
-        showStatus("What changed is hidden or locked: it cannot be shown.");
-      }
-      if (shows || step !== null) {
-        reviewing.value = { key, was: from, step: step ?? (going ? before!.step : null) };
-      }
-    }
-    return {
-      doc: shown.doc,
-      opening: () => target.session.opening(),
-      changedSince: target.boards.changedSince,
-      shown: computed(() => reviewing.value?.key ?? null),
-      away,
-      show(key, nodeIds) {
-        if (canLeave(target)) lookAt(key, nodeIds, null);
-      },
-      showStep(step, words) {
-        if (!canLeave(target)) return false;
-        lookAt(step.key, stepNodes(shown.doc, step), step.key);
-        away.said.value = words;
-        return true;
-      },
-      back() {
-        const from = reviewing.peek();
-        if (!canLeave(target)) return;
-        reviewing.value = null;
-        // Said once: the summary that shows again is not news.
-        away.said.value = "";
-        if (from === null) return;
-        target.editor.showView(from.was);
-      },
-    };
-  });
-
-  /** Shows the Agents panel with `content`, or takes it away; with `focus`, it gets the keys. */
-  function showAgents(content: AgentsReport | null, focus: boolean): void {
-    if (content === null) agentsClosing = false;
-    else if (agentsClosing) return;
-    const shown = !agentsArea.hidden;
-    agentsReport.value = content;
-    if (content === null) {
-      if (!shown) return;
-      dialogs.hide();
-      const focused = agentsArea.contains(dom.activeElement);
-      render(null, agentsArea);
-      agentsArea.hidden = true;
-      layout.agents.value = false;
-      copiedSnippet.value = null;
-      // Home's keys are its own, not the window's as the canvas's: they go back to it.
-      if (focused && !empty.hidden) empty.querySelector<HTMLElement>(".od-home")?.focus();
-      return;
-    }
-    if (!shown) {
-      agentsArea.hidden = false;
-      layout.agents.value = true;
-      render(
-        h(AgentsPanel, {
-          report: agentsReport,
-          design: reviewed,
-          now,
-          connect: showConnect,
-          copied: copiedSnippet,
-          setup: setupActions,
-          close: toggleAgents,
-        }),
-        agentsArea,
-      );
-    }
-    if (focus) {
-      // The human is done with what they were typing or dragging.
-      if (open !== null) settleHuman(open);
-      focusAgents(agentsArea);
-    }
-    if (connecting) showConnect();
   }
 
   /** Says for a moment that a snippet was copied, or could not be. */
@@ -1356,7 +1250,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     const focus = dom.activeElement;
     if (defaultPrevented || open === null) return false;
     if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(focus)) return false;
-    return signInAsked === null && !agentsArea.contains(focus);
+    return signInAsked === null;
   }
 
   /**
@@ -1409,7 +1303,6 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "image-library":
       case "delete-unused-images":
       case "empty-image-library":
-      case "agents":
       case "settings":
         return true;
       case "search-files":
@@ -1553,7 +1446,7 @@ export function startRenderer(options: RendererOptions): Renderer {
 
   /** Shows the document of `session`, once no other is. */
   function present(followed: Followed, held: boolean): void {
-    const { generation, session, view: seen, away } = followed;
+    const { generation, session, view: seen } = followed;
     const { writable } = session;
     // Its faces first, so the scene lays its text out with them as soon as they load.
     fontRegistry.setDocument(session.document);
@@ -1574,13 +1467,11 @@ export function startRenderer(options: RendererOptions): Renderer {
       notes: createNotesDraft(store.notes, (name, input) =>
         created !== undefined && open === created ? runHuman(created, name, input) : NO_DOCUMENT,
       ),
-      boards: createChangedBoards(session.document, () => session.opening()),
       selection: signal(editor.selection()),
       shownPage: signal(editor.shownPage()),
       shownMode: signal(editor.shownMode()),
       working: signal(editor.working()),
       selectedText: signal(null),
-      away,
       overlap: followed.overlap,
       endOverlap: () => undefined,
     };
@@ -1859,7 +1750,6 @@ export function startRenderer(options: RendererOptions): Renderer {
    */
   function show(current: Open, patches: readonly Patch[]): void {
     fontRegistry.changed(current.session.document, patches);
-    current.boards.changed(patches);
     try {
       current.store.applyPatches(patches);
     } catch {
@@ -1939,9 +1829,6 @@ export function startRenderer(options: RendererOptions): Renderer {
         // Closing the tab in front, or going Home from it.
         if (signInAsked !== null) actions.changed();
         return;
-      case "agents-status":
-        agentsStatus.value = message.status;
-        return;
       case "sign-in":
         return showSignIn(message.ask);
       case "server-code":
@@ -1971,9 +1858,15 @@ export function startRenderer(options: RendererOptions): Renderer {
       case "place-copied":
         showCopiedPlace({ what: message.what, ok: message.ok });
         return;
-      case "agents":
-        showAgents(message.report, message.focus);
+      case "mcp": {
+        // One on its way may be of the server shown before.
+        const of = mcpShown.peek();
+        if (of !== null && (of === "here" || of.origin === message.report.origin))
+          mcpReport.value = message.report;
         return;
+      }
+      case "connect-agent":
+        return showConnect("here");
       case "snippet-copied":
         showCopied({ client: message.client, form: message.form, ok: message.ok });
         return;
@@ -2176,7 +2069,6 @@ const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
   "export-bundle",
   "command-palette",
   "keyboard-shortcuts",
-  "agents",
   "settings",
   "copy-mcp-url",
   "image-library",

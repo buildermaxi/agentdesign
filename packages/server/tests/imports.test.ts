@@ -60,12 +60,7 @@ test("the document service knows no file system, no network and no browser", asy
     }
   };
   visit("document-service.ts");
-  expect([...reached]).toEqual([
-    "document-service.ts",
-    "document.ts",
-    "document-work.ts",
-    "reservation.ts",
-  ]);
+  expect([...reached]).toEqual(["document-service.ts", "document.ts", "reservation.ts"]);
   expect([...outside].toSorted()).toEqual(["@opendesign/core", "@opendesign/mcp", "node:crypto"]);
 });
 

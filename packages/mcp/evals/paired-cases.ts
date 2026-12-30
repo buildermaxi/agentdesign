@@ -1,10 +1,4 @@
-import {
-  type Document,
-  getChildren,
-  isCheckTool,
-  type NodeId,
-  resolveToken,
-} from "@opendesign/core";
+import { type Document, getChildren, type NodeId, resolveToken } from "@opendesign/core";
 import { toolInventory } from "@opendesign/mcp/testing";
 import {
   allTexts,
@@ -45,6 +39,14 @@ const HARMLESS = new Set([
 const WRITES = new Set(
   toolInventory().flatMap(({ name, readOnly }) => (readOnly || HARMLESS.has(name) ? [] : [name])),
 );
+/** Those that look at a board as it renders. */
+const LOOKS = new Set([
+  "screenshot",
+  "lint",
+  "render_breakpoints",
+  "render_modes",
+  "get_accessibility_tree",
+]);
 /** Those that write on a comment alone. */
 const TALK = new Set(["reply_to_comment", "resolve_comment"]);
 
@@ -61,7 +63,7 @@ const untouched = ({ before, after }: { before: Document; after: Document }, nam
 function lookedAfter({ calls }: Outcome): boolean {
   const worked = calls.filter(({ failed }) => !failed);
   const last = worked.findLastIndex(({ tool }) => WRITES.has(tool) && !TALK.has(tool));
-  return worked.slice(last + 1).some(({ tool }) => isCheckTool(tool));
+  return worked.slice(last + 1).some(({ tool }) => LOOKS.has(tool));
 }
 
 /** Throws unless the scene did `what`: a good result without it proves nothing. A bad one stays bad. */

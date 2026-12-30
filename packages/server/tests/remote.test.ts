@@ -14,7 +14,7 @@ import {
   parseMainMessage,
   parseSyncServerMessage,
   readAccount,
-  readAgentWork,
+  readAgentReads,
   snapshotPath,
   SYNC_SOCKET_PATH,
   type SyncClient,
@@ -1770,7 +1770,7 @@ describe("images and fonts", () => {
     expect(await why()).toContain("no access to it");
   });
 
-  test("what agents did in a design is told by its reference, whoever comes back to it", async () => {
+  test("what agents read of a design is told by its reference, whoever comes back to it", async () => {
     const { shop, bank } = remote.projects;
     await sameDesign(remote);
     const claude = remote.token("agent", "claude", { shop: "write" });
@@ -1779,30 +1779,26 @@ describe("images and fonts", () => {
     await call(agent, "open_file", { path });
     await call(agent, "create_page", { name: "SECRET NAME" });
     await refused(agent, "get_node", { nodeIds: ["SECRET ID"] });
+    await call(agent, "get_tree");
     // A reader sees it, as they see the design.
     const ann = remote.token("person", "Ann", { shop: "read", bank: "read" });
-    const workIn = async (project: string) => {
+    const readsIn = async (project: string) => {
       const answer = await fetch(`${remote.url}/projects/${project}${hostListPath("work")}`, {
         headers: ann.bearer,
       });
       const text = await answer.text();
       for (const hidden of ["SECRET", remote.base, "card"]) expect(text).not.toContain(hidden);
-      return readAgentWork(JSON.parse(text)) ?? [];
+      return readAgentReads(JSON.parse(text)) ?? [];
     };
     const view = remote.view(ann.token, shop, path);
     await live(view);
     const { document, generation } = view.scope ?? {};
     const by = `claude#${claude.principal.slice(0, 12)}`;
-    const told = await workIn(shop);
+    const told = await readsIn(shop);
     expect(told).toMatchObject([
-      {
-        document,
-        generation,
-        requests: [{ agent: by, board: null, changes: 1, undone: 0, saved: "saved" }],
-        failures: [{ agent: by, board: null }],
-      },
+      { document, generation, reads: [{ agent: by, tool: "get_tree" }] },
     ]);
-    expect(await workIn(bank)).toEqual([]);
+    expect(await readsIn(bank)).toEqual([]);
     // Gone and back, both the agent and the person find it as it was.
     await agent.close();
     view.close();
@@ -1810,7 +1806,7 @@ describe("images and fonts", () => {
     const again = remote.view(ann.token, shop, path);
     await live(again);
     expect([again.scope?.document, again.scope?.generation]).toEqual([document, generation]);
-    expect(await workIn(shop)).toEqual(told);
+    expect(await readsIn(shop)).toEqual(told);
   });
 
   test("a first read is told of the agent whose token it is, a reader's and a second token's too", async () => {
@@ -1821,7 +1817,7 @@ describe("images and fonts", () => {
       const answer = await fetch(`${remote.url}/projects/${project}${hostListPath("work")}`, {
         headers: ann.bearer,
       });
-      return (readAgentWork(await answer.json()) ?? []).flatMap(({ reads }) => reads);
+      return (readAgentReads(await answer.json()) ?? []).flatMap(({ reads }) => reads);
     };
     const printed: string[] = [];
     const spies = (["log", "error", "warn", "info"] as const).map((level) =>

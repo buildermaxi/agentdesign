@@ -2,8 +2,6 @@
 export type LatestReport = {
   /** Asks now. What it gives says, once the answer came, whether to show it. */
   ask(): () => boolean;
-  /** Nothing asked so far is to be shown. */
-  forget(): void;
 };
 
 export function createLatestReport(): LatestReport {
@@ -18,6 +16,5 @@ export function createLatestReport(): LatestReport {
         return true;
       };
     },
-    forget: () => void (shown = asked),
   };
 }

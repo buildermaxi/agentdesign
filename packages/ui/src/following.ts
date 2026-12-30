@@ -10,7 +10,6 @@ import {
 } from "@opendesign/core";
 import { signal } from "@preact/signals";
 import type { HumanSession, Renderer } from "./app.ts";
-import { type Away, createAway, type WorkAnswer } from "./away-work.ts";
 import type { CommentWork } from "./comments.ts";
 import type { ViewState } from "./editor.ts";
 import type { DraftOverlap, OverlapShown } from "./overlap-words.ts";
@@ -33,12 +32,7 @@ export type Following = {
   readonly unsent: boolean;
   /** Who edits it, and what of the person's it did not take. */
   readonly sharing: Sharing;
-  /** What agents did in it since the person last saw it. */
-  readonly away: Away;
-  /**
-   * Who looks at it now, as the server is told, by each link it has: `hidden` is in front, out of sight. Only
-   * what is in sight is seen, and may have been missed before.
-   */
+  /** Who looks at it now, as the server is told, by each link it has: `hidden` is in front, out of sight. */
   looked(focus: SyncFocus): void;
   readonly actions: Pick<
     SharingActions,
@@ -77,8 +71,6 @@ export type FollowingOptions = {
   shown(): boolean;
   /** Its text came, or the person may change it, or no longer: `show` it, if the page is about it. */
   onShow(): void;
-  /** Reads what agents did in the documents of its server (`readWork`). */
-  readWork(): Promise<WorkAnswer>;
   /** What the page says of it changed: the link, who edits it, a draft. */
   onTold(): void;
   /** Its link is back: what failed while it was down may load now. */
@@ -122,13 +114,6 @@ export function followDocument(options: FollowingOptions): Following {
   let lastsTimer: unknown = null;
 
   let focus: SyncFocus = false;
-  const away = createAway({
-    client: () => shared.client,
-    inFront: () => focus === true,
-    read: options.readWork,
-    timers,
-  });
-
   /**
    * Looks at the first draft against the design as it is now, which any change may have changed. One the
    * design has already leaves nothing to choose, as notes typed twice: it is no draft any more. Not by
@@ -248,18 +233,14 @@ export function followDocument(options: FollowingOptions): Following {
         lookIfCurrent();
         compareDraft();
         roleChanged();
-        away.look();
         if (state !== "live") options.onAnswered?.();
       },
-      onChange(change) {
+      onChange() {
         if (!current()) return;
-        away.changed(change);
-        away.look();
         lookIfCurrent();
         tellDrafts();
       },
       onReset() {
-        if (current()) away.reset();
         if (current()) tellDrafts();
         options.onShow();
       },
@@ -375,11 +356,9 @@ export function followDocument(options: FollowingOptions): Following {
       },
       discard,
     },
-    away,
     looked(next) {
       focus = next;
       shared.client.focus(focus);
-      away.look();
     },
     get ready() {
       return shared.document !== null && shared.client.scope !== null;
@@ -390,7 +369,6 @@ export function followDocument(options: FollowingOptions): Following {
         generation: id,
         session: sessionOf(shared, tellDrafts),
         view,
-        away,
         overlap: { shown: overlap, keep, keepTheirs: (n) => discard([n]) },
       });
       shared.client.select(renderer().viewState()?.selection ?? []);
@@ -477,12 +455,7 @@ function sessionOf(shared: SharedDocument, changed: () => void): HumanSession {
         }
       );
     },
-    opening() {
-      const { scope } = client;
-      if (scope === null) return null;
-      const { document, generation } = scope;
-      return { document, generation, revision: client.revision, unanswered: shared.unanswered };
-    },
+    answered: () => client.scope !== null && !shared.unanswered,
     async undoComment(comment) {
       const outcome = await shared.undoComment(comment);
       return outcome.ok ? { ok: true, undone: outcome.revision !== null } : outcome;

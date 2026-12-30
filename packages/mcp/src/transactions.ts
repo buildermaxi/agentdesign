@@ -15,7 +15,7 @@ import {
 } from "@opendesign/core";
 import { randomBytes, randomUUID } from "node:crypto";
 import type { OpenDocument } from "./documents.ts";
-import { type DocumentHost, type HostFailure, hostFailure, type HostWitness } from "./host.ts";
+import { type DocumentHost, type HostFailure, hostFailure } from "./host.ts";
 
 /** How long a transaction stays open without a call that names it (#73). */
 export const TRANSACTION_IDLE_MS = 5 * 60_000;
@@ -102,14 +102,13 @@ export type Transactions = {
    * change since `begin`; else the transaction stays open and the failure says what changed. Asked
    * again after it committed (a lost reply), it answers `alreadyCommitted`. `forComment`: the
    * comment the block is made for, which tags its entry (#206). `allowed`: whether the caller still
-   * may write, asked when its turn comes; `witness` is told of the change (`DocumentHost.during`).
+   * may write, asked when its turn comes (`DocumentHost.during`).
    */
   commit(
     id: string,
     author: Author,
     forComment?: CommentId,
     allowed?: () => boolean,
-    witness?: HostWitness,
   ): Promise<
     TransactionResult<{ alreadyCommitted: boolean; diff: DocumentDiff; path: string | null }>
   >;
@@ -337,7 +336,7 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
     };
   }
 
-  function stagedHost(transaction: Open, witness?: HostWitness): DocumentHost {
+  function stagedHost(transaction: Open): DocumentHost {
     const { host } = transaction.on;
     const doc = () => transaction.session.document;
     const stale = (): HostFailure | null =>
@@ -349,8 +348,8 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
             message: endedFailure(transaction.id, transaction.ended).message,
           };
     return {
-      // Nothing here waits for a turn: the access is asked again at the commit.
-      during: (_, watching) => stagedHost(transaction, watching),
+      // Nothing here waits for a turn: the access is asked again at the commit. What is read is a copy.
+      during: () => stagedHost(transaction),
       async current() {
         return stale() ?? { ok: true, document: transaction.document };
       },
@@ -379,7 +378,6 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
         if (readOptions?.document !== undefined && readOptions.document !== transaction.document) {
           return { ok: false, reason: "document-changed", message: DOCUMENT_CHANGED };
         }
-        witness?.read({ transactionId: transaction.id, writes: transaction.patches.length });
         return { ok: true, document: structuredClone(doc()) };
       },
       async tree(nodeId, depth) {
@@ -482,7 +480,7 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
         diff: diffDocuments(found.transaction.baseDocument, found.transaction.session.document),
       };
     },
-    async commit(id, author, forComment, allowed, witness) {
+    async commit(id, author, forComment, allowed) {
       const known = ended.get(id);
       if (known !== undefined && known.ending === "committed" && known.author === nameOf(author)) {
         const { diff, path } = known;
@@ -509,12 +507,7 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
         const diff = diffDocuments(transaction.baseDocument, transaction.session.document);
         // An empty block too: it is refused if the document changed since `begin`.
         const { host } = transaction.on;
-        const staged = { transactionId: id, writes: transaction.patches.length };
-        const watched = witness && {
-          read: witness.read,
-          changed: (revision: number) => witness.changed(revision, staged),
-        };
-        const bound = host.during?.(allowed ?? (() => true), watched) ?? host;
+        const bound = host.during?.(allowed ?? (() => true)) ?? host;
         const applied = await bound.applyBlock(
           transaction.author,
           transaction.base,
@@ -522,7 +515,6 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
           structuredClone(transaction.patches),
           {
             document: transaction.document,
-            transactionId: id,
             ...(forComment === undefined ? {} : { forComment }),
           },
         );

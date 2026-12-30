@@ -104,7 +104,7 @@ const PIN_GAP_PX = 4;
 /** The detached pins' row: this far from the top left corner of what no panel floats over. */
 const DETACHED_INSET_PX = 8;
 /** What the person may press with a thread open: it stays, and so does what they typed. */
-const KEEPS_THREAD = `[${OVERLAY_ATTRIBUTE}], .od-bars, .od-splitter, .od-agents-area, .od-agents-item`;
+const KEEPS_THREAD = `[${OVERLAY_ATTRIBUTE}], .od-bars, .od-splitter`;
 /** The longest preview of a comment in its pin's tooltip, in characters. */
 const PREVIEW_LENGTH = 80;
 /** The most things a refused undo names. */
@@ -325,8 +325,6 @@ export function createCommentLayer(
     pin.hidden = true;
     pin.addEventListener("click", () => {
       if (anchor?.kind !== "thread" || anchor.id !== id) open(id);
-      // Open behind the Agents panel: it comes forward, as it was.
-      else if (options.place?.element.hidden === true) bringForward();
       else close();
     });
     return pin;
@@ -533,10 +531,6 @@ export function createCommentLayer(
     anchor = next;
     field.value = "";
     showPanel();
-    bringForward();
-  }
-
-  function bringForward(): void {
     options.place?.shown(true);
     (readOnly ? panel : field).focus();
   }

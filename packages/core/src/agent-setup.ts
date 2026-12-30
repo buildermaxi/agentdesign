@@ -8,11 +8,11 @@ import {
   readDocument,
   readItems,
 } from "./agent-fields.ts";
-import { type AgentRead, readRead } from "./agent-work.ts";
+import { type AgentRead, readRead } from "./agent-reads.ts";
 
 /**
  * A client being connected (#32): from the copy of its snippet to the first read it makes of one
- * design. The app's main process keeps it in memory, and the Agents panel shows it. Being listed, a
+ * design. The app's main process keeps it in memory, and the dialog that connects it shows it. Being listed, a
  * call that failed and what is done elsewhere are told as such, and end nothing.
  */
 export type AgentSetup = {

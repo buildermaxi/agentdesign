@@ -888,55 +888,32 @@ describe("the editor, culled", () => {
     expect(c.viewport.hasAttribute("aria-busy")).toBe(false);
   });
 
-  test("what is revealed is shown and selected, then the view before it as it was (#22)", () => {
+  test("what is revealed is shown and selected, on its page", () => {
     const c = culledEditor(3);
     c.frames();
     c.zoomIn();
-    const [near, far] = [c.ids[0]!, c.ids[2]!];
-    c.editor.select([c.ids[1]!.artboard]);
-    c.wait(1000);
-    const was = c.editor.viewState();
     const inView = (id: string) => {
       const { zoom, x, y } = c.editor.viewState().cameras.get(c.pageId)!;
       const box = c.boxOf(id);
       const [left, top] = [box.x * zoom + x, box.y * zoom + y];
       return left < 1000 && left + box.width * zoom > 0 && top < 800 && top + box.height * zoom > 0;
     };
-    for (const { text } of [near, far]) {
+    for (const { text } of [c.ids[0]!, c.ids[2]!]) {
       expect(inView(text)).toBe(false);
       expect(c.editor.reveal([text])).toBe(true);
       c.wait(1000);
       expect(inView(text)).toBe(true);
       expect(c.editor.viewState().selection).toEqual([text]);
-      expect(c.editor.stillRevealed()).toBe(true);
     }
-    // The person goes elsewhere: with the camera alone, or by what they select.
-    c.editor.select([near.artboard]);
-    expect(c.editor.stillRevealed()).toBe(false);
-    c.editor.select([]);
-    expect(c.editor.reveal([near.text])).toBe(true);
-    // Asked for, and not there yet.
-    expect(c.editor.stillRevealed()).toBe(true);
-    c.wait(1000);
-    c.wheel(300, 200);
-    expect(c.editor.stillRevealed()).toBe(false);
-    c.editor.showView(was);
-    c.wait(1000);
-    expect(c.editor.viewState()).toEqual(was);
     // Nothing there to show: what is shown stays.
+    const was = c.editor.viewState();
     expect(c.editor.reveal(["gone"])).toBe(false);
     c.wait(1000);
     expect(c.editor.viewState()).toEqual(was);
-    // From another page, which kept no view: the one left comes back with its own.
     const { nodeId } = c.addPage();
     expect(c.editor.reveal([nodeId])).toBe(true);
     c.wait(1000);
     expect(c.editor.shownPage()).not.toBe(c.pageId);
-    c.editor.showView(was);
-    c.wait(1000);
-    const back = c.editor.viewState();
-    expect([back.page, back.selection]).toEqual([was.page, was.selection]);
-    expect(back.cameras.get(c.pageId)).toEqual(was.cameras.get(c.pageId)!);
   });
 
   test("busy while the level of detail waits for the camera to rest", () => {

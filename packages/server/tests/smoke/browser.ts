@@ -1053,26 +1053,12 @@ test("a resolved comment's work is undone from its thread in the browser, and it
   expect(said).toEqual([]);
 });
 
-test("what an agent did behind another tab is said once back, moves nothing, and is gone through there", async () => {
-  const { first, pageId } = await design("card", words("Hello"));
+test("what an agent did behind another tab is there once back, with nothing to review, and can be undone", async () => {
+  const { first } = await design("card", words("Hello"));
   await design("other", words("Other"));
   const page = await visit();
   await openFromHome(page, "card");
   await layer(page, "Hello").last().waitFor();
-  await press(page, "Hello");
-  await page.keyboard.press("c");
-  await press(page, "Hello");
-  await page.locator(".od-comment-field").fill("Wider?");
-  await page.keyboard.press("Enter");
-  let commentId = "";
-  await until(async () => {
-    const { comments } = await call<{ comments: { id: string }[] }>("get_comments", {
-      file: file("card"),
-    });
-    commentId = comments[0]?.id ?? "";
-    return commentId !== "";
-  });
-  await page.keyboard.press("Escape");
   await press(page, "Hello");
   const where = () => layer(page, "Hello").last().boundingBox();
   // At rest: a fit may still be going on.
@@ -1086,42 +1072,20 @@ test("what an agent did behind another tab is said once back, moves nothing, and
   await openFromHome(page, "other");
   await layer(page, "Other").last().waitFor();
 
+  const styles = `getComputedStyle(document.querySelector('.od-canvas [data-od-id="${first}"]'))`;
+  const color = () => page.evaluate(`${styles}.color`) as Promise<string>;
+  const plain = "rgb(0, 0, 0)";
   await call("set_styles", {
     file: file("card"),
     nodeIds: [first],
-    style: "color: red",
+    style: "color: #ff0000",
   });
-  const far = await call("create_artboard", {
-    file: file("card"),
-    pageId,
-    name: "Far",
-    width: 400,
-    height: 300,
-  });
-  await call("resolve_comment", { file: file("card"), commentId });
   await tab(page, "card").click();
-  const card = page.getByRole("region", { name: "Since you last looked" });
-  await card.getByText("smoke changed 2 boards and resolved 1 comment.").waitFor();
+  await until(async () => (await color()) === "rgb(255, 0, 0)");
   expect(await where()).toEqual(before);
   expect((await selection()).structuredContent).toMatchObject({ nodes: [{ id: first }] });
-
-  // By the keyboard: the keys stay in it as its buttons change.
-  await card.getByRole("button", { name: "Review changes" }).press("Enter");
-  await card.getByText("1 of 3").waitFor();
-  await until(async () => {
-    const nodes = (await selection()).structuredContent?.nodes as { id: string }[];
-    return nodes[0]?.id === far.nodeId;
-  });
-  const focused = () => page.evaluate("document.activeElement?.textContent") as Promise<string>;
-  expect(await focused()).toBe("Next");
-  await page.keyboard.press("Enter");
-  await card.getByText("2 of 3").waitFor();
-  await page.keyboard.press("Enter");
-  await card.getByText("“Wider?”").waitFor();
-  await card.getByRole("button", { name: "Back to my view" }).press("Enter");
-  await until(async () => JSON.stringify(await where()) === JSON.stringify(before));
-  expect((await selection()).structuredContent).toMatchObject({ nodes: [{ id: first }] });
-  await card.getByRole("button", { name: "Dismiss" }).click();
-  await card.waitFor({ state: "detached" });
+  expect(await page.locator("body").innerText()).not.toMatch(/review|smoke/i);
+  await page.keyboard.press("ControlOrMeta+z");
+  await until(async () => (await color()) === plain);
   expect(said).toEqual([]);
 }, 60_000);

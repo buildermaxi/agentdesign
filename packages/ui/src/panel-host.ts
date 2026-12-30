@@ -110,8 +110,6 @@ export type PanelLayout = {
   folded: Signal<ReadonlySet<string>>;
   /** What the right panel shows. */
   tab: Signal<RightTab>;
-  /** The Agents panel is over the right one, collapsed or not. */
-  agents: Signal<boolean>;
   /** A comment's thread is in the right panel, collapsed or not. */
   thread: Signal<boolean>;
 };
@@ -139,7 +137,6 @@ export function createPanelLayout(): PanelLayout {
     right: { width: signal(PANEL_DEFAULT_WIDTHS.right), collapsed: signal(false) },
     folded: signal(new Set(FOLDED_AT_FIRST)),
     tab: signal("design"),
-    agents: signal(false),
     thread: signal(false),
   };
 }
@@ -147,9 +144,9 @@ export function createPanelLayout(): PanelLayout {
 /** The sections few edits need: a press away. */
 const FOLDED_AT_FIRST = ["appearance", "transform", "effects", "raw"];
 
-/** What is on the right of the canvas: its panel, or what is shown in its place. */
-export const rightShown = ({ right, agents, thread }: PanelLayout): boolean =>
-  !right.collapsed.value || agents.value || thread.value;
+/** What is on the right of the canvas: its panel, or a thread in its place. */
+export const rightShown = ({ right, thread }: PanelLayout): boolean =>
+  !right.collapsed.value || thread.value;
 
 /** Where the left panel ends, or the button it leaves: what stands at the top of the canvas starts there. */
 export const leftEnd = ({ left }: PanelLayout): number =>
