@@ -7,6 +7,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
+import { freePort } from "../../../scripts/free-port.ts";
 import { refusedAddress, refusedRemoteAddress } from "../src/address-rule.ts";
 import {
   createImageImport,
@@ -244,10 +245,7 @@ describe("sources from the network", () => {
       reason: "unreachable",
       message: expect.stringContaining("404"),
     });
-    const closed = createServer();
-    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
-    const port = (closed.address() as AddressInfo).port;
-    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const port = await freePort();
     expect(
       await store().add(`http://127.0.0.1:${port}/photo.png`, { origin: "html" }),
     ).toMatchObject({ ok: false, reason: "unreachable" });

@@ -6,6 +6,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { connect as connectTo, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { freePort } from "../../../scripts/free-port.ts";
 import {
   APP_RETRY_MS,
   createMemoryAssetStore,
@@ -54,16 +55,6 @@ async function serve(services: ToolServices, port = 0): Promise<RunningMcpServer
   };
   cleanup.push(() => server.close());
   return server;
-}
-
-/** A port nothing listens on, for now. */
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const address = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  if (typeof address !== "object" || address === null) throw new Error("No port.");
-  return address.port;
 }
 
 /**

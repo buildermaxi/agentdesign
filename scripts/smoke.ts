@@ -21,6 +21,7 @@ import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build, DIST } from "./build.ts";
+import { freePort } from "./free-port.ts";
 import { startProxy } from "./proxy.ts";
 import { electronPath, runElectron } from "./electron.ts";
 import { MAIN_GROUPS, OTHER_RUNS, type OtherRun, planOf, runsOf } from "./smoke-plan.ts";
@@ -167,13 +168,6 @@ async function onRemote(): Promise<void> {
     await proxy.close();
     await rm(folder, { recursive: true, force: true });
   }
-}
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const port = portOf(probe);
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
 }
 const portOf = (server: Server): number => {
   const address = server.address();

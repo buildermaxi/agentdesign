@@ -460,11 +460,16 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
         running.window.close();
         // The tab that keeps the app open shows, with what to do.
         await barShows("beta", isActive("beta"));
-        const told = await waitFor("the message", async () => {
-          const status = (await running.page.executeJavaScript(STATUS)) as string | null;
-          return status?.includes("beta") === true ? status : undefined;
+        // The design's own save failed too, and said so of beta just before (#102).
+        let told: string | null = null;
+        await waitFor("the message that says what to do", async () => {
+          told = (await running.page.executeJavaScript(STATUS)) as string | null;
+          return told?.includes("beta") === true && told.includes("Repeat the action")
+            ? true
+            : undefined;
+        }).catch((error: unknown) => {
+          throw new Error(`No message says what to do. The last one: ${told}`, { cause: error });
         });
-        assert(told.includes("Repeat the action"), "the message does not say what to do", told);
         assert(!closed && !running.window.isDestroyed(), "the window closed");
         assertEqual(tabs.list().length, 2, "tabs after the refusal");
       } finally {
