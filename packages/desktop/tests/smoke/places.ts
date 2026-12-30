@@ -519,6 +519,14 @@ export async function placesTogether(
     // A name typed is kept as the person goes on to another field, which has the keys.
     await press(page, `Actions for ${host}`);
     await press(page, "Rename…");
+    // It takes the keys once drawn, with the name it had: what is typed before is lost.
+    await waitFor("the name field to have the keys", async () =>
+      (await page.executeJavaScript(
+        `document.activeElement?.matches(".od-env input") === true`,
+      )) === true
+        ? true
+        : undefined,
+    );
     const hasKeys = (await page.executeJavaScript(`(() => {
       document.querySelector(".od-env input").value = "Studio";
       const field = document.querySelector(".od-home-search input");
