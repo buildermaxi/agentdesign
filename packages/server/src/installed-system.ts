@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { connect } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
+import { isInFront } from "@opendesign/core";
 import { checkChromium } from "./chromium.ts";
 import { errorMessage } from "./atomic-write.ts";
 
@@ -41,7 +42,7 @@ export type InstalledSystem = {
 };
 
 /**
- * `yes`: the server. `guarded`: something before it asks who comes first, and what is behind cannot be
+ * `yes`: the server. `guarded`: another sign-in page is in front of it, and what is behind cannot be
  * seen. `no`: nothing, or something else.
  */
 export type Reached = "yes" | "guarded" | "no";
@@ -101,9 +102,10 @@ async function look(url: string): Promise<Reached> {
   const text = await response.text();
   if (response.status === 200 && text.includes(PAGE_TITLE)) return "yes";
   const elsewhere = response.headers.get("location");
-  // Cloudflare Access and its like: a sign-in on another host. A plain redirect is another site's.
+  // A sign-in on another host. A plain redirect is another site's.
   const guarded =
     response.status === 401 ||
+    (response.status === 403 && isInFront(403, text)) ||
     (elsewhere !== null && /access|auth|login|sign-?in|sso/i.test(new URL(elsewhere, url).href));
   return guarded ? "guarded" : "no";
 }

@@ -68,6 +68,10 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   };
   if (target === HOST_EVENTS_PATH) return void res.writeHead(200).write(":\n\n");
   // Of the server, not of a project: never held.
+  if (req.headers.authorization === undefined) {
+    const refused = { jsonrpc: "2.0", error: { message: "Not signed in." } };
+    return void res.writeHead(401).end(JSON.stringify(refused));
+  }
   if (target === SESSION_PATH) return void res.end(JSON.stringify(ann));
   if (target === HOST_PATH) {
     return give({

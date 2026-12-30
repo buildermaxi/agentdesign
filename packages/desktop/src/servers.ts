@@ -1,5 +1,5 @@
 import type { Account, ServerEntry, ServerState } from "@opendesign/core";
-import { type lookAtServer, readHeaders } from "@opendesign/server";
+import type { lookAtServer } from "@opendesign/server";
 import type { Credentials } from "./credentials.ts";
 import type { PlacesStore } from "./places-store.ts";
 
@@ -18,8 +18,6 @@ export type ServersOptions = {
   credentials: Credentials;
   look: typeof lookAtServer;
   onChange(): void;
-  /** What stands in front of the server of this origin was given something new. */
-  onAccess(origin: string): void;
   /** Tests give a shorter one. */
   retryMs?: number;
 };
@@ -36,13 +34,7 @@ export type Servers = {
   tryNow(origin: string): Promise<void>;
   /** The person signed in there: a new one is added to the list. */
   signedIn(origin: string, account: Account): void;
-  /**
-   * What to show Cloudflare Access; two empty texts forget it. Gives why it is refused: it is tried
-   * first, and nothing is kept of one that does not pass. `undefined`: something else was given for
-   * this server meanwhile, and nothing came of this.
-   */
-  setAccess(origin: string, id: string, secret: string): Promise<string | null | undefined>;
-  /** Forgets a server and its secrets. False, the server still listed, when they stay on the disk. */
+  /** Forgets a server and its token. False, the server still listed, when it stays on the disk. */
   remove(origin: string): boolean;
 };
 
@@ -53,8 +45,6 @@ type Watched = {
   timer: ReturnType<typeof setTimeout> | undefined;
   /** The last look: an earlier one that answers after it says nothing. */
   looks: number;
-  /** The last thing given to show what is in front of it, or taken back. */
-  accesses: number;
 };
 
 export function createServers(options: ServersOptions): Servers {
@@ -69,7 +59,6 @@ export function createServers(options: ServersOptions): Servers {
       failures: 0,
       timer: undefined,
       looks: 0,
-      accesses: 0,
     };
     watched.set(origin, there);
     return there;
@@ -86,15 +75,15 @@ export function createServers(options: ServersOptions): Servers {
     const one = of(origin);
     clearTimeout(one.timer);
     const looks = ++one.looks;
-    const access = credentials.of(origin);
-    if (access.token() === null) one.state = { is: "signed-out" };
+    const token = credentials.of(origin);
+    if (token.read() === null) one.state = { is: "signed-out" };
     else {
-      const there = await look(origin, access);
+      const there = await look(origin, token.read);
       if (one.looks !== looks || !isKept(origin)) return;
       if (there.ok) found(origin, there.account);
       else one.state = stateOf(there);
       // It lets nobody in any more: the person gives another.
-      if (!there.ok && there.reason === "signed-out") access.tokens.forget();
+      if (!there.ok && there.reason === "signed-out") token.forget();
     }
     one.failures = one.state.is === "in" ? 0 : one.failures + 1;
     one.busy = false;
@@ -122,7 +111,7 @@ export function createServers(options: ServersOptions): Servers {
     list: () =>
       store.servers.map(({ origin, projects }) => {
         const { state, busy } = of(origin);
-        return { origin, projects, state, busy, access: credentials.of(origin).passes };
+        return { origin, projects, state, busy };
       }),
     watch(on) {
       if (watching === on) return;
@@ -145,38 +134,9 @@ export function createServers(options: ServersOptions): Servers {
       again(origin, one);
       onChange();
     },
-    async setAccess(origin, id, secret) {
-      if (!isKept(origin)) return "This server is no longer in the list.";
-      const access = credentials.of(origin);
-      const one = of(origin);
-      const accesses = ++one.accesses;
-      if (id === "" && secret === "") {
-        const gone = access.keepHeaders(null);
-        options.onAccess(origin);
-        await lookBusy(origin);
-        if (one.accesses !== accesses) return undefined;
-        return gone ? null : `The service token is still on the disk. ${CANNOT_WRITE}`;
-      }
-      const headers = readAccess(id, secret);
-      if (typeof headers === "string") return headers;
-      const tried = await look(origin, { token: access.token, headers: () => headers });
-      if (!isKept(origin)) return "This server is no longer in the list.";
-      if (one.accesses !== accesses) return undefined;
-      if (!tried.ok && tried.reason === "elsewhere") return ACCESS_REFUSED;
-      if (!tried.ok && (tried.reason === "nothing" || tried.reason === "other")) {
-        return tried.message;
-      }
-      access.keepHeaders(headers);
-      options.onAccess(origin);
-      await lookBusy(origin);
-      // Another one was given meanwhile: its answer is the one waited for.
-      if (one.accesses !== accesses) return undefined;
-      return null;
-    },
     remove(origin) {
       const one = of(origin);
       one.looks++;
-      one.accesses++;
       clearTimeout(one.timer);
       const gone = credentials.of(origin).forget();
       if (gone) {
@@ -189,25 +149,11 @@ export function createServers(options: ServersOptions): Servers {
   };
 }
 
-/** The headers Cloudflare Access reads a service token from, or why what was typed is none. */
-export function readAccess(id: string, secret: string): Readonly<Record<string, string>> | string {
-  // One line each: a second would be another header.
-  const plain = id !== "" && secret !== "" && !/[\r\n]/.test(id + secret);
-  const read = readHeaders(`CF-Access-Client-Id: ${id}\nCF-Access-Client-Secret: ${secret}`);
-  return read.ok && plain
-    ? read.headers
-    : "The client ID and the client secret are each one line of plain characters.";
-}
-
-/** What to do about a service token that did not pass. */
-export const ACCESS_REFUSED =
-  "Cloudflare Access did not let this app in with them. Check that the service token is allowed for this server, and has not ended.";
-
 function stateOf({
   reason,
   message,
 }: Exclude<Awaited<ReturnType<typeof lookAtServer>>, { ok: true }>): ServerState {
   if (reason === "nothing") return { is: "away" };
   if (reason === "signed-out") return { is: "signed-out" };
-  return reason === "elsewhere" ? { is: "stopped" } : { is: "refused", message };
+  return { is: "refused", message };
 }

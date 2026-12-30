@@ -1,8 +1,17 @@
-import { type Account, projectPath, readAccount, SESSION_PATH } from "@opendesign/core";
+import {
+  type Account,
+  HOST_PATH,
+  projectPath,
+  readAccount,
+  readRefusal,
+  SESSION_PATH,
+} from "@opendesign/core";
 import { errorMessage } from "./atomic-write.ts";
 import {
+  type Ask,
   asking,
   createHostClient,
+  FAR_TIMEOUT_MS,
   type HostClient,
   type HostClientOptions,
   type NotThere,
@@ -54,64 +63,72 @@ export const remoteAddress = (origin: string, id: string): RemoteAddress => ({
   base: origin + projectPath(id),
 });
 
-/** Those a request has of its own, or that say who asks: the token is the only credential. */
-const RESERVED =
-  /^(?:authorization|connection|content-.*|cookie|host|origin|sec-.*|te|trailer|transfer-encoding|upgrade)$/;
-const NAME = /^[!#$%&'*+.^`|~\w-]+$/;
-
-/**
- * The headers of `text`, one `Name: value` each line, sent with every request for what is in front of
- * the server (a service token of Cloudflare Access), or why they cannot be. Never says a value.
- */
-export function readHeaders(
-  text: string,
-): { ok: true; headers: Record<string, string> } | { ok: false; message: string } {
-  const headers: Record<string, string> = {};
-  for (const [index, line] of text.split(/\r?\n/).entries()) {
-    if (line.trim() === "" || line.startsWith("#")) continue;
-    const at = line.indexOf(":");
-    const name = line.slice(0, Math.max(at, 0)).trim().toLowerCase();
-    const value = line.slice(at + 1).trim();
-    const refuse = (why: string) => ({ ok: false as const, message: `line ${index + 1} ${why}` });
-    if (!NAME.test(name) || !/^[\x20-\x7e]+$/.test(value)) {
-      return refuse("is not `Name: value`.");
-    }
-    if (RESERVED.test(name)) return refuse(`has \`${name}\`, which is not one to give.`);
-    headers[name] = value;
-  }
-  return { ok: true, headers };
-}
-
 export type RemoteClient = HostClient & {
   /** Whose the token is; `null` when nobody's. Throws when the server does not say. */
   account(): Promise<Account | null>;
 };
 
-/** What each request to a server elsewhere says of who asks, as it is then. */
-export type RemoteAccess = {
-  token(): string | null;
-  /** For what is in front of the server. */
-  headers(): Readonly<Record<string, string>>;
-};
+/** The person's token, as it is then: all that is sent to say who asks. */
+export type Token = () => string | null;
 
-const farAs = ({ token, headers }: RemoteAccess): HostClientOptions => ({
+const farAs = (token: Token): HostClientOptions => ({
   far: {
-    headers() {
+    headers(): Record<string, string> {
       const now = token();
-      return now === null ? headers() : { ...headers(), authorization: `Bearer ${now}` };
+      return now === null ? {} : { authorization: `Bearer ${now}` };
     },
   },
 });
 
-/** Who `access` is on the server at `origin`, and the projects they were given there. */
-export async function lookAtServer(
+const WANTED = "an agentdesign server for other machines";
+
+/**
+ * Why what answers at `origin` is not to be given a credential, or `null`: it is asked without one, and
+ * only the server itself refuses that in its own words. Another sign-in page in front of it is told so
+ * before it has a token or a code, and no redirect is followed. `target`: where the credential goes next,
+ * asked at once, as that page may be in front of some addresses alone.
+ */
+export async function whyNotServer(
   origin: string,
-  access: RemoteAccess,
-): Promise<{ ok: true; account: Account } | NotThere> {
+  ask: Ask,
+  target?: string,
+): Promise<NotThere | null> {
+  const [session, there] = await Promise.all([
+    whyNotAt(origin, ask, SESSION_PATH),
+    target === undefined ? null : whyNotAt(origin, ask, target),
+  ]);
+  return session ?? there;
+}
+
+async function whyNotAt(origin: string, ask: Ask, path: string): Promise<NotThere | null> {
   let status: number;
   let body: string;
   try {
-    const res = await asking(origin, farAs(access))(SESSION_PATH);
+    const signal = AbortSignal.timeout(FAR_TIMEOUT_MS);
+    const res = await ask(path, { anonymous: true, signal });
+    body = (await read(res, MAX_ACCOUNT_BYTES)).toString("utf8");
+    status = res.statusCode ?? 500;
+  } catch {
+    return { ok: false, reason: "nothing", message: `${origin} does not answer.` };
+  }
+  // A server says of its own address of the session that nobody is signed in. Another may take no `GET`.
+  const refuses = path === SESSION_PATH ? status === 401 : status >= 400;
+  if (refuses && readRefusal(body) !== undefined) return null;
+  return whyRefused(origin, status, body, WANTED);
+}
+
+/** Whose `token` is on the server at `origin`, and the projects they were given there. */
+export async function lookAtServer(
+  origin: string,
+  token: Token,
+): Promise<{ ok: true; account: Account } | NotThere> {
+  const ask = asking(origin, farAs(token));
+  const not = await whyNotServer(origin, ask);
+  if (not !== null) return not;
+  let status: number;
+  let body: string;
+  try {
+    const res = await ask(SESSION_PATH);
     body = (await read(res, MAX_ACCOUNT_BYTES)).toString("utf8");
     status = res.statusCode ?? 500;
   } catch {
@@ -119,24 +136,22 @@ export async function lookAtServer(
   }
   const account = status === 200 ? readAccount(parsed(body)) : undefined;
   if (account !== undefined) {
-    return (await tooOther(origin, access, account)) ?? { ok: true, account };
+    return (await tooOther(origin, token, account)) ?? { ok: true, account };
   }
-  return whyRefused(origin, status, body, "an agentdesign server for other machines");
+  return whyRefused(origin, status, body, WANTED);
 }
 const MAX_ACCOUNT_BYTES = 4 * 1024 * 1024;
 
 /** Why this app cannot use a server that knows the person: each of its projects says its version. */
 async function tooOther(
   origin: string,
-  access: RemoteAccess,
+  token: Token,
   { projects }: Account,
 ): Promise<NotThere | null> {
   const [first] = projects;
   if (first === undefined) return null;
-  const there = await createHostClient(
-    remoteAddress(origin, first.id).base,
-    farAs(access),
-  ).identity();
+  const there = await createRemoteClient(remoteAddress(origin, first.id), token).identity();
+  if (!there.ok && there.reason === "elsewhere") return there;
   const why = there.ok ? incompatibility(there.identity) : undefined;
   return why === undefined
     ? null
@@ -144,15 +159,17 @@ async function tooOther(
 }
 
 /** Asks the server at `address` for a person. */
-export function createRemoteClient(
-  { origin, base }: RemoteAddress,
-  access: RemoteAccess,
-): RemoteClient {
-  const options = farAs(access);
+export function createRemoteClient({ origin, base }: RemoteAddress, token: Token): RemoteClient {
+  const options = farAs(token);
   const ask = asking(base, options);
   const askSession = asking(origin, options);
+  const host = createHostClient(base, options);
   return {
-    ...createHostClient(base, options),
+    ...host,
+    // What every look begins with: nothing is sent to what is not the server.
+    identity: async (timeoutMs) =>
+      (await whyNotServer(origin, askSession, base.slice(origin.length) + HOST_PATH)) ??
+      host.identity(timeoutMs),
     async account() {
       const res = await askSession(SESSION_PATH);
       const body = parsed((await read(res)).toString("utf8"));

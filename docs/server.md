@@ -85,8 +85,14 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
   credential refused ends that until somebody signs in: nothing is asked with it again. A machine that wakes, or a network that is back,
   starts again at once on new connections, as the old ones may be dead and not say so.
-- **A server's token and headers go to its own origin only.** The page sends a secret once and never gets it back, and
-  neither is in a log or a message. `--join`, then a file on the command line, come before the last place, and are not
+- **A server's token goes to its own origin only, and to agentdesign alone.** Each link, sign-in, code and look of Settings first asks
+  with no credential, at the session's address and where the credential goes next (`whyNotServer`), and the bridge at its own address
+  (`lookAhead`). What does not refuse that in our words (`packages/core/src/refusal.ts`) is not the server: a redirect, or a 401 or 403,
+  is another sign-in page in front. It is said, and given nothing. No redirect is followed. The bridge looks again after such an answer,
+  and leaves out of its `--headers` file the two of Cloudflare Access. Known limits: this is asked at each start and link, not at each
+  request, so a page put in front meanwhile may get those of a link that is open (one call of the bridge, but each one while the page answers 404 or 429);
+  a page in front of some other addresses alone is not looked for; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
+  back, and it is in no log or message. `--join`, then a file on the command line, come before the last place, and are not
   written as it.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.
 - **The app's server cannot draw or reach the desktop**: it asks the window's process over a private channel
@@ -154,7 +160,8 @@ its own there.
 
 - **Only a credential gives a right.** A code gives one, and is none. No address, forwarded header, identity header or
   client's name does. `Host` and
-  `Origin` must be those of `--url`. It listens on 127.0.0.1, and the proxy has the TLS.
+  `Origin` must be those of `--url`. It listens on 127.0.0.1, and Tailscale Serve or
+  Cloudflare Tunnel has the TLS. The second is open to the internet: nothing here counts on something before it.
 - **An agent calls the MCP, a person everything else**; both may send images. An identity is the credential's: two agents
   of one name have their own claims, checkpoints, undo and transactions. Only a token's hash is kept, and every token ends.
 - **Access is asked of the database each time, never remembered**: at the request, when a queued write's turn comes
@@ -195,9 +202,9 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
 - **The code is in a link after the `#`**, which no server is sent. A page takes it out of its address before anything else
   (`takeInvitationCode`), as that is also where the name of a design is. It is never kept or logged, by either side, and no message
   repeats it. A browser may have noted the link in its history as it opened it: by then the code is used, or soon ends.
-- **The app looks before it uses** (`desktop/src/invitations.ts`), and sends a code, with the service token typed beside it, only
+- **The app looks before it uses** (`desktop/src/invitations.ts`), and sends a code only
   to an address the person finished typing: half of one may be another's. The window's page has the code while it is typed, the main process until it was used, and each answer is known by a
-  number. A code gives nothing that is kept until it is taken, the service token that let it through included.
+  number. A code gives nothing that is kept until it is taken.
 - **What a device keeps is its credential alone**: the browser's cookie (`HttpOnly`, for this host), or the app's token with the
   system's keeper of secrets. Where there is none, it is in memory alone, and the client says that closing it takes another code.
 - **Older versions meet it.** A change of `access.sqlite`, or of the format of a design, that an older version would read wrong takes

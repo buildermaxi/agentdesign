@@ -38,7 +38,7 @@ Everything in `<…>` is to replace. The addresses below use `design.example.com
     `box.tail1234.ts.net`, and HTTPS Certificates. `root` may give the address; another user needs
     `sudo tailscale set --operator=<user>` once. [Then](#an-address-tailscale-serve).
   - **A domain of your own**, open to the internet: [Cloudflare Tunnel](#an-address-cloudflare-tunnel), which makes its DNS record and has
-    the certificate, or a proxy you run, with [TLS and the `Host` left as it is](remote-access.md#cloudflare-tunnel-or-your-own-proxy).
+    the certificate.
 - Chromium's sandbox needs user namespaces for programs that are not root. Debian allows them. Ubuntu 24.04 and
   later restrict them: `sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0`, kept in a file of
   `/etc/sysctl.d/`. Never turn the sandbox off.
@@ -159,8 +159,8 @@ each still signs in. A link with a code opens as it is: the machine ends the TLS
 
 ## An address: Cloudflare Tunnel
 
-A public name, with no open port. Put Cloudflare Access before it: agentdesign then only sees those it let in, and still asks
-each to sign in.
+A public name, with no open port. Anyone can reach the address, and agentdesign alone says who gets in: without a code, a session or a
+token of its own, there is the page that asks for one, and nothing of a design, a project or a person.
 
 ```sh
 cloudflared tunnel login
@@ -186,41 +186,33 @@ systemctl restart cloudflared
 
 - **Leave the `Host` as it is**: no `httpHostHeader`, no rule that rewrites it. The server refuses a request for another
   name.
-- **In Access**, make a self-hosted application for `design.example.com`, whole, with a policy `Allow` for people. For the
-  app and agents, which open no sign-in page, make a service token and a second policy with the action `Service Auth`.
-- **They send it** as two headers, from a file only you can read:
-
-  ```
-  CF-Access-Client-Id: <client ID>.access
-  CF-Access-Client-Secret: <client secret>
-  ```
-
-- **A link with a code**: pass Access first, at `https://design.example.com`, then open it. Sent to sign in to Access, a browser
-  takes what is after the `#` along to that page, which could read it, and comes back without. The code then has to be typed.
-  The app opens no page: it sends the code alone, to the server alone.
+- **Put no other sign-in before it**, nor a check that a visitor is no robot (Bot Fight Mode, Under Attack mode) for this name: the app
+  and agents open no page, so they cannot pass one. They say that something is in front, and give it no code and no token. A link with a code
+  should meet none either: a browser takes what is after the `#` along to the page it is sent to, which could read it.
+- **Give codes and tokens as passwords**: each is all it takes to get in. `access list` has those that are good, and `revoke` ends one.
 - WebSockets need no setting. A call is answered within 45 s at most, and Cloudflare waits 125 s. Turn off what changes
   pages (Rocket Loader, Email Obfuscation) for this name.
 
 ## Connect: browser, app, agents
 
+The same with Tailscale Serve and with Cloudflare Tunnel: only the address changes. Each needs an access of agentdesign, and nothing else.
+
 **A browser** opens the link of `access invite`, with the code filled in, or `https://design.example.com`, where it is typed.
 It then lists the person's projects. A project has its own address, `https://design.example.com/projects/<project ID>`, to keep or send. The session is a cookie that lasts as long as the device was given, or 7 days at most for who typed a token.
 
 **The app** takes that link too, or the address and the code: Settings, Servers, "Add server". It says who the code signs in,
-and to what, before it uses it. "Behind Cloudflare Access", there, takes the service token. The app then has an access of its
+and to what, before it uses it. The app then has an access of its
 own, a device in `access list`, kept with the system's keeper of secrets. Where there is none, it lasts until the app ends, and the
 next start takes another code. The same once it ended or was revoked: "Sign in", beside the server, takes a new code.
 
 The server is listed with its projects: open one there or from the menu of Home, and come back to this computer the same
-way. The app starts again where it was left. "…" beside the server changes the service token, which is sent to that server
-only, and removes the server with all this app keeps of it. The device stays valid on the server until it ends: `access revoke` ends
+way. The app starts again where it was left. "…" beside the server removes it with all this app keeps of it. The device stays valid on the server until it ends: `access revoke` ends
 it before.
 
 A command line opens a project too, for that start alone:
 
 ```sh
 bun run dev -- --join=https://design.example.com/projects/<project ID>
-bun run dev -- --join=https://design.example.com/projects/<project ID> --join-headers=<file>   # behind Cloudflare Access
 ```
 
 It asks for the link or its code. For a server from before the codes, it takes a token there: `access token Ann --days 90`.
@@ -239,8 +231,7 @@ claude mcp add --transport http agentdesign https://design.example.com/projects/
 The client reads the token from that variable as it starts, so its configuration has no secret: how to set it, the other clients, the first
 read to ask for and how to replace a token are in [connect-an-agent.md](connect-an-agent.md#a-project-on-a-server).
 
-Behind Cloudflare Access, add the two headers above, each with its `--header`. A client that only speaks stdio, or
-that reads no variable, runs the bridge with a file of headers:
+A client that only speaks stdio, or that reads no variable, runs the bridge with a file of headers, which only you can read:
 
 ```sh
 claude mcp add agentdesign -- node <clone>/dist/mcp.mjs \
@@ -249,8 +240,6 @@ claude mcp add agentdesign -- node <clone>/dist/mcp.mjs \
 
 ```
 Authorization: Bearer <agent's token>
-CF-Access-Client-Id: <client ID>.access
-CF-Access-Client-Secret: <client secret>
 ```
 
 It needs no view: the agent writes, takes its screenshots and reads the comments with every browser and window closed.
@@ -392,8 +381,8 @@ it finds them when it starts, and downloads the Google fonts again on its own.
 | What shows | Why |
 |---|---|
 | 403, "invalid Host header" | the proxy changed the `Host`, or `--url` is not exactly the address used, its port included |
-| The page asks to sign in in another tab | the session of Cloudflare Access ended: it is not agentdesign's. The page goes on once you are in |
-| The app says something else answers there | Cloudflare Access, with no service token, or with one that ended: Settings, Servers, "…", Cloudflare Access |
+| "Another sign-in page is in front of the server", or "Something in front of … asks for a sign-in or a check of its own" | something was put before agentdesign, which the app and agents cannot pass: [remove it](#an-address-cloudflare-tunnel). They go on by themselves then. A browser can pass it in another tab, and the page goes on |
+| It was behind Cloudflare Access until now | the app no longer sends a service token, and deleted the one it kept: remove the Access application of this name. Accesses of agentdesign stay as they are |
 | "Chromium is not installed", or "did not start" | the browser is not installed under `PLAYWRIGHT_BROWSERS_PATH`, a library is missing, or user namespaces are restricted |
 | A font is said to be missing | only the fonts of the machine and of the project's `fonts` folder show: import them as above |
 | 429 | too much at once: it says when to try again |

@@ -96,9 +96,6 @@ export function createPlaces(options: PlacesOptions): Places {
     credentials,
     look: options.look,
     onChange,
-    onAccess(origin) {
-      if (current.at?.origin === origin) current.remote?.tryNow();
-    },
   });
 
   const invitations = createInvitations({
@@ -140,18 +137,10 @@ export function createPlaces(options: PlacesOptions): Places {
 
     function elsewhere(address: RemoteAddress | string): Place {
       const isNone = typeof address === "string";
-      const { headers, tokens } = credentials.of(isNone ? "" : address.origin);
       const remote = options.remote({
         address,
-        headers,
-        tokens,
-        enter: (code) =>
-          invitations.use({
-            origin: isNone ? "" : address.origin,
-            code,
-            clientId: "",
-            clientSecret: "",
-          }),
+        tokens: credentials.of(isNone ? "" : address.origin),
+        enter: (code) => invitations.use({ origin: isNone ? "" : address.origin, code }),
         ask: here((asked) => options.ask(isNone ? address : address.place, asked)),
         onAccount: here(({ account, project, writes }: SignedIn) => {
           if (!isNone) servers.signedIn(address.origin, account);
@@ -240,7 +229,7 @@ export function createPlaces(options: PlacesOptions): Places {
     async signOut() {
       const { at } = current;
       if (at === null || !(await goTo(null))) return;
-      if (!credentials.of(at.origin).tokens.forget()) {
+      if (!credentials.of(at.origin).forget()) {
         events.report(`Your access to ${hostOf(at.origin)} is still on the disk. ${CANNOT_WRITE}`);
       }
       await servers.tryNow(at.origin);
