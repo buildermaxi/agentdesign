@@ -51,7 +51,7 @@ export type ReachedProject = {
 
 /** A design of a project, as list_files gives it. */
 export type ListedDesign = Omit<KnownFile, "pages"> & {
-  /** Read only for the designs listed: it takes the whole file. */
+  /** Read only for the designs listed: it takes the whole file. `null`: unreadable, or not read in time. */
   pages(): Promise<number | null>;
   open: boolean;
   /** A person looks at it. */

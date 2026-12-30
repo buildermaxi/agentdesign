@@ -576,7 +576,12 @@ function defineTool<S extends z.ZodObject>(definition: {
             const refused =
               file === undefined
                 ? undefined
-                : await mismatch(documents, file, document, references);
+                : await mismatch(
+                    documents,
+                    file,
+                    document ?? transactions.committedTo(begun.transactionId, author),
+                    references,
+                  );
             if (refused !== undefined) return toResult(refused);
           } else if (staged && transactions !== undefined && transactionId !== undefined) {
             // The transaction knows its document: it is never looked for again.
@@ -728,23 +733,28 @@ const checkFile = (file: string, references: FileReferences | undefined) =>
 async function mismatch(
   documents: OpenDocuments,
   file: string,
-  begunOn: OpenDocument | null,
+  begunOn: OpenDocument | string | null,
   references: FileReferences | undefined,
 ): Promise<Outcome | undefined> {
   const refused = checkFile(file, references);
   if (refused !== undefined) return fileError(refused);
-  // It ended, or never was: the tool says it.
+  // It ended with nothing done, or never was: the tool says it.
   if (begunOn === null) return undefined;
   const target = await documents.resolvePath(file);
+  if (typeof begunOn === "string") {
+    // Committed: the design may be closed, or renamed, since.
+    const same = target === (await documents.resolvePath(begunOn));
+    return same ? undefined : begunElsewhere(file, begunOn);
+  }
   if (target === begunOn.path || openAt(documents, target).includes(begunOn)) return undefined;
-  return begunElsewhere(file, begunOn);
+  return begunElsewhere(file, begunOn.path);
 }
 
-function begunElsewhere(file: string, begunOn: OpenDocument): Outcome {
+function begunElsewhere(file: string, begunOn: string | null): Outcome {
   return fileError({
     reason: "file-mismatch",
     message:
-      `The transaction was begun on \`${begunOn.path ?? "another document"}\`, not on ` +
+      `The transaction was begun on \`${begunOn ?? "another document"}\`, not on ` +
       `\`${file}\`: nothing was done. A transaction is bound to the file it began on.`,
   });
 }
@@ -2335,10 +2345,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "staged",
     routing: "any",
     annotations: READ_ONLY,
-    description:
+    description: ({ references }) =>
       "Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), " +
-      "and `document`: `file`, else the only open file, else the one the user looks at " +
-      "(or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), " +
+      `and \`document\`: \`file\`${references ? "" : ", else the only open file, else the one the user looks at (or null)"}: ` +
+      "`name`, `path`, `schema`, `notesExcerpt` (get_notes), " +
       "`pages` with their `artboards` (place, size), " +
       "`fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and " +
       "`lastSave` (`ok: false`: last changes not on disk). Long lists are cut and flagged. " +
@@ -2519,7 +2529,8 @@ export const TOOLS: readonly ToolDefinition[] = [
         });
       }
       if (projects !== undefined) {
-        return { ok: true, output: await pageOfDesigns(projects, project, args) };
+        const found = await pageOfDesigns(projects, project, args);
+        return found === null ? hostError(ACCESS_ENDED) : { ok: true, output: found };
       }
       if (app === undefined) return fileError({ reason: "read-failed", message: NO_APP });
       const { page, counts } = pageOfFiles(await app.files(), args);
@@ -2538,11 +2549,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     routing: "active",
     annotations: READ_ONLY,
-    description:
+    description: ({ references }) =>
       "Returns `nodes`, what the user has selected, in order, as get_tree " +
-      'entries, and its `file`: what they call "this". Without ' +
-      "`file`, reads the tab they look at (none: `no-document-open`). `viewed: false`: nobody " +
-      "views it.",
+      'entries, and its `file`: what they call "this". ' +
+      (references
+        ? "The design they look at is `active` in list_files. "
+        : "Without `file`, reads the tab they look at (none: `no-document-open`). ") +
+      "`viewed: false`: nobody views it.",
     inputSchema: z.strictObject({}),
     run: async (_, { host, document, documents }) => {
       if (document === null && documents.list().length > 0) return hostError(ON_HOME);
@@ -2580,9 +2593,9 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     routing: "every",
     annotations: writes(false, true),
-    description:
-      "Removes the marks start_working_on_nodes set for you, in `file` or in every open " +
-      "file: call it when you are done.",
+    description: ({ references }) =>
+      "Removes the marks start_working_on_nodes set for you, in `file`" +
+      `${references ? "" : " or in every open file"}: call it when you are done.`,
     inputSchema: z.strictObject({}),
     run: async (_, { host, document, documents, author }) => {
       const hosts =

@@ -60,6 +60,7 @@ import {
 import { readPublicUrl } from "./public-url.ts";
 import {
   designsOfClosed,
+  type PageCounts,
   openRemoteProject,
   projectOfReference,
   type RemoteProject,
@@ -449,31 +450,55 @@ export async function serveRemote(
     }
   }
 
-  /** Those whose designs did not come in time, until they do: they are not listed again meanwhile. */
+  /** The projects whose designs did not come in time, until they do: they are not listed again meanwhile. */
   const slow = new Set<string>();
+  /** And those a design of which could not be read in time: none is read again meanwhile. */
+  const unread = new Set<string>();
+  const counts: PageCounts = new Map();
   const { designsOf = designsOfClosed, waitMs = LISTING_MS } = options.listing ?? {};
-  /** The designs of a project, `null` when they cannot be told now. It is not opened for them. */
-  async function listedOf(id: string): Promise<ListedDesign[] | null> {
-    const project = store.project(id);
-    if (project === undefined || slow.has(id)) return null;
-    const listing = loaded.get(id)?.designs() ?? designsOf(project, store);
-    let late: NodeJS.Timeout | undefined;
+  /** What `work` on project `id` gives in `ms`, else `null`: it is then in `late` until it ends. */
+  async function inTime<T>(
+    id: string,
+    work: Promise<T>,
+    late: Set<string>,
+    ms = waitMs,
+  ): Promise<T | null> {
+    let timer: NodeJS.Timeout | undefined;
     const waited = new Promise<null>((resolve) => {
-      late = setTimeout(() => {
+      timer = setTimeout(() => {
         console.error(`Project ${id} was not listed in ${waitMs} ms.`);
-        slow.add(id);
-        void listing.catch(() => null).finally(() => slow.delete(id));
+        late.add(id);
+        void work.catch(() => null).finally(() => late.delete(id));
         resolve(null);
-      }, waitMs);
+      }, ms);
     });
     try {
-      return await Promise.race([listing, waited]);
+      return await Promise.race([work, waited]);
     } catch (error) {
       console.error(`Project ${id} could not be listed: ${errorMessage(error)}`);
       return null;
     } finally {
-      clearTimeout(late);
+      clearTimeout(timer);
     }
+  }
+  /** The designs of a project, `null` when they cannot be told now. It is not opened for them. */
+  async function listedOf(id: string): Promise<ListedDesign[] | null> {
+    const project = store.project(id);
+    if (project === undefined || slow.has(id)) return null;
+    const listing = loaded.get(id)?.designs() ?? designsOf(project, store, counts);
+    const designs = await inTime(id, listing, slow);
+    // All its designs are read in one such time, from the first on: the next list goes on from there.
+    let end: number | undefined;
+    const inOneTime = async (pages: ListedDesign["pages"]) => {
+      end ??= performance.now() + waitMs;
+      const left = end - performance.now();
+      return unread.has(id) || left <= 0 ? null : inTime(id, pages(), unread, left);
+    };
+    for (const design of designs ?? []) {
+      const { pages } = design;
+      design.pages = () => inOneTime(pages);
+    }
+    return designs;
   }
 
   /** The projects as `call` reaches them: the access to one is asked before it is looked at. */

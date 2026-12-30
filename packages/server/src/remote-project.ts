@@ -29,6 +29,7 @@ import {
 } from "@opendesign/mcp";
 import * as fs from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
+import { setImmediate } from "node:timers/promises";
 import type { AccessStore, Project } from "./access-store.ts";
 import { createAgentActivity } from "./agent-activity.ts";
 import { type AddressRule, refusedRemoteAddress } from "./address-rule.ts";
@@ -436,6 +437,9 @@ export async function openRemoteProject(
       },
       onCall: activity.observe,
       async designs() {
+        // As one that is not open (`designsOfClosed`): with no folder, it has no designs to tell of.
+        if (!(await served.folder.stillLeadsTo(root))) throw new Error(`${root} leads elsewhere.`);
+        await fs.readdir(root);
         const known = await appFor(() => false).files();
         const open = new Set(documents.list().map(({ path }) => path));
         const active = documents.active()?.path;
@@ -459,13 +463,26 @@ export async function openRemoteProject(
   };
 }
 
+/** How many pages the designs of projects that are not open have, by project and path, each as its file was. */
+export type PageCounts = Map<string, Map<string, { stamp: string; pages: number | null }>>;
+
+let reading: Promise<unknown> = Promise.resolve();
+/** `read` once those asked before it are done, and what else waits had its turn: each holds everyone else. */
+function inTurn<T>(read: () => T): Promise<T> {
+  const done = reading.then(() => setImmediate()).then(read);
+  reading = done.catch(() => undefined);
+  return done;
+}
+
 /**
  * The designs of `project`, which is not open: its folder is read, and none of its files until their pages
- * are asked for. Throws when the folder is not there, or no longer the project's.
+ * are asked for, then again only once they changed (`counts`). Throws when the folder is not there, or no
+ * longer the project's.
  */
 export async function designsOfClosed(
   { id: projectId, folder }: Project,
   store: AccessStore,
+  counts: PageCounts = new Map(),
 ): Promise<ListedDesign[]> {
   const served = await serveFolder(folder);
   if (!served.ok) throw new Error(served.message);
@@ -474,10 +491,15 @@ export async function designsOfClosed(
   const paths = await designsIn(root, (unread, error) => {
     if (unread === root) throw error;
   });
+  const known = counts.get(projectId) ?? new Map<string, { stamp: string; pages: number | null }>();
+  counts.set(projectId, known);
+  const there = new Set(paths);
+  for (const path of known.keys()) if (!there.has(path)) known.delete(path);
   const listed = paths.map(async (path): Promise<ListedDesign[]> => {
     const stats = await fs.stat(path).catch(() => null);
     // Gone since.
     if (stats === null) return [];
+    const stamp = `${stats.ino} ${stats.size} ${stats.mtimeMs} ${stats.ctimeMs}`;
     return [
       {
         path: referenceIn(projectId, store.documentId(projectId, pathIn(root, path)), path),
@@ -487,9 +509,17 @@ export async function designsOfClosed(
         open: false,
         active: false,
         async pages() {
-          const read = (await stillLeadsTo(path)) ? await readTextFile(path) : null;
-          const design = read?.ok === true ? openDocument(read.text) : null;
-          return design?.ok === true ? getPages(design.document).length : null;
+          if (!(await stillLeadsTo(path))) return null;
+          const before = known.get(path);
+          if (before?.stamp === stamp) return before.pages;
+          const read = await readTextFile(path);
+          if (!read.ok) return null;
+          const pages = await inTurn(() => {
+            const design = openDocument(read.text);
+            return design.ok ? getPages(design.document).length : null;
+          });
+          known.set(path, { stamp, pages });
+          return pages;
         },
       },
     ];

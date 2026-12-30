@@ -198,7 +198,8 @@ its own there.
   and nothing of another. Tools and instructions are those of what the agent may do in one project at least; a write in one it
   may only read is `read-only`.
 - **To list opens nothing**: `list_files` reads the folder of a project that is not open. One that is broken or slow
-  is said `unavailable`, and holds back no other.
+  is said `unavailable`, and holds back no other: its folder is waited for 5 s, then its files, read one at a time and again only once
+  they changed, 5 s more. A design not read by then has `pages: null`, and the next list goes on from there.
 - **No path goes in or out.** A design is `opendesign://<project>/<document>`. Any other name gets one same refusal,
   whether something is there or not. What a message leaves out goes to the log.
 - **The page's own text is given in Brotli, and nothing else is compressed**: its HTML, script and style are the same for

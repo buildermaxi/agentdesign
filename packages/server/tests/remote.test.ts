@@ -37,7 +37,7 @@ import { newDocument } from "../src/new-document.ts";
 import { encodingFor } from "../src/page-files.ts";
 import { catalogueProject } from "../src/project-folder.ts";
 import { createRemoteClient, readRemoteAddress } from "../src/remote-client.ts";
-import { designsOfClosed } from "../src/remote-project.ts";
+import { designsOfClosed, type PageCounts } from "../src/remote-project.ts";
 import { serveRemote } from "../src/serve-remote.ts";
 import {
   NO_RENDERS,
@@ -439,7 +439,7 @@ const openedProjects = () => fs.readdir(join(remote.data, "projects")).catch(() 
 const listOf = async (agent: Agent, args?: Record<string, unknown>) =>
   (await call(agent, "list_files", args)) as {
     projects: { id: string; name: string; writes: boolean; unavailable?: true }[];
-    files: { project: string; path: string }[];
+    files: { project: string; path: string; name: string; pages: number | null }[];
     total: number;
   };
 
@@ -608,6 +608,130 @@ describe("one session, several projects", () => {
       reason: "project-unavailable",
     });
   }, 60_000);
+
+  test("a design whose pages cannot be read in time keeps no other, nor its own project", async () => {
+    await sameDesign(remote);
+    const { shop, bank } = remote.projects;
+    await fs.copyFile(
+      join(remote.folder("shop"), "card.opendesign"),
+      join(remote.folder("shop"), "stuck.opendesign"),
+    );
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
+    let reads = 0;
+    await remote.restart({
+      listing: {
+        waitMs: 100,
+        designsOf: async (...asked) => {
+          const designs = await designsOfClosed(...asked);
+          const stuck = designs.find(({ name }) => name === "stuck");
+          if (stuck !== undefined) {
+            const { pages } = stuck;
+            stuck.pages = async () => {
+              reads += 1;
+              await held;
+              return pages();
+            };
+          }
+          return designs;
+        },
+      },
+    });
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "read", bank: "read" }).token,
+    );
+    const countsIn = async (project: string) =>
+      (await listOf(agent, { project })).files.map(({ name, pages }) => [name, pages]);
+    const all = await listOf(agent);
+    expect(all.projects.some(({ unavailable }) => unavailable)).toBe(false);
+    expect(all.files).toHaveLength(3);
+    expect(all.files.find(({ project }) => project === bank)?.pages).toBe(1);
+    expect(all.files.find(({ name }) => name === "stuck")?.pages).toBeNull();
+    // Not read again before the first read ended.
+    await listOf(agent);
+    expect(reads).toBe(1);
+    release();
+    await until(async () => (await countsIn(shop)).every(([, pages]) => pages === 1));
+  }, 60_000);
+
+  test("a project whose access ends while it is listed alone is no empty project", async () => {
+    await sameDesign(remote);
+    const { bank } = remote.projects;
+    const { token, principal } = remote.token("agent", "claude", { shop: "read", bank: "read" });
+    await remote.restart({
+      listing: {
+        designsOf: async (project, ...rest) => {
+          if (project.id === bank) remote.store.grant(principal, bank, null);
+          return designsOfClosed(project, ...rest);
+        },
+      },
+    });
+    const agent = await remote.agent(token);
+    expect((await refused(agent, "list_files", { project: bank })).reason).toBe("access-ended");
+    expect((await refused(agent, "list_files", { project: bank })).reason).toBe("unknown-project");
+  });
+
+  test("the pages of a design that is not open are counted once for each state of its file", async () => {
+    await sameDesign(remote);
+    const project = remote.store.project(remote.projects.shop)!;
+    const counts: PageCounts = new Map();
+    const count = async () => {
+      const [design] = await designsOfClosed(project, remote.store, counts);
+      return design?.pages();
+    };
+    expect(await count()).toBe(1);
+    const path = join(remote.folder("shop"), "card.opendesign");
+    const known = counts.get(project.id)?.get(path);
+    expect(known?.pages).toBe(1);
+    // What is kept is what is answered, until the file changes.
+    known!.pages = 7;
+    expect(await count()).toBe(7);
+    await fs.appendFile(path, "\n");
+    expect(await count()).toBe(1);
+    await fs.rm(path);
+    expect(await count()).toBeUndefined();
+    expect(counts.get(project.id)?.size).toBe(0);
+  });
+
+  test("an open project whose folder went is said unavailable, as one that is not open", async () => {
+    await sameDesign(remote);
+    const { shop, bank } = remote.projects;
+    const agent = await remote.agent(
+      remote.token("agent", "claude", { shop: "read", bank: "read" }).token,
+    );
+    const { files } = await listOf(agent);
+    await call(agent, "open_file", { path: files.find(({ project }) => project === shop)?.path });
+    expect(await openedProjects()).toEqual([shop]);
+    await fs.rename(remote.folder("shop"), `${remote.folder("shop")}-away`);
+    const gone = await listOf(agent);
+    expect(gone.projects.filter((each) => each.unavailable).map(({ id }) => id)).toEqual([shop]);
+    expect(gone.files.map(({ project }) => project)).toEqual([bank]);
+    await fs.rename(`${remote.folder("shop")}-away`, remote.folder("shop"));
+    expect((await listOf(agent)).files).toHaveLength(2);
+  });
+
+  test("a commit asked again with another design of the project is not said to be done there", async () => {
+    await sameDesign(remote);
+    const agent = await remote.agent(remote.token("agent", "claude", { shop: "write" }).token);
+    const { path: other } = await call(agent, "create_file", {
+      project: remote.projects.shop,
+      name: "Other",
+    });
+    const file = (await listOf(agent)).files.find(({ name }) => name === "card")?.path ?? "";
+    await call(agent, "open_file", { path: file });
+    const { transactionId } = await call(agent, "begin_transaction", { file });
+    await call(agent, "create_page", { file, name: "Staged", transactionId });
+    await call(agent, "commit_transaction", { file, transactionId });
+    const again = { file: other, transactionId };
+    expect((await refused(agent, "commit_transaction", again)).reason).toBe("file-mismatch");
+    // Its own, by any name after its IDs: a lost answer is given again.
+    for (const own of [file, file.replace(/[^/]+$/, "Former.opendesign")]) {
+      // oxlint-disable-next-line no-await-in-loop -- one answer, then the other
+      expect(await call(agent, "commit_transaction", { file: own, transactionId })).toMatchObject({
+        alreadyCommitted: true,
+        file,
+      });
+    }
+  });
 
   test("a bridge whose agent leaves drops what it had begun in each", async () => {
     const { shop, bank } = remote.projects;

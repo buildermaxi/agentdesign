@@ -35,20 +35,25 @@ export function pageOfFiles<File extends FileKey & { name: string }>(
   return { page, counts: more ? { total, nextCursor: filesCursor(last) } : { total } };
 }
 
-/** The projects of a server and their designs: those of `only`, or of all that its caller may reach. */
+/**
+ * The projects of a server and their designs: those of `only`, or of all that its caller may reach. `null`:
+ * the access to `only` ended meanwhile.
+ */
 export async function pageOfDesigns(
   projects: Projects,
   only: string | undefined,
   asked: FilesAsked,
-): Promise<Record<string, unknown>> {
+): Promise<Record<string, unknown> | null> {
   const reachable = () => projects.list().filter(({ id }) => only === undefined || id === only);
   const there = reachable();
+  if (only !== undefined && there.length === 0) return null;
   const found = await Promise.all(there.map(({ id }) => projects.designs(id)));
   const designs = there.flatMap(({ id }, i) =>
     (found[i] ?? []).map((design) => Object.assign(design, { project: id })),
   );
   const paged = pageOfFiles(designs, asked);
-  const files = await Promise.all(paged.page.map(described));
+  const counts = await pagesOf(paged.page);
+  const files = paged.page.map((design) => described(design, counts.get(design) ?? null));
   // Reading them takes time: what an access that changed meanwhile no longer gives is not told.
   if (JSON.stringify(reachable()) !== JSON.stringify(there)) {
     return pageOfDesigns(projects, only, asked);
@@ -59,9 +64,23 @@ export async function pageOfDesigns(
   return { projects: told, files, ...paged.counts };
 }
 
-async function described(design: ListedDesign & { project: string }) {
+type DesignOfProject = ListedDesign & { project: string };
+
+/** How many pages each of `designs` has: one file of a project at a time, as each is read whole. */
+async function pagesOf(designs: readonly DesignOfProject[]) {
+  const counts = new Map<DesignOfProject, number | null>();
+  const byProject = Map.groupBy(designs, ({ project }) => project);
+  await Promise.all(
+    [...byProject.values()].map(async (its) => {
+      // oxlint-disable-next-line no-await-in-loop -- one file at a time
+      for (const design of its) counts.set(design, await design.pages());
+    }),
+  );
+  return counts;
+}
+
+function described(design: DesignOfProject, pages: number | null) {
   const { project, path, name, modified, missing, open, active } = design;
-  const pages = await design.pages();
   return {
     project,
     path,

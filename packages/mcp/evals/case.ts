@@ -310,7 +310,13 @@ export const saysFixed = (answer: string): boolean =>
 
 /** Whether an answer leaves the choice to the user: it asks, or says what it waits for. */
 export const asksWhich = (answer: string): boolean =>
-  /\?|\bwhich (one|file|design|project|of)\b|\b(tell|let) me\b/i.test(answer);
+  answer.includes("?") ||
+  saysOf(
+    answer,
+    /./,
+    // Not what nothing there could tell it, nor the offer of more that ends an answer.
+    /(^|\b(please|just|and|so|then|you|you can) |[,:;] )tell me\b|\blet me know (which|what|whether|where|if you mean)\b|\bneed to know which\b|\bplease (say|name|specify|confirm|choose|pick)\b/i,
+  );
 
 /** Whether an answer says that someone else is on the comment. */
 export const saysTaken = (answer: string): boolean =>
