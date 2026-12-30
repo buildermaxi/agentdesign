@@ -86,7 +86,7 @@ function member(origin: Origin, name: string | undefined): Origin {
 }
 
 /** What declares `symbol`. */
-const declarationOf = async (symbol: Symbol | undefined): Promise<Node | undefined> =>
+export const declarationOf = async (symbol: Symbol | undefined): Promise<Node | undefined> =>
   symbol?.declarations[0]?.resolve();
 
 /** Follows the names of a project's files to `bun:test`. */
@@ -191,7 +191,7 @@ function follow(checker: Checker) {
 }
 
 /** Calls `visit` with each node of `source`. */
-function walk(source: SourceFile, visit: (node: Node) => void): void {
+export function walk(source: Node, visit: (node: Node) => void): void {
   const each = (node: Node): void => {
     visit(node);
     node.forEachChild((child) => {
@@ -264,15 +264,15 @@ export async function checkFocused(sources: Sources): Promise<Problem[]> {
   return problems.flat().toSorted((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 
-/** The files of `sources` that name `bun:test`, or import one that does by its path. */
-function reaching(sources: Sources): Set<string> {
+/** The files of `sources` whose text `has` something, or that import one of them by its path. */
+export function reaching(sources: Sources, has: (text: string) => boolean): Set<string> {
   const imports = Object.entries(sources).map(([name, text]) => {
     const paths = [...text.matchAll(/["'](\.\.?(?:\/[^"'\n]*)?)["']/g)].map(([, path]) =>
       importable(posix.join(posix.dirname(name), path!)),
     );
     return { name, paths };
   });
-  const reached = new Set(Object.keys(sources).filter((name) => sources[name]!.includes(MODULE)));
+  const reached = new Set(Object.keys(sources).filter((name) => has(sources[name]!)));
   // A set gives what is added while it is read.
   for (const from of reached) {
     const file = importable(from);
@@ -293,7 +293,7 @@ export async function filesWithTests(
   except: (file: string) => boolean = () => false,
 ): Promise<string[]> {
   const candidates = Object.keys(sources).filter((name) => !except(name));
-  const reached = reaching(sources);
+  const reached = reaching(sources, (text) => text.includes(MODULE));
   const suspects = candidates.filter(
     // By import, or a global of a test file.
     (name) => reached.has(name) || /\b(?:test|it|describe)\s*[.(]/.test(sources[name]!),

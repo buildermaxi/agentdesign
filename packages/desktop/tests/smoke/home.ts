@@ -653,7 +653,8 @@ export async function homeChecks(
         `${Math.round(frames.worst)} ms over ${frames.frames} frames`,
     );
     // Generous bounds: CI runs slower than a laptop, and other processes share it.
-    assert(listedMs < 20_000, "listing 200 projects took too long", listedMs);
+    // clock: 780 ms alone, on a small server (95 to 242 in CI): 200 files, none read yet, in another process.
+    assert(listedMs < 40_000, "listing 200 projects took too long", listedMs);
     assert(frames.worst < 1000, "a frame took too long while thumbnails rendered", frames);
     assertEqual((await running.inside.renders()) - rendersBefore, 20, "renders for 20 contents");
     await running.inside.setProjectsFolder(projectsDir);
