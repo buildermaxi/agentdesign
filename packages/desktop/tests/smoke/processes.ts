@@ -14,8 +14,13 @@ type Sample = {
   at: number;
   /** Seconds, since the process started. */
   cpu: number;
-  /** Linux alone tells the rest. The first two are of its main thread. */
-  linux?: { state: string; waited: number; diskFaults: number };
+  /** Linux alone tells the rest. The state and the wait are of its main thread. */
+  linux?: {
+    state: string;
+    diskFaults: number;
+    /** Seconds spent ready to run with no CPU. Some kernels do not count them. */
+    waited?: number;
+  };
 };
 /** By process, oldest first. One that ended keeps its last ones. */
 const known = new Map<number, { name: string; samples: Sample[] }>();
@@ -61,18 +66,26 @@ function nameOf({ pid, type, name, serviceName }: ProcessMetric): string {
 }
 
 function onLinux(pid: number): Sample["linux"] {
+  const read = (file: string) => {
+    try {
+      return readFileSync(`/proc/${pid}/${file}`, "utf8");
+    } catch {
+      // It ended meanwhile, or this kernel has no such file.
+      return undefined;
+    }
+  };
   if (process.platform !== "linux") return undefined;
-  try {
-    // The name of the program, in parentheses, may have spaces.
-    const stat = readFileSync(`/proc/${pid}/stat`, "utf8")
-      .replace(/^.*\) /s, "")
-      .split(" ");
-    const [, waited] = readFileSync(`/proc/${pid}/schedstat`, "utf8").split(" ");
-    return { state: stat[0]!, diskFaults: Number(stat[9]), waited: Number(waited) / 1e9 };
-  } catch {
-    // It ended meanwhile.
-    return undefined;
-  }
+  // The name of the program, in parentheses, may have spaces.
+  const stat = read("stat")
+    ?.replace(/^.*\) /s, "")
+    .split(" ");
+  if (stat === undefined) return undefined;
+  const waited = read("schedstat")?.split(" ")[1];
+  return {
+    state: stat[0]!,
+    diskFaults: Number(stat[9]),
+    ...(waited === undefined ? {} : { waited: Number(waited) / 1e9 }),
+  };
 }
 
 const seconds = (value: number) => `${value.toFixed(1)} s`;
@@ -87,8 +100,11 @@ export function processesLately(): string[] {
     const [first, last] = [samples[0]!, samples.at(-1)!];
     const did = [`${seconds(last.cpu - first.cpu)} of CPU`];
     if (first.linux !== undefined && last.linux !== undefined) {
+      const { waited } = last.linux;
+      if (waited !== undefined) {
+        did.push(`${seconds(waited - (first.linux.waited ?? 0))} waiting for a CPU`);
+      }
       did.push(
-        `${seconds(last.linux.waited - first.linux.waited)} waiting for a CPU`,
         `${last.linux.diskFaults - first.linux.diskFaults} faults read from disk`,
         `state ${last.linux.state}`,
       );

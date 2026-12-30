@@ -85,6 +85,7 @@ describe("a run", () => {
 const { promise, reject } = Promise.withResolvers();
 describe("a <group>", () => {
   test("waits & is ended", () => promise, 50);
+  test("gives up by itself", () => { throw new DOMException("The operation timed out.", "TimeoutError"); });
   test("comes after", async () => { reject(new Error("late")); await Bun.sleep(50); });
 });`,
     );

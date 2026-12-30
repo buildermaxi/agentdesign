@@ -72,16 +72,18 @@ export function testCases(junit: string): TestCase[] {
   );
 }
 
+/** What Bun says of one it ended: a test may fail for a `TimeoutError` of its own. */
+const ENDED =
+  /<testcase ([^>]*[^/])>\s*<failure type="TimeoutError" message="test timed out[^"]*"/g;
+
 /** The tests of a JUnit report that Bun ended at their time limit. */
 export function testsEnded(junit: string): string[] {
-  return [...junit.matchAll(/<testcase ([^>]*[^/])>\s*<failure\b[^>]*\btype="TimeoutError"/g)].map(
-    ([, attributes]) => {
-      const [file, group, name] = ["file", "classname", "name"].map((key) =>
-        attribute(attributes!, key),
-      );
-      return [file, group, name].filter((part) => part !== "").join(" › ");
-    },
-  );
+  return [...junit.matchAll(ENDED)].map(([, attributes]) => {
+    const [file, group, name] = ["file", "classname", "name"].map((key) =>
+      attribute(attributes!, key),
+    );
+    return [file, group, name].filter((part) => part !== "").join(" › ");
+  });
 }
 
 const attribute = (attributes: string, name: string) =>
