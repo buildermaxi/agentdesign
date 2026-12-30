@@ -1,4 +1,4 @@
-import { createDocument, importHtml } from "@opendesign/core";
+import { createDocument, importHtml, type Shorthand, TOKEN_SHORTHANDS } from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   buildGuide,
@@ -56,6 +56,10 @@ describe("the server's instructions", () => {
   });
 });
 
+/** The shorthands `pattern` finds in a text. */
+const shorthandsIn = (text: string, pattern: RegExp) =>
+  [...text.matchAll(pattern)].map(([, name]) => name as Shorthand);
+
 describe("get_guide's topics", () => {
   test.each(GUIDE_TOPIC_NAMES)("`%s` answers its own text, without a document", async (topic) => {
     const { call } = await connectTo(failingHost("no-document-open"), everyService());
@@ -91,6 +95,16 @@ describe("get_guide's topics", () => {
       expect(topics).toContain(`- \`${topic}\`: ${GUIDE_TOPICS[topic]}`);
       expect(guide).not.toContain(buildGuide(topic));
     }
+  });
+
+  test("the shorthands `css` says take no `var()` take none, and those it shows with one do (#119)", () => {
+    const text = /A shorthand takes one too.*/.exec(buildGuide("css"))?.[0] ?? "";
+    const [taken = "", refused = ""] = text.split(". Not ");
+    const shown = shorthandsIn(taken, /`([a-z-]+): /g);
+    const named = shorthandsIn(refused, /`([a-z-]+)`/g);
+    expect([shown.length, named.length]).toEqual([3, 5]);
+    expect(shown.filter((name) => !TOKEN_SHORTHANDS.has(name))).toEqual([]);
+    expect(named.filter((name) => TOKEN_SHORTHANDS.has(name))).toEqual([]);
   });
 
   test("an unknown topic is refused, listing the topics", async () => {

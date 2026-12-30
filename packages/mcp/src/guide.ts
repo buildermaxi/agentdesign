@@ -196,7 +196,8 @@ function supportedCss(connection: Connection): string[] {
       "token does not add in `calc()`: write it `0px`. A token used by a style cannot be deleted.",
     "A shorthand takes one too, as a part of the value or inside one (`padding: var(--s) " +
       "calc(var(--s) * 2)`, `border-top: 1px solid var(--line)`, `background: var(--brand)`): each " +
-      "longhand it lands on stores it. One that cannot is refused, with the longhands to write.",
+      "longhand it lands on stores it. Not `border-color`, `border-width`, `outline`, `flex` or " +
+      "`font`, among others: the refusal has the longhands to write.",
     "A fallback is not stored: `var(--x, 8px)` stores `var(--x)` when `--x` exists, and `8px` " +
       "otherwise, with a `var-fallback-used` diagnostic: create the token first to use it.",
   ];
