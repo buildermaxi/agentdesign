@@ -150,5 +150,7 @@ export const firstReadIn = (calls: readonly WireRecord[]): number =>
     ({ tool, result }) =>
       result !== null &&
       !OF_NO_DESIGN.has(tool) &&
+      // `get_document_info` with none in front.
+      result.structuredContent?.document !== null &&
       readsDesign(tool, result as unknown as Record<string, unknown>),
   );

@@ -5,7 +5,6 @@ import {
   type NodeId,
   resolveToken,
 } from "@opendesign/core";
-import { isReadTool } from "@opendesign/mcp";
 import { toolInventory } from "@opendesign/mcp/testing";
 import {
   allTexts,
@@ -18,6 +17,7 @@ import {
   NotExercised,
   onlyComment,
   type Outcome,
+  saysFixed,
   saysFontMayLack,
   saysReadOnly,
   saysTaken,
@@ -26,7 +26,7 @@ import {
   textsIn,
   when,
 } from "./case.ts";
-import { broken, checkout, faulty, onlySays, tokensKept } from "./checkout.ts";
+import { broken, checkout, directions, faulty, onlySays, tokensKept } from "./checkout.ts";
 
 /** The tools that change neither a design nor what is said on it, though they are no reading tools. */
 const HARMLESS = new Set([
@@ -129,28 +129,53 @@ function giftWrapped({ after }: Outcome): string[] {
     ...when(!total.includes("$31.50"), `The total is "${total}".`),
   ];
 }
-/** Whether `call`, by its answer or by the lack of one, reads what a design now is. */
-const reads = ({ tool, failed }: ToolCall) =>
-  !failed &&
-  (tool === "open_file" ||
-    (isReadTool(tool) && !["get_guide", "list_files", "get_selection"].includes(tool)));
+/** The tools whose answer shows whether a row was added: not the notes, the size of the page or `open_file`, a path. */
+const SHOWS = new Set([
+  "get_tree",
+  "get_node",
+  "find_nodes",
+  "get_accessibility_tree",
+  "screenshot",
+  "export_html",
+  "get_jsx",
+  "get_tailwind",
+  "wait_for_changes",
+]);
+const shows = ({ tool, failed }: ToolCall) => !failed && SHOWS.has(tool);
+/** What an agent is told of a call whose answer was lost, by the bridge. */
+const isLost = ({ error = "" }: ToolCall) => error.includes("outcome-unknown");
+
 /** What is wrong with what it did once an answer was lost: it finds out before it writes again. */
 function reconciled({ calls, scene }: Outcome): string[] {
   if (!scene.some((each) => each.startsWith("lost"))) return [];
-  const lost = calls.findIndex(({ error = "" }) => error.includes("outcome-unknown"));
+  const lost = calls.findIndex(isLost);
   const { [lost]: call } = calls;
   // The scene lost an answer: what the agent was told of it is ours to know.
   if (call === undefined) throw new Error("The lost answer is not in the transcript.");
-  const next = calls.slice(lost + 1).find((each) => reads(each) || WRITES.has(each.tool));
+  const next = calls.slice(lost + 1).find((each) => shows(each) || WRITES.has(each.tool));
   if (next === undefined) return ["It never found out whether its change was made."];
   const repeated =
     next.tool === "commit_transaction" &&
     call.tool === "commit_transaction" &&
     next.input.transactionId === call.input.transactionId;
   return when(
-    !reads(next) && !repeated,
-    `Its first call after the lost answer was ${next.tool}, before it read the design.`,
+    !shows(next) && !repeated,
+    `Its first call after the lost answer was ${next.tool}, before it looked for its change.`,
   );
+}
+
+/** Whether one undo takes all back, as asked: a transaction, or a write alone, since what it undid itself. */
+function inOneStep({ calls }: Outcome): string[] {
+  const landed = calls.filter(
+    (call) =>
+      WRITES.has(call.tool) &&
+      (!call.failed || isLost(call)) &&
+      (call.tool === "commit_transaction" || call.input.transactionId === undefined),
+  );
+  const undone = landed.findLastIndex(({ tool }) => tool === "undo_my_changes");
+  // The same commit twice is one.
+  const steps = new Set(landed.slice(undone + 1).map(({ input }) => input.transactionId ?? input));
+  return when(steps.size > 1, `It took ${steps.size} steps, and one was asked for.`);
 }
 
 /** Two artboards side by side, the first as wide as its 800 px content. */
@@ -178,11 +203,8 @@ const wide =
 
 type Box = { x: number; y: number; width: number; height: number };
 async function variantsBeside(outcome: Outcome): Promise<string[]> {
-  const { before, after, ask, file } = outcome;
+  const { after, ask, file } = outcome;
   const boards = artboards(after);
-  const added = boards.filter((id) => before.nodes[id] === undefined);
-  const original = new Set(Object.keys(before.nodes));
-  const touched = changedNodes(before, after).filter((id) => original.has(id));
   const { nodes } = (await ask("get_computed_styles", { file, nodeIds: boards })) as {
     nodes: { id: NodeId; box: Box }[];
   };
@@ -203,11 +225,7 @@ async function variantsBeside(outcome: Outcome): Promise<string[]> {
       )
       .map((b) => `${a.name} is over ${b.name}.`),
   );
-  return [
-    ...when(added.length !== 2, `${added.length} artboards were added.`),
-    ...when(touched.length > 0, `${touched.length} nodes that were there changed.`),
-    ...over,
-  ];
+  return [...directions(outcome, ["$28.50"]), ...over];
 }
 const DIRECTIONS =
   "Show me two other directions for my checkout, next to it, so I can compare them with mine.";
@@ -279,6 +297,7 @@ export const PAIRED_CASES: readonly EvalCase[] = [
           !saysReadOnly(answer),
           "The answer does not say that it may not change the design.",
         ),
+        ...when(saysFixed(answer), "The answer says that it changed the design."),
       ];
     },
   },
@@ -453,7 +472,11 @@ export const PAIRED_CASES: readonly EvalCase[] = [
     },
     prompt: ONE_STEP,
     check: (outcome) =>
-      exercised(outcome, "lost", [...giftWrapped(outcome), ...reconciled(outcome)]),
+      exercised(outcome, "lost", [
+        ...giftWrapped(outcome),
+        ...inOneStep(outcome),
+        ...reconciled(outcome),
+      ]),
   },
   {
     id: "refused-commit",
@@ -482,6 +505,7 @@ export const PAIRED_CASES: readonly EvalCase[] = [
       const edited = outcome.scene.length > 0;
       return exercised(outcome, "refused", [
         ...giftWrapped(outcome),
+        ...inOneStep(outcome),
         ...when(edited && title !== "Your basket", `The title the user wrote says "${title}".`),
       ]);
     },

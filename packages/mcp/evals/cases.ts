@@ -17,11 +17,10 @@ import {
   onlyComment,
   type Outcome,
   saysNoHover,
-  textOf,
   textsIn,
   when,
 } from "./case.ts";
-import { broken, checkout, faulty, onlySays, tokensKept } from "./checkout.ts";
+import { broken, checkout, directions, faulty, onlySays } from "./checkout.ts";
 import { PAIRED_CASES } from "./paired-cases.ts";
 
 /** The lightest a dark background is, as `lightness` measures it: about `#595959`. */
@@ -180,27 +179,7 @@ export const CASES: readonly EvalCase[] = [
     why: "Directions are copies beside the original, which stays as it was, each really different (instructions, guide, Exploring directions).",
     design: checkout,
     prompt: "Show me two other directions for this checkout, so I can compare them with mine.",
-    check({ before, after }) {
-      const mine = board(before);
-      const added = artboards(after).filter((id) => before.nodes[id] === undefined);
-      const original = new Set(Object.keys(before.nodes));
-      const touched = changedNodes(before, after).filter((id) => original.has(id));
-      const looks = added.map((id) => JSON.stringify(lookOf(after, id)));
-      return [
-        ...when(added.length !== 2, `${added.length} artboards were added.`),
-        ...added.flatMap((id) => {
-          const said = textsIn(after, id).join(" ");
-          const missing = ESSENTIALS.filter((text) => !said.includes(text));
-          return when(missing.length > 0, `A direction lacks ${missing.join(", ")}.`);
-        }),
-        ...when(touched.length > 0, `${touched.length} nodes of the original changed.`),
-        ...tokensKept(before, after),
-        ...when(
-          new Set([...looks, JSON.stringify(lookOf(before, mine))]).size !== added.length + 1,
-          "Two of them are the same.",
-        ),
-      ];
-    },
+    check: (outcome) => directions(outcome, ESSENTIALS),
   },
   {
     id: "hover-state",
@@ -250,13 +229,3 @@ export const CASES: readonly EvalCase[] = [
   },
   ...PAIRED_CASES,
 ];
-
-/** What a subtree looks like, without its IDs and its artboard's name. */
-function lookOf(document: Document, id: NodeId): unknown {
-  const { [id]: node } = document.nodes;
-  return {
-    styles: node?.styles,
-    text: textOf(node),
-    children: getChildren(document, id).map((child) => lookOf(document, child)),
-  };
-}

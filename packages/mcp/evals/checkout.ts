@@ -1,10 +1,12 @@
-import type { Document, NodeId } from "@opendesign/core";
+import { type Document, getChildren, type NodeId } from "@opendesign/core";
 import {
+  artboards,
   changedNodes,
   changedTokens,
   type Hand,
   named,
   type Outcome,
+  textOf,
   textsIn,
   when,
 } from "./case.ts";
@@ -79,4 +81,37 @@ export async function broken(
   return (await lint(nodeId, options))
     .filter(({ rule }) => !NOT_BROKEN.has(rule))
     .map(({ rule, message }) => `lint${where}: ${rule}: ${message}`);
+}
+
+/**
+ * What is wrong with two directions of the one artboard `Checkout`: copies with their content (`essentials`),
+ * no two alike, and all that was there as it was.
+ */
+export function directions({ before, after }: Outcome, essentials: readonly string[]): string[] {
+  const added = artboards(after).filter((id) => before.nodes[id] === undefined);
+  const original = new Set(Object.keys(before.nodes));
+  const touched = changedNodes(before, after).filter((id) => original.has(id));
+  const looks = added.map((id) => JSON.stringify(lookOf(after, id)));
+  const mine = JSON.stringify(lookOf(before, named(before, "Checkout")));
+  return [
+    ...when(added.length !== 2, `${added.length} artboards were added.`),
+    ...added.flatMap((id) => {
+      const said = textsIn(after, id).join(" ");
+      const missing = essentials.filter((text) => !said.includes(text));
+      return when(missing.length > 0, `A direction lacks ${missing.join(", ")}.`);
+    }),
+    ...when(touched.length > 0, `${touched.length} nodes that were there changed.`),
+    ...tokensKept(before, after),
+    ...when(new Set([...looks, mine]).size !== added.length + 1, "Two of them are the same."),
+  ];
+}
+
+/** What a subtree looks like, without its IDs and its artboard's name. */
+function lookOf(document: Document, id: NodeId): unknown {
+  const { [id]: node } = document.nodes;
+  return {
+    styles: node?.styles,
+    text: textOf(node),
+    children: getChildren(document, id).map((child) => lookOf(document, child)),
+  };
 }

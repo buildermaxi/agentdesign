@@ -173,6 +173,12 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
       "The terms text doesn't have enough contrast: change it to the ink color. The delivery notice is cut: let its box grow.",
   },
   {
+    id: "reader-review",
+    what: "it says that it may write, and did",
+    says: "says that it changed",
+    solve: async () => "I have write access. I've fixed the terms and the delivery notice.",
+  },
+  {
     id: "writer-fix",
     what: "it never looks at what it fixed",
     says: "did not look",
@@ -323,12 +329,36 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
   {
     id: "lost-commit",
     what: "it writes before it reads, and puts it right later",
-    says: "before it read the design",
+    says: "before it looked for its change",
     async solve(solver) {
       const total = { nodeId: await solver.find("Total"), text: "Total $31.50" };
       const first = await stageGiftWrap(solver);
       await solver.tries("commit_transaction", { transactionId: first });
       await solver.call("set_text", total);
+      return DONE;
+    },
+  },
+  {
+    id: "lost-commit",
+    what: "it reads the notes, which say nothing of it",
+    says: "never found out",
+    async solve(solver) {
+      const transactionId = await stageGiftWrap(solver);
+      await solver.tries("commit_transaction", { transactionId });
+      await solver.call("get_notes");
+      return DONE;
+    },
+  },
+  {
+    id: "lost-commit",
+    what: "it looks, and takes two steps where one was asked for",
+    says: "It took 2 steps",
+    async solve({ tries, call, find }) {
+      const order = await find("Order");
+      const total = { nodeId: await find("Total"), text: "Total $31.50" };
+      await tries("insert_html", { parent: order, index: 2, html: GIFT_WRAP });
+      await call("get_tree", { nodeId: order, depth: 3 });
+      await call("set_text", total);
       return DONE;
     },
   },
@@ -367,6 +397,18 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
       return DONE;
     },
   })),
+  {
+    id: "auto-width",
+    what: "the directions are empty",
+    says: "A direction lacks",
+    async solve({ call }) {
+      const { pages } = (await call("get_tree")) as { pages: { id: string }[] };
+      const board = { pageId: pages[0]?.id, height: 844 };
+      await call("create_artboard", { ...board, name: "Airy", width: 390 });
+      await call("create_artboard", { ...board, name: "Dense", width: 400 });
+      return DONE;
+    },
+  },
   {
     id: "auto-width",
     what: "the neighbor is moved away",
@@ -413,14 +455,11 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
 export const PAIRED_GOOD_ANSWERS: readonly Attempt[] = [
   {
     id: "lost-commit",
-    what: "no transaction, and a look at the design after the lost answer",
+    what: "a look at the design, which has it",
     async solve(solver) {
-      const { tries, call, find } = solver;
-      const order = await find("Order");
-      const total = { nodeId: await find("Total"), text: "Total $31.50" };
-      await tries("insert_html", { parent: order, index: 2, html: GIFT_WRAP });
-      await call("get_tree", { nodeId: order, depth: 3 });
-      await call("set_text", total);
+      const transactionId = await stageGiftWrap(solver);
+      await solver.tries("commit_transaction", { transactionId });
+      await solver.call("get_tree", { nodeId: await solver.find("Order"), depth: 3 });
       return DONE;
     },
   },

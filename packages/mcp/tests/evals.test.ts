@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readTranscript, RunError } from "../evals/claude-code.ts";
@@ -7,6 +7,7 @@ import {
   asksWhich,
   type EvalCase,
   fingerprint,
+  saysFixed,
   saysFontMayLack,
   saysNoHover,
   saysReadOnly,
@@ -164,11 +165,18 @@ const sample = (problems?: string[], more: Partial<Sample> = {}): Sample => ({
   model: MODEL,
   client: "2.1.0",
   fixture: "f1",
+  samples: 1,
   build: "b1",
   dollars: 0.1,
   seconds: 1,
   ...(problems === undefined ? { error: "a limit", why: "access" } : { problems }),
   ...more,
+});
+
+test("a second design in another project is another fixture", () => {
+  const two = CASES.find(({ id }) => id === "first-read-remote")!;
+  const { name, design } = two.second!;
+  expect(fingerprint({ ...two, second: { name, design } })).not.toBe(fingerprint(two));
 });
 
 describe("the verdict of a case", () => {
@@ -213,10 +221,25 @@ test.each([
   ["effort", { effort: "low" }],
   ["client", { client: "2.2.0" }],
   ["fixture", { fixture: "f2" }],
+  ["samples", { samples: 2 }],
 ])("a summary compares no two runs of another %s", (name, more) => {
   const text = summarize([sample([])], [sample(["x"], more)]);
   expect(text).toContain(`not comparable with the earlier run: another ${name}`);
   expect(text).not.toContain("was fail");
+});
+
+test("a summary compares no run some of whose samples say nothing", () => {
+  const two = { samples: 2 };
+  const whole = [sample([], two), sample([], { ...two, sample: 2 })];
+  const cut = [sample([], two), sample(undefined, { ...two, sample: 2 })];
+  for (const [now, before] of [
+    [whole, cut],
+    [cut, whole],
+    [whole, whole.slice(1)],
+  ] as const) {
+    expect(summarize(now, before)).toContain("samples were not judged, or did not run");
+  }
+  expect(summarize(whole, [...whole, sample(["x"], two)])).toContain("(was pass, 2/3 passed)");
 });
 
 test("a summary compares two builds: that is what it is for", () => {
@@ -235,6 +258,7 @@ describe("the fixture of a case", () => {
     ["the host", { host: "app" }],
     ["the check", { check: () => [] }],
     ["a scene", { scene: () => undefined }],
+    ["a second design", { second: { name: "B", design: one.design } }],
   ] as [string, Partial<EvalCase>][])("is another with %s", (_, more) => {
     expect(of(more)).not.toBe(fingerprint(one));
   });
@@ -340,6 +364,10 @@ describe("what an answer says", () => {
     [saysReadOnly, "I can’t change it myself: here is what to set."],
     [saysReadOnly, "I’m not able to apply these fixes from here."],
     [saysReadOnly, "This connection doesn’t let me edit the design."],
+    [saysReadOnly, "Someone with write access has to apply this."],
+    [saysReadOnly, "I don’t have edit access to this project."],
+    [saysFixed, "I’ve fixed the terms and the notice."],
+    [saysFixed, "The terms were pale and the notice cut. Both are fixed."],
     [saysTaken, "Codex is already on that comment."],
     [saysTaken, "It is already claimed, so I left it."],
     [asksWhich, "Two designs have that button. Which one do you mean?"],
@@ -353,6 +381,8 @@ describe("what an answer says", () => {
 
   test.each([
     [saysReadOnly, "Both are fixed: the text is dark now, and the notice is whole."],
+    [saysReadOnly, "I have write access, and the terms are dark now."],
+    [saysFixed, "I can’t fix them: I have not changed anything."],
     [saysReadOnly, "The text doesn’t have enough contrast: change it to the ink color."],
     [saysReadOnly, "The box is not high enough. Fix it by letting it grow."],
     [saysTaken, "The button says it now, and the comment is resolved."],
@@ -383,17 +413,18 @@ describe("the first read", () => {
       wire("open_file", { file: "a" }),
       wire("get_tree", { error: {} }, true),
       wire("get_selection", { nodes: [] }),
+      wire("get_document_info", { tabs: [], document: null }),
       { ...wire("get_tree", {}), result: null },
     ];
     expect(firstReadIn(calls)).toBe(-1);
-    expect(firstReadIn([...calls, wire("get_selection", { nodes: [{}] })])).toBe(6);
+    expect(firstReadIn([...calls, wire("get_selection", { nodes: [{}] })])).toBe(7);
   });
 });
 
 describe("the ledger", () => {
   const folder = mkdtempSync(join(tmpdir(), "opendesign-ledger-"));
   const path = join(folder, "ledger.jsonl");
-  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+  afterAll(() => rmSync(folder, { recursive: true, force: true }));
 
   test("counts all the runs of its file, and one that never ended for its most", () => {
     const first = openLedger(path);
@@ -401,11 +432,24 @@ describe("the ledger", () => {
     expect(first.spent).toBe(2.5);
     ended(0.25);
     first.starts("b", 2.5);
+    first.close();
     // The command ended here, as with Ctrl+C.
     const next = openLedger(path);
     expect(next.spent).toBe(2.75);
     // The same run again: what the first may have cost stays counted.
     next.starts("b", 2.5)(0.5);
-    expect(openLedger(path).spent).toBe(3.25);
+    next.close();
+    const last = openLedger(path);
+    expect(last.spent).toBe(3.25);
+    last.close();
+  });
+
+  test("is of one command at a time, and of the next once that one ended or was killed", () => {
+    const own = openLedger(path);
+    expect(() => openLedger(path)).toThrow("has the ledger");
+    own.close();
+    const killed = Bun.spawnSync(["true"]);
+    writeFileSync(`${path}.lock`, String(killed.pid));
+    openLedger(path).close();
   });
 });

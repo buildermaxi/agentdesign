@@ -62,6 +62,14 @@ function readOptions() {
   }
 }
 
+function ledgerAt(path: string) {
+  try {
+    return openLedger(path);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
 const options = readOptions();
 const samples = Number(options.samples);
 const total = options.total === undefined ? undefined : Number(options.total);
@@ -90,13 +98,14 @@ const out = resolve(options.out ?? join(import.meta.dir, "runs", time));
 if (await Bun.file(resultsOf(out)).exists()) fail(`${out} has results already.`);
 await mkdir(out, { recursive: true });
 
-const ledger = options.ledger === undefined ? undefined : openLedger(resolve(options.ledger));
+const ledger = options.ledger === undefined ? undefined : ledgerAt(resolve(options.ledger));
 const remaining = total === undefined ? Infinity : total - (ledger?.spent ?? 0);
 const budget = Math.min(Number(options.budget), remaining);
 const { model, effort } = options;
 const maxDollars = MAX_DOLLARS_A_RUN;
 const most = maxDollars + LAST_ANSWER_DOLLARS;
 if (budget < most) {
+  ledger?.close();
   fail(`A run may cost $${most}, and $${Math.max(0, budget).toFixed(2)} is left: none can start.`);
 }
 /** What a command says, on one line. */
@@ -156,6 +165,7 @@ async function runSample(one: EvalCase, sample: number): Promise<Sample> {
     ...(effort === undefined ? {} : { effort }),
     client,
     fixture: fingerprint(one),
+    samples,
     build,
     ...judged,
     ...(limited ? { limited } : {}),
@@ -194,4 +204,5 @@ if (left > 0) {
       : `another could have gone past $${budget.toFixed(2)}`;
   console.error(`${left} runs were left out: ${reason}.`);
 }
+ledger?.close();
 process.exit(exitCodeOf(done, left));

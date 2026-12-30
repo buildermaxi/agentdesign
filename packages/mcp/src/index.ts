@@ -170,7 +170,6 @@ export {
   type TransactionMode,
   type ToolError,
   type ToolNeed,
-  isReadTool,
   TOOLS,
   VISUAL_CHECKS,
   type ToolServices,

@@ -32,7 +32,7 @@ right call and records each one with its time.
 **Cost:** about $0.25 a run at list price, taken from the plan or the key `claude` uses. An agent still working at $2 has
 failed. A run is counted for $3 while it goes, what it may cost at most, and starts only if that fits in `--budget` ($10) and in
 what `--total` leaves: neither is ever passed. One that did not say what it spent stays at its most, also when the command was
-interrupted. One sample of each of the first nine cases came to $2.31 and $2.27; a run lasts 10 to 71 seconds, and three go at a
+interrupted. One command at a time has a ledger. One sample of each of the first nine cases came to $2.31 and $2.27; a run lasts 10 to 71 seconds, and three go at a
 time (`claude-opus-5-6`, 2026-12-28).
 
 **Results:** `runs/<time>/` (not in git) holds `summary.txt`, `results.jsonl` and each run's transcript. Exit code 0:
@@ -43,8 +43,8 @@ a failure before you change a text: the check may be what is wrong. What was not
 - `infrastructure`: Claude Code, a server or the scene failed.
 - `scene`: the agent did well, but never came to what the case is about, so it proves nothing.
 
-**Before and after:** `--baseline` compares two runs of the same model, effort, Claude Code and fixture (the prompt, the designs, the
-scene and the check of a case), and says which one differs when they are not comparable. Two samples of a case show a
+**Before and after:** `--baseline` compares two runs of the same model, effort, Claude Code, number of samples and fixture (the prompt, the designs,
+the scene and the check of a case), all judged, and says what differs when they are not comparable. Two samples of a case show a
 text that breaks it, not one that makes it a little better or worse.
 
 **First read (#32):** each sample has the first call that told the agent something of a design, by the product's own rule

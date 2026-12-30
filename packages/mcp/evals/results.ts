@@ -10,6 +10,8 @@ export type Conditions = {
   client: string;
   /** Of the prompt, the designs, the scene and the check of the case (`fingerprint`). */
   fixture: string;
+  /** How many samples were asked for; a third of two that disagree is not. */
+  samples: number;
 };
 
 /** One sample of a case, a line of `results.jsonl`. */
@@ -106,7 +108,7 @@ export function summarize(samples: readonly Sample[], baseline: readonly Sample[
   ].join("\n");
 }
 
-const CONDITIONS = ["model", "effort", "client", "fixture"] as const;
+const CONDITIONS = ["model", "effort", "client", "fixture", "samples"] as const;
 
 /** What an earlier run of the case says beside this one, or what makes the two incomparable. */
 function comparison(own: readonly Sample[], earlier: readonly Sample[]): string {
@@ -115,6 +117,11 @@ function comparison(own: readonly Sample[], earlier: readonly Sample[]): string 
   const differs = CONDITIONS.filter((name) => values(own, name) !== values(earlier, name));
   if (differs.length > 0)
     return `not comparable with the earlier run: another ${differs.join(", ")}`;
-  const judged = earlier.filter(({ problems }) => problems !== undefined);
+  const judgedOf = (samples: readonly Sample[]) =>
+    samples.filter(({ problems }) => problems !== undefined);
+  const judged = judgedOf(earlier);
+  // Fewer than were asked for: some were not judged, or never ran.
+  const short = [own, earlier].some((samples) => judgedOf(samples).length < samples[0]!.samples);
+  if (short) return "not comparable with the earlier run: samples were not judged, or did not run";
   return `was ${verdictOf(earlier)}, ${judged.length - failed(judged).length}/${judged.length} passed`;
 }
