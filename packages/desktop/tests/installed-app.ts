@@ -125,7 +125,15 @@ if (used !== undefined) {
   process.exit(2);
 }
 const at = await mkdtemp(join(tmpdir(), "agentdesign-image-"));
-must("hdiutil", "attach", image, "-readonly", "-nobrowse", "-mountpoint", at);
+const attach = ["hdiutil", "attach", image, "-readonly", "-nobrowse", "-mountpoint", at];
+await until("The opening of the image", () => {
+  const { ok, text } = output(...attach);
+  // macOS may still be at work on an image that was just made. Anything else is the image's fault.
+  if (!ok && !/temporarily unavailable|resource busy/i.test(text)) {
+    throw new Error(`The image does not open: ${text}`);
+  }
+  return ok || undefined;
+});
 try {
   const app = join(at, "AgentDesign.app");
   must("codesign", "--verify", "--deep", "--strict", app);
