@@ -213,6 +213,13 @@ export async function placesTogether(
     const asked = await agent.call("get_tree", { file: path });
     assert(JSON.stringify(asked).includes('"isError":true'), "a design of the server", asked);
     await showTab(page, mine);
+    // The window tells its server by a way of its own: a call made at once, as no person can, may come first.
+    await waitFor("its server to know the design in front", async () => {
+      const told = output<{ tabs: { path: string; active: boolean }[] }>(
+        await agent.call("get_document_info"),
+      );
+      return told.tabs.some((tab) => tab.path === file && tab.active) ? true : undefined;
+    });
     const now = output<{ file: string }>(await agent.call("get_selection"));
     assertEqual(now.file, file, "the design in front, once it is one of this machine");
   });
