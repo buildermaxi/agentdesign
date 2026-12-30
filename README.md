@@ -1,17 +1,32 @@
-# agentdesign
+<p align="center">
+  <img src="packages/desktop/assets/icon.svg" alt="" width="96" height="96">
+</p>
 
-agentdesign is a design tool for your coding agent. Ask Claude Code, Codex or Cursor for a screen, and it draws it on a canvas
-in front of you. You watch, leave a comment where something is off, and change by hand what you like.
+<h1 align="center">agentdesign</h1>
+
+<p align="center">Agents first design tool</p>
+
+<p align="center">
+  <a href="#connect-your-agent">Connect your agent</a> ·
+  <a href="docs/mcp.md">What agents can do</a> ·
+  <a href="docs/remote-access.md">On a server</a> ·
+  <a href="#where-the-rest-is">Docs</a>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.webp">
+    <img src="docs/images/app-light.webp" alt="The agentdesign window. Three phone screens of a sea swimming app are on the canvas, and one is marked “claude-code is editing”. On the right, a person's comment on a button, and the agent's answer that it made the change.">
+  </picture>
+</p>
+
+<p align="center"><em>A person left a comment on the yellow button. The agent made the change, and answered with a question.</em></p>
+
+Ask Claude Code, Codex or Cursor for a screen, and it draws it on a canvas in front of you. You watch, leave a comment where
+something is off, and change by hand what you like.
 
 The agent works through [MCP](https://modelcontextprotocol.io), the usual way for an agent to use another program. What it makes is
 HTML with its styles written inline, kept in a file on your computer.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.webp">
-  <img src="docs/images/app-light.webp" alt="The agentdesign window. Three phone screens of a sea swimming app are on the canvas, and one is marked “claude-code is editing”. On the right, a person's comment on a button, and the agent's answer that it made the change.">
-</picture>
-
-*A person left a comment on the yellow button. The agent made the change, and answered with a question.*
 
 ## What makes it different
 
