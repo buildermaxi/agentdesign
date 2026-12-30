@@ -7,10 +7,10 @@ import { createSession, openDocument, SCHEMA_VERSION } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { freePort } from "../../../scripts/free-port.ts";
 import { startProxy } from "../../../scripts/proxy.ts";
 import { type AccessStore, openAccessStore } from "../src/access-store.ts";
 import { installedCommand } from "../src/installed-command.ts";
@@ -61,14 +61,6 @@ afterEach(async () => {
 async function install(version: string): Promise<void> {
   await fs.mkdir(join(home, "versions", version), { recursive: true });
   await fs.writeFile(join(home, "versions", version, "VERSION"), `${version}\n`);
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
-  const { port: free } = probe.address() as { port: number };
-  await new Promise((resolve) => probe.close(resolve));
-  return free;
 }
 
 function store<T>(use: (opened: AccessStore) => T): T {

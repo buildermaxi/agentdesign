@@ -13,13 +13,12 @@
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { createServer } from "node:net";
-import type { AddressInfo } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { build } from "./build.ts";
 import { electronCommand } from "./electron.ts";
+import { freePort } from "./free-port.ts";
 
 const USAGE = "Usage: bun run dev:fixture [<file>] [--replay] [--pause] [--remote] [--keep]";
 
@@ -130,14 +129,6 @@ async function startApp(folder: string, switches: readonly string[]) {
       );
     },
   };
-}
-
-async function freePort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((done) => probe.listen(0, "127.0.0.1", done));
-  const { port } = probe.address() as AddressInfo;
-  await new Promise((done) => probe.close(done));
-  return port;
 }
 
 /** Asks whether to keep the scene; kept when no one can answer. */
