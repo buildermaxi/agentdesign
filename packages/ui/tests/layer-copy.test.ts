@@ -45,13 +45,17 @@ function dispatch(e: Editor, type: "copy" | "cut" | "paste", clipboard: Clipboar
   return event.defaultPrevented;
 }
 
+type Machine = ReturnType<typeof machine>;
 /** What the main process is to these pages: one clipboard, and the copies still being read. */
 function machine(...editors: Editor[]) {
   const clipboard: Clipboard = {};
+  let keeps = false;
   const copies = createCopies<Editor>({
     read: async () => clipboard["text/html"] ?? "",
-    write: async (html, text) =>
-      void Object.assign(clipboard, html === "" ? {} : { "text/html": html, "text/plain": text }),
+    async write(html, text) {
+      if (keeps) throw new Error("NotAllowedError");
+      Object.assign(clipboard, { "text/html": html, "text/plain": text });
+    },
   });
   const heard = new Map<Editor, number>(editors.map((e) => [e, 0]));
   /** The images each library was given. */
@@ -65,8 +69,13 @@ function machine(...editors: Editor[]) {
       for (const e of editors) {
         for (const one of e.sent.slice(heard.get(e))) {
           quiet = 0;
-          if (one.type === "layers-copying") copies.began(one.copy, e);
-          if (one.type === "layers-copied") void copies.finished(one.copy, one.html, one.text);
+          if (one.type === "layers-copying") copies.began(one.copy, e, one.reads);
+          if (one.type === "layers-copied") {
+            const { copy, html, text } = one;
+            void copies
+              .finished(copy, html, text)
+              .then((outcome) => e.deliver({ type: "layers-written", copy, outcome }));
+          }
           if (one.type === "layers-wait") {
             void copies
               .whole(one.copy)
@@ -95,6 +104,8 @@ function machine(...editors: Editor[]) {
     added,
     run,
     refuse: (why: string) => (refusal = why),
+    /** From now on, the clipboard takes nothing a page did not put there in its event. */
+    lock: () => (keeps = true),
     close: (e: Editor) => copies.gone(e),
     copy: (e: Editor) => act(e, "copy"),
     cut: (e: Editor) => act(e, "cut"),
@@ -243,6 +254,20 @@ test("who may only read copies, and neither cuts nor pastes", async () => {
   expect(documentOf(e)).toEqual(before);
 });
 
+/** What is said of a cut that leaves its layers where they are. */
+const kept = async (options: Parameters<typeof editorOn>[1], during?: (m: Machine) => void) => {
+  const e = editorOn({}, options);
+  const m = machine(e);
+  photo(e);
+  selectCard(e);
+  const saves = e.saves();
+  during?.(m);
+  await m.cut(e);
+  expect(e.saves()).toBe(saves);
+  expect(e.childNames("A")).toEqual(["Card"]);
+  return message(e);
+};
+
 describe("the images of copied layers", () => {
   test("are read as they are copied, and added where they are pasted", async () => {
     const read: string[] = [];
@@ -382,6 +407,119 @@ describe("the images of copied layers", () => {
     expect(e.childNames("A")).toEqual([]);
   });
 
+  test("of a cut that were not all copied keep the layers where they are", async () => {
+    expect(await kept({ readImage: async () => null })).toEqual({
+      title: "The layers were copied, not cut",
+      lines: ["The image of “Photo”: it could not be read where it was copied from."],
+    });
+    const big = new Uint8Array(MAX_COPIED_BYTES + 1);
+    expect((await kept({ readImage: async () => big }))?.title).toBe(
+      "The layers were copied, not cut",
+    );
+    const locked = await kept({ readImage: async () => PNG_BYTES }, (m) => m.lock());
+    expect(locked?.title).toBe("The layers were copied, not cut");
+    expect(locked?.lines.join()).toContain("The clipboard did not take their images");
+  });
+
+  test("of a cut that were nowhere to be read go with their layers", async () => {
+    const e = editorOn({}, { readImage: async () => "absent" });
+    const m = machine(e);
+    photo(e);
+    selectCard(e);
+    await m.cut(e);
+    expect(e.childNames("A")).toEqual([]);
+    expect(message(e)).toEqual({
+      title: "Some images are not in the copy",
+      lines: ["The image of “Photo”: it is not in the library of the design it was copied from."],
+    });
+  });
+
+  test("of a cut whose layers someone else changed meanwhile keep them, with the change", async () => {
+    const reading = Promise.withResolvers<Uint8Array | null>();
+    const e = editorOn({}, { readImage: () => reading.promise });
+    const m = machine(e);
+    photo(e);
+    selectCard(e);
+    await m.cut(e);
+    e.run("insertHtml", { parent: e.ids.Card, html: "<p>Just written</p>" });
+    reading.resolve(PNG_BYTES);
+    await m.run();
+    expect(e.childNames("A")).toEqual(["Card"]);
+    expect(e.childNames("Card")).toHaveLength(3);
+    expect(message(e)?.title).toBe("The layers were copied, not cut");
+    expect(message(e)?.lines.join()).toContain("They changed while their images were read");
+  });
+
+  test("are added when the design names them and its library lacks them", async () => {
+    const from = editorOn({}, { readImage: async () => PNG_BYTES });
+    const to = editorOn();
+    const m = machine(from, to);
+    photo(from);
+    // Its own place is empty too.
+    photo(to);
+    selectCard(from);
+    await m.copy(from);
+    await m.paste(to);
+    expect(m.added).toEqual([PNG_BYTES]);
+    expect(message(to)).toBeNull();
+  });
+
+  test("lost by one paste are still said once another one is done", async () => {
+    const from = editorOn();
+    const to = editorOn({}, { installed: (family) => family !== "Rare" });
+    const m = machine(from, to);
+    from.run("insertHtml", {
+      parent: from.ids.Card,
+      html: `<p style="font-family: Rare, serif">Hello</p>`,
+    });
+    selectCard(from);
+    await m.copy(from);
+    await m.paste(to);
+    // Before the font had the time to come.
+    const plain = editorOn();
+    const n = machine(plain, to);
+    selectCard(plain);
+    await n.copy(plain);
+    await n.paste(to);
+    for (let waited = 0; waited <= FONT_WAIT_MS; waited += 250) {
+      to.advance(250);
+      // oxlint-disable-next-line no-await-in-loop -- one look after the other
+      await settle();
+    }
+    expect(message(to)?.lines.join()).toContain("The font “Rare” is not on this computer");
+    // Over, it goes with the next paste.
+    await n.paste(to);
+    expect(message(to)).toBeNull();
+  });
+
+  test("of a cut whose copy was replaced meanwhile keep the layers, pressed twice it is one cut", async () => {
+    const reading = Promise.withResolvers<Uint8Array | null>();
+    const e = editorOn({}, { readImage: () => reading.promise });
+    const m = machine(e);
+    photo(e);
+    selectCard(e);
+    await m.cut(e);
+    m.clipboard["text/html"] = "<p>another program's</p>";
+    reading.resolve(PNG_BYTES);
+    await m.run();
+    expect(e.childNames("A")).toEqual(["Card"]);
+    expect(message(e)?.title).toBe("The layers were not cut");
+
+    const again = Promise.withResolvers<Uint8Array | null>();
+    const twice = editorOn({}, { readImage: () => again.promise });
+    const n = machine(twice);
+    photo(twice);
+    selectCard(twice);
+    const saves = twice.saves();
+    await n.cut(twice);
+    await n.cut(twice);
+    again.resolve(PNG_BYTES);
+    await n.run();
+    expect(twice.childNames("A")).toEqual([]);
+    expect(twice.saves()).toBe(saves + 1);
+    expect(message(twice)).toBeNull();
+  });
+
   test("a copy made since is never replaced by one that took longer", async () => {
     const reading = Promise.withResolvers<Uint8Array | null>();
     const e = editorOn({}, { readImage: () => reading.promise });
@@ -454,6 +592,23 @@ describe("what copied layers use of their design", () => {
     }
     expect(message(to)?.lines.join()).toContain("The font “Rare” is not on this computer");
   });
+});
+
+test("more than a paste reads is neither copied nor cut, and that is said", async () => {
+  const e = editorOn();
+  const m = machine(e);
+  const images = Array.from({ length: 5001 }, (_, i) => i.toString(16).padStart(64, "0"));
+  e.run("insertHtml", {
+    parent: e.ids.Card,
+    html: images.map((hash) => `<img alt="" src="asset://${hash}">`).join(""),
+  });
+  selectCard(e);
+  expect(await m.copy(e)).toBe(false);
+  expect(message(e)?.title).toBe("Nothing was copied");
+  expect(await m.cut(e)).toBe(false);
+  expect(message(e)?.title).toBe("Nothing was cut");
+  expect(m.clipboard).toEqual({});
+  expect(e.childNames("A")).toEqual(["Card"]);
 });
 
 test("a clipboard that was changed by someone else is said to be unreadable, and pastes nothing", async () => {

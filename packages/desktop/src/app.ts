@@ -497,11 +497,13 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if (page === keysPage()) menu?.setAvailable(page.available);
         return;
       case "layers-copying":
-        return copies.began(message.copy, page);
+        return copies.began(message.copy, page, message.reads);
       case "layers-copied":
-        return void copies.finished(message.copy, message.html, message.text).then((ok) => {
-          if (!ok) page.channel.send({ type: "status", message: NO_IMAGES_COPIED });
-        });
+        return void copies
+          .finished(message.copy, message.html, message.text)
+          .then((outcome) =>
+            page.channel.send({ type: "layers-written", copy: message.copy, outcome }),
+          );
       case "layers-wait":
         return void copies
           .whole(message.copy)
@@ -1757,9 +1759,6 @@ const menuFor = ({ link }: Place) => JSON.stringify(link.now?.agents ?? null);
 function windowColor(): string {
   return nativeTheme.shouldUseDarkColors ? WINDOW_COLORS.dark : WINDOW_COLORS.light;
 }
-
-const NO_IMAGES_COPIED =
-  "The clipboard did not take the images of the layers: they are copied without them. Copy them again.";
 
 /**
  * Keeps a page of the renderer on its own files: it never navigates, opens no window, and is

@@ -9,6 +9,7 @@ import {
 } from "@opendesign/core";
 import type { Rect } from "../src/camera.ts";
 import { type Renderer, startRenderer } from "../src/app.ts";
+import type { ReadImage } from "../src/layer-copy.ts";
 import { EMPTY_METRICS, type NodeMetrics } from "../src/metrics.ts";
 import { manualTimers, page, settle } from "./helpers.ts";
 import { type Asked, localHost } from "./local-host.ts";
@@ -32,7 +33,7 @@ export function editorOn(
     /** While `away`, the server answers nothing about the changes; `readOnly`, the person may only look. */
     link?: { away: boolean; readOnly?: boolean };
     /** Gives the bytes of an image of the design, to copy it: none does by default. */
-    readImage?: (address: string) => Promise<Uint8Array | null>;
+    readImage?: (address: string) => Promise<ReadImage>;
     /** Whether the computer has a font: all of them by default. */
     installed?: (family: string) => boolean;
   } = {},

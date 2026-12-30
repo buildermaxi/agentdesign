@@ -52,6 +52,8 @@ export const IMAGE_LACKS = [
   "reading",
   /** Where it was copied from did not give it. */
   "unread",
+  /** The library of where it was copied from does not have it. */
+  "absent",
   /** The copy would hold more than `MAX_COPIED_BYTES`. */
   "too-large",
 ] as const;
@@ -61,7 +63,7 @@ export type ImageLack = (typeof IMAGE_LACKS)[number];
 export const MAX_COPIED_BYTES = 32 * 1024 * 1024;
 /** The longest text read as a copy: that many bytes in base64, and layers longer than any edit. */
 export const MAX_COPIED_LENGTH = 64 * 1024 * 1024;
-const MAX_COPIED_IMAGES = 1000;
+const MAX_COPIED_IMAGES = 5000;
 const MAX_COPIED_TOKENS = 5000;
 
 /** The ID of a copy: `readCopiedLayers` takes no other. */
@@ -153,6 +155,12 @@ export function writeCopiedLayers(copied: CopiedLayers, text: string): string {
   const shown = escapeText(text).replaceAll("\n", "<br>");
   return `<meta charset="utf-8"><div ${ATTRIBUTE}="${held}">${shown}</div>`;
 }
+
+/** Whether a paste would read `copied`, written as `html`: not past the limits of `readCopiedLayers`. */
+export const isReadable = ({ tokens, images }: CopiedLayers, html: string): boolean =>
+  images.size <= MAX_COPIED_IMAGES &&
+  tokens.size <= MAX_COPIED_TOKENS &&
+  html.length <= MAX_COPIED_LENGTH;
 
 /**
  * The layers in the clipboard's `html`. `none`: it holds none. `unreadable`: it says that it does, and
@@ -323,15 +331,22 @@ export type CopyBoard = {
   write(html: string, text: string): Promise<void>;
 };
 
+/** `replaced`: something else was copied since. `failed`: the clipboard did not take it. */
+export const COPY_OUTCOMES = ["written", "replaced", "failed"] as const;
+/** What became of a copy that was finished. */
+export type CopyOutcome = (typeof COPY_OUTCOMES)[number];
+
 /** The copies whose images are still being read, for every page there is. */
 export type Copies<Owner> = {
-  /** `owner` put copy `id` on the clipboard, and reads its images. */
-  began(id: string, owner: Owner): void;
+  /** `owner` put copy `id` on the clipboard. `reads`: it reads its images, and `finished` follows. */
+  began(id: string, owner: Owner, reads: boolean): void;
+  /** Something that is no copy of layers was copied: none of those takes its place. */
+  other(): void;
   /**
    * All of copy `id` was read: it goes on the clipboard in place of its first version, unless something
-   * else was copied since. False when it could not be put there.
+   * else was copied since.
    */
-  finished(id: string, html: string, text: string): Promise<boolean>;
+  finished(id: string, html: string, text: string): Promise<CopyOutcome>;
   /** Copy `id` once it is whole; `null` when it never will be. */
   whole(id: string): Promise<string | null>;
   /** `owner` went: it reads nothing more. */
@@ -353,33 +368,38 @@ export function createCopies<Owner>(board: CopyBoard): Copies<Owner> {
   /** The last one, when the clipboard may not have it: a paste of its first version finds it here. */
   let kept: { id: string; html: string } | null = null;
   return {
-    began(id, owner) {
+    began(id, owner, reads) {
       newest = id;
       kept = null;
+      if (!reads) return;
       const { promise: done, resolve: end } = Promise.withResolvers<string | null>();
       reading.set(id, { owner, done, end });
     },
+    other() {
+      newest = null;
+      kept = null;
+    },
     async finished(id, html, text) {
       const one = reading.get(id);
-      if (one === undefined) return true;
+      if (one === undefined) return "replaced";
       reading.delete(id);
       one.end(html);
-      // Something else was copied in another page meanwhile.
-      if (id !== newest) return true;
+      // In another page, or in this one.
+      if (id !== newest) return "replaced";
       kept = { id, html };
       try {
         const now = await board.read();
-        if (newest !== id) return true;
+        if (newest !== id) return "replaced";
         if (now !== null && copyIn(now, id) === undefined) {
           kept = null;
-          return true;
+          return "replaced";
         }
         await board.write(html, text);
         // Where it can be read again, it need not be held twice.
         if (now !== null && newest === id) kept = null;
-        return true;
+        return "written";
       } catch {
-        return false;
+        return "failed";
       }
     },
     async whole(id) {

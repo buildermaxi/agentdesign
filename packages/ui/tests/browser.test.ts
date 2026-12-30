@@ -57,7 +57,9 @@ function design(text: string): Host {
 const measure: Measure = (_layer, elements) =>
   new Map(
     [...elements].flatMap(([id, element]) => {
-      const box = { div: [0, 0, 100, 100], p: [10, 10, 50, 20] }[element.localName];
+      const box = { div: [0, 0, 100, 100], p: [10, 10, 50, 20], section: [60, 60, 40, 40] }[
+        element.localName
+      ];
       if (box === undefined) return [];
       const [x, y, width, height] = box as [number, number, number, number];
       return [[id, { x, y, width, height }] as const];
@@ -1159,10 +1161,40 @@ describe("a design the page may change", () => {
     await settle();
     v.key("a", { ctrlKey: true });
     const clipboard: Record<string, string> = {};
+    /** Selects what is deepest at a point of the canvas. */
+    const press = (x: number, y: number) => {
+      // A press inside what is selected would stay on it.
+      if (x < 300) press(300, 300);
+      for (const type of ["pointerdown", "pointerup"]) {
+        v.query(".od-viewport")!.dispatchEvent(
+          new v.window.PointerEvent(type, {
+            pointerId: 1,
+            button: 0,
+            clientX: x,
+            clientY: y,
+            ctrlKey: x < 300,
+            bubbles: true,
+          }) as unknown as Event,
+        );
+      }
+    };
     return {
       v,
       clipboard,
-      async send(type: "copy" | "paste", files: File[] = []) {
+      press,
+      /** Opens another design, which the page may change. */
+      async show(name: string) {
+        v.window.location.hash = `#${encodeURIComponent(path(name))}`;
+        v.window.dispatchEvent(new v.window.Event("hashchange"));
+        v.link(name).read();
+        v.link(name).edits("self");
+        await settle();
+      },
+      selectText() {
+        press(20, 15);
+        expect(v.link("card").selected).toEqual([v.designs.card!.text]);
+      },
+      async send(type: "copy" | "cut" | "paste", files: File[] = []) {
         const event = new v.window.Event(type, { bubbles: true, cancelable: true });
         const clipboardData = {
           files,
@@ -1170,7 +1202,7 @@ describe("a design the page may change", () => {
           setData: (kind: string, text: string) => (clipboard[kind] = text),
         };
         Object.defineProperty(event, "clipboardData", { value: clipboardData });
-        v.window.document.body.dispatchEvent(event);
+        (v.window.document.activeElement ?? v.window.document.body).dispatchEvent(event);
         await settle();
       },
     };
@@ -1194,7 +1226,7 @@ describe("a design the page may change", () => {
     expect(typeof whole === "object" && whole.images.get(HASH)).toEqual({ data: "AQID" });
     // Nothing of where it was read.
     expect(decodeURIComponent(written[0]!)).not.toContain("/sync/");
-    expect(c.v.status()).toBeNull();
+    expect(c.v.query(".od-message-box")).toBeNull();
   });
 
   test("a clipboard the browser keeps from the page is said, and a paste here has all of it", async () => {
@@ -1203,14 +1235,102 @@ describe("a design the page may change", () => {
       writeClipboard: () => Promise.reject(new Error("NotAllowedError")),
     });
     await c.send("copy");
-    expect(c.v.status()).toContain("copied without their images");
+    expect(c.v.query(".od-message-box")!.textContent).toContain("did not take their images");
     const [before] = c.v.texts();
     await c.send("paste");
     // No image loads here: the size of this one is waited for, then done without.
-    c.v.clock.advance(20_000);
-    await settle();
+    for (let looks = 0; looks < 2; looks++) {
+      c.v.clock.advance(20_000);
+      // oxlint-disable-next-line no-await-in-loop -- whether it shows, then its size
+      await settle();
+    }
     expect(c.v.texts()).toEqual([before!, before!]);
   });
+
+  test.each(["open", "closed"])(
+    "a cut whose images come while another design shows, its own still %s",
+    async (own) => {
+      const reading = Promise.withResolvers<Uint8Array | null>();
+      const c = await copying({
+        readImage: () => reading.promise,
+        writeClipboard: async () => undefined,
+      });
+      const { v } = c;
+      await c.send("cut");
+      await c.show("other");
+      if (own === "closed") v.link("card").client.close();
+      reading.resolve(new Uint8Array([1, 2, 3]));
+      await settle();
+      expect(v.texts()).toEqual(["Other"]);
+      expect(v.link("other").asks).toEqual([]);
+      const said = v.query(".od-message-box")?.textContent;
+      if (own === "closed") {
+        expect(v.link("card").asks).toEqual([]);
+        expect(said).toContain("The layers were copied, not cut");
+        expect(said).toContain("Their design was closed");
+        return;
+      }
+      expect(v.link("card").asks).toEqual(["deleteNodes"]);
+      expect(said).toBeUndefined();
+      await v.click(tabOf("card"));
+      expect(v.texts()).toEqual([]);
+    },
+  );
+
+  test("layers of another design with the same IDs are not those copied: a paste goes inside", async () => {
+    const c = await copying({});
+    const { v } = c;
+    const made = ["card", "other"].map((name) => {
+      const { output } = v.designs[name]!.execute("createNode", {
+        parent: v.designs[name]!.board,
+        type: "Frame",
+        tag: "section",
+      });
+      return output.nodeId!;
+    });
+    // Two designs made of one file.
+    expect(made[0]).toBe(made[1]!);
+    v.link("card").read();
+    await settle();
+    c.press(80, 80);
+    expect(v.link("card").selected).toEqual([made[0]!]);
+    await c.send("copy");
+    await c.show("other");
+    c.press(80, 80);
+    expect(v.link("other").selected).toEqual([made[0]!]);
+    await c.send("paste");
+    expect(v.container.querySelectorAll(".od-canvas section section")).toHaveLength(1);
+  });
+
+  test.each(["layers with no image", "a text of a field"])(
+    "%s copied while the images of a copy are read are not replaced by it",
+    async (since) => {
+      const reading = Promise.withResolvers<Uint8Array | null>();
+      const written: string[] = [];
+      const c = await copying({
+        readImage: () => reading.promise,
+        writeClipboard: async (html) => void written.push(html),
+      });
+      await c.send("copy");
+      if (since === "layers with no image") {
+        // The text of the board: a click goes into the board, then to it.
+        c.selectText();
+        await c.send("copy");
+        const second = readCopiedLayers(c.clipboard["text/html"]);
+        expect(typeof second === "object" && second.images.size).toBe(0);
+      } else {
+        const field = c.v.query<HTMLInputElement>('.od-panel[data-side="right"] input')!;
+        field.focus();
+        field.value ||= "12";
+        field.select();
+        await c.send("copy");
+      }
+      reading.resolve(new Uint8Array([1, 2, 3]));
+      await settle();
+      expect(written).toEqual([]);
+      expect(c.v.query(".od-message-box")).toBeNull();
+    },
+  );
 
   test("an image pasted goes to a server that takes it", async () => {
     const sent: Uint8Array[] = [];

@@ -66,14 +66,15 @@ export function missingFonts(
 /** The layers that show each of the images `hashes`, by hash, as a person reads them; `""` for none. */
 export function imageUsers(doc: Document, hashes: readonly string[]): Map<string, string> {
   if (hashes.length === 0) return new Map();
-  const users = new Map<string, NodeId[]>(hashes.map((hash) => [hash, []]));
+  const users = new Map<string, Set<NodeId>>(hashes.map((hash) => [hash, new Set()]));
   for (const [id, node] of Object.entries(doc.nodes)) {
     const shown = [node.type === "Image" ? node.src : "", ...Object.values(node.styles)].join(" ");
-    if (!shown.includes("asset://")) continue;
-    for (const [hash, ids] of users) if (shown.includes(hash)) ids.push(id);
+    for (const [, hash = ""] of shown.matchAll(ASSET)) users.get(hash)?.add(id);
   }
-  return new Map([...users].map(([hash, ids]) => [hash, namesOf(doc, ids)]));
+  return new Map([...users].map(([hash, ids]) => [hash, namesOf(doc, [...ids])]));
 }
+
+const ASSET = /asset:\/\/([0-9a-f]{64})/g;
 
 function namesOf(doc: Document, ids: readonly NodeId[]): string {
   const names = [...new Set(ids.map((id) => `“${nodeNameIn(doc, id)}”`))];

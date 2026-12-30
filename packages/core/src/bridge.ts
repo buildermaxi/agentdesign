@@ -13,7 +13,7 @@ import {
   readAppSettings,
 } from "./app-settings.ts";
 import { isAssetReference } from "./asset-reference.ts";
-import { COPY_ID, MAX_COPIED_LENGTH } from "./copied-layers.ts";
+import { COPY_ID, COPY_OUTCOMES, type CopyOutcome, MAX_COPIED_LENGTH } from "./copied-layers.ts";
 import {
   type ExportOutcome,
   type ExportRequest,
@@ -211,6 +211,8 @@ export type MainMessage =
   | { type: "agents"; report: AgentsReport | null; focus: boolean }
   /** The answer to the renderer's `layers-wait` of the same `id`: `null` when it never will be whole. */
   | { type: "layers-whole"; id: number; html: string | null }
+  /** The answer to the renderer's `layers-copied` of the same copy. */
+  | { type: "layers-written"; copy: string; outcome: CopyOutcome }
   /** The answer to a `copy-snippet`: whether the snippet is in the clipboard. */
   | { type: "snippet-copied"; client: AgentClient; form: SetupText; ok: boolean }
   /**
@@ -277,11 +279,14 @@ export type RendererMessage =
    */
   | { type: "resolve-images"; id: number; sources: string[] }
   /**
-   * The page put layers on the clipboard (#118) and reads their images: the copy `copy` is whole once
-   * `layers-copied` says so, wherever the person is by then.
+   * The page put layers on the clipboard (#118). `reads`: it reads their images, and the copy `copy` is
+   * whole once `layers-copied` says so, wherever the person is by then.
    */
-  | { type: "layers-copying"; copy: string }
-  /** The whole copy, for the main process to put on the clipboard: its HTML and its text. */
+  | { type: "layers-copying"; copy: string; reads: boolean }
+  /**
+   * The whole copy, for the main process to put on the clipboard: its HTML and its text. Answered by
+   * `layers-written`.
+   */
   | { type: "layers-copied"; copy: string; html: string; text: string }
   /** The human pasted a copy that was not whole yet: it is waited for. Answered by `layers-whole`. */
   | { type: "layers-wait"; id: number; copy: string }
@@ -665,6 +670,16 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       }
       return valid({ type: "layers-whole", id, html });
     }
+    case "layers-written": {
+      const shape = exactKeys(fields, ["type", "copy", "outcome"]);
+      if (shape !== undefined) return shape;
+      const { copy } = fields;
+      const outcome = COPY_OUTCOMES.find((one) => one === fields.outcome);
+      if (!isCopyId(copy) || outcome === undefined) {
+        return invalid("layers-written: not a copy's ID and what became of it.");
+      }
+      return valid({ type: "layers-written", copy, outcome });
+    }
     case "image-chosen": {
       const shape = exactKeys(fields, ["type", "id", "result"]);
       if (shape !== undefined) return shape;
@@ -792,10 +807,13 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       return valid({ type: "resolve-images", id: fields.id, sources });
     }
     case "layers-copying": {
-      const shape = exactKeys(fields, ["type", "copy"]);
+      const shape = exactKeys(fields, ["type", "copy", "reads"]);
       if (shape !== undefined) return shape;
-      if (!isCopyId(fields.copy)) return invalid("layers-copying: `copy` is not a copy's ID.");
-      return valid({ type: "layers-copying", copy: fields.copy });
+      const { copy, reads } = fields;
+      if (!isCopyId(copy) || typeof reads !== "boolean") {
+        return invalid("layers-copying: not a copy's ID and whether its images are read.");
+      }
+      return valid({ type: "layers-copying", copy, reads });
     }
     case "layers-copied": {
       const shape = exactKeys(fields, ["type", "copy", "html", "text"]);

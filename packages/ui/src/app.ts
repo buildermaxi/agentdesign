@@ -12,6 +12,7 @@ import {
   type ChosenImage,
   type CommandName,
   type CommandOutput,
+  type CopyOutcome,
   type CodeAnswer,
   type CommentId,
   type ExecuteResult,
@@ -63,7 +64,7 @@ import { ExportDialog, type ExportTried, exportedNodes } from "./export-dialog.t
 import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
-import { type Copier, createCopier } from "./layer-copy.ts";
+import { type Copier, createCopier, type ReadImage } from "./layer-copy.ts";
 import { familyCheck, installedProbe } from "./missing-resources.ts";
 import { type Actions, createActions } from "./actions.ts";
 import { computed, effect, type ReadonlySignal, type Signal, signal } from "@preact/signals";
@@ -149,7 +150,7 @@ export type RendererOptions = {
   /** Where images and fonts load from; the server's address for what needs no document by default. */
   resources?: ResourceUrls;
   /** Reads the bytes of an image at its address (`resources`): over the page's network by default. */
-  readImage?: (address: string) => Promise<Uint8Array | null>;
+  readImage?: (address: string) => Promise<ReadImage>;
   /** Whether this computer has a font family: told by the width of a text by default. */
   installed?: (family: string) => boolean;
   /** Called after the canvas's selection changed, with the new one. */
@@ -1268,6 +1269,9 @@ export function startRenderer(options: RendererOptions): Renderer {
   const awaited = new Map<number, (html: string | null) => void>();
   let awaitedId = 0;
 
+  /** The whole copies given to the main process, until it says what became of each (`layers-written`). */
+  const written = new Map<string, (outcome: CopyOutcome) => void>();
+
   const copier: Copier = createCopier({
     target: () => open,
     imageReader(hash) {
@@ -1276,8 +1280,17 @@ export function startRenderer(options: RendererOptions): Renderer {
         ? () => readImage(address)
         : () => options.readImage!(address);
     },
-    began: (copy) => bridge.send({ type: "layers-copying", copy }),
-    whole: (copy, html, text) => bridge.send({ type: "layers-copied", copy, html, text }),
+    began: (copy, reads) => bridge.send({ type: "layers-copying", copy, reads }),
+    whole: (copy, html, text) =>
+      new Promise((resolve) => {
+        written.set(copy, resolve);
+        bridge.send({ type: "layers-copied", copy, html, text });
+      }),
+    deleteAway(session, nodeIds) {
+      const run = session.execute("deleteNodes", { nodeIds }, { author: HUMAN, time: now() });
+      if (!run.ok) return { ok: false, reason: run.reason, message: run.message };
+      return { ok: true, output: run.output };
+    },
     say: (message) => (canvasMessage.value = message),
     timers,
   });
@@ -1983,6 +1996,12 @@ export function startRenderer(options: RendererOptions): Renderer {
         resolve?.(message.html);
         return;
       }
+      case "layers-written": {
+        const resolve = written.get(message.copy);
+        written.delete(message.copy);
+        resolve?.(message.outcome);
+        return;
+      }
       case "images-resolved": {
         const resolve = resolving.get(message.id);
         resolving.delete(message.id);
@@ -2129,12 +2148,13 @@ export function startRenderer(options: RendererOptions): Renderer {
 /** How long an image to copy is waited for. */
 const READ_IMAGE_MS = 20_000;
 
-async function readImage(address: string): Promise<Uint8Array | null> {
+async function readImage(address: string): Promise<ReadImage> {
   if (address === "") return null;
   const answer = await fetch(address, {
     redirect: "error",
     signal: AbortSignal.timeout(READ_IMAGE_MS),
   });
+  if (answer.status === 404) return "absent";
   return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null;
 }
 

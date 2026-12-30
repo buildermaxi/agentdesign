@@ -2,28 +2,41 @@ import {
   type CopiedImage,
   type CopiedLayers,
   copyLayers,
+  type CopyOutcome,
   type ImageLack,
+  isReadable,
   layersText,
   MAX_COPIED_BYTES,
+  MAX_COPIED_LENGTH,
   type NodeId,
   type Timers,
   writeCopiedLayers,
 } from "@opendesign/core";
+import type { HumanSession } from "./app.ts";
+import type { CommandRun } from "./editor.ts";
 import type { CanvasMessage, InsertTarget } from "./insert.ts";
 import { imageUsers } from "./missing-resources.ts";
+
+/** The bytes of an image; `absent` when its library does not have it, `null` when it was not given. */
+export type ReadImage = Uint8Array | "absent" | null;
+
+type CopyTarget = InsertTarget & { readonly session: HumanSession };
 
 /** What a copy of layers needs from the page (#118). */
 export type CopierHost = {
   /** The open document, the same object as long as it is open; `null` for none. */
-  target(): (InsertTarget & { readonly writable: boolean }) | null;
+  target(): CopyTarget | null;
   /**
-   * What reads the bytes of an image of the open document, from its server and with the access of the
-   * person there: `null` when it does not give them. Another document may be open by the time it runs.
+   * What reads an image of the open document, from its server and with the access of the person there.
+   * Another document may be open by the time it runs.
    */
-  imageReader(hash: string): () => Promise<Uint8Array | null>;
-  /** Copy `id` is on the clipboard without its images: `whole` follows, or takes a while. */
-  began(id: string): void;
-  whole(id: string, html: string, text: string): void;
+  imageReader(hash: string): () => Promise<ReadImage>;
+  /** Copy `id` is on the clipboard. `reads`: without its images, and `whole` follows. */
+  began(id: string, reads: boolean): void;
+  /** Puts the whole copy in place of the first, and tells what became of it. */
+  whole(id: string, html: string, text: string): Promise<CopyOutcome>;
+  /** Deletes `nodes` in a document that no longer shows, as the person's one history entry. */
+  deleteAway(session: HumanSession, nodes: readonly NodeId[]): CommandRun;
   say(message: CanvasMessage | null): void;
   timers: Timers;
   newId?: () => string;
@@ -32,10 +45,10 @@ export type CopierHost = {
 export type Copier = {
   /**
    * Puts the selected layers in `data`, the clipboard's during its event, and with `cut` takes them
-   * out of the design. False when no layer is selected: the event is then not ours.
+   * out of the design. False when nothing was put there: the event is then not ours.
    */
   copy(data: Pick<DataTransfer, "setData">, cut: boolean): boolean;
-  /** The layers copy `id` was made from, if it was here. */
+  /** The layers copy `id` was made from, if it was here, in the open document. */
   copiedAs(id: string): readonly NodeId[];
 };
 
@@ -44,20 +57,28 @@ export const CUT_WAIT_MS = 400;
 /** How many images are read at once. */
 const READ_AT_ONCE = 4;
 const MB = 1024 * 1024;
+/** What a copy keeps of its length for what is not known before its images are: why some lack. */
+const SPARE_LENGTH = 64 * 1024;
 
 export const LACK_WORDS: Readonly<Record<ImageLack, string>> = {
   reading: "it was still being read as you pasted. Copy the layers again, then paste them",
   unread: "it could not be read where it was copied from",
+  absent: "it is not in the library of the design it was copied from",
   "too-large": `a copy holds at most ${MAX_COPIED_BYTES / MB} MB of images`,
 };
 
+const NOT_CUT = "The layers were copied, not cut";
+
+type Copied = { id: string; generation: number; nodes: readonly NodeId[]; cut: boolean };
+
 export function createCopier(host: CopierHost): Copier {
-  let last: { id: string; nodes: readonly NodeId[] } | null = null;
+  let last: Copied | null = null;
   const newId = host.newId ?? randomId;
 
-  /** The bytes of the images of `copied`, as many as a copy holds. */
+  /** The bytes of the images of `copied`, as many as a copy holds beside `length` characters. */
   async function readImages(
     copied: CopiedLayers,
+    length: number,
   ): Promise<{ whole: CopiedLayers; lacking: [hash: string, why: ImageLack][] }> {
     // Each knows where to read before anything waits: another design may show by then.
     const waiting = [...copied.images.keys()].map((hash) => ({
@@ -67,72 +88,111 @@ export function createCopier(host: CopierHost): Copier {
     const images = new Map<string, CopiedImage>(copied.images);
     const lacking: [string, ImageLack][] = [];
     let total = 0;
+    let room = MAX_COPIED_LENGTH - SPARE_LENGTH - length;
     const work = async () => {
       for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
         const { hash, read } = next;
         // oxlint-disable-next-line no-await-in-loop -- a few at a time
         const bytes = await read().catch(() => null);
-        const lacks =
-          bytes === null || bytes.byteLength === 0
-            ? "unread"
-            : total + bytes.byteLength > MAX_COPIED_BYTES
-              ? "too-large"
-              : null;
-        if (lacks !== null || bytes === null) {
-          images.set(hash, { lacks: lacks ?? "unread" });
-          lacking.push([hash, lacks ?? "unread"]);
-          continue;
+        const lacks = (why: ImageLack) => {
+          images.set(hash, { lacks: why });
+          lacking.push([hash, why]);
+        };
+        if (bytes === "absent") lacks("absent");
+        else if (bytes === null || bytes.byteLength === 0) lacks("unread");
+        else if (total + bytes.byteLength > MAX_COPIED_BYTES) lacks("too-large");
+        else {
+          const data = toBase64(bytes);
+          const written = encodeURIComponent(data).length;
+          if (written > room) {
+            lacks("too-large");
+            continue;
+          }
+          total += bytes.byteLength;
+          room -= written;
+          images.set(hash, { data });
         }
-        total += bytes.byteLength;
-        images.set(hash, { data: toBase64(bytes) });
       }
     };
     await Promise.all(Array.from({ length: READ_AT_ONCE }, work));
     return { whole: { ...copied, images }, lacking };
   }
 
-  /** Takes `nodes` out of the design, which may be another one by now. */
-  function takeOut(target: InsertTarget, nodes: readonly NodeId[]): void {
-    const title = "The layers were copied, not cut";
-    if (host.target() !== target) {
-      host.say({ title, lines: ["Their design was closed before their images were read."] });
-      return;
+  /**
+   * Takes what was copied out of the design, which may no longer be the one that shows: `null`, or why
+   * it was not. `copied`: what it was then, when time passed since.
+   */
+  function takeOut(target: CopyTarget, nodes: readonly NodeId[], copied?: CopiedLayers) {
+    const now = host.target();
+    // Shown again since, it has another editor.
+    const shown = now?.generation === target.generation ? now : null;
+    const { session } = shown ?? target;
+    if (!session.writable) {
+      return "Their design was closed, or can no longer be changed, before their images were read.";
     }
-    const deleted = target.editor.deleteNodes(nodes);
-    if (!deleted.ok) host.say({ title, lines: [deleted.message] });
+    if (
+      copied !== undefined &&
+      copyLayers(session.document, nodes, copied.mode, copied.id).html !== copied.html
+    ) {
+      return "They changed while their images were read: the copy has them as they were. Cut them again.";
+    }
+    const deleted = shown?.editor.deleteNodes(nodes) ?? host.deleteAway(session, nodes);
+    return deleted.ok ? null : deleted.message;
   }
 
   async function finish(
-    target: InsertTarget,
+    target: CopyTarget,
     copied: CopiedLayers,
     text: string,
-    cut: readonly NodeId[] | null,
+    of: Copied,
+    length: number,
   ): Promise<void> {
-    const { document } = target.session;
     // Named now: what is cut has no name later.
-    const users = imageUsers(document, [...copied.images.keys()]);
+    const users = imageUsers(target.session.document, [...copied.images.keys()]);
     let said = false;
-    const timer =
-      cut === null
-        ? null
-        : host.timers.setTimeout(() => {
-            said = true;
-            host.say({ title: "Reading the images of what you cut…", lines: [] });
-          }, CUT_WAIT_MS);
-    const { whole, lacking } = await readImages(copied);
+    const timer = of.cut
+      ? host.timers.setTimeout(() => {
+          said = true;
+          host.say({ title: "Reading the images of what you cut…", lines: [] });
+        }, CUT_WAIT_MS)
+      : null;
+    const { whole, lacking } = await readImages(copied, length);
+    const outcome = await host.whole(copied.id, writeCopiedLayers(whole, text), text);
     if (timer !== null) host.timers.clearTimeout(timer);
-    if (said) host.say(null);
-    host.whole(copied.id, writeCopiedLayers(whole, text), text);
-    if (lacking.length > 0) {
-      host.say({
-        title: "Some images are not in the copy",
-        lines: [
-          ...lacking.map(([hash, why]) => `The image of ${users.get(hash)}: ${LACK_WORDS[why]}.`),
-          "Pasted in a design of the same project, they show all the same.",
-        ],
-      });
+    if (said && last === of) host.say(null);
+    const lines = lacking.map(
+      ([hash, why]) => `The image of ${users.get(hash)}: ${LACK_WORDS[why]}.`,
+    );
+    if (outcome === "failed") {
+      lines.unshift(
+        "The clipboard did not take their images. Copy the layers again, and stay here until it has them.",
+      );
     }
-    if (cut !== null) takeOut(target, cut);
+    if (outcome === "replaced") {
+      // Pressed again on the same layers, Cut has them.
+      const again = last !== of && last?.cut === true && sameLayers(last, of);
+      if (of.cut && !again) {
+        host.say({
+          title: "The layers were not cut",
+          lines: ["Something else was copied before their images were read."],
+        });
+      }
+      return;
+    }
+    if (of.cut) {
+      // An image that is nowhere is not lost with its layer. Any other would be.
+      const loses = outcome === "failed" || lacking.some(([, why]) => why !== "absent");
+      const why = loses ? null : takeOut(target, of.nodes, copied);
+      if (loses || why !== null) {
+        host.say({ title: NOT_CUT, lines: why === null ? lines : [why, ...lines] });
+        return;
+      }
+    }
+    if (lines.length === 0) return;
+    if (lacking.some(([, why]) => why !== "absent")) {
+      lines.push("Pasted in a design of the same project, they show all the same.");
+    }
+    host.say({ title: "Some images are not in the copy", lines });
   }
 
   return {
@@ -140,26 +200,45 @@ export function createCopier(host: CopierHost): Copier {
       const target = host.target();
       const nodes = target?.editor.copied() ?? [];
       if (target === null || nodes.length === 0) return false;
-      if (cut && !target.writable) {
+      if (cut && !target.session.writable) {
         host.say({ title: "Nothing was cut", lines: ["You can only look at this design here."] });
-        return true;
+        return false;
       }
       const { document } = target.session;
       const copied = copyLayers(document, nodes, target.editor.shownMode(), newId());
       const text = layersText(document, nodes);
-      last = { id: copied.id, nodes };
+      const html = writeCopiedLayers(copied, text);
+      if (!isReadable(copied, html)) {
+        host.say({
+          title: `Nothing was ${cut ? "cut" : "copied"}`,
+          lines: [
+            "This is more than the clipboard can carry to another design. Select fewer layers.",
+          ],
+        });
+        return false;
+      }
+      last = { id: copied.id, generation: target.generation, nodes, cut };
       host.say(null);
-      data.setData("text/html", writeCopiedLayers(copied, text));
+      data.setData("text/html", html);
       data.setData("text/plain", text);
-      if (copied.images.size > 0) {
-        host.began(copied.id);
-        void finish(target, copied, text, cut ? nodes : null);
-      } else if (cut) takeOut(target, nodes);
+      const reads = copied.images.size > 0;
+      host.began(copied.id, reads);
+      if (reads) void finish(target, copied, text, last, html.length);
+      else if (cut) {
+        const why = takeOut(target, nodes);
+        if (why !== null) host.say({ title: NOT_CUT, lines: [why] });
+      }
       return true;
     },
-    copiedAs: (id) => (last?.id === id ? last.nodes : []),
+    copiedAs: (id) =>
+      last?.id === id && last.generation === host.target()?.generation ? last.nodes : [],
   };
 }
+
+const sameLayers = (a: Copied, b: Copied) =>
+  a.generation === b.generation &&
+  a.nodes.length === b.nodes.length &&
+  a.nodes.every((id, i) => id === b.nodes[i]);
 
 function randomId(): string {
   const bytes = crypto.getRandomValues(new Uint8Array(12));

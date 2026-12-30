@@ -93,7 +93,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
   };
   const ask = options.ask ?? askPage(origin);
-  const send = options.send ?? sendPage;
+  const send = inTurn(options.send ?? sendPage);
   const go = options.go ?? ((path) => view.location.assign(path));
   const reload = options.reload ?? (() => view.location.reload());
   const gate = createGate(container);
@@ -316,7 +316,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
 
   /** Adds an image to the library of the project, where an agent's goes too, with its limits. */
   async function addImage(base: string, bytes: Uint8Array<ArrayBuffer>): Promise<ChosenImage> {
-    const answer = await send(base, bytes).catch(() => null);
+    const answer = await send(base, bytes);
     if (answer?.status === 401 && !askingToken) void check(true);
     return addedImage(answer);
   }
@@ -366,6 +366,12 @@ function parsed(text: string): unknown {
   } catch {
     return undefined;
   }
+}
+
+/** `send`, one after the other: a server refuses more than a few images at once from one person. */
+export function inTurn(send: Send): Send {
+  let last: ReturnType<Send> = Promise.resolve(null);
+  return (base, bytes) => (last = last.then(() => send(base, bytes)).catch(() => null));
 }
 
 /** What became of an image sent to a project, from its answer; `null` when none came. */

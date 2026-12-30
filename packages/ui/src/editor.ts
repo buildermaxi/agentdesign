@@ -267,6 +267,8 @@ export type Editor = {
    * reference pasted from another project may name an image that this one's library lacks.
    */
   missingImages(nodeIds: readonly NodeId[], added: ReadonlySet<string>): Promise<string[]>;
+  /** Those of `sources`, images of the library, that did not load, or not in time. */
+  notLoading(sources: readonly string[]): Promise<string[]>;
   /** Runs `moveNodes` for a panel, as one history entry: what becomes an artboard overlaps none. */
   moveNodes(input: { nodeIds: readonly NodeId[]; parent: ParentId; index: number }): CommandRun;
   /** Asks again for the images that did not load. */
@@ -2724,6 +2726,15 @@ export function createEditor(
     return asked.filter((_, i) => sizes[i] === null);
   }
 
+  async function notLoading(sources: readonly string[]): Promise<string[]> {
+    const unknown = sources.filter((src) => imageSizes.get(src) === undefined);
+    // Waited for a while only: what is pasted waits too.
+    if (unknown.length > 0) {
+      await imageSizes.read(new Map(unknown.map((src) => [src, [imageUrl(resources, src)]])));
+    }
+    return unknown.filter((src) => imageSizes.get(src) === undefined);
+  }
+
   /** Of artboards `ids`, those whose width must be measured: a culled one keeps its box, in one mode. */
   function artboardsToMeasure(ids: readonly NodeId[]): NodeId[] {
     if (layoutModes(doc.tokens).length > 1) return [...ids];
@@ -3527,6 +3538,7 @@ export function createEditor(
     insertMarkup,
     readImageSizes,
     missingImages,
+    notLoading,
     moveNodes,
     interrupt() {
       dropGestureDrag();

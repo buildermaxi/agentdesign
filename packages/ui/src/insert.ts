@@ -36,6 +36,8 @@ export type CanvasMessage = {
 
 /** The open document an insertion goes to: another one, or none, by the time it is ready drops it. */
 export type InsertTarget = {
+  /** The same when the document is shown again, after another one. */
+  readonly generation: number;
   readonly session: { readonly document: Document } & Pick<HumanSession, "opening">;
   editor: Editor;
 };
@@ -49,7 +51,7 @@ export type InserterHost = {
   chooseImage(): Promise<ChosenImage>;
   /** Adds the outside images of pasted HTML to the library: one result per source. */
   resolveImages(sources: string[]): Promise<ResolvedImage[]>;
-  /** The layers copy `id` was made from, if it was in this page. */
+  /** The layers of the open document that copy `id` was made from, if it was in this page. */
   copiedAs(id: string): readonly NodeId[];
   /** Copy `id` once its images are read, as the clipboard's HTML; `null` when they never will be. */
   wholeCopy(id: string): Promise<string | null>;
@@ -59,6 +61,9 @@ export type InserterHost = {
   say(message: CanvasMessage | null): void;
   timers: Timers;
 };
+
+/** What is said of one insertion, while more may be found out about it or it still shows. */
+type Telling = { target: InsertTarget; message: CanvasMessage | null; done: boolean };
 
 /** Brings images and markup from outside to the canvas: dropped, pasted or picked. */
 export type Inserter = {
@@ -86,15 +91,45 @@ const PASTED_WITH_CHANGES = "Pasted with changes";
 const IMAGE_FORMATS = "PNG, JPEG, WebP, GIF or AVIF";
 
 export function createInserter(host: InserterHost): Inserter {
-  /** The last insertion: what an earlier one finds out late is no longer said. */
-  let last = 0;
+  /** The insertions something is said of: one never takes away what another lost. */
+  const tellings = new Set<Telling>();
   /** What the last copy pasted became: pasted again, it goes beside it. */
-  let pastedAs: { id: string; nodes: readonly NodeId[] } | null = null;
+  let pastedAs: { id: string; generation: number; nodes: readonly NodeId[] } | null = null;
+
+  /** Runs an insertion in `target`: what was said of those that are over goes. */
+  async function inserting(
+    target: InsertTarget,
+    run: (telling: Telling) => Promise<void>,
+  ): Promise<void> {
+    for (const one of tellings) if (one.done || one.target !== target) tellings.delete(one);
+    const telling: Telling = { target, message: null, done: false };
+    tellings.add(telling);
+    say(telling, null);
+    try {
+      await run(telling);
+    } finally {
+      telling.done = true;
+    }
+  }
+
+  /** Says `message` of an insertion, with what is still said of the others. */
+  function say(telling: Telling, message: CanvasMessage | null): void {
+    telling.message = message;
+    if (host.target() !== telling.target) return;
+    const all = [...tellings].flatMap((one) => one.message ?? []);
+    const lost = all.filter(({ lines }) => lines.length > 0);
+    const [first] = lost;
+    if (first === undefined) return host.say(all.at(-1) ?? null);
+    const title = lost.every((one) => one.title === first.title)
+      ? first.title
+      : PASTED_WITH_CHANGES;
+    host.say({ title, lines: capped([...new Set(lost.flatMap(({ lines }) => lines))]) });
+  }
 
   /** The outcome of `work`, the canvas saying that images are being added if it takes a while. */
-  async function waiting<T>(work: Promise<T>): Promise<T> {
+  async function waiting<T>(telling: Telling, work: Promise<T>): Promise<T> {
     const timer = host.timers.setTimeout(
-      () => host.say({ title: "Adding images…", lines: [] }),
+      () => say(telling, { title: "Adding images…", lines: [] }),
       INSERT_WAIT_MS,
     );
     try {
@@ -109,12 +144,13 @@ export function createInserter(host: InserterHost): Inserter {
    * the document is no longer the open one.
    */
   async function sized(
-    target: InsertTarget,
+    telling: Telling,
     place: InsertPlace,
     pasted?: { html: string; added: ReadonlyMap<string, string> },
   ): Promise<boolean> {
+    const { target } = telling;
     const reading = target.editor.readImageSizes(place, pasted);
-    if (reading !== null) await waiting(reading);
+    if (reading !== null) await waiting(telling, reading);
     return host.target() === target;
   }
 
@@ -122,12 +158,11 @@ export function createInserter(host: InserterHost): Inserter {
   async function insertFiles(
     files: readonly File[],
     place: InsertPlace,
-    target: InsertTarget,
+    telling: Telling,
   ): Promise<void> {
-    last += 1;
-    host.say(null);
-    const results = await waiting(Promise.all(files.map(addFile)));
-    if (host.target() !== target || !(await sized(target, place))) return;
+    const { target } = telling;
+    const results = await waiting(telling, Promise.all(files.map(addFile)));
+    if (host.target() !== target || !(await sized(telling, place))) return;
     const images: InsertedImage[] = [];
     const lines: string[] = [];
     for (const result of results) {
@@ -142,9 +177,9 @@ export function createInserter(host: InserterHost): Inserter {
         count += images.length;
       }
     }
-    if (lines.length === 0) host.say(null);
-    else if (files.length === 1) host.say({ title: "The image was not added", lines });
-    else host.say({ title: `${count} of ${files.length} files were not added`, lines });
+    if (lines.length === 0) say(telling, null);
+    else if (files.length === 1) say(telling, { title: "The image was not added", lines });
+    else say(telling, { title: `${count} of ${files.length} files were not added`, lines });
   }
 
   async function addFile(file: File): Promise<ChosenImage> {
@@ -179,17 +214,12 @@ export function createInserter(host: InserterHost): Inserter {
   }
 
   /** Imports `html` at `place`, its images added first, and says what was not kept as written. */
-  async function insertMarkup(
-    html: string,
-    place: InsertPlace,
-    target: InsertTarget,
-  ): Promise<void> {
-    const insertion = ++last;
-    host.say(null);
+  async function insertMarkup(html: string, place: InsertPlace, telling: Telling): Promise<void> {
+    const { target } = telling;
     const { tokens } = target.session.document;
     const sources = findImageSources(html, tokens);
     const asked = sources.slice(0, MAX_RESOLVED_IMAGES);
-    const results = asked.length === 0 ? [] : await waiting(host.resolveImages(asked));
+    const results = asked.length === 0 ? [] : await waiting(telling, host.resolveImages(asked));
     if (host.target() !== target) return;
     const added = new Map<string, string>();
     const failures = new Map<string, string>();
@@ -198,7 +228,7 @@ export function createInserter(host: InserterHost): Inserter {
       if (result?.ok === true) added.set(source, result.src);
       else failures.set(source, result?.message ?? "One paste adds no more images.");
     }
-    if (!(await sized(target, place, { html, added }))) return;
+    if (!(await sized(telling, place, { html, added }))) return;
     // Read again: they may have changed while the images were added.
     const now = target.session.document.tokens;
     const run = target.editor.insertMarkup(place, {
@@ -206,7 +236,7 @@ export function createInserter(host: InserterHost): Inserter {
       notAdded: [...failures.keys()],
     });
     if (!run.ok) {
-      host.say({ title: "It was not pasted", lines: [run.message] });
+      say(telling, { title: "It was not pasted", lines: [run.message] });
       return;
     }
     const { nodeIds, diagnostics } = run.output;
@@ -215,13 +245,13 @@ export function createInserter(host: InserterHost): Inserter {
       ...diagnosticLines(diagnostics, failures, now),
     ];
     if (nodeIds.length === 0) {
-      host.say({ title: "Nothing of it can be pasted here", lines: capped(lines) });
+      say(telling, { title: "Nothing of it can be pasted here", lines });
       return;
     }
     const sayChanges = () =>
-      host.say(lines.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: capped(lines) });
+      say(telling, lines.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: [...lines] });
     sayChanges();
-    const isOver = () => insertion !== last || host.target() !== target;
+    const isOver = () => host.target() !== target;
     if (!(await answered(target, isOver))) return;
     const { length: missing } = await target.editor.missingImages(nodeIds, new Set(added.values()));
     if (missing === 0 || isOver()) return;
@@ -236,7 +266,9 @@ export function createInserter(host: InserterHost): Inserter {
   /** What the layers of copy `id` are here: pasted while they are selected, it goes beside them. */
   const ownNodes = (id: string) => [
     ...host.copiedAs(id),
-    ...(pastedAs?.id === id ? pastedAs.nodes : []),
+    ...(pastedAs?.id === id && pastedAs.generation === host.target()?.generation
+      ? pastedAs.nodes
+      : []),
   ];
 
   const pause = () =>
@@ -257,8 +289,8 @@ export function createInserter(host: InserterHost): Inserter {
 
   /**
    * Adds the images of `copied` to the library, one after the other as a server takes few at once,
-   * but for those the design shows already. By reference: what each was added from, and why others
-   * were not.
+   * but for those `there`, which the design shows already. By reference: what each was added from, and
+   * why others were not.
    */
   async function addCopied({ images }: CopiedLayers, there: ReadonlySet<string>) {
     const added = new Map<string, string>();
@@ -290,14 +322,20 @@ export function createInserter(host: InserterHost): Inserter {
   async function insertLayers(
     copied: CopiedLayers,
     place: InsertPlace,
-    target: InsertTarget,
+    telling: Telling,
   ): Promise<void> {
-    const insertion = ++last;
-    const isOver = () => insertion !== last || host.target() !== target;
-    host.say(null);
-    const there = new Set(listAssetReferences(target.session.document));
+    const { target } = telling;
+    const isOver = () => host.target() !== target;
+    /** Named by the design, though its library lacks them. */
+    let lacking: string[] = [];
     const { added, refused } = await waiting(
+      telling,
       (async () => {
+        const named = listAssetReferences(target.session.document).filter((src) =>
+          copied.images.has(assetHash(src) ?? ""),
+        );
+        lacking = await target.editor.notLoading(named);
+        const there = new Set(named.filter((src) => !lacking.includes(src)));
         const needed = [...copied.images.keys()].some((hash) => !there.has(`asset://${hash}`));
         if (needed && isBeingRead(copied)) {
           const whole = readCopiedLayers(await host.wholeCopy(copied.id));
@@ -306,23 +344,25 @@ export function createInserter(host: InserterHost): Inserter {
         return addCopied(copied, there);
       })(),
     );
-    if (host.target() !== target) return;
-    if (!(await sized(target, place, { html: copied.html, added }))) return;
+    if (isOver()) return;
+    // Those layers were there before, with an empty place.
+    if ([...added.values()].some((src) => lacking.includes(src))) target.editor.reloadImages();
+    if (!(await sized(telling, place, { html: copied.html, added }))) return;
     // Read now: they may have changed while the images were added.
     const { tokens } = target.session.document;
     const fitted = fitLayers(copied, tokens, target.editor.shownMode());
     const run = target.editor.insertMarkup(place, { html: fitted.html, notAdded: [] });
     if (!run.ok) {
-      host.say({ title: "It was not pasted", lines: [run.message] });
+      say(telling, { title: "It was not pasted", lines: [run.message] });
       return;
     }
     const { nodeIds, diagnostics } = run.output;
     const lines = diagnosticLines(diagnostics, new Map(), tokens);
     if (nodeIds.length === 0) {
-      host.say({ title: "Nothing of it can be pasted here", lines: capped(lines) });
+      say(telling, { title: "Nothing of it can be pasted here", lines });
       return;
     }
-    pastedAs = { id: copied.id, nodes: nodeIds };
+    pastedAs = { id: copied.id, generation: target.generation, nodes: nodeIds };
     if (fitted.taken.length > 0) {
       lines.push(
         `This design has its own value for ${tokenNames(fitted.taken)}: the layers have it now.`,
@@ -334,11 +374,11 @@ export function createInserter(host: InserterHost): Inserter {
           `“${copied.mode}”, and not those of the others.`,
       );
     }
-    const say = (missing: readonly string[]) => {
+    const sayWith = (missing: readonly string[]) => {
       const all = [...missing, ...lines];
-      host.say(all.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: capped(all) });
+      say(telling, all.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: all });
     };
-    say([]);
+    sayWith([]);
     if (!(await answered(target, isOver))) return;
     const missing = await target.editor.missingImages(nodeIds, new Set(added.values()));
     if (isOver()) return;
@@ -349,9 +389,9 @@ export function createInserter(host: InserterHost): Inserter {
         `The image of ${users} ${refused.get(hash) ?? "is not in the library of this design's project."} ` +
         "Its place is empty.",
     );
-    if (lost.length > 0) say(lost);
+    if (lost.length > 0) sayWith(lost);
     const fonts = await fontsLacking(target, nodeIds, isOver);
-    if (fonts.length > 0) say([...lost, ...fonts]);
+    if (fonts.length > 0) sayWith([...lost, ...fonts]);
   }
 
   /** A line for each font of `nodeIds` that is still not here after a while. */
@@ -392,7 +432,7 @@ export function createInserter(host: InserterHost): Inserter {
         host.say({ title: "The image was not added", lines: ["Nothing here can hold an image."] });
         return;
       }
-      await insertFiles(files, place, target);
+      await inserting(target, (telling) => insertFiles(files, place, telling));
     },
     async paste(data) {
       // Before anything waits: the clipboard's data is there during its event only.
@@ -404,34 +444,37 @@ export function createInserter(host: InserterHost): Inserter {
           : undefined;
       const place = target?.editor.insertPlace(layers) ?? null;
       if (target === null || place === null) return;
-      if (pasted.kind === "layers") await insertLayers(pasted.layers, place, target);
-      else if (pasted.kind === "unreadable-layers") {
-        host.say({
-          title: "The copied layers cannot be read",
-          lines: ["They may come from another version of agentdesign."],
-        });
-      } else if (pasted.kind === "images") await insertFiles(pasted.files, place, target);
-      else if (pasted.kind === "markup") await insertMarkup(pasted.html, place, target);
-      else host.say({ title: "The clipboard has no layer, image, SVG or HTML", lines: [] });
+      await inserting(target, async (telling) => {
+        if (pasted.kind === "layers") await insertLayers(pasted.layers, place, telling);
+        else if (pasted.kind === "unreadable-layers") {
+          say(telling, {
+            title: "The copied layers cannot be read",
+            lines: ["They may come from another version of agentdesign."],
+          });
+        } else if (pasted.kind === "images") await insertFiles(pasted.files, place, telling);
+        else if (pasted.kind === "markup") await insertMarkup(pasted.html, place, telling);
+        else say(telling, { title: "The clipboard has no layer, image, SVG or HTML", lines: [] });
+      });
     },
     async placeImage() {
       const target = host.target();
       const place = target?.editor.insertPlace() ?? null;
       if (target === null || place === null) return;
-      last += 1;
-      host.say(null);
-      const chosen = await host.chooseImage();
-      if (host.target() !== target) return;
-      if (!chosen.ok) {
-        if (chosen.reason === "failed") {
-          host.say({ title: "The image was not added", lines: [chosen.message] });
+      await inserting(target, async (telling) => {
+        const failed = (why: string) =>
+          say(telling, { title: "The image was not added", lines: [why] });
+        const chosen = await host.chooseImage();
+        if (host.target() !== target) return;
+        if (!chosen.ok) {
+          if (chosen.reason === "failed") failed(chosen.message);
+          return;
         }
-        return;
-      }
-      if (!(await sized(target, place))) return;
-      const { src, width, height } = chosen;
-      const run = target.editor.insertImages(place, [{ src, width, height }]);
-      if (!run.ok) host.say({ title: "The image was not added", lines: [run.message] });
+        if (!(await sized(telling, place))) return;
+        const { src, width, height } = chosen;
+        const run = target.editor.insertImages(place, [{ src, width, height }]);
+        if (run.ok) say(telling, null);
+        else failed(run.message);
+      });
     },
   };
 }

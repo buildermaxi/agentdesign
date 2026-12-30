@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type CopiedImage,
   type CopiedLayers,
+  type Copies,
   copyLayers,
   createCopies,
   type Document,
@@ -277,9 +278,9 @@ describe("a copy whose images are being read", () => {
     const clipboard = board();
     const copies = createCopies<string>(clipboard);
     clipboard.html = first(A);
-    copies.began(A, "page");
+    copies.began(A, "page", true);
     const waiting = copies.whole(A);
-    expect(await copies.finished(A, whole(A), "")).toBe(true);
+    expect(await copies.finished(A, whole(A), "")).toBe("written");
     expect(clipboard.html).toBe(whole(A));
     expect(await waiting).toBe(whole(A));
     // Pasted before, asked for after.
@@ -289,13 +290,13 @@ describe("a copy whose images are being read", () => {
   test("never takes the place of what was copied since, here or in another program", async () => {
     const clipboard = board();
     const copies = createCopies<string>(clipboard);
-    copies.began(A, "page");
+    copies.began(A, "page", true);
     clipboard.html = "<p>of another program</p>";
-    expect(await copies.finished(A, whole(A), "")).toBe(true);
+    expect(await copies.finished(A, whole(A), "")).toBe("replaced");
     expect(clipboard.html).toBe("<p>of another program</p>");
-    copies.began(A, "page");
+    copies.began(A, "page", true);
     clipboard.html = first(B);
-    copies.began(B, "other");
+    copies.began(B, "other", true);
     await copies.finished(A, whole(A), "");
     expect(clipboard.html).toBe(first(B));
     await copies.finished(B, whole(B), "");
@@ -303,11 +304,26 @@ describe("a copy whose images are being read", () => {
     expect(await copies.whole(A)).toBeNull();
   });
 
+  test("never takes the place of a copy with no image, nor of a text, where the clipboard cannot be read", async () => {
+    for (const since of [
+      (copies: Copies<string>) => copies.began(B, "page", false),
+      (copies: Copies<string>) => copies.other(),
+    ]) {
+      const clipboard = board({ unknown: true });
+      const copies = createCopies<string>(clipboard);
+      copies.began(A, "page", true);
+      since(copies);
+      // oxlint-disable-next-line no-await-in-loop -- one case after the other
+      expect(await copies.finished(A, whole(A), "")).toBe("replaced");
+      expect(clipboard.html).toBe("");
+    }
+  });
+
   test("never comes once its page went", async () => {
     const clipboard = board();
     const copies = createCopies<string>(clipboard);
     clipboard.html = first(A);
-    copies.began(A, "page");
+    copies.began(A, "page", true);
     const waiting = copies.whole(A);
     copies.gone("other");
     copies.gone("page");
@@ -318,13 +334,13 @@ describe("a copy whose images are being read", () => {
 
   test("is kept for a paste here when the clipboard did not take it, or cannot be read", async () => {
     const refused = createCopies<string>(board({ unknown: true, fails: true }));
-    refused.began(A, "page");
-    expect(await refused.finished(A, whole(A), "")).toBe(false);
+    refused.began(A, "page", true);
+    expect(await refused.finished(A, whole(A), "")).toBe("failed");
     expect(await refused.whole(A)).toBe(whole(A));
     const clipboard = board({ unknown: true });
     const unread = createCopies<string>(clipboard);
-    unread.began(A, "page");
-    expect(await unread.finished(A, whole(A), "")).toBe(true);
+    unread.began(A, "page", true);
+    expect(await unread.finished(A, whole(A), "")).toBe("written");
     expect(clipboard.html).toBe(whole(A));
     expect(await unread.whole(A)).toBe(whole(A));
   });

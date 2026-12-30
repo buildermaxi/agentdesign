@@ -98,9 +98,6 @@ const NO_UPLOAD =
   "this page cannot add images to the library of the server yet. An agent can, and so can the app.";
 const NO_DOWNLOAD =
   "this page brings no image of an HTML to the server yet. Paste the image itself, or ask an agent.";
-const NO_IMAGES_COPIED =
-  "The browser did not let this page finish the copy: the layers are copied without their images. " +
-  "Copy them again, and stay on this page a moment.";
 const NO_FONTS =
   "A browser does not list the fonts of this computer. These are the ones the server has.";
 /** The MCP endpoint of the server, whatever project the page is of. */
@@ -166,6 +163,13 @@ async function writeClipboard(view: Window, html: string, text: string): Promise
     "text/plain": new Blob([text], { type: "text/plain" }),
   });
   await view.navigator.clipboard.write([item]);
+}
+
+/** Whether a text is selected in the page, or in the field that has the focus: what a copy takes. */
+function holdsSelectedText(dom: Document): boolean {
+  if (dom.getSelection()?.isCollapsed === false) return true;
+  const field = dom.activeElement as Partial<HTMLInputElement> | null;
+  return typeof field?.selectionStart === "number" && field.selectionStart !== field.selectionEnd;
 }
 
 export function startBrowserView(options: BrowserViewOptions): BrowserView {
@@ -239,11 +243,11 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
         return tellTabs();
       }
       case "layers-copying":
-        return copies.began(message.copy, null);
+        return copies.began(message.copy, null, message.reads);
       case "layers-copied":
-        return void copies.finished(message.copy, message.html, message.text).then((ok) => {
-          if (!ok) tell({ type: "status", message: NO_IMAGES_COPIED });
-        });
+        return void copies
+          .finished(message.copy, message.html, message.text)
+          .then((outcome) => tell({ type: "layers-written", copy: message.copy, outcome }));
       case "layers-wait":
         return void copies
           .whole(message.copy)
@@ -297,6 +301,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
 
   async function copyMcpUrl(): Promise<void> {
     const url = new URL(MCP_PATH, base).href;
+    copies.other();
     // It may be refused, or not be there.
     const ok = await Promise.resolve(view.navigator.clipboard)
       .then((clipboard) => clipboard.writeText(url))
@@ -636,7 +641,10 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     showOverlap: () => active?.following.actions.showOverlap(),
     discardField: (id: number) => active?.following.actions.discardField(id),
     discard: (ns: readonly number[]) => active?.following.actions.discard(ns),
-    copy: (text: string) => copyText(view, text),
+    copy(text: string) {
+      copies.other();
+      copyText(view, text);
+    },
   };
 
   /** The access ended: nothing is asked with it again. */
@@ -794,6 +802,10 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       event.preventDefault();
       event.dataTransfer.dropEffect = "none";
     });
+  }
+  // What the clipboard holds cannot be read here: a text copied since must be known to be there.
+  for (const type of ["copy", "cut"] as const) {
+    view.addEventListener(type, () => holdsSelectedText(dom) && copies.other(), { capture: true });
   }
   dom.addEventListener("visibilitychange", () => {
     lookAtTab();
