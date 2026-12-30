@@ -1,7 +1,7 @@
-// `bun packages/desktop/tests/installed-app.ts <image.dmg> <version>`: the app of a disk image, opened from it as a
+// `bun packages/desktop/tests/installed-app.ts <image.dmg> <version>`: the app of a disk image, installed as a
 // person does, at work (#121). Its signature is whole, the Dock has its name, an agent makes a design and looks at it,
-// and its secrets are where those of an app run from its source are. For a Mac to throw away: it writes in the
-// app's own data folder, and refuses to start where there is one.
+// and its secrets are where those of an app run from its source are. For a Mac to throw away: it writes in
+// Applications and in the app's own data folder, and refuses to start where one of them has it.
 
 import { VISUAL_CHECKS } from "@opendesign/mcp";
 import { connectAgent } from "@opendesign/mcp/testing";
@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 const DATA = join(homedir(), "Library/Application Support/agentdesign");
 const DESIGNS = join(homedir(), "Documents/agentdesign");
+const APP = "/Applications/AgentDesign.app";
 const ORIGIN = "http://127.0.0.1:7431";
 /** What macOS keeps the key of the app's secrets under. */
 const KEY = "agentdesign Safe Storage";
@@ -55,21 +56,19 @@ const keyNames = () =>
   output("security", "dump-keychain").text.match(/(?<="svce"<blob>=")[^"]* Safe Storage(?=")/g) ??
   [];
 const programOf = (app: string) => join(app, "Contents/MacOS/AgentDesign");
-const isRunning = (app: string) => output("pgrep", "-f", programOf(app)).ok;
+const isRunning = () => output("pgrep", "-f", programOf(APP)).ok;
+/** What the Dock says of each thing in it. */
+const DOCK =
+  'tell application "System Events" to tell process "Dock" to get name of every UI element of list 1';
 
 /** Opens the app as the Finder does, and closes it once `work` is done. */
-async function opened(
-  name: string,
-  app: string,
-  args: string[],
-  work: () => Promise<void>,
-): Promise<void> {
+async function opened(name: string, args: string[], work: () => Promise<void>): Promise<void> {
   const said = join(await mkdtemp(join(tmpdir(), "agentdesign-said-")), "output.txt");
-  must("open", "--stdout", said, "--stderr", said, app, "--args", ...args);
+  must("open", "--stdout", said, "--stderr", said, APP, "--args", ...args);
   try {
     await work();
   } catch (error) {
-    console.error(`The app is ${isRunning(app) ? "running" : "closed"}. It wrote:`);
+    console.error(`The app is ${isRunning() ? "running" : "closed"}. It wrote:`);
     console.error(await readFile(said, "utf8").catch(() => "nothing"));
     throw error;
   } finally {
@@ -79,8 +78,8 @@ async function opened(
       await mkdir(shot, { recursive: true });
       output("screencapture", "-x", join(shot, `${name}.png`));
     }
-    output("pkill", "-f", programOf(app));
-    await until("The end of the app", () => (isRunning(app) ? undefined : true));
+    output("pkill", "-f", programOf(APP));
+    await until("The end of the app", () => (isRunning() ? undefined : true));
   }
 }
 
@@ -120,10 +119,9 @@ if (image === undefined || version === undefined || process.platform !== "darwin
   console.error("Usage, on a Mac: installed-app.ts <image.dmg> <version>");
   process.exit(2);
 }
-if (existsSync(DATA) || existsSync(DESIGNS)) {
-  console.error(
-    `agentdesign is used on this Mac: ${DATA} or ${DESIGNS} is there. Nothing was done.`,
-  );
+const used = [DATA, DESIGNS, APP].find((path) => existsSync(path));
+if (used !== undefined) {
+  console.error(`agentdesign is used on this Mac: ${used} is there. Nothing was done.`);
   process.exit(2);
 }
 const at = await mkdtemp(join(tmpdir(), "agentdesign-image-"));
@@ -141,23 +139,27 @@ try {
     "its processor",
   );
 
-  await opened("first-start", app, [], async () => {
+  must("ditto", app, APP);
+  await opened("first-start", [], async () => {
     const identity = await until("The start of the app", async () => {
       const said = await createHostClient(ORIGIN).identity();
       return said.ok ? said.identity : undefined;
     });
     equal(identity.version, version, "the version of its server");
     const known = must("lsappinfo", "info", "-only", "name", about("CFBundleIdentifier"));
-    equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name in the Dock");
+    equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name to macOS");
+    const dock = output("osascript", "-e", DOCK).text;
+    console.log(`  --  the Dock has: ${dock}`);
+    console.log(output("lsappinfo", "info", about("CFBundleIdentifier")).text);
     await design(version);
   });
 
   // With the sign-in of a server kept, it asks macOS for the key of its secrets as it starts.
-  const project = "https://agentdesign.invalid/projects/00000000-0000-4000-8000-000000000000";
+  const project = "https://agentdesign.invalid/projects/0123456789abcdef";
   await mkdir(DATA, { recursive: true });
   const secrets = { [new URL(project).origin]: Buffer.from("none").toString("base64") };
   await writeFile(join(DATA, "servers.json"), JSON.stringify(secrets));
-  await opened("with-a-sign-in", app, [`--join=${project}`], async () => {
+  await opened("with-a-sign-in", [`--join=${project}`], async () => {
     try {
       await until(`The key "${KEY}"`, () => (hasKey(KEY) ? true : undefined));
     } catch (error) {
@@ -170,4 +172,5 @@ try {
   must("hdiutil", "detach", at, "-force");
   await rm(DATA, { recursive: true, force: true });
   await rm(DESIGNS, { recursive: true, force: true });
+  await rm(APP, { recursive: true, force: true });
 }
