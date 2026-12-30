@@ -1,7 +1,8 @@
-// The job `publish` of `release.yml`: `bun scripts/publish-release.ts <version> <commit> <folder> [--publish]`.
+// The job `publish` of `release.yml`: `bun scripts/publish-release.ts <version> <commit> <folder> [--sums | --publish]`.
 // It uploads the files to a draft, which only who writes to the repository sees, looks at what GitHub has of them,
 // and makes it public last. Public is one step, that makes the tag too: what fails before it leaves `latest` as it was.
-// Run again, it starts over. Without `--publish` it looks at the files and says the notes, and changes nothing.
+// Run again, it starts over. `--sums` only completes `SHA256SUMS`, with no network. With
+// neither, it looks at the files and says the notes, and changes nothing.
 
 import { appendFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -18,7 +19,7 @@ import {
   type Run,
   runIn,
 } from "./release-notes.ts";
-import { filesOf, IMAGES, readSums, sha256 } from "./verify-release.ts";
+import { FILES, IMAGES, readSums, sha256 } from "./verify-release.ts";
 
 const SUMS = "SHA256SUMS";
 /** Who a draft is of when this made it: the token of a workflow. Any other is someone's work. */
@@ -43,14 +44,13 @@ async function addImages(folder: string): Promise<void> {
   }
 }
 
-/** The hash of each file of `folder`, which are those of `version` and what `SHA256SUMS` says. */
-async function hashesOf({ folder, version }: Release): Promise<Map<string, string>> {
+/** The hash of each file of `folder`, which are those of a release and what `SHA256SUMS` says. */
+async function hashesOf({ folder }: Release): Promise<Map<string, string>> {
   const names = (await readdir(folder)).toSorted();
-  const files = filesOf(version);
-  if (names.join() !== files.toSorted().join()) {
-    throw new Error(`A release has ${files.join(", ")}; this has ${names.join(", ")}.`);
+  if (names.join() !== FILES.toSorted().join()) {
+    throw new Error(`A release has ${FILES.join(", ")}; this has ${names.join(", ")}.`);
   }
-  if (IMAGES.some((name) => names.includes(name))) await addImages(folder);
+  await addImages(folder);
   const hashes = new Map<string, string>();
   for (const name of names) {
     // oxlint-disable-next-line no-await-in-loop -- one archive in memory at a time
@@ -102,7 +102,6 @@ export async function publish(
 ): Promise<string> {
   const { version, commit, folder } = release;
   const tag = `v${version}`;
-  const files = filesOf(version);
   const hashes = await hashesOf(release);
   const releases = await readReleases(run);
   const tagged = await taggedAt(run, version);
@@ -118,7 +117,7 @@ export async function publish(
   const last = lastPublished(releases, version);
   const changes = await changesBetween(run, `v${last}`, commit);
   const notes = `${notesOf(changes, last, version)}\n${ON_A_MAC}`;
-  if (dry) return `${tag} would have ${files.join(", ")} and these notes:\n\n${notes}`;
+  if (dry) return `${tag} would have ${FILES.join(", ")} and these notes:\n\n${notes}`;
 
   const drafts = (all: readonly GitHubRelease[]) =>
     all.filter((each) => each.draft && each.tag_name === tag);
@@ -142,7 +141,7 @@ export async function publish(
       "release",
       "create",
       tag,
-      ...files.map((name) => join(folder, name)),
+      ...FILES.map((name) => join(folder, name)),
       ...from,
     ]);
   } finally {
@@ -207,16 +206,19 @@ async function say(text: string): Promise<void> {
 
 if (import.meta.main) {
   const [version = "", commit = "", folder = "", ...options] = process.argv.slice(2);
-  const known = options.every((each) => each === "--publish");
+  const known = options.length === 0 || /^--(?:publish|sums)$/.test(options.join(" "));
   if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9a-f]{40}$/.test(commit) || !folder || !known) {
     console.error(
-      "Usage: bun scripts/publish-release.ts <version> <full commit> <folder> [--publish]",
+      "Usage: bun scripts/publish-release.ts <version> <full commit> <folder> [--sums | --publish]",
     );
     process.exit(2);
   }
   const release = { version, commit, folder };
   try {
-    await say(await publish(runIn(ROOT), release, { dry: !options.includes("--publish") }));
+    if (options.includes("--sums")) {
+      await hashesOf(release);
+      console.log(`${SUMS} has every file, and each is what it says.`);
+    } else await say(await publish(runIn(ROOT), release, { dry: !options.includes("--publish") }));
   } catch (error) {
     await say(repair(release, error instanceof Error ? error : new Error(String(error))));
     process.exitCode = 1;

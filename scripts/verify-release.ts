@@ -21,13 +21,12 @@ const archiveOf = (arch: Arch) => `agentdesign-linux-${arch}.tar.gz`;
 /** The app for a Mac (`dmg.ts`). */
 export const imageOf = (arch: Arch) => `AgentDesign-macos-${arch}.dmg`;
 export const IMAGES: readonly string[] = ARCHS.map(imageOf);
-/** Every file of a release: `publish-release.ts` makes none public with one missing. Up to 0.2.0, there was no app. */
-export const filesOf = (version: string): readonly string[] => [
-  INSTALLER,
-  SUMS,
-  ...ARCHS.map(archiveOf),
-  ...(Bun.semver.order(version, "0.3.0") < 0 ? [] : IMAGES),
-];
+/** Every file of a release: `publish-release.ts` makes none public with one missing. */
+export const FILES: readonly string[] = [INSTALLER, SUMS, ...ARCHS.map(archiveOf), ...IMAGES];
+/** Up to 0.2.0, a release had no app. */
+const hasApp = (version: string) => Bun.semver.order(version, "0.3.0") >= 0;
+export const filesOf = (version: string) =>
+  FILES.filter((name) => hasApp(version) || !IMAGES.includes(name));
 /** How long one download may take. */
 const DOWNLOAD_MS = 3 * 60_000;
 
@@ -99,7 +98,11 @@ export async function verifyRelease(options: VerifyOptions): Promise<Check[]> {
 }
 
 const upload = (version: string, ...names: string[]) =>
-  `\`gh release upload v${version} ${names.join(" ")} --clobber\`, from its artifacts: \`sums\` has ${SUMS}, the ones called \`release\` the rest.`;
+  `\`gh release upload v${version} ${names.join(" ")} --clobber\`, from its ${
+    hasApp(version)
+      ? `artifacts: \`sums\` has ${SUMS}, the ones called \`release\` the rest.`
+      : "artifact `release`."
+  }`;
 
 /** `releases/latest` is what the README installs: the last stable version, and no other. */
 async function checkLatest(

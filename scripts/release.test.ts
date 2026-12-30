@@ -23,9 +23,7 @@ import {
 } from "./release-notes.ts";
 import { update } from "./release-pr.ts";
 import { readTitle } from "./titles.ts";
-import { filesOf, IMAGES, sha256 } from "./verify-release.ts";
-
-const FILES = filesOf("0.3.0");
+import { FILES, IMAGES, sha256 } from "./verify-release.ts";
 
 let folder: string;
 let root: string;
@@ -574,6 +572,16 @@ test("a tag made by hand, where GitHub refuses it to the workflow, is taken as i
   expect(repair(asked, new Error("why"))).toContain(
     `git push origin ${asked.commit}:refs/tags/v0.3.0`,
   );
+});
+
+test("a branch that has the version of the last release yet is rehearsed with all its files", async () => {
+  const github = new GitHub();
+  github.releases.push(released("0.1.0"));
+  await git("tag", "v0.1.0");
+  const head = await git("rev-parse", "HEAD");
+  const asked = { version: "0.2.0", commit: head, folder: await built() };
+  expect(await publish(github.run, asked, { dry: true })).toContain(IMAGES.join(", "));
+  expect(github.changes).toEqual([]);
 });
 
 test("a rehearsal says the notes and changes nothing", async () => {

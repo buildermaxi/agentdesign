@@ -117,6 +117,16 @@ test("the app for a Mac is looked at from 0.3.0 on, as the other files are", asy
   expect(told(wrong)).toContain("gh release upload v0.3.0 AgentDesign-macos-arm64.dmg");
 });
 
+test("what repairs a release is where its own run left it", async () => {
+  for (const version of ["0.2.0", "0.3.0"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one server of releases
+    await publish(version);
+    files.delete(`/download/v${version}/SHA256SUMS`);
+  }
+  expect(told((await verify("0.2.0", 1)).failed)).toContain("from its artifact `release`.");
+  expect(told((await verify("0.3.0", 1)).failed)).toContain("`sums` has SHA256SUMS");
+});
+
 test("a file that is missing is asked for so many times, and what needs it is no pass", async () => {
   await publish("0.2.0");
   const path = "/download/v0.2.0/agentdesign-linux-arm64.tar.gz";

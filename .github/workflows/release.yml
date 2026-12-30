@@ -143,18 +143,22 @@ jobs:
       - *history
       - *bun
       - *files
+      # With the app's images in it, for who repairs a release that lost a file (`verify-release.ts`). Before the last
+      # step, which makes it public: what fails after that would skip `verify`.
+      - env:
+          COMMIT: ${{ needs.find.outputs.commit }}
+          VERSION: ${{ needs.find.outputs.version }}
+        run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release --sums
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: sums
+          path: out/release/SHA256SUMS
+          overwrite: true
       - env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ needs.find.outputs.commit }}
           VERSION: ${{ needs.find.outputs.version }}
         run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release --publish
-      # With the app's images in it, as published: what repairs a release that lost a file (`verify-release.ts`).
-      - if: always()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        with:
-          name: sums
-          path: out/release/SHA256SUMS
-          overwrite: true
 
   verify:
     needs: [find, publish]
