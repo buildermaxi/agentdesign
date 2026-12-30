@@ -271,7 +271,8 @@ export function fitLayers(copied: CopiedLayers, tokens: Tokens, mode: string): F
 
 /** A start tag as the export writes one: each value of an attribute in `"`, with none inside. */
 const TAG = /<[a-z][^\s<>"]*(?:\s+[^\s<=>"]+(?:="[^"]*")?)*\s*>/gi;
-const TAG_ATTRIBUTE = /(\s+)([^\s<=>"]+)="([^"]*)"/g;
+/** One space alone before the name: any before it would be tried again from each of them. */
+const TAG_ATTRIBUTE = /(\s)([^\s<=>"]+)="([^"]*)"/g;
 
 /** `html` with each `var()` of its styles that names one of `values` replaced with that value. */
 function writeValues(html: string, values: ReadonlyMap<TokenName, string>): string {

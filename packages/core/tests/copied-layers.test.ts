@@ -244,6 +244,10 @@ describe("the layers in another document", () => {
         void fitLayers({ ...copied, html: `<a${slow.repeat(size)}` }, workspace().doc.tokens, "");
       expect(growthRatio(run, 2_000, 16_000, 20)).toBeLessThan(24);
     }
+    // Inside one whole tag that may have a `var()` to write.
+    const spaced = (size: number) =>
+      void fitLayers({ ...copied, html: `<a${" ".repeat(size)}var(>` }, workspace().doc.tokens, "");
+    expect(growthRatio(spaced, 2_000, 16_000, 20)).toBeLessThan(24);
   }, 60_000);
 });
 
