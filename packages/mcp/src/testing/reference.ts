@@ -2,7 +2,7 @@ import type { McpServer } from "@modelcontextprotocol/server";
 import { type Connection, FULL_CONNECTION } from "../connection.ts";
 import { GUIDE_TOPIC_NAMES, guideTopics } from "../guide.ts";
 import { PROMPTS, promptsFor } from "../prompts.ts";
-import { type ToolDefinition, TOOLS, type ToolServices } from "../tools.ts";
+import { type ToolDefinition, TOOLS } from "../tools.ts";
 import { PROFILES, servedTools } from "./profiles.ts";
 
 /**
@@ -28,9 +28,9 @@ function descriptionFor(tool: ToolDefinition, connection: Connection): string {
       ({ description } = config);
     },
   };
-  // Only described: nothing here is called.
-  const services = connection.references ? { references: {} } : {};
-  tool.register(server as unknown as McpServer, services as ToolServices, connection);
+  tool.register(server as unknown as McpServer, connection, () => {
+    throw new Error("Only described: nothing here is called.");
+  });
   return description;
 }
 

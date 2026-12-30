@@ -100,33 +100,37 @@ one="$(printf 'a%.0s' $(seq 43))"
 [ "$(sign_in "${one}b")" = 401 ] || die "the code works twice"
 agentdesign invite claude --agent | tee "$work/agent"
 agent="$(grep -oE 'od_agent_[A-Za-z0-9_-]{43}' "$work/agent" | head -1)"
-mcp="$(grep -oE "$url/projects/[0-9a-f]+/mcp" "$work/agent" | head -1)"
+mcp="$(grep -oE "$url/mcp" "$work/agent" | head -1)"
+project="$(grep -oE "$url/projects/[0-9a-f]+" "$work/up" | head -1 | grep -oE '[0-9a-f]+$')"
 call() {
   curl -fsS "$mcp" -H "Authorization: Bearer $agent" -H 'Accept: application/json, text/event-stream' \
     --json "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}"
 }
-call create_file '{"name":"card"}' >"$work/file"
+call create_file "{\"project\":\"$project\",\"name\":\"card\"}" >"$work/file"
+file="$(grep -oE 'opendesign://[^"\\]+' "$work/file" | head -1)"
 page="$(grep -oE 'pageId\\*": *\\*"[^"\\]+' "$work/file" | head -1 | grep -oE '[^"]+$')"
-call create_artboard "{\"pageId\":\"$page\",\"name\":\"A\",\"width\":90,\"height\":90}" >"$work/artboard"
+call create_artboard "{\"file\":\"$file\",\"pageId\":\"$page\",\"name\":\"A\",\"width\":90,\"height\":90}" >"$work/artboard"
 node="$(grep -oE 'nodeId\\*": *\\*"[^"\\]+' "$work/artboard" | head -1 | grep -oE '[^"]+$')"
-call screenshot "{\"nodeId\":\"$node\"}" >"$work/shot"
+call screenshot "{\"file\":\"$file\",\"nodeId\":\"$node\"}" >"$work/shot"
 grep -q '"type":"image"' "$work/shot" || die "no screenshot: $(head -c 600 "$work/shot")"
 [ -f "$HOME/designs/card.opendesign" ] || die "the design is not in ~/designs"
-call get_document_info '{}' | grep -q 'appVersion\\*": *\\*"0\.0\.1' || die "the server says another version than its command"
+call get_document_info "{\"file\":\"$file\"}" | grep -q 'appVersion\\*": *\\*"0\.0\.1' || die "the server says another version than its command"
 
 step "Another project, out of ~/designs, with an image and a comment, and accesses that end"
 mkdir -p "$HOME/shop"
-curl -fsS "${mcp%/mcp}/images" -H "Authorization: Bearer $agent" --data-binary @"$root/packages/core/tests/fixtures/images/photo.png" >"$work/image"
+curl -fsS "$url/projects/$project/images" -H "Authorization: Bearer $agent" --data-binary @"$root/packages/core/tests/fixtures/images/photo.png" >"$work/image"
 src="$(jq -r .src "$work/image")"
-call insert_html "{\"parent\":\"$node\",\"html\":\"<img src='$src' style='width: 9px; height: 9px'>\"}" >/dev/null
+call insert_html "{\"file\":\"$file\",\"parent\":\"$node\",\"html\":\"<img src='$src' style='width: 9px; height: 9px'>\"}" >/dev/null
 jq --arg node "$node" '.comments = {"9-seed": {node: $node, text: "Is this the right photo?", author: {kind: "human"}, time: "2026-01-01T00:00:00.000Z", resolved: false, replies: {}}}' \
   "$HOME/designs/card.opendesign" >"$HOME/shop/card.opendesign"
 agentdesign access project add Shop "$HOME/shop"
 token_for() { agentdesign invite "$1" --agent --project "$2" | grep -oE 'od_agent_[A-Za-z0-9_-]{43}' | head -1; }
 token_id() { agentdesign access list | grep -A9 "Agent $1 " | grep -oE 'token [0-9a-f]{16}' | head -1 | cut -d' ' -f2; }
-answers() { # <token>, <project>: the status of the MCP
-  curl -s -o /dev/null -w '%{http_code}' "$url/projects/$2/mcp" -H "Authorization: Bearer $1" -H 'Accept: application/json, text/event-stream' \
-    --json '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+answers() { # <token>, <project>: the status of the MCP, or that the project is refused
+  local said
+  said="$(curl -s -w '\n%{http_code}' "$mcp" -H "Authorization: Bearer $1" -H 'Accept: application/json, text/event-stream' \
+    --json "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_files\",\"arguments\":{\"project\":\"$2\"}}}")"
+  case "$said" in *'"isError":true'*) echo refused ;; *) echo "${said##*$'\n'}" ;; esac
 }
 shop="$(agentdesign access list | grep -oE 'Shop \([0-9a-f]+' | head -1 | cut -d'(' -f2)"
 shopper="$(token_for shopper Shop)"

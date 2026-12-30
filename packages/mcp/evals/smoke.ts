@@ -21,17 +21,17 @@ beforeAll(async () => {
 const MODEL = "solver";
 
 /** What Claude Code prints of a run with these calls and this answer. */
-function transcriptOf({ calls, answer }: AgentRun, servers: readonly string[]): string {
+function transcriptOf({ calls, answer }: AgentRun): string {
   const events: unknown[] = [
     {
       type: "system",
       subtype: "init",
-      mcp_servers: servers.map((name) => ({ name, status: "connected" })),
+      mcp_servers: [{ name: "agentdesign", status: "connected" }],
     },
   ];
   for (const [index, { tool, input, failed, error }] of calls.entries()) {
     const id = `toolu_${index}`;
-    const name = tool.startsWith("mcp__") ? tool : `mcp__agentdesign__${tool}`;
+    const name = `mcp__agentdesign__${tool}`;
     const use = { type: "tool_use", id, name, input };
     const content = [{ type: "text", text: error ?? "{}" }];
     const result = { type: "tool_result", tool_use_id: id, is_error: failed, content };
@@ -57,17 +57,12 @@ const connect = (server: Connection): Promise<Agent> =>
 /** An agent that works as `solve` says. */
 const solverOf =
   (solve: Solve): AgentUnderTest =>
-  async ({ servers, prompt }) => {
-    const names = Object.keys(servers);
-    const agents: Record<string, Agent> = {};
+  async ({ server, prompt }) => {
+    const agent = await connect(server);
     try {
-      for (const name of names) {
-        // oxlint-disable-next-line no-await-in-loop -- each closes below, whichever fails
-        agents[name] = await connect(servers[name]!);
-      }
-      return readTranscript(transcriptOf(await solveWith(agents, prompt, solve), names), MODEL);
+      return readTranscript(transcriptOf(await solveWith(agent, prompt, solve)), MODEL);
     } finally {
-      await Promise.all(Object.values(agents).map((agent) => agent.close()));
+      await agent.close();
     }
   };
 

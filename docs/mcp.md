@@ -19,8 +19,8 @@ Without it, `bun run check` fails.
 | --- | --- | --- | --- | --- |
 | App | the desktop app, on its own machine | 63 | nothing | its absolute path |
 | Folder | `agentdesign serve <folder>`, on its own machine | 60 | `add_image`, `list_fonts`, `add_google_font` | its absolute path |
-| Remote, write | `agentdesign serve --remote`, with the `write` role in the project | 60 | `list_fonts`, `add_google_font`, `export_file` | `opendesign://…`, never a path |
-| Remote, read | `agentdesign serve --remote`, with the `read` role in the project | 21 | every tool that writes, or reads what only a writer makes | `opendesign://…`, never a path |
+| Remote, write | `agentdesign serve --remote`, with the `write` role in a project at least | 60 | `list_fonts`, `add_google_font`, `export_file` | `opendesign://…`, never a path |
+| Remote, read | `agentdesign serve --remote`, with the `read` role in its projects | 21 | every tool that writes, or reads what only a writer makes | `opendesign://…`, never a path |
 <!-- end: connections -->
 
 - What the agent reads (its instructions, the tools' descriptions, the guide, the prompts) is written for its connection. It is
@@ -73,14 +73,22 @@ get_selection    { "file": "/home/ann/designs/Checkout.opendesign" }
 
 ```
 list_files       { "query": "checkout" }
-              →  { "files": [{ "path": "opendesign://3f…/9a…/Checkout.opendesign", "name": "Checkout", … }] }
+              →  { "projects": [{ "id": "3f…", "name": "Shop", "writes": true }, { "id": "b7…", "name": "Bank", "writes": false }],
+                   "files": [{ "project": "3f…", "path": "opendesign://3f…/9a…/Checkout.opendesign", "name": "Checkout", … }] }
 open_file        { "path": "opendesign://3f…/9a…/Checkout.opendesign" }
 get_tree         { "file": "opendesign://3f…/9a…/Checkout.opendesign" }
 ```
 
+The reference says the project too: an agent that reaches several works in one or another by what each call names. There, a call that says no
+`file` is refused even when one design alone is open. What makes a design or an image takes `project`, an ID of that list:
+
+```
+create_file      { "project": "3f…", "name": "Receipt" }
+```
+
 ## Tools
 
-The first sentence of each tool's description, and that of the connections told otherwise. Several designs may be open: each tool about one takes `file`.
+The first sentence of each tool's description, and that of the connections told otherwise. Several designs may be open: each tool about one takes `file`. On a remote server it is required, but for `create_file` and `add_image`, which take `project`.
 
 <!-- generated: tools -->
 ### Read
@@ -96,9 +104,9 @@ The first sentence of each tool's description, and that of the connections told 
 | `get_tokens` | Returns `modes`, the token modes (the first is the default), and `tokens`, each with `name`, `type`, `values` (per mode, as stored) and `value` (in the first mode); one that points to another token also has `aliases` and `resolved`, per mode. | yes | yes | yes | yes |
 | `find_nodes` | Lists, in document order, nodes that meet every criterion given. | yes | yes | yes | yes |
 | `get_guide` | Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and the list of its topics.<br>**Remote, read:** Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its topics. | yes | yes | yes | yes |
-| `get_document_info` | Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`, else the only open file, else the one the user looks at (or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk). | yes | yes | yes | yes |
+| `get_document_info` | Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`, else the only open file, else the one the user looks at (or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk).<br>**Remote:** Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`: `name`, `path`, `schema`, `notesExcerpt` (get_notes), `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk). | yes | yes | yes | yes |
 | `get_notes` | Returns the project's `notes`, its brief (or empty), and their `length`. | yes | yes | yes | yes |
-| `list_files` | Lists the user's design files, as their Home shows them, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Folder:** Lists the design files of the folder served, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Remote:** Lists the designs of this project, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk). | yes | yes | yes | yes |
+| `list_files` | Lists the user's design files, as their Home shows them, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Folder:** Lists the design files of the folder served, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Remote:** Lists `projects`, all those you may reach (`id`, `name`, `writes`: whether you may change it, `unavailable`: its designs cannot be listed now), and `files`, their designs, the latest changed first: `project` (its ID), `path`, `name`, `modified`, `pages` (how many; null if unreadable), `missing` (no longer on disk), `open`, and `active`: what the person looks at, their "this". | yes | yes | yes | yes |
 | `get_selection` | Returns `nodes`, what the user has selected, in order, as get_tree entries, and its `file`: what they call "this". | yes | yes | yes | yes |
 | `list_checkpoints` | Returns `checkpoints`, yours, oldest first: `id`, `name`, `time`, `entries` (how many undo_my_changes would undo) and `expired: true` if it would refuse. | yes | yes | yes | – |
 | `get_transaction_diff` | Returns `diff`, what the transaction changes so far: `nodes` `added`, `removed`, `moved` (`from`, `to`) and `changed` (each property's value `before` and `after`), `pages`, `tokens` and `comments` the same way, `modes` and `notes`, null when unchanged. | yes | yes | yes | – |
@@ -122,7 +130,7 @@ The first sentence of each tool's description, and that of the connections told 
 | Tool | Does | App | Folder | Remote, write | Remote, read |
 | --- | --- | --- | --- | --- | --- |
 | `insert_html` | Inserts HTML as nodes under `parent` (a page: each top-level element is an artboard) at `index`, or in place of `replace`, deleted with its content (refused if the HTML yields no node). | yes | yes | yes | – |
-| `add_image` | Adds an image to the local library.<br>**Remote, write:** Adds an image to the project's library. | yes | – | yes | – |
+| `add_image` | Adds an image to the local library.<br>**Remote, write:** Adds an image to the library of `project`, for its designs alone. | yes | – | yes | – |
 | `add_google_font` | Downloads a Google Fonts family into the app. | yes | – | – | – |
 | `set_styles` | Merges CSS into the styles of each of `nodeIds`: give `style` or `declarations`, or `updates` to style nodes differently. | yes | yes | yes | – |
 | `set_text` | Replaces the text of a Text node: give `text`, which keeps its styled ranges, or `html`, inline markup that replaces them, and returns `diagnostics`. | yes | yes | yes | – |
@@ -146,10 +154,10 @@ The first sentence of each tool's description, and that of the connections told 
 | `delete_page` | Deletes a page with everything on it, in one undo step. | yes | yes | yes | – |
 | `move_page` | Moves a page to `index` among the pages, counted without it. | yes | yes | yes | – |
 | `set_notes` | Replaces all the project's notes, even what the user wrote since you read them: call get_notes just before, and keep what still holds. | yes | yes | yes | – |
-| `open_file` | Opens a design file in a background tab: the user goes on seeing theirs.<br>**Folder:** Opens a design file for your calls: the user sees it once they open it too.<br>**Remote:** Opens a design of this project; the others stay open. | yes | yes | yes | yes |
-| `create_file` | Creates a design file with one page, in a background tab: at `path`, its missing folders created, or in the user's projects folder.<br>**Folder:** Creates a design file with one page, and opens it: at `path`, its missing folders created, or in the folder served.<br>**Remote, write:** Creates a design with one page in this project, and opens it. | yes | yes | yes | – |
+| `open_file` | Opens a design file in a background tab: the user goes on seeing theirs.<br>**Folder:** Opens a design file for your calls: the user sees it once they open it too.<br>**Remote:** Opens a design; the others stay open. | yes | yes | yes | yes |
+| `create_file` | Creates a design file with one page, in a background tab: at `path`, its missing folders created, or in the user's projects folder.<br>**Folder:** Creates a design file with one page, and opens it: at `path`, its missing folders created, or in the folder served.<br>**Remote, write:** Creates a design with one page in `project`, and opens it. | yes | yes | yes | – |
 | `start_working_on_nodes` | Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with your client's name.<br>**Remote, write:** Shows the user, on the canvas, which artboards you work on: those holding `nodeIds`, marked with the name of your access. | yes | yes | yes | – |
-| `finish_working_on_nodes` | Removes the marks start_working_on_nodes set for you, in `file` or in every open file: call it when you are done. | yes | yes | yes | – |
+| `finish_working_on_nodes` | Removes the marks start_working_on_nodes set for you, in `file` or in every open file: call it when you are done.<br>**Remote, write:** Removes the marks start_working_on_nodes set for you, in `file`: call it when you are done. | yes | yes | yes | – |
 | `undo_my_changes` | Undoes every change of yours still in the history (its last 250 entries), in one undo step, and no one else's. | yes | yes | yes | – |
 | `undo_comment_changes` | undo_my_changes for one comment: undoes only your writes whose `forComment` is its ID. | yes | yes | yes | – |
 | `checkpoint` | Marks this moment of your work. | yes | yes | yes | – |
@@ -195,9 +203,10 @@ access of that moment, never by what the client remembers.
 
 | What happened | What the agent sees | What to do |
 |---|---|---|
-| Its access was reduced to reading | `read-only` on a tool that writes | `get_guide` with `access`: the project, what it may do now and the instructions for it. It needs no `file`, and no open design |
+| Its access was reduced to reading | `read-only` on a tool that writes | `get_guide` with `access`: its projects, what it may do now in each and the instructions for it. It needs no `file`, and no open design |
 | It may write again | Nothing: the server sends no notice of it | `get_guide` with `access`, then read the design again before writing. What was refused is not made later |
-| It has no access to the project any more | HTTP 404, the same as for a project that does not exist | The server's owner gives it back; the same token works again |
+| It was let into one more project | Nothing: `list_files` has it from then on, and the tools it adds are in the next list of tools | Nothing. One whose client never lists them again needs a new session to write, if it could only read until then |
+| It has no access to a project any more | The project is in no list, and its designs are refused as `invalid-path`, as those of one that does not exist | The server's owner gives it back; the same token works again |
 | Its token ended or was revoked | HTTP 401 | The server's owner gives another, for a new connection |
 | The app or the server was not running when a stdio session started | An empty list of tools, and instructions that say so | Start it, list the tools again, then `get_guide`: the instructions stay those of the start |
 | The answer to a write was lost | `outcome-unknown`, an HTTP error of 500 or more, or no answer | Read the design first. agentdesign never sends a write again by itself |

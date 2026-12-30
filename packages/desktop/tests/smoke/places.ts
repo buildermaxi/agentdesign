@@ -470,6 +470,10 @@ export async function placesTogether(
       const nameIn = async (at: string) => (await designIn(at)).nodes[board]?.name;
       const asks = async (project: string, theirs: string) => {
         await showTab(page, tabNamed(project));
+        // Signed in from another tab, it may still be behind the question: the window's own page shows then.
+        await waitFor(`the design of the ${project}, without a question`, async () =>
+          running.page !== page ? true : undefined,
+        );
         const said = await says(running.page, ".od-layer-card", `Mine in the ${project}`);
         const other = project === "Shop" ? "Bank" : "Shop";
         assert(said.includes(theirs) && !said.includes(`in the ${other}`), "both versions", said);

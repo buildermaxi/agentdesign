@@ -23,7 +23,7 @@ each run. It gets our MCP and nothing else: no tool of its own, none of this mac
 |---|---|
 | `folder` (default) | `agentdesign serve <folder>` |
 | `app` | the app's own server with no window, `packages/server/tests/eval-app.ts`, and fonts of a stand-in for Google's |
-| `remoteWriter`, `remoteReader` | `agentdesign serve --remote`, with a token of that role |
+| `remoteWriter`, `remoteReader` | `agentdesign serve --remote`, with a token of that role in its project `Shop`, and in `Bank` for a case that has two |
 
 A `scene` puts a person and other agents around it: a person looks at a design, goes to another tab or edits it, another
 agent claims a comment, an answer is lost on its way. The agent reaches its server through a relay of ours, which acts at the
@@ -47,6 +47,8 @@ a failure before you change a text: the check may be what is wrong. What was not
 the scene and the check of a case, with the helpers they call), all judged, and says what differs when they are not comparable. Two samples of a case show a
 text that breaks it, not one that makes it a little better or worse.
 
+`--checkout` with a build of before #123 cannot run the remote cases: it had an address for each project, and no `/mcp`.
+
 **First read (#32):** each sample has the first call that told the agent something of a design, by the product's own rule
 (`readsDesign`), with the seconds since the agent started, the calls it took, that one included and `get_guide` not, and whether it was of the design
 the user meant. `first-read` and `first-read-remote` ask for no more than that.
@@ -63,6 +65,7 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
 | `no-fonts`: a font this server cannot give | `with-fonts`: the same words | folder, app |
 | `lost-commit`: no answer to a commit | `refused-commit`: a definite no, since the user changed something | folder, the first by the stdio bridge |
 | `auto-width`: variants of an artboard as wide as its content | `fixed-width` | folder |
+| `project-unclear`: two projects have what is asked for (#123) | `project-named`: the project is said; `project-create`: the same for a new design | remote |
 
 ## Results
 On 2026-12-30, with `claude-opus-5-6` at Claude Code's own effort and Claude Code 2.1.358: 57 runs, all judged, $14.64 at list
@@ -70,7 +73,7 @@ price. The first read (6 runs, $0.88) and today's texts (37, $9.55) were on buil
 `0e311b5`, that build with another guide, which is in no branch of the repository. The files of the runs are not in git: a change
 to a text still runs its own "before".
 
-**First read (#32)**, three samples each. All six were of the right design, on the right server:
+**First read (#32)**, three samples each. All six were of the right design, on the right server (`first-read-remote` had a server for each project then):
 
 | Case | Seconds since the agent started | Calls, that read included | How it read |
 |---|---|---|---|

@@ -616,7 +616,6 @@ export {
   type AgentsStatus,
   TOKEN_VARIABLE,
   connectSnippet,
-  isRemoteServer,
   MAX_AGENTS,
   readAgentsActivity,
   readAgentsReport,

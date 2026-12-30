@@ -1106,7 +1106,7 @@ describe("typing and the other writers", () => {
       };
       const work = { document: LOCAL_DOCUMENT, generation: 1, revision, requests: [request] };
       const report: AgentsReport = {
-        server: { state: "on", url: "http://x" },
+        server: { state: "on", url: "http://x", remote: false },
         bridge: "/b.mjs",
         client: "codex",
         agents: [],

@@ -1427,7 +1427,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         form === "request"
           ? design && firstRequest(design)
           : agents?.on === true
-            ? connectSnippet(client, form, { url: agents.url, bridge })
+            ? connectSnippet(client, form, { url: agents.url, bridge, remote: place.link.remote })
             : null;
       if (text !== null) {
         await clipboard.writeText(text);
@@ -1654,7 +1654,7 @@ function serverStatus({ link, state, notice }: Place): AgentServerStatus {
     return { state: "off", reason: "failed", message };
   }
   return agents.on
-    ? { state: "on", url: agents.url }
+    ? { state: "on", url: agents.url, remote: link.remote }
     : { state: "off", reason: agents.reason, message: agents.message };
 }
 

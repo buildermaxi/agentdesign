@@ -149,6 +149,10 @@ type Play = Design & {
   call(tool: string, args?: Record<string, unknown>): Promise<Record<string, unknown>>;
 };
 
+/** What names a transaction of `play`: a server elsewhere asks for its design too, the app takes none. */
+const named = ({ host, file }: Play, transactionId: string) =>
+  host.headers === undefined ? { transactionId } : { transactionId, file };
+
 function outputOf(tool: string, result: ToolResult): Record<string, unknown> {
   if (result.isError !== true) return result.structuredContent ?? {};
   const { error } = (result.structuredContent ?? {}) as { error?: Record<string, unknown> };
@@ -175,13 +179,14 @@ async function claim({ call, file, comment, button }: Play): Promise<void> {
 }
 
 /** Stages the change, unseen by the person, and checks it there. Gives the transaction. */
-async function preview({ host, call, file, board, button }: Play): Promise<string> {
+async function preview(play: Play): Promise<string> {
+  const { host, call, file, board, button } = play;
   const { transactionId } = (await call("begin_transaction", { file })) as Record<string, string>;
   assert(transactionId !== undefined, "no transaction began");
   const staged = { file, transactionId };
   const written = await call("set_styles", { ...staged, nodeIds: [button], style: STYLE });
   expectSame("the diagnostics of the change", written.diagnostics, []);
-  const { diff } = (await call("get_transaction_diff", { transactionId })) as {
+  const { diff } = (await call("get_transaction_diff", named(play, transactionId))) as {
     diff: { nodes: { changed: { id: string; properties: { property: string }[] }[] } };
   };
   expectSame(
@@ -197,8 +202,8 @@ async function preview({ host, call, file, board, button }: Play): Promise<strin
   return transactionId;
 }
 
-const commit = ({ call, comment }: Play, transactionId: string) =>
-  call("commit_transaction", { transactionId, forComment: comment });
+const commit = (play: Play, transactionId: string) =>
+  play.call("commit_transaction", { ...named(play, transactionId), forComment: play.comment });
 
 async function reply({ call, file, comment }: Play): Promise<void> {
   const text = "Done: 24px on each side.";
@@ -235,7 +240,7 @@ async function personEdits(
     assert(left > 0, `The agent never heard that the opacity of “${layer}” is ${OPACITY}.`);
     const timeoutMs = Math.min(left, KEEP_MS);
     // oxlint-disable-next-line no-await-in-loop -- before each wait
-    if (staged !== undefined) await call("get_transaction_diff", { transactionId: staged });
+    if (staged !== undefined) await call("get_transaction_diff", named(play, staged));
     // oxlint-disable-next-line no-await-in-loop -- listens again until it hears it
     const heard = (await call("wait_for_changes", { file, since, timeoutMs })) as {
       cursor: string;
@@ -270,7 +275,7 @@ async function poll<T>(ms: number, look: () => Promise<T | null>): Promise<T | n
 async function untilWrites(play: Play, staged: string, may: boolean): Promise<void> {
   const { host, file, comment: commentId } = play;
   const reached = await poll(host.patienceMs ?? PATIENCE_MS, async () => {
-    await play.call("get_transaction_diff", { transactionId: staged }).catch(() => null);
+    await play.call("get_transaction_diff", named(play, staged)).catch(() => null);
     // A connection each time, as an agent makes once it was cut.
     const writes = await withAgent(host, play, ({ call }) =>
       call("claim_comment", { file, commentId }),
@@ -436,7 +441,7 @@ const CASES: readonly Script[] = [
       const caught = await refusal(commit(play, transactionId));
       assert(caught.startsWith("changed-since-begin"), `Refused for another reason: ${caught}`);
       expectDocument(theirs, await saved(play));
-      await play.call("rollback_transaction", { transactionId });
+      await play.call("rollback_transaction", named(play, transactionId));
       await commit(play, await preview(play));
       await reply(play);
       expectDocument(withRequest(theirs, play), await saved(play));

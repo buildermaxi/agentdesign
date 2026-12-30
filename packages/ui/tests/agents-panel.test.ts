@@ -31,7 +31,7 @@ const call = (partial: Partial<AgentCall> = {}): AgentCall => ({
   ...partial,
 });
 const REPORT: AgentsReport = {
-  server: { state: "on", url: URL_ON },
+  server: { state: "on", url: URL_ON, remote: false },
   bridge: BRIDGE,
   client: "claude-code",
   agents: [],
@@ -155,7 +155,7 @@ describe("the Agents panel", () => {
     await a.connect();
     const segments = () => [...a.dialog()!.querySelectorAll<HTMLButtonElement>(".od-segment")];
     expect(segments()).toHaveLength(AGENT_CLIENTS.length);
-    const at = { url: URL_ON, bridge: BRIDGE };
+    const at = { url: URL_ON, bridge: BRIDGE, remote: false };
     /* oxlint-disable no-await-in-loop -- one client after the other */
     for (const [index, client] of AGENT_CLIENTS.entries()) {
       await click(segments()[index]);
@@ -169,7 +169,10 @@ describe("the Agents panel", () => {
     // The first shows already. The main process keeps the pick: each report says it.
     expect(a.sentOf("agents-client").map(({ client }) => client)).toEqual(AGENT_CLIENTS.slice(1));
     // Another address: the snippet follows.
-    await a.show({ client: "other", server: { state: "on", url: "http://127.0.0.1:9/mcp" } });
+    await a.show({
+      client: "other",
+      server: { state: "on", url: "http://127.0.0.1:9/mcp", remote: false },
+    });
     expect(a.snippet()).toBe("http://127.0.0.1:9/mcp");
   });
 
@@ -427,15 +430,15 @@ describe("an agent being connected (#32)", () => {
 
   test("for a server elsewhere, the dialog says where the token comes from, and has none", async () => {
     const a = agents();
-    const url = "https://design.example.com/projects/5a0b/mcp";
-    await a.show({ server: { state: "on", url } });
+    const url = "https://design.example.com/mcp";
+    await a.show({ server: { state: "on", url, remote: true } });
     await a.connect();
     expect(a.dialog()?.textContent).toContain("agentdesign invite <name> --agent");
     expect(a.dialog()?.textContent).toContain("A person's link or code is not for an agent.");
     expect(a.snippet()).toContain("${AGENTDESIGN_TOKEN}");
     expect(a.dialog()?.textContent).not.toContain("have the client send the header");
     // The bare address says nothing of the token: the note does.
-    await a.show({ server: { state: "on", url }, client: "other" });
+    await a.show({ server: { state: "on", url, remote: true }, client: "other" });
     expect(a.snippet()).toBe(url);
     expect(a.dialog()?.textContent).toContain("send the header Authorization: Bearer <token>");
     expect(a.dialog()?.textContent).toContain("often ${AGENTDESIGN_TOKEN}");

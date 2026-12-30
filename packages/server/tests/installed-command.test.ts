@@ -460,7 +460,7 @@ test("`invite` gives a person and an agent what they need, and a new code gives 
   const token = TOKEN.exec(agent.text)?.[0];
   expect(agent.text).not.toMatch(CODE);
   expect(agent.text).toContain(
-    `claude mcp add --transport http agentdesign https://${NAME}/projects/${project}/mcp ` +
+    `claude mcp add --transport http agentdesign https://${NAME}/mcp ` +
       "--header 'Authorization: Bearer ${AGENTDESIGN_TOKEN}'",
   );
   // Once, on a line of its own: what is around it can be shown.

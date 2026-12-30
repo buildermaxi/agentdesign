@@ -4,7 +4,7 @@
 
 import { createSyncClient, readImageHeader } from "@opendesign/core";
 import { MAX_WAIT_MS } from "@opendesign/mcp";
-import { connectAgent, type ToolResult } from "@opendesign/mcp/testing";
+import { connectAgent, type ToolResult, workingIn } from "@opendesign/mcp/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -63,13 +63,13 @@ test("an owner gives an access, an agent and a person work with it, and it is ta
 
   const origin = `${proxy.url}/projects/${project}`;
   const bearer = { authorization: `Bearer ${token}` };
-  const agent = await connectAgent(`${origin}/mcp`, "claude", bearer);
+  const agent = await agentIn(origin, "claude", bearer);
   const call = async (tool: string, given: Record<string, unknown> = {}) =>
     output(await agent.call(tool, given)) as Record<string, string>;
   // Too long: said each time, though the server answers before the whole of it came.
   const long = { method: "POST", headers: bearer, body: "x".repeat(6 * 1024 * 1024) };
   const refusals = await Promise.all(
-    Array.from({ length: 10 }, async () => (await fetch(`${origin}/mcp`, long)).status),
+    Array.from({ length: 10 }, async () => (await fetch(`${proxy.url}/mcp`, long)).status),
   );
   expect(refusals).toEqual(Array.from({ length: 10 }, () => 413));
   const { path = "", pageId } = await call("create_file", { name: "card" });
@@ -158,10 +158,12 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
     const first = await tokenOf("codex");
     // The address is public: who has no credential reads the page, the same for all, and nothing else.
     const outside = await Promise.all(
-      [`${origin}/mcp`, `${origin}/sync/files`, `${tunnel.url}/auth/session`].map(async (url) => {
-        const { status, headers } = await fetch(url);
-        return [status, headers.get("set-cookie")];
-      }),
+      [`${tunnel.url}/mcp`, `${origin}/sync/files`, `${tunnel.url}/auth/session`].map(
+        async (url) => {
+          const { status, headers } = await fetch(url);
+          return [status, headers.get("set-cookie")];
+        },
+      ),
     );
     expect(outside).toEqual([401, 401, 401].map((status) => [status, null]));
 
@@ -169,14 +171,20 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
     const headers = join(home, "headers");
     const lines = Object.entries(bearer(first.token)).map(([name, value]) => `${name}: ${value}`);
     await fs.writeFile(headers, lines.join("\n"), { mode: 0o600 });
-    const stdio = startBridge(["--url", `${origin}/mcp`, "--headers", headers]);
+    const stdio = startBridge(["--url", `${tunnel.url}/mcp`, "--headers", headers]);
     closing.push(() => stdio.close());
     const bridged = async (name: string, given: Record<string, unknown> = {}) =>
       output(await stdio.call(name, given)) as Record<string, string>;
-    const { path = "", pageId } = await bridged("create_file", { name: "card" });
-    const board = await bridged("create_artboard", { pageId, name: "B", width: 300, height: 200 });
+    const { path = "", pageId } = await bridged("create_file", { project, name: "card" });
+    const board = await bridged("create_artboard", {
+      file: path,
+      pageId,
+      name: "B",
+      width: 300,
+      height: 200,
+    });
     const html = words("Before", "'Nowhere Sans', monospace");
-    await bridged("insert_html", { parent: board.nodeId, html });
+    await bridged("insert_html", { file: path, parent: board.nodeId, html });
 
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     context.setDefaultTimeout(15_000);
@@ -198,8 +206,8 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
     await missing.getByLabel("Close").click();
 
     // A call as long as one may be, while the rest goes on.
-    const { cursor } = await bridged("wait_for_changes", { timeoutMs: 0 });
-    const direct = await connectAgent(`${origin}/mcp`, "codex", bearer(first.token));
+    const { cursor } = await bridged("wait_for_changes", { file: path, timeoutMs: 0 });
+    const direct = await agentIn(origin, "codex", bearer(first.token));
     closing.push(() => direct.close());
     const other = output(await direct.call("create_file", { name: "other" }));
     const began = Date.now();
@@ -219,7 +227,7 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
     const seen = tunnel.guardSaw.length;
     tunnel.guard("gate=let-in");
     tunnel.cut();
-    const late = startBridge(["--url", `${origin}/mcp`, "--headers", headers]);
+    const late = startBridge(["--url", `${tunnel.url}/mcp`, "--headers", headers]);
     closing.push(() => late.close());
     const refused = await late.call("list_files", {});
     expect(JSON.stringify(refused)).toContain("asks for a sign-in or a check of its own");
@@ -235,7 +243,7 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
 
     // A token is renewed with both valid for a while: nothing is refused between the two.
     const second = await tokenOf("codex");
-    const renewed = await connectAgent(`${origin}/mcp`, "codex", bearer(second.token));
+    const renewed = await agentIn(origin, "codex", bearer(second.token));
     closing.push(() => renewed.close());
     output(await renewed.call("list_files"));
 
@@ -308,6 +316,13 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
     await tunnel.close();
   }
 }, 120_000);
+
+/** An agent of the server whose project is at `address`, which works in that one. */
+const agentIn = async (address: string, name: string, headers: Record<string, string>) => {
+  const { origin, pathname } = new URL(address);
+  const agent = await connectAgent(`${origin}/mcp`, name, headers);
+  return workingIn(agent, pathname.split("/").at(-1) ?? "");
+};
 
 /** The built server on `stored`, behind `front`. */
 async function startServer(stored: string, front: { url: string; to(port: number): void }) {

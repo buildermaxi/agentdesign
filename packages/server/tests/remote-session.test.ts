@@ -46,13 +46,14 @@ test("a writer and a reader are served what their profiles say", async () => {
     const told = agent.client.getInstructions() ?? "";
     const caller = /You are `([^`]+)` here/.exec(told)?.[1] ?? "";
     expect(caller).toStartWith(`${role}#`);
-    const images = `${remote.url}/projects/${shop}/images`;
-    const notes = remoteNotes({ id: caller, writes: connection.writes }, images);
+    const notes = remoteNotes({ id: caller, writes: connection.writes }, remote.url);
     expect(told).toBe(serverInstructions({ ...connection, caller, notes }));
     // oxlint-disable-next-line no-await-in-loop
     const guide = await access(agent);
     expect(guide).toContain(agent.client.getInstructions() as string);
-    expect(guide).toContain(`"Shop" (\`${shop}\`)`);
+    expect(guide).toContain(
+      `"Shop" (\`${shop}\`, ${role === "write" ? "read and write" : "read only"})`,
+    );
   }
 });
 
@@ -81,9 +82,9 @@ test("a session goes on through a downgrade, its restoration and its end", async
   await expect(agent.client.getPrompt({ name: "port-a-screen" })).rejects.toThrow("to read it");
   const reading = await access(agent);
   expect(reading).toContain("read only");
-  expect(reading).toContain("You may read this project, not change it");
+  expect(reading).toContain("You may read, not change");
   expect(agent.client.getInstructions()).toBe(told);
-  // It tells of its own project alone, and of no place of the machine.
+  // It tells of the projects it may reach alone, and of no place of the machine.
   for (const other of [bank, "Bank", remote.base]) expect(reading).not.toContain(other);
   expect(await toolsOf(agent)).toEqual(servedTools(PROFILES.remoteReader.connection));
 
@@ -100,7 +101,8 @@ test("a session goes on through a downgrade, its restoration and its end", async
 
   // No access, then an access again with the same token; and a token that ended, for good.
   remote.store.grant(principal, shop, null);
-  await expect(access(agent)).rejects.toThrow("No such project, or no access to it");
+  expect(await access(agent)).not.toContain(shop);
+  expect(await call(agent, "list_files", { project: undefined })).toMatchObject({ projects: [] });
   remote.store.grant(principal, shop, "read");
   expect(await access(agent)).toContain("read only");
   remote.store.revoke(id);
@@ -108,6 +110,6 @@ test("a session goes on through a downgrade, its restoration and its end", async
 
   // A new connection starts from what it may do now.
   const next = await remote.agent(remote.store.issue(principal, 1).token, shop);
-  expect(next.client.getInstructions()).toContain("You may read this project, not change it");
+  expect(next.client.getInstructions()).toContain("You may read, not change");
   expect(await toolsOf(next)).toEqual(servedTools(PROFILES.remoteReader.connection));
 });

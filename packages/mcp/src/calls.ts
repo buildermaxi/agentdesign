@@ -59,31 +59,42 @@ export function observeCalls(
 ): WatcherOf {
   /** The calls running, by request ID. */
   const running = new Map<string | number, CallWatcher>();
-  server.server.use("tools/call", async (request, ctx, next) => {
-    const tool: unknown = request.params?.name;
-    const watcher = observer({
-      tool: typeof tool === "string" ? tool : "",
-      agent: caller?.id ?? callerName(ctx.mcpReq.envelope),
+  server.server.use("tools/call", (request, ctx, next) => {
+    const agent = caller?.id ?? callerName(ctx.mcpReq.envelope);
+    return watchCall(observer, agent, request.params, async (watcher) => {
+      const { id } = ctx.mcpReq;
+      running.set(id, watcher);
+      try {
+        return await next(request, ctx);
+      } finally {
+        running.delete(id);
+      }
     });
-    const { id } = ctx.mcpReq;
-    running.set(id, watcher);
-    const args: unknown = request.params?.arguments;
-    try {
-      const result = await next(request, ctx);
-      watcher.ended(outcomeOf(result), {
-        ...aboutOf(args, checkOf(tool, args, result)),
-        reads: readsDesign(tool, result),
-      });
-      return result;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      watcher.ended({ ok: false, reason: null, message }, aboutOf(args));
-      throw error;
-    } finally {
-      running.delete(id);
-    }
   });
   return (id) => running.get(id);
+}
+
+/** Runs a call with `params`, as its client sent them, and tells `observer` of it. */
+export async function watchCall<Result extends Record<string, unknown>>(
+  observer: CallObserver,
+  agent: string,
+  params: Record<string, unknown> | undefined,
+  run: (watcher: CallWatcher) => Promise<Result>,
+): Promise<Result> {
+  const { name: tool, arguments: args } = params ?? {};
+  const watcher = observer({ tool: typeof tool === "string" ? tool : "", agent });
+  try {
+    const result = await run(watcher);
+    watcher.ended(outcomeOf(result), {
+      ...aboutOf(args, checkOf(tool, args, result)),
+      reads: readsDesign(tool, result),
+    });
+    return result;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    watcher.ended({ ok: false, reason: null, message }, aboutOf(args));
+    throw error;
+  }
 }
 
 /** What a call with `args` was for. They are the client's own: it may have been refused for them. */

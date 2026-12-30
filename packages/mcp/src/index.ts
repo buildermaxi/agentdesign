@@ -36,6 +36,7 @@ export {
 export {
   type FileReferences,
   ID_ARGUMENTS,
+  NO_SUCH_DESIGN,
   type OpenDocument,
   type OpenDocuments,
   type RouteFailure,
@@ -60,7 +61,14 @@ export {
   type CallWatcher,
   readsDesign,
 } from "./calls.ts";
-export { type Connection, connectionOf, FULL_CONNECTION, type Place } from "./connection.ts";
+export {
+  type Connection,
+  connectionOf,
+  FULL_CONNECTION,
+  type Place,
+  type ReachableProject,
+} from "./connection.ts";
+export type { ListedDesign, Projects, ReachedProject } from "./projects.ts";
 export { remoteNotes, SERVER_INSTRUCTIONS, serverInstructions } from "./instructions.ts";
 export { PROMPTS } from "./prompts.ts";
 export {
@@ -242,6 +250,7 @@ export {
 export {
   createMcpEndpoint,
   createMcpServer,
+  createProjectsServer,
   DEFAULT_PORT,
   type HttpMount,
   listenLocally,

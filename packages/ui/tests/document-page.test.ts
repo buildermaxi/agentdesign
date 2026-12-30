@@ -690,7 +690,7 @@ const said = (p: { container: HTMLElement }) =>
   p.container.querySelector('.od-canvas-message-area > [role="status"]')?.textContent;
 
 describe("what agents did while the person was away", () => {
-  const HTTP = { state: "on", url: "http://127.0.0.1:7431/mcp" } as const;
+  const HTTP = { state: "on", url: "http://127.0.0.1:7431/mcp", remote: false } as const;
   const report: AgentsReport = {
     server: HTTP,
     bridge: "/b.mjs",

@@ -265,7 +265,7 @@ describe("a secret of the address", () => {
   });
 
   test("what the address shows anyway is left, and the address stays whole", () => {
-    const address = "https://design.example.com/projects/1/mcp";
+    const address = "https://design.example.com/projects/mcp";
     const clean = (text: string) => redacted(`${address}?in=projects&of=example.com#x`, text);
     expect(clean(`fetch ${address}?in=projects&of=example.com#x failed`)).toBe(
       `fetch ${address} failed`,

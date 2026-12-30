@@ -90,7 +90,7 @@ const NO_UPLOAD =
   "this page cannot add images to the library of the server yet. An agent can, and so can the app.";
 const NO_FONTS =
   "A browser does not list the fonts of this computer. These are the ones the server has.";
-/** The MCP endpoint of the server, beside the page. */
+/** The MCP endpoint of the server, whatever project the page is of. */
 const MCP_PATH = "/mcp";
 /** The tabs of this page, for a reload: another tab of the browser has its own. */
 const TABS_KEY = "opendesign.tabs";
@@ -255,7 +255,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   }
 
   async function copyMcpUrl(): Promise<void> {
-    const url = base + MCP_PATH;
+    const url = new URL(MCP_PATH, base).href;
     // It may be refused, or not be there.
     const ok = await Promise.resolve(view.navigator.clipboard)
       .then((clipboard) => clipboard.writeText(url))
