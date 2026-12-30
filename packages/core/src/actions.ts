@@ -257,7 +257,8 @@ export const ACTIONS = [
     shortcuts: { mac: [modShift("Z"), mod("Y")], other: [mod("Y"), modShift("Z")] },
     menu: { menu: "Edit", group: 0 },
   },
-  // For the text being edited: on a Mac, these shortcuts only exist as menu items.
+  // For the text being edited, or the selected layers when there is none (#118), told by what has the
+  // focus as the event of the clipboard comes. On a Mac, these shortcuts only exist as menu items.
   {
     id: "cut",
     title: "Cut",

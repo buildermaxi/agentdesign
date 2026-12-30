@@ -1,24 +1,34 @@
+import { type CopiedLayers, readCopiedLayers } from "@opendesign/core";
+
 /**
  * What a paste on the canvas brings (#171), read from the clipboard's data. Pure: nothing is
  * inserted or sanitized here, the import does that.
  */
 export type Pasted =
+  /** Layers copied from a design (#118). */
+  | { kind: "layers"; layers: CopiedLayers }
+  /** The same, damaged or of another version. */
+  | { kind: "unreadable-layers" }
   | { kind: "images"; files: File[] }
   /** HTML or SVG markup, without what the clipboard wraps it in. */
   | { kind: "markup"; html: string }
   | { kind: "nothing" };
 
 /**
+ * - Layers come before all: their text beside them is for other programs.
  * - Plain text that is markup comes first: a code editor also gives that code as colored HTML, and
  *   the code is what was copied.
  * - Then an image: a browser's "Copy image" gives it with an `<img>` of its address.
  * - Then HTML with more than an image in it: a spreadsheet also gives a picture of its cells.
  */
 export function readPasted(data: DataTransfer): Pasted {
+  const html = data.getData("text/html");
+  const layers = readCopiedLayers(html);
+  if (layers === "unreadable") return { kind: "unreadable-layers" };
+  if (layers !== "none") return { kind: "layers", layers };
   const text = data.getData("text/plain");
   if (isMarkup(text)) return { kind: "markup", html: markupOf(text) };
   const files = Array.from(data.files);
-  const html = data.getData("text/html");
   if (files.length > 0 && !holdsText(html)) return { kind: "images", files };
   const markup = markupOf(html);
   return markup.trim() === "" ? { kind: "nothing" } : { kind: "markup", html: markup };

@@ -1,6 +1,8 @@
 import {
   type Account,
+  type ChosenImage,
   formatCode,
+  IMAGES_PATH,
   INVITATION_PATH,
   type InvitationView,
   isInFront,
@@ -39,6 +41,8 @@ export type RemotePageOptions = Pick<
   timers?: Timers;
   /** The network of the page by default. */
   ask?: Ask;
+  /** Sends an image to the library of the project at `base`: over the network of the page by default. */
+  send?: Send;
   /** Opens an address of the server in place of this page: the browser's own by default. */
   go?: (path: string) => void;
   /** Loads this page again: the browser's own by default. */
@@ -53,6 +57,12 @@ export type Ask = (
   method: "GET" | "POST" | "DELETE",
   body?: string,
   path?: typeof INVITATION_PATH,
+) => Promise<{ status: number; text: string } | null>;
+
+/** What a project answers to the bytes of an image; `null` when it does not. */
+export type Send = (
+  base: string,
+  bytes: Uint8Array<ArrayBuffer>,
 ) => Promise<{ status: number; text: string } | null>;
 
 /** How often a server that does not answer is asked again. */
@@ -83,6 +93,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
   };
   const ask = options.ask ?? askPage(origin);
+  const send = inTurn(options.send ?? sendPage);
   const go = options.go ?? ((path) => view.location.assign(path));
   const reload = options.reload ?? (() => view.location.reload());
   const gate = createGate(container);
@@ -285,9 +296,11 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     }
     if (given === undefined) return list(account);
     gate.hide();
+    const base = origin + projectPath(given.id);
     shown = startBrowserView({
       ...options,
-      base: origin + projectPath(given.id),
+      base,
+      addImage: (bytes) => addImage(base, bytes),
       timers,
       account: {
         name: account.name,
@@ -299,6 +312,13 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
         if (!askingToken) void check(true);
       },
     });
+  }
+
+  /** Adds an image to the library of the project, where an agent's goes too, with its limits. */
+  async function addImage(base: string, bytes: Uint8Array<ArrayBuffer>): Promise<ChosenImage> {
+    const answer = await send(base, bytes);
+    if (answer?.status === 401 && !askingToken) void check(true);
+    return addedImage(answer);
   }
 
   function list(account: Account): void {
@@ -347,6 +367,42 @@ function parsed(text: string): unknown {
     return undefined;
   }
 }
+
+/** `send`, one after the other: a server refuses more than a few images at once from one person. */
+export function inTurn(send: Send): Send {
+  let last: ReturnType<Send> = Promise.resolve(null);
+  return (base, bytes) => (last = last.then(() => send(base, bytes)).catch(() => null));
+}
+
+/** What became of an image sent to a project, from its answer; `null` when none came. */
+export function addedImage(answer: Awaited<ReturnType<Send>>): ChosenImage {
+  const { src, width, height, error } = (parsed(answer?.text ?? "") ?? {}) as AddedAnswer;
+  if (
+    answer?.status === 201 &&
+    typeof src === "string" &&
+    typeof width === "number" &&
+    typeof height === "number"
+  ) {
+    return { ok: true, src, width, height };
+  }
+  const said = typeof error?.message === "string" ? error.message : null;
+  const message = said ?? "the server did not take the image. Try again.";
+  return { ok: false, reason: "failed", message };
+}
+
+type AddedAnswer = {
+  src?: unknown;
+  width?: unknown;
+  height?: unknown;
+  error?: { message?: unknown };
+};
+
+const sendPage: Send = (base, bytes) =>
+  fetchPage(base + IMAGES_PATH, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: bytes,
+  });
 
 const askPage =
   (origin: string): Ask =>

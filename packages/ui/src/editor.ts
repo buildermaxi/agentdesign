@@ -233,9 +233,15 @@ export type Editor = {
   /**
    * Where what is pasted or placed goes (#171): in the selected frame, at its end; after the
    * selection; with none, on the page, right of its artboards. `null` without a page. Read when it
-   * is asked for: what is inserted may take a while to be ready.
+   * is asked for: what is inserted may take a while to be ready. `layers`, copied from a design (#118):
+   * an artboard goes on the page, and layers pasted while they are selected themselves go beside
+   * them, never inside.
    */
-  insertPlace(): InsertPlace | null;
+  insertPlace(layers?: PastedLayers): InsertPlace | null;
+  /** What is selected, as a copy takes it: none inside another, in the order of the document. */
+  copied(): NodeId[];
+  /** Deletes those of `ids` that are still there, as one history entry. */
+  deleteNodes(ids: readonly NodeId[]): CommandRun;
   /**
    * Inserts images of the library at `place`, in order, as one history entry: at their natural
    * size, scaled down to the width inside the artboard that holds them. They are then selected.
@@ -253,10 +259,12 @@ export type Editor = {
     pasted?: { html: string; added: ReadonlyMap<string, string> },
   ): Promise<void> | null;
   /**
-   * How many images that `nodeIds` and what they hold show, those of `added` aside, do not load: a
+   * The images that `nodeIds` and what they hold show, those of `added` aside, that do not load: a
    * reference pasted from another project may name an image that this one's library lacks.
    */
-  countMissingImages(nodeIds: readonly NodeId[], added: ReadonlySet<string>): Promise<number>;
+  missingImages(nodeIds: readonly NodeId[], added: ReadonlySet<string>): Promise<string[]>;
+  /** Those of `sources`, images of the library, that did not load, or not in time. */
+  notLoading(sources: readonly string[]): Promise<string[]>;
   /** Runs `moveNodes` for a panel, as one history entry: what becomes an artboard overlaps none. */
   moveNodes(input: { nodeIds: readonly NodeId[]; parent: ParentId; index: number }): CommandRun;
   /** Asks again for the images that did not load. */
@@ -333,6 +341,8 @@ export type InsertPlace = {
   /** On the page: where its top left corner goes, in scene coordinates; else it is placed. */
   at?: Position;
 };
+/** Copied layers to paste. `own`: those they were copied from, or that they were last pasted as. */
+export type PastedLayers = { artboards: boolean; own: readonly NodeId[] };
 /** An image of the library, at its size in pixels. */
 export type InsertedImage = { src: string; width: number; height: number };
 /** `notAdded`: the sources of its images that could not be added to the library. */
@@ -2496,11 +2506,15 @@ export function createEditor(
     return { page, parent: place.parent, after };
   }
 
-  function insertPlace(): InsertPlace | null {
+  function insertPlace(layers?: PastedLayers): InsertPlace | null {
     if (page === null) return null;
     const last = documentOrder(selection).at(-1);
     if (last === undefined) return { page, parent: page, after: undefined };
-    if (selection.length === 1 && doc.nodes[last]?.type === "Frame") {
+    if (layers?.artboards === true) {
+      return { page, parent: page, after: doc.relations[last]?.parent === page ? last : undefined };
+    }
+    const own = layers !== undefined && selection.every((id) => layers.own.includes(id));
+    if (!own && selection.length === 1 && doc.nodes[last]?.type === "Frame") {
       return { page, parent: last, after: undefined };
     }
     return { page, parent: doc.relations[last]?.parent ?? page, after: last };
@@ -2686,10 +2700,10 @@ export function createEditor(
     return images.size === 0 ? null : imageSizes.read(images);
   }
 
-  async function countMissingImages(
+  async function missingImages(
     nodeIds: readonly NodeId[],
     added: ReadonlySet<string>,
-  ): Promise<number> {
+  ): Promise<string[]> {
     const children = childrenIndex(doc);
     const shown = new Set<string>();
     for (const id of nodeIds.flatMap((root) => [root, ...getDescendants(doc, root, children)])) {
@@ -2700,7 +2714,16 @@ export function createEditor(
     }
     const asked = [...shown].filter((src) => assetHash(src) !== undefined && !added.has(src));
     const sizes = await Promise.all(asked.map((src) => readImageSize(imageUrl(resources, src))));
-    return sizes.filter((size) => size === null).length;
+    return asked.filter((_, i) => sizes[i] === null);
+  }
+
+  async function notLoading(sources: readonly string[]): Promise<string[]> {
+    const unknown = sources.filter((src) => imageSizes.get(src) === undefined);
+    // Waited for a while only: what is pasted waits too.
+    if (unknown.length > 0) {
+      await imageSizes.read(new Map(unknown.map((src) => [src, [imageUrl(resources, src)]])));
+    }
+    return unknown.filter((src) => imageSizes.get(src) === undefined);
   }
 
   /** Of artboards `ids`, those whose width must be measured: a culled one keeps its box, in one mode. */
@@ -3233,6 +3256,19 @@ export function createEditor(
     options.onFiles?.(files, filesPlace(toScene(camera.current(), localPoint(event))));
   }
 
+  const copied = () => documentOrder(topmost(selection, (id) => doc.relations[id]?.parent));
+
+  function deleteNodes(ids: readonly NodeId[]): CommandRun {
+    const nodeIds = ids.filter((id) => Object.hasOwn(doc.nodes, id));
+    if (nodeIds.length === 0) return { ok: true, output: null };
+    // What the person is in the middle of is an entry of its own, and so is this.
+    if (gesture.active()) gesture.end(keepsGesture());
+    gesture.begin();
+    const deleted = gesture.run("deleteNodes", { nodeIds });
+    gesture.end(deleted.ok);
+    return deleted;
+  }
+
   function deleteSelection(): void {
     if (selection.length === 0) return;
     options.runCommand("deleteNodes", { nodeIds: selection });
@@ -3469,10 +3505,13 @@ export function createEditor(
     zoom: () => exact.zoom,
     arrangeable,
     insertPlace,
+    copied,
+    deleteNodes,
     insertImages,
     insertMarkup,
     readImageSizes,
-    countMissingImages,
+    missingImages,
+    notLoading,
     moveNodes,
     interrupt() {
       dropGestureDrag();

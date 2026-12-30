@@ -4,6 +4,7 @@ import {
   projectPath,
   readAccount,
   readRefusal,
+  IMAGES_PATH,
   SESSION_PATH,
 } from "@opendesign/core";
 import { errorMessage } from "./atomic-write.ts";
@@ -183,7 +184,7 @@ export function createRemoteClient({ origin, base }: RemoteAddress, token: Token
       const type = { "content-type": "application/octet-stream" };
       const sent = { method: "POST", headers: { ...type, "content-length": bytes.byteLength } };
       try {
-        const res = await ask("/images", sent, bytes);
+        const res = await ask(IMAGES_PATH, sent, bytes);
         const answer = parsed((await read(res)).toString("utf8")) as
           | { src?: unknown; width?: unknown; height?: unknown; error?: { message?: unknown } }
           | undefined;

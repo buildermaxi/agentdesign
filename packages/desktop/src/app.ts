@@ -1,4 +1,5 @@
 import {
+  createCopies,
   environmentName,
   BUILD_VERSION,
   type AgentClient,
@@ -46,6 +47,7 @@ import {
   app,
   BrowserWindow,
   clipboard,
+  ClipboardItem,
   dialog,
   ipcMain,
   Menu,
@@ -419,11 +421,13 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     contents.once("destroyed", () => {
       openPages.delete(contents);
       channel.gone();
+      copies.gone(page);
       links.close();
     });
     channel.tell({ type: "unavailable", actions: unavailable });
     guardPage(contents, reload, () => {
       channel.gone();
+      copies.gone(page);
       links.close();
     });
     return page;
@@ -456,6 +460,21 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     page.channel.tell({ type: "connection", connection });
   }
 
+  /** The copies of layers whose images a page still reads (#118): they may be pasted in any other. */
+  const copies = createCopies<Page>({
+    async read() {
+      for (const item of await clipboard.read()) {
+        if (!item.types.includes("text/html")) continue;
+        // oxlint-disable-next-line no-await-in-loop -- the first one is the only one
+        const html = await item.getType("text/html");
+        return typeof html === "string" ? html : html instanceof Blob ? html.text() : "";
+      }
+      return "";
+    },
+    write: (html, text) =>
+      clipboard.write([new ClipboardItem({ "text/html": html, "text/plain": text })]),
+  });
+
   /** What any page may say. */
   function receive({ page, receive: own }: { page: Page; receive: Receive }, raw: unknown): void {
     const parsed = parseRendererMessage(raw);
@@ -480,6 +499,18 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         page.available = new Set(message.available);
         if (page === keysPage()) menu?.setAvailable(page.available);
         return;
+      case "layers-copying":
+        return copies.began(message.copy, page, message.reads);
+      case "layers-copied":
+        return void copies
+          .finished(message.copy, message.html, message.text)
+          .then((outcome) =>
+            page.channel.send({ type: "layers-written", copy: message.copy, outcome }),
+          );
+      case "layers-wait":
+        return void copies
+          .whole(message.copy)
+          .then((html) => page.channel.send({ type: "layers-whole", id: message.id, html }));
       case "copy-snippet":
         return void copySnippet(message.client, message.form, page);
       case "mcp-watch":
@@ -622,6 +653,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       destroy() {
         openPages.delete(contents);
         page.channel.gone();
+        copies.gone(page);
         page.links.close();
         if (!window.isDestroyed()) window.contentView.removeChildView(view);
         // A view's page outlives its view and its window until it is closed.

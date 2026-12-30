@@ -159,7 +159,12 @@ export async function pressMacMenu(
       taken = prevented;
     },
   );
-  if (!taken && item.enabled) item.click();
+  if (taken || !item.enabled) return true;
+  // macOS does these itself, on what has the focus: Electron's `click` of their items does nothing.
+  if (item.role === "copy") contents.copy();
+  else if (item.role === "cut") contents.cut();
+  else if (item.role === "paste") contents.paste();
+  else item.click();
   return true;
 }
 

@@ -123,6 +123,9 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   from a server, nor let the CSP reach one. The pages of a place have an origin of their own (`app://place-<id>`), which is what
   says whose image, font or socket is asked for: a page cannot name another place's. Within a place, a page asks for its own
   document alone, but nothing enforces that: the CSP and the sanitizing keep a design from running code.
+- **The window's process holds the clipboard for the pages** (`createCopies`): the images of [copied layers](shared-editing.md#copied-layers) come
+  after them, when their page may no longer have the focus. A page is given a copy by its ID, which only the clipboard says, and never
+  what else the clipboard holds.
 - **Actions on files** (`host-protocol.ts`: rename, move, export…) are for programs, never for a browser's page. A server
   offers those it has: a remote project has only `open` and `new`.
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
@@ -179,7 +182,9 @@ its own there.
   client's name does. `Host` and
   `Origin` must be those of `--url`. It listens on 127.0.0.1, and Tailscale Serve or
   Cloudflare Tunnel has the TLS. The second is open to the internet: nothing here counts on something before it.
-- **An agent calls the MCP, a person everything else**; both may send images. An identity is the credential's: two agents
+- **An agent calls the MCP, a person everything else**; both may send images, a person's page at the same address as a program
+  (`/projects/<id>/images`): what is pasted or dropped there, and the images of [copied layers](shared-editing.md#copied-layers). Its session must
+  say its `Origin`, and its access must be to write. An identity is the credential's: two agents
   of one name have their own claims, checkpoints, undo and transactions. Only a token's hash is kept, and every token ends.
 - **Access is asked of the database each time, never remembered**: at the request, when a queued write's turn comes
   (`DocumentHost.during`), just before a file or an image is kept, and before the answer. What is open ends within about

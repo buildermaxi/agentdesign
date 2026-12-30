@@ -122,6 +122,39 @@ is back would pass the lost ones, and the older text would win.
 The person goes on meanwhile, with their tab, view, selection and what they type. The canvas says a cut that lasts, then that it is catching
 up until all of the above is done: `docs/server.md`, "What is said of a connection".
 
+## Copied layers
+
+Copy, Cut and Paste (⌘C, ⌘X and ⌘V on a Mac, Ctrl elsewhere, and the Edit menu of the app) are for the text of a field when one has the
+focus, and for the selected layers when none does. The page hears the events of the clipboard, so the menu, the keys and a browser's own
+menu all do the same.
+
+- **A copy is whole**: `packages/core/src/copied-layers.ts`. The clipboard's HTML holds the layers as the export writes them, the value of
+  each token they use in the mode shown, and the bytes of their images, 32 MB of them at most. Layers that are more than a paste
+  reads (5,000 images, say) are not copied, which is said. Another program pastes their text. It
+  names no file, server, project, person, layer ID, comment or note. A paste asks nothing of where the layers are from, which may be closed, signed
+  out or away.
+- **Images take a while to read**, and an event of the clipboard does not wait. The copy is first written without them, then again once they are
+  read, unless something else was copied since. A paste of the first one waits for the second. The source closed meanwhile, it
+  goes on without, and says so. They are read at the view's own addresses, so with the access the person has there, and are added to the
+  target's library as an image that is dropped is.
+- **A cut deletes last**: once the clipboard has the whole copy, wherever the person is by then, as a server gives only the images its
+  design still uses. The layers stay, and the canvas says why, when an image that is there could not be copied, when something else was
+  copied since, or when they are no longer what was copied, or where: someone else changed them. A server gives an image once it
+  knows that the design uses it, so while the person's last changes are on their way, its "not found" is asked again.
+- **A token is kept by name when the target has one of that name and type**, with the target's value: the layers follow the design they are
+  in, and the canvas says when the value is another. Any other is written in place, as the value of the mode that was shown; when it
+  had others in other modes, that is said too.
+- **What did not come is said**, a line for each image and each font, by the name of its layers. A paste made since does not hide it.
+- **An image is added when the target's library lacks it**, even one its design already names, whose place was empty.
+- **Where it goes**: an artboard, on the page. Other layers go beside those they were copied from or last pasted as, when these are still what is
+  selected; else in the selected frame, or after the selected layer. With nothing selected, on the page.
+- **A paste is one history entry, and so is a cut**. Who may only look can copy.
+- **What a clipboard holds is anyone's to write**: it is checked whole, then goes through the import as any HTML does.
+
+Limits: what layers inherit from the frame they were in (a color, a font) stays there. In a browser, the page must stay in front until its
+images are read, or the clipboard keeps the copy without them, which is said, and a cut leaves its layers. What another program copies
+in that time, a page that is still in front cannot know: the copy takes its place. Signing out does not empty the computer's clipboard.
+
 ## Measured
 
 `bun run latency` drives the page in real Chromium with real input, its host 0 then 150 ms away. Three

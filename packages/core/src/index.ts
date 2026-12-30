@@ -231,6 +231,23 @@ export {
 } from "./validate-document.ts";
 export { canonicalJson } from "./canonical-json.ts";
 export {
+  type CopiedImage,
+  type CopiedLayers,
+  type Copies,
+  type CopyOutcome,
+  copyLayers,
+  createCopies,
+  fitLayers,
+  type ImageLack,
+  isBeingRead,
+  isReadable,
+  layersText,
+  MAX_COPIED_BYTES,
+  MAX_COPIED_LENGTH,
+  readCopiedLayers,
+  writeCopiedLayers,
+} from "./copied-layers.ts";
+export {
   type CodeAsset,
   type ExportCodeResult,
   exportJsx,
@@ -514,6 +531,7 @@ export {
   HOST_EVENTS_PATH,
   HOST_PATH,
   type Account,
+  IMAGES_PATH,
   projectPath,
   readAccount,
   SESSION_PATH,

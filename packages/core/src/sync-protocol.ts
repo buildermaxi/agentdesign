@@ -124,6 +124,8 @@ export const libraryImagePath = (hash: string) => `${SYNC_PATH}/library/${hash}`
  * they may open (`Account`), `DELETE` to end it.
  */
 export const SESSION_PATH = "/auth/session";
+/** Under a project's own path: where the bytes of an image are sent to its library. */
+export const IMAGES_PATH = "/images";
 /** The address of a project of such a host: its page, and what comes before every path above. */
 export const projectPath = (id: string) => `/projects/${id}`;
 

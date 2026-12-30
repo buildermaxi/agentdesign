@@ -13,6 +13,7 @@ import {
   readAppSettings,
 } from "./app-settings.ts";
 import { isAssetReference } from "./asset-reference.ts";
+import { COPY_ID, COPY_OUTCOMES, type CopyOutcome, MAX_COPIED_LENGTH } from "./copied-layers.ts";
 import {
   type ExportOutcome,
   type ExportRequest,
@@ -204,6 +205,10 @@ export type MainMessage =
   | { type: "mcp"; report: McpReport }
   /** The page shows the design an agent being connected is to read: the dialog goes on over it. */
   | { type: "connect-agent" }
+  /** The answer to the renderer's `layers-wait` of the same `id`: `null` when it never will be whole. */
+  | { type: "layers-whole"; id: number; html: string | null }
+  /** The answer to the renderer's `layers-copied` of the same copy. */
+  | { type: "layers-written"; copy: string; outcome: CopyOutcome }
   /** The answer to a `copy-snippet`: whether the snippet is in the clipboard. */
   | { type: "snippet-copied"; client: AgentClient; form: SetupText; ok: boolean }
   /**
@@ -269,6 +274,18 @@ export type RendererMessage =
    * as those of an agent's HTML, within the same limits, answered with `images-resolved`.
    */
   | { type: "resolve-images"; id: number; sources: string[] }
+  /**
+   * The page put layers on the clipboard (#118). `reads`: it reads their images, and the copy `copy` is
+   * whole once `layers-copied` says so, wherever the person is by then.
+   */
+  | { type: "layers-copying"; copy: string; reads: boolean }
+  /**
+   * The whole copy, for the main process to put on the clipboard: its HTML and its text. Answered by
+   * `layers-written`.
+   */
+  | { type: "layers-copied"; copy: string; html: string; text: string }
+  /** The human pasted a copy that was not whole yet: it is waited for. Answered by `layers-whole`. */
+  | { type: "layers-wait"; id: number; copy: string }
   /**
    * The human exports nodes of the design to files (#5): the main process asks where with the
    * system's dialog, has them written and answers with `exported`.
@@ -413,6 +430,12 @@ export type RendererMessage =
    * `server-code` answers.
    */
   | ({ type: "server-code"; ask: number; use: boolean } & GivenCode);
+
+const isCopyId = (value: unknown): value is string =>
+  typeof value === "string" && COPY_ID.test(value);
+/** What it holds is checked by who pastes it, as all that comes from a clipboard. */
+const isCopy = (value: unknown): value is string =>
+  typeof value === "string" && value.length <= 2 * MAX_COPIED_LENGTH;
 
 /** The longest token taken: longer than any there is. */
 export const MAX_TOKEN_LENGTH = 1024;
@@ -634,6 +657,25 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       if (actions === undefined) return invalid("unavailable: `actions` is not a list of actions.");
       return valid({ type: "unavailable", actions });
     }
+    case "layers-whole": {
+      const shape = exactKeys(fields, ["type", "id", "html"]);
+      if (shape !== undefined) return shape;
+      const { id, html } = fields;
+      if (!isId(id) || (html !== null && !isCopy(html))) {
+        return invalid("layers-whole: not an ID and the HTML of a copy.");
+      }
+      return valid({ type: "layers-whole", id, html });
+    }
+    case "layers-written": {
+      const shape = exactKeys(fields, ["type", "copy", "outcome"]);
+      if (shape !== undefined) return shape;
+      const { copy } = fields;
+      const outcome = COPY_OUTCOMES.find((one) => one === fields.outcome);
+      if (!isCopyId(copy) || outcome === undefined) {
+        return invalid("layers-written: not a copy's ID and what became of it.");
+      }
+      return valid({ type: "layers-written", copy, outcome });
+    }
     case "image-chosen": {
       const shape = exactKeys(fields, ["type", "id", "result"]);
       if (shape !== undefined) return shape;
@@ -760,6 +802,31 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
         return invalid("resolve-images: `sources` is not a list of sources.");
       }
       return valid({ type: "resolve-images", id: fields.id, sources });
+    }
+    case "layers-copying": {
+      const shape = exactKeys(fields, ["type", "copy", "reads"]);
+      if (shape !== undefined) return shape;
+      const { copy, reads } = fields;
+      if (!isCopyId(copy) || typeof reads !== "boolean") {
+        return invalid("layers-copying: not a copy's ID and whether its images are read.");
+      }
+      return valid({ type: "layers-copying", copy, reads });
+    }
+    case "layers-copied": {
+      const shape = exactKeys(fields, ["type", "copy", "html", "text"]);
+      if (shape !== undefined) return shape;
+      const { copy, html, text } = fields;
+      if (!isCopyId(copy) || !isCopy(html) || !isCopy(text)) {
+        return invalid("layers-copied: not a copy's ID, its HTML and its text.");
+      }
+      return valid({ type: "layers-copied", copy, html, text });
+    }
+    case "layers-wait": {
+      const shape = exactKeys(fields, ["type", "id", "copy"]);
+      if (shape !== undefined) return shape;
+      const { id, copy } = fields;
+      if (!isId(id) || !isCopyId(copy)) return invalid("layers-wait: not an ID and a copy's ID.");
+      return valid({ type: "layers-wait", id, copy });
     }
     case "export-nodes": {
       const shape = exactKeys(fields, ["type", "id", "request"]);
