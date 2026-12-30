@@ -9,6 +9,8 @@
 //
 // What is not followed: a duration kept in a list, given to a function, or measured by a script written in a
 // string; a clock given another name; a time limit that is a timer; a `while` that works instead of waiting.
+// A property is known by its name in its file, and two of the same name are taken for one. A clock that a test
+// moves starts from a number: from the real one, it is a real one.
 //
 // A limit 50 times the time alone may stay, with its reason right above it, and the rule counts:
 //   // clock: 242 ms alone, on the slowest machine of CI: 200 files are read from the disk.
@@ -315,6 +317,18 @@ function follow(checker: Checker) {
     return made === undefined ? "other" : within(at, trail, () => ofGiven(made, trail));
   }
 
+  /** Whether each of `nodes` is a duration, or the name being given one: `best` in `best = Math.min(best, ms)`. */
+  async function areDurations(nodes: readonly Node[], trail: Trail): Promise<boolean> {
+    for (const node of nodes) {
+      // oxlint-disable-next-line no-await-in-loop -- they share what was seen
+      const at = isIdentifier(node) ? await declaring(node) : undefined;
+      if (at !== undefined && trail.within.has(at)) continue;
+      // oxlint-disable-next-line no-await-in-loop -- they share what was seen
+      if ((await kindOf(node, trail)) !== "elapsed") return false;
+    }
+    return true;
+  }
+
   async function ofCall(node: Node, trail: Trail): Promise<Kind> {
     if (!isCallExpression(node)) return "other";
     const called = unwrapped(node.expression);
@@ -325,7 +339,10 @@ function follow(checker: Checker) {
     }
     if (/^(?:Math\.\w+|Number)$/.test(text)) {
       // Rounded, or the worst of some, it is still a time in milliseconds.
-      if (!/^(?:Number|Math\.(?:round|floor|ceil|trunc|max))$/.test(text)) trail.changed = true;
+      const isKept = /^(?:Number|Math\.(?:round|floor|ceil|trunc|max))$/.test(text);
+      if (!isKept && !(text === "Math.min" && (await areDurations(node.arguments, trail)))) {
+        trail.changed = true;
+      }
       return anyOf(node.arguments, trail);
     }
     if (isPropertyAccessExpression(called)) {
@@ -481,16 +498,27 @@ function throws(node: Node): boolean {
   return found;
 }
 
+/** Whether `condition` asks something, `i < 99 && !done()`, and not only for a count, `i < size()`. */
+function asks(condition: Node): boolean {
+  const node = isAwaitExpression(condition) ? condition : unwrapped(condition);
+  if (isAwaitExpression(node) || isCallExpression(node)) return true;
+  if (isPrefixUnaryExpression(node)) return asks(node.operand);
+  if (!isBinaryExpression(node)) return false;
+  return !/^[<>]=?$/.test(node.operatorToken.getText()) && (asks(node.left) || asks(node.right));
+}
+
 /**
  * Whether `loop` waits for something to look at `node`, instead of working through a list or a count: these
  * wait only when they may end before their last turn.
  */
 function mayWait(loop: Node, node: Node): boolean {
+  // `for await (…)`: each turn is waited for.
+  if (isForOfStatement(loop) && loop.awaitModifier !== undefined) return true;
   if (!isForOfStatement(loop) && !isForInStatement(loop)) {
     if (!isForStatement(loop) || loop.incrementor === undefined) return true;
     // `for (…; Date.now() < end; …)`
     const { condition } = loop;
-    if (condition !== undefined && isIn(node, condition)) return true;
+    if (condition !== undefined && (isIn(node, condition) || asks(condition))) return true;
   }
   let ends = false;
   const look = (at: Node, inner: boolean): void => {
@@ -537,7 +565,9 @@ function waits(node: Node, times: readonly Node[]): boolean {
     }
     const asked = isArrowFunction(at) || isFunctionExpression(at) ? at.parent : undefined;
     if (asked !== undefined && isCallExpression(asked) && asked.arguments.includes(at as never)) {
-      if (/^(?:until|wait|poll|hold|setInterval$)/i.test(lastName(asked.expression))) return true;
+      const asker = lastName(asked.expression);
+      if (/^(?:until|wait|poll|hold)/i.test(asker)) return true;
+      if (asker === "setInterval" && setBefore(at)) return true;
     }
   }
   return false;

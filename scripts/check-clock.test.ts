@@ -113,6 +113,14 @@ describe("a limit in wall-clock time is refused", () => {
       "for (let i = 0; i < 9; i++) { work(i); if (performance.now() - start > 9) throw new Error('slow'); }",
     ],
     [
+      "all of a loop as long as what a function counts",
+      "for (let i = 0; i < size(); i++) { work(i); if (performance.now() - start > 9) throw new Error('slow'); }",
+    ],
+    [
+      "each look at an interval",
+      "setInterval(() => { const at = Date.now(); work(); if (Date.now() - at > 9) throw new Error('slow'); }, 5);",
+    ],
+    [
       "a date",
       "const at = new Date(); work(); expect(new Date().getTime() - at.getTime()).toBeLessThan(9);",
     ],
@@ -193,6 +201,14 @@ describe("nothing is said of", () => {
       "for (let i = 0; i < 9; i++) { if (done()) break; if (Date.now() - start > 9) throw new Error('late'); await sleep(1); }",
     ],
     [
+      "a wait that counts its looks",
+      "for (let i = 0; i < 99 && !done(); i++) { if (Date.now() - start > 9) throw new Error('late'); await sleep(i); }",
+    ],
+    [
+      "a wait for what comes",
+      "for await (const one of events) { if (Date.now() - start > 9) throw new Error('late'); }",
+    ],
+    [
       "a look at an interval",
       "await new Promise((resolve) => { const timer = setInterval(() => { if (Date.now() - start > 9) resolve(clearInterval(timer)); }, 1); });",
     ],
@@ -258,6 +274,7 @@ describe("a limit with its reason right above it", () => {
       "a unit changed later",
       "let ms = Date.now() - start; ms *= 1000; X expect(ms).toBeLessThan(20_000);",
     ],
+    ["no more than so much", "expect(Math.min(Date.now() - start, 400)).toBeLessThan(500);"],
     ["a root of it", "expect(Math.sqrt(Date.now() - start)).toBeLessThan(500);"],
     ["part of it", "expect(Date.now() - start + 490).toBeLessThan(500);"],
     [
@@ -278,6 +295,13 @@ describe("a limit with its reason right above it", () => {
     expect(problems).toEqual([
       { file: "a.test.ts", line: 3, message: expect.stringContaining("cannot be counted") },
     ]);
+  });
+
+  test("stays on the best of several runs", async () => {
+    const best =
+      "let best = Infinity; for (const one of all) { const at = Date.now(); one(); best = Math.min(best, Date.now() - at); }";
+    const code = `${best}\n// clock: 10 ms alone, the disk is read.\nexpect(best).toBeLessThan(500);`;
+    expect(await lines(code)).toEqual([]);
   });
 
   test("goes when the limit does", async () => {
