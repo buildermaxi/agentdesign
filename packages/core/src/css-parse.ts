@@ -100,14 +100,15 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
   const comment = unclosedCommentStart(text);
   const readable = comment === null ? text : text.slice(0, comment);
   // css-tree ends the list early after some unreadable chunks (`& a;`, `@media(`): read on from there.
-  const endOf = readingEnds(readable);
+  const { source, endOf } = readings(readable);
   for (
     let start = skipCssSpace(readable, 0);
     start < readable.length;
     start = skipCssSpace(readable, start)
   ) {
-    const rest = readable.slice(start, endOf(start));
-    const ast = parseList(rest);
+    const end = endOf(start);
+    const rest = readable.slice(start, end);
+    const ast = parseList(source.slice(start, end));
     const list = ast.type === "DeclarationList" ? ast : null;
     for (const node of list?.children ?? []) {
       if (node.type === "Declaration") {
@@ -148,28 +149,39 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
 const CHUNKS_AT_ONCE = 16;
 
 /**
- * Where to stop reading a declaration list from an offset of `text`, asked in order: a few chunks
- * further, as css-tree reads all it is given again after some chunks (`& a;`), and for each error.
+ * How css-tree is given a declaration list, as it reads all it is given again after some chunks
+ * (`& a;`), and for each error: from an offset of `source`, asked in order, to a few chunks further.
+ * `source` is `text`, less what the blocks of rules hold in a long one: they are quoted, never read.
  */
-function readingEnds(text: string): (start: number) => number {
+function readings(text: string): { source: string; endOf: (start: number) => number } {
   let count = 0;
   for (const _ of text.matchAll(/[;}]/g)) if (++count > CHUNKS_AT_ONCE) break;
-  if (count <= CHUNKS_AT_ONCE) return () => text.length;
-  const ends = chunkEnds(text);
+  if (count <= CHUNKS_AT_ONCE) return { source: text, endOf: () => text.length };
+  const { ends, rules } = chunksOf(text);
+  let source = "";
+  for (const { open, end } of rules) {
+    source += text.slice(source.length, open + 1);
+    source += " ".repeat(Math.max(0, end - 1 - source.length));
+  }
+  source += text.slice(source.length);
   let next = 0;
-  return (start) => {
+  const endOf = (start: number) => {
     while (next < ends.length && (ends[next] as number) <= start) next++;
     return ends[next + CHUNKS_AT_ONCE - 1] ?? text.length;
   };
+  return { source, endOf };
 }
+
+/** A block of a declaration list, from its `{` to after its `}`, or to the end when left open. */
+type Block = { open: number; end: number };
 
 /**
  * Where each chunk of a declaration list ends, as css-tree reads it: after its `;`, or after the
- * block of a rule (`& a { … }`) or an at-rule.
+ * block of a rule (`& a { … }`) or an at-rule, given in `rules`.
  */
-function chunkEnds(text: string): number[] {
+function chunksOf(text: string): { ends: number[]; rules: Block[] } {
   const semicolons: number[] = [];
-  const blocks: { open: number; end: number }[] = [];
+  const blocks: Block[] = [];
   /** Where an at-rule may start: a lone `@` is none. */
   const names = new Set<number>();
   const closers: number[] = [];
@@ -189,6 +201,7 @@ function chunkEnds(text: string): number[] {
     }
   });
   const ends: number[] = [];
+  const rules: Block[] = [];
   let semicolon = 0;
   let block = 0;
   for (let at = skipCssBlank(text, 0); at < text.length; at = skipCssBlank(text, at)) {
@@ -198,10 +211,11 @@ function chunkEnds(text: string): number[] {
     const next = blocks[block];
     // What comes before the block of a rule may hold a `;`, not what comes before an at-rule's.
     const holds = next !== undefined && (text[at] === "&" || (names.has(at) && next.open < line));
+    if (holds) rules.push(next);
     at = holds ? next.end : line;
     ends.push(at);
   }
-  return ends;
+  return { ends, rules };
 }
 
 const CLOSERS: ReadonlyMap<number, number> = new Map([

@@ -293,4 +293,19 @@ describe("parseDeclarationList", () => {
     },
     60_000,
   );
+
+  test.each(["}", ""])(
+    "a rule that holds many unreadable declarations, then `%s`, is read in linear time",
+    (end) => {
+      const read = (size: number) => parseDeclarationList(`& a {${"x;\n".repeat(size)}${end}`);
+      expect(growthRatio(read, 1000, 8000)).toBeLessThan(24);
+      // It is quoted as written.
+      const { declarations, diagnostics } = read(20);
+      expect(declarations).toEqual([]);
+      expect(diagnostics.map(({ value }) => value)).toEqual([
+        `& a {${"x;\n".repeat(20)}${end}`.trimEnd(),
+      ]);
+    },
+    60_000,
+  );
 });

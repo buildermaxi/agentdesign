@@ -71,7 +71,7 @@ const body = ({ code }: Exported) =>
     .join("\n");
 
 const plainClasses = (styles: Styles) => tailwindClasses(styles, () => false);
-/** A width, an opacity and a color with `size` digits, in a unit no scale of Tailwind has. */
+/** A width, an opacity and a border width with `size` digits, in a unit no scale of Tailwind has. */
 const longNumbers = (size: number) => {
   const number = "1".repeat(size);
   plainClasses({ width: `${number}vw`, opacity: `${number}e1`, "border-top-width": `${number}vw` });
