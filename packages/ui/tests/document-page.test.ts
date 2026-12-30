@@ -725,6 +725,19 @@ describe("what the person and an agent both changed", () => {
     expect(choice(p)).toContain("YoursMineclaudeAgent");
   });
 
+  test("is settled once the server has what they made by themselves", async () => {
+    const p = await bothChanged("Mine");
+    const { shared } = p.following();
+    shared.beginGesture({ time: 0 });
+    shared.execute("setText", { nodeId: p.title, text: "Mine" }, { time: 0 });
+    shared.commitGesture();
+    await p.pass(200);
+    expect(p.texts()).toEqual(["Mine"]);
+    expect(shared.client.drafts).toEqual([]);
+    expect(choice(p)).toBe("");
+    expect(bar(p)).toBe("");
+  });
+
   test("waits for a field that is refused, as a review does", async () => {
     const p = await bothChanged("Mine");
     const field = typeIn(p, "Page name", "");

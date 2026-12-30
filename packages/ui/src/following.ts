@@ -229,7 +229,11 @@ export function followDocument(options: FollowingOptions): Following {
       onStopped() {
         if (shown()) renderer().stopped();
       },
-      onAnswered: () => options.onAnswered?.(),
+      onAnswered() {
+        // What the design has by the person's own change is only certain now.
+        if (current()) tellDrafts();
+        options.onAnswered?.();
+      },
       onEditor() {
         if (!current()) return;
         compareDraft();
