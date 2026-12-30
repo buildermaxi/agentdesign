@@ -90,8 +90,8 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   (`lookAhead`). What does not refuse that in our words (`packages/core/src/refusal.ts`) is not the server: a redirect, or a 401 or 403,
   is another sign-in page in front. It is said, and given nothing. No redirect is followed. The bridge looks again after such an answer,
   and leaves out of its `--headers` file the two of Cloudflare Access. Known limits: this is asked at each start and link, not at each
-  request, so a page put in front meanwhile may get those of a link that is open, one call of the bridge; a page in front of some other
-  addresses alone is not looked for; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
+  request, so a page put in front meanwhile may get those of a link that is open (one call of the bridge, but each one while the page answers 404 or 429);
+  a page in front of some other addresses alone is not looked for; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
   back, and it is in no log or message. `--join`, then a file on the command line, come before the last place, and are not
   written as it.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.
