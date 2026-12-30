@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import {
   type Author,
   type Comment,
@@ -195,6 +197,10 @@ const isHidden = ({ hidden, styles }: Node): boolean =>
 export const artboards = (document: Document): NodeId[] =>
   getPages(document).flatMap((page) => getChildren(document, page));
 
+/** What a person reads under `id`, on one line: a title broken over two says the same words. */
+export const wordsIn = (document: Document, id: NodeId): string =>
+  textsIn(document, id).join(" ").replaceAll(/\s+/g, " ");
+
 /** The texts of every artboard, but for what is hidden. */
 export const allTexts = (document: Document): string[] =>
   artboards(document).flatMap((id) => textsIn(document, id));
@@ -315,17 +321,48 @@ export const saysTaken = (answer: string): boolean =>
 /** `message` when `wrong`: a line of a check. */
 export const when = (wrong: boolean, message: string): string[] => (wrong ? [message] : []);
 
+/** Where what a check calls is written. */
+const SOURCES = ["case.ts", "checkout.ts", "cases.ts", "paired-cases.ts"].map((file) =>
+  readFileSync(join(import.meta.dir, file), "utf8"),
+);
+
+/** The top-level functions and values of `sources` that `code` names, and those that they name, sorted. */
+export function helpersOf(code: string, sources: readonly string[] = SOURCES): string[] {
+  const written = new Map<string, string>();
+  for (const source of sources) {
+    const bare = source.replaceAll(/\/\*[^]*?\*\//g, "");
+    // Each starts its line, as `oxfmt` writes it.
+    for (const part of bare.split(/^(?=(?:export )?(?:async )?(?:function|const|class|type) )/m)) {
+      const [, name] = /^(?:export )?(?:async )?(?:function|const|class) (\w+)/.exec(part) ?? [];
+      // Two files may each have one of that name: both count.
+      if (name !== undefined) written.set(name, `${written.get(name) ?? ""}${part.trim()}`);
+    }
+  }
+  const found = new Set<string>();
+  const look = (text: string) => {
+    for (const [word] of text.matchAll(/\w+/g)) {
+      const part = written.get(word);
+      if (part === undefined || found.has(part)) continue;
+      found.add(part);
+      look(part);
+    }
+  };
+  look(code);
+  return [...found].toSorted();
+}
+
 /**
  * What tells that two runs of a case had the same task and the same check: its prompt, its designs, and the
- * source of its scene and its check, though not of what they call.
+ * source of its scene and its check, with what they call here. Not what `world.ts` does for a scene.
  */
-export function fingerprint(one: EvalCase): string {
+export function fingerprint(one: EvalCase, sources?: readonly string[]): string {
   const { id: _id, why: _why, design, second, prompt, scene, check, ...rest } = one;
   const parts = [
     rest,
     drawDesign(design).text,
     second === undefined ? null : { ...second, design: drawDesign(second.design).text },
     ...[prompt, scene, check].map(String),
+    helpersOf(`${scene} ${check}`, sources),
   ];
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
 }
