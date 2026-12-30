@@ -70,7 +70,8 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
 ## Results
 On 2026-12-30, with `claude-opus-5-6` at Claude Code's own effort and Claude Code 2.1.358: 57 runs, all judged, $14.64 at list
 price. The first read (6 runs, $0.88) and the texts of that day (37, $9.55) were on build `0ea4577`; the shorter guide (14, $4.20) on
-`0e311b5`, that build with another guide, which is in no branch of the repository. The files of the runs are not in git: a change
+`0e311b5`, that build with another guide, which is in no branch of the repository. The guide of #120 (20 runs, $4.05) came later that
+day, on `2411d1e`, with the same model and the same Claude Code. The files of the runs are not in git: a change
 to a text still runs its own "before".
 
 **First read (#32)**, three samples each. All six were of the right design, on the right server (`first-read-remote` had a server for each project then):
@@ -93,21 +94,31 @@ reason to change one now. What the transcripts show besides:
 - **A claimed comment**: both runs waited over two minutes for the claim to end before they said who has it. The scene renews it.
 - **A design behind the one in view (#94)**: every call that needed `file` had it, and the design the user looks at never changed.
 
-**A shorter default guide**, 20 KB and not 34: a summary of the CSS in place of its lists, left to the `css` topic. Seven cases
-that write (`new-screen`, `more-rows`, `two-directions`, `writer-fix`, `free-pin`, `lost-commit`, `create-beside`), two samples each:
+**A shorter default guide**, 20 KB and not 34: a summary of the CSS in place of its lists, left to the `css` topic. Then **the guide
+of #120**, 9 KB, with the other topics shorter too, which is the one in the product. Seven cases that write (`new-screen`, `more-rows`, `two-directions`, `writer-fix`, `free-pin`, `lost-commit`, `create-beside`), two samples each:
 
-| | The guide of that day | Shorter |
-|---|---|---|
-| Samples that pass | 14 of 14, one of them judged again | 14 of 14 |
-| Calls | 214 | 202 |
-| Calls that gave an error: refused, or their answer lost on purpose (`lost-commit`) | 3, 2 | 3, 2 |
-| Tokens the model was given, over all its turns | 3.29 M | 2.90 M |
-| At list price | $4.28 | $4.20 |
+| | The guide of that day, 34 KB | The try, 20 KB | #120, 9 KB |
+|---|---|---|---|
+| Samples that pass | 14 of 14, one of them judged again | 14 of 14 | 14 of 14 |
+| Calls | 214 | 202 | 192 |
+| Calls that gave an error: refused, or their answer lost on purpose (`lost-commit`) | 3, 2 | 3, 2 | 2, 2 |
+| Tokens the model was given, over all its turns | 3.29 M | 2.90 M | 2.56 M |
+| At list price | $4.28 | $4.20 | $3.20 |
 
-It is lighter, and broke nothing here. Whether the designs are better or worse, two samples cannot tell. Three of the four runs
-that draw the most (`new-screen`, `two-directions`) asked for the `css` topic by themselves; the others did without. The price says
-nothing: it depends on what was still in the model's cache. That guide was never in the product. #120 went further, to 9 KB, with the
-`css` topic apart as here: `smoke.ts` proves that the cases can still be done with it, and no model has run on it yet.
+Each is lighter, and broke nothing here. Whether the designs are better or worse, two samples cannot tell. With either of the two
+shorter ones, three of the four runs that draw the most (`new-screen`, `two-directions`) asked for the `css` topic by themselves; the
+others did without. The price says nothing: it depends on what was still in the model's cache. The build of #120 differs from the
+others by more than its texts: the four sides of a border take a `var()` since #119.
+
+**The guide of #120, besides**: `reader-review`, `no-fonts` and `project-unclear`, two samples each, pass 6 of 6 ($0.85). What its 20
+transcripts show:
+- **No declaration, token or clone was refused**, in 30 calls of `insert_html`, `set_styles` and `set_text`. Their diagnostics are two
+  `<form>` made a `div`, and two fonts being downloaded.
+- **Refused calls**: three, in `two-directions` twice and `no-fonts` once, all `get_selection` with no `file` while nobody looks at a
+  design (`no-document-open`). The agent went on with the file.
+- **Topics asked for**: `css` in 3 of 20, and `access` in both of `reader-review`, to say what the reader may do. No other.
+- **Copies**: the four runs that added rows (`more-rows`, `lost-commit`) wrote their markup again, as before. No run used `<od-clone>`.
+- **A lost commit**: both opened the file and read it, and did not make the change again.
 
 ## Add a case
 1. Start from a mistake seen in a real session, not from a rule of ours. The first nine were written from our texts,
