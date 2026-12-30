@@ -22,6 +22,11 @@ export type McpWatches<Page extends object> = {
   tellsOf(page: Page, place: Place): boolean;
   /** The place whose agent is being connected there, or would be: `null` with nothing open of that server. */
   placeOf(page: Page): Place | null;
+  /**
+   * The place that a snippet copied there is for, `null` with nothing open of that server: the one in front,
+   * whose design the agent is to read. What was being connected to the server from another place ends.
+   */
+  startIn(page: Page): Place | null;
   /** What to tell `page`; `null` when it shows none. */
   report(page: Page): McpReport | null;
   /** Where agents reach the server of `origin`, or `null` while they do not. */
@@ -66,6 +71,10 @@ export function createMcpWatches<Page extends object>(
     return { origin, open: its };
   }
 
+  /** The open ones that may be told of: not one that asks who the person is. */
+  const allowed = (page: Page) =>
+    (shown(page)?.open ?? []).filter(({ state }) => state.is !== "asks");
+
   /** One that answers the app says how the server is, whichever it is of. */
   function serverOf(origin: string | null, open: readonly Place[]): AgentServerStatus {
     const place = open.find(({ link }) => link.now !== null) ?? open[0];
@@ -83,22 +92,28 @@ export function createMcpWatches<Page extends object>(
     },
     isWatching: (page) => watched.has(page),
     tellsOf: (page, place) => shown(page)?.open.includes(place) === true,
-    placeOf: (page) => connecting(shown(page)?.open ?? []),
+    placeOf: (page) => connecting(allowed(page)),
+    startIn(page) {
+      const [place = null, ...others] = allowed(page);
+      for (const { agents } of others) agents.setups.end(null);
+      return place;
+    },
     report(page) {
       const of = shown(page);
       if (of === null) return null;
       const { origin, open } = of;
+      const told = allowed(page);
       return {
         origin,
         server: serverOf(origin, open),
         bridge: options.bridge,
         client: options.client(),
-        logs: open.slice(0, MAX_TABS).map(({ at, name, agents: { activity } }) => ({
+        logs: told.slice(0, MAX_TABS).map(({ at, name, agents: { activity } }) => ({
           project: at === null ? null : (name ?? "A project"),
           agents: activity.agents,
           calls: activity.calls,
         })),
-        setup: connecting(open)?.agents.setups.report() ?? null,
+        setup: connecting(told)?.agents.setups.report() ?? null,
       };
     },
     addressOf(origin) {

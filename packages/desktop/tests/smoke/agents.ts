@@ -209,6 +209,27 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
       assert(words.includes("Node 24 or later"), "what the bridge needs is not said", words);
     });
 
+    await check("the dialog closed over Settings stays closed over the design", async () => {
+      await closeDialog(window);
+      await mcpShows(running, "the wait", ({ setup }) => setup?.state === "waiting");
+      // Left by the menu, then by the tab: neither is going on from Home.
+      for (const leave of [() => closeSettings(running), () => press(window, "second")]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other
+        await leave();
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await waitFor("the design", async () => (tabs.active?.path === second ? true : undefined));
+        // Nothing says that no dialog will come: one took some milliseconds.
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        assertEqual(await readDialog(running.page), null, "the dialog over the design");
+        // oxlint-disable-next-line no-await-in-loop -- as above
+        await openMcp(running);
+      }
+      await openConnect(running);
+      await pickForm(window, "stdio");
+    });
+
     await check(
       "an agent over HTTP and one through the bridge are listed by name, their calls on demand",
       async () => {

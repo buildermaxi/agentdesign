@@ -281,7 +281,9 @@ describe("an agent being connected (#32)", () => {
     const a = await connecting({ setup: { ...SETUP, design: null } });
     await click(a.button("Choose a design"));
     expect(a.dialog()).toBeNull();
-    expect(a.sentOf("choose-design")).toEqual([{ type: "choose-design" }]);
+    // Of the server of the dialog, so said before it is shown no more.
+    const said = a.sent.filter(({ type }) => type === "choose-design" || type === "mcp-watch");
+    expect(said.slice(-2)).toEqual([{ type: "choose-design" }, { type: "mcp-watch", of: null }]);
     // It stays the one being connected.
     expect(a.sentOf("agent-setup")).toEqual([]);
     a.deliver({ type: "connect-agent" });

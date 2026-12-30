@@ -105,7 +105,10 @@ export function McpSettings(props: McpSettingsProps) {
   const name = nameOf(origin, props.places.value, props.platform);
   const what = { mcp: origin };
   const copied = props.copied.value;
-  const own = typeof copied?.what === "object" && "mcp" in copied.what ? copied : null;
+  const own =
+    typeof copied?.what === "object" && "mcp" in copied.what && copied.what.mcp === origin
+      ? copied
+      : null;
   const several = logs.length > 1;
   const agents = logs.flatMap((log) =>
     log.agents.map((agent) => ({ agent, project: several ? log.project : null })),

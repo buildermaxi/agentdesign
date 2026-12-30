@@ -115,6 +115,42 @@ describe("Settings → MCP", () => {
     expect(m.watched().at(-1)).toBe("here");
   });
 
+  test("Copied is said of the server that was copied alone", async () => {
+    const m = await opened();
+    await m.show();
+    await m.deliver({ type: "place-copied", what: { mcp: null }, ok: true });
+    expect(m.text()).toContain("Copied");
+    await m.pick(FAR);
+    await m.show({ origin: FAR, server: { state: "on", url: FAR_URL, remote: true }, logs: [] });
+    expect(m.text()).not.toContain("Copied");
+  });
+
+  test("a snippet copied for one server is not said to be of the next", async () => {
+    const m = await opened();
+    await m.show();
+    await m.press("Connect an agent…");
+    await m.show();
+    await m.deliver({ type: "snippet-copied", client: "claude-code", form: "http", ok: true });
+    expect(m.dialog()?.textContent).toContain("Copied");
+    await m.press("Done");
+    await m.pick(FAR);
+    const far = { origin: FAR, server: { state: "on", url: FAR_URL, remote: true } } as const;
+    await m.show(far);
+    await m.press("Connect an agent…");
+    await m.show(far);
+    expect(m.dialog()?.textContent).toContain(FAR_URL);
+    expect(m.dialog()?.textContent).not.toContain("Copied");
+  });
+
+  test("once the server picked is forgotten, it is of what the window showed again", async () => {
+    const m = await opened();
+    await m.pick(FAR);
+    await m.press("Servers");
+    await m.deliver({ type: "places", report: placesOf({ servers: [] }) });
+    await m.press("MCP");
+    expect(m.watched().at(-1)).toBe("here");
+  });
+
   test("a server elsewhere with a problem is dealt with in Servers", async () => {
     const m = await opened();
     await m.pick(FAR);

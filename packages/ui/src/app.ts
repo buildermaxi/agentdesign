@@ -506,6 +506,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     mcpAsked = of;
     // What is known of one server is not said of the next.
     mcpReport.value = null;
+    copiedSnippet.value = null;
     bridge.send({ type: "mcp-watch", of });
   });
   /** Whether the person is asked to sign in, in the place of what the window shows. */
@@ -718,6 +719,12 @@ export function startRenderer(options: RendererOptions): Renderer {
   function showPlaces(report: PlacesReport): void {
     const before = placesReport.peek();
     placesReport.value = report;
+    const picked = mcpPicked.peek();
+    const isThere = (origin: string) => report.servers.some((server) => server.origin === origin);
+    // Forgotten since: there may be nothing left to pick another with.
+    if (picked !== "here" && picked.origin !== null && !isThere(picked.origin)) {
+      mcpPicked.value = "here";
+    }
     const { here } = report;
     const key = here === null ? "" : `${here.origin} ${here.project}`;
     const moved = key !== homeKey || isOnThisMachine(before) !== isOnThisMachine(report);
@@ -976,8 +983,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     copy: (client) => copyText(client, "request"),
     end: (agent) => bridge.send({ type: "agent-setup", agent }),
     choose() {
-      dialogs.hide();
+      // First: it is about the server of the dialog, which the main process forgets once it is hidden.
       bridge.send({ type: "choose-design" });
+      dialogs.hide();
     },
   };
 

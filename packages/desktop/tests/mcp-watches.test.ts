@@ -36,13 +36,14 @@ function place(
   ];
   const activity: AgentsActivity = { agents: [], calls };
   const own = { setup: null as AgentSetup | null };
+  const setups = { report: () => own.setup, end: () => void (own.setup = null) };
   return Object.assign(own, {
     at,
     name,
     state,
     notice,
     link: { remote: at !== null, now: state.is === "there" ? { agents } : null },
-    agents: { activity, setups: { report: () => own.setup } },
+    agents: { activity, setups },
   }) as unknown as Place & typeof own;
 }
 
@@ -148,6 +149,43 @@ describe("what a page is told of an MCP server", () => {
     expect(told("here")?.setup).toBeNull();
     expect(mcp.placeOf(page)).toBe(shop);
   });
+});
+
+describe("a snippet copied", () => {
+  test("is for the design in front, and ends what was connected to that server from another project", () => {
+    const local = place(null, null);
+    const shop = place("Shop", { origin: FAR, project: "shop" });
+    const bank = place("Bank", { origin: FAR, project: "bank" });
+    const { page, mcp, told, at } = window([local, shop, bank], shop);
+    const read = { agent: "codex", tool: "get_tree", time: "2026-12-30T10:00:00.000Z", call: 1 };
+    local.setup = SETUP;
+    for (const before of [SETUP, { ...SETUP, read }]) {
+      bank.setup = before;
+      mcp.watch(page, "here");
+      expect(mcp.startIn(page)).toBe(shop);
+      expect(bank.setup).toBeNull();
+    }
+    // That of another server goes on.
+    expect(local.setup).toEqual(SETUP);
+    // With none of that server in front, the first open one.
+    at.here = local;
+    expect(told({ origin: FAR })?.setup).toBeNull();
+    expect(mcp.startIn(page)).toBe(shop);
+    mcp.watch(page, { origin: OTHER });
+    expect(mcp.startIn(page)).toBeNull();
+  });
+});
+
+test("a project that asks who one is tells nothing of its agents, and is connected to by none", () => {
+  const asks: PlaceState = { is: "asks", message: null, busy: false };
+  const shop = place("Shop", { origin: FAR, project: "shop" }, { state: asks });
+  const bank = place("Bank", { origin: FAR, project: "bank" });
+  shop.setup = SETUP;
+  const { page, mcp, told } = window([place(null, null), shop, bank], shop);
+  expect(told("here")).toMatchObject({ setup: null, logs: [{ project: "Bank" }] });
+  expect(told("here")?.logs).toHaveLength(1);
+  expect(mcp.placeOf(page)).toBe(bank);
+  expect(mcp.startIn(page)).toBe(bank);
 });
 
 describe("how a server is", () => {

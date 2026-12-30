@@ -15,6 +15,8 @@ export type PlaceAgents = {
   readonly setups: AgentSetups;
   /** Asks the server again shortly, if somebody looks. */
   askSoon(): void;
+  /** The person may no longer see it: nothing of it is kept, nor what is on its way. */
+  forget(): void;
   /** The place was left for good. */
   close(): void;
 };
@@ -31,6 +33,8 @@ export type PlaceAgentsOptions = {
 export function createPlaceAgents(options: PlaceAgentsOptions): PlaceAgents {
   const { requests, isShown } = options;
   let activity: AgentsActivity = { agents: [], calls: [] };
+  /** How many times it was forgotten: an answer asked for before is of then. */
+  let forgotten = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let closed = false;
   const reports = createLatestReport();
@@ -39,11 +43,12 @@ export function createPlaceAgents(options: PlaceAgentsOptions): PlaceAgents {
   async function ask(): Promise<void> {
     timer = undefined;
     const isLatest = reports.ask();
+    const before = forgotten;
     const tellSetup = setups.ask();
     // The calls first: a read is of none the list lacks, unless it was made since.
     const calls = await requests.agents();
     const reads = await requests.reads();
-    if (closed || !isLatest()) return;
+    if (closed || before !== forgotten || !isLatest()) return;
     tellSetup(calls, reads);
     activity = calls ?? activity;
     if (isShown()) options.onReport();
@@ -57,6 +62,11 @@ export function createPlaceAgents(options: PlaceAgentsOptions): PlaceAgents {
     askSoon() {
       if (closed || !(isShown() || setups.active)) return;
       timer ??= setTimeout(() => void ask(), AGENTS_REPORT_MS);
+    },
+    forget() {
+      forgotten += 1;
+      activity = { agents: [], calls: [] };
+      setups.end(null);
     },
     close() {
       closed = true;

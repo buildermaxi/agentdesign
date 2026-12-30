@@ -850,6 +850,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function leaveSettings(): void {
     if (settingsOver === null) return;
     settingsOver = null;
+    // Before the page says it: what it showed there is not what connects an agent over Home.
+    mcp.watch(windowPage, null);
     tellSettings();
     showAsked();
     watchPlaces();
@@ -1161,6 +1163,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Something of the places changed: their servers, how one is, or who is signed in there. */
   function placesChanged(): void {
     if (window.isDestroyed()) return;
+    for (const { state, agents } of places.all()) if (state.is === "asks") agents.forget();
     // One that is away shows what it had, from the first moment it does.
     if (places.home.state.is === "away") tellLists();
     else sendLists();
@@ -1450,6 +1453,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function watchMcp(page: Page, of: McpWatch | null): void {
     if (connectsOver === page) connectsOver = null;
     mcp.watch(page, of);
+    // Picked by the person: whether to join the server that is there is worth asking.
+    if (of !== null && of !== "here" && of.origin === null) wanted.resolve();
     sendMcp();
     for (const { agents } of places.all()) agents.askSoon();
   }
@@ -1483,9 +1488,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
    */
   async function copySnippet(client: AgentClient, form: SetupText, page: Page): Promise<void> {
     const server = mcp.report(page)?.server;
-    const place = mcp.placeOf(page);
-    const setups = place?.agents.setups;
-    const design = setups?.report()?.design ?? null;
+    const design = mcp.placeOf(page)?.agents.setups.report()?.design ?? null;
     const text =
       form === "request"
         ? design && firstRequest(design)
@@ -1494,7 +1497,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
           : null;
     const ok = text !== null && (await copyText(text));
     const isFollowed = ok && form !== "request";
-    if (isFollowed) await setups?.begin(client);
+    const place = isFollowed ? mcp.startIn(page) : null;
+    await place?.agents.setups.begin(client);
     page.channel.send({ type: "snippet-copied", client, form, ok });
     if (!isFollowed) return;
     sendMcp();
