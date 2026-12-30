@@ -137,6 +137,7 @@ describe("the tools' pointers to the guide", () => {
         '<od-clone node="ID"></od-clone>',
         '<od-text name="Value">99%</od-text>',
         "a name that is only shown does not count",
+        "bold and other styled parts included",
         "namedCut",
         `at most ${MAX_NAMED_NODES}`,
         "image-not-added",

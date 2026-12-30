@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { importHtml, parseInlineStyle } from "../src/index.ts";
+import { importHtml, parseInlineStyle, type Tokens } from "../src/index.ts";
 import { EXAMPLE_TOKENS } from "../src/testing.ts";
 
 // What the guide no longer tells agents (#120): the refusal says it, where the mistake is made.
@@ -30,12 +30,17 @@ describe("a number where a length goes, as JSX writes it", () => {
     expect(refusal(declaration)).toEndWith(`A length needs a unit: \`${number}px\`.`);
   });
 
-  test.each(["width: red", "padding: 1px 2px 3px 4px 5", "z-index: 1.5", "padding: -16", "gap: a"])(
-    "%s, which a unit would not put right, says nothing of one",
-    (declaration) => {
-      expect(refusal(declaration)).not.toContain("unit");
-    },
-  );
+  test.each([
+    "width: red",
+    "padding: 1px 2px 3px 4px 5",
+    "z-index: 1.5",
+    "padding: -16",
+    "gap: -8",
+    "border: -1 solid red",
+    "gap: a",
+  ])("%s, which a unit would not put right, says nothing of one", (declaration) => {
+    expect(refusal(declaration)).not.toContain("unit");
+  });
 });
 
 describe("a token of `0` added to a length", () => {
@@ -50,6 +55,35 @@ describe("a token of `0` added to a length", () => {
   test("only where that puts it right", () => {
     expect(refusal("width: calc(var(--none) + var(--brand))")).not.toContain("0px");
     expect(refusal("width: calc(var(--space) + 1)")).not.toContain("0px");
+  });
+
+  const tokens: Tokens = {
+    modes: ["default"],
+    items: {
+      "--n": { type: "number", values: { default: "0" } },
+      "--s": { type: "dimension", values: { default: "0" } },
+      "--d": { type: "dimension", values: { default: "0" } },
+      "--alias": { type: "dimension", values: { default: "var(--d)" } },
+    },
+  };
+  const said = (declaration: string) =>
+    parseInlineStyle(declaration, tokens)
+      .diagnostics.map(({ message }) => message)
+      .join(" ");
+
+  test("never of a number token, which takes no unit", () => {
+    expect(said("width: calc(8px + var(--n))")).toContain("read as");
+    expect(said("width: calc(8px + var(--n))")).not.toContain("0px");
+  });
+
+  test("of the token at fault, not of another that is `0` too", () => {
+    const message = said("box-shadow: var(--s) calc(8px + var(--d)) 0 red");
+    expect(message).toContain("`--d` is `0`");
+    expect(message).not.toContain("`--s` is `0`");
+  });
+
+  test("of the token an alias points to: the alias stays one", () => {
+    expect(said("width: calc(8px + var(--alias))")).toContain("`--d` is `0`");
   });
 });
 

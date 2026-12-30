@@ -3,7 +3,9 @@ import {
   EXCLUDED_PROPERTIES,
   EXPLAINED_FUNCTIONS,
   EXPLAINED_KEYWORDS,
+  HISTORY_LIMIT,
   importHtml,
+  MAX_CHECKPOINTS,
   SHORTHANDS,
   TOKEN_SHORTHANDS,
 } from "@opendesign/core";
@@ -127,6 +129,14 @@ describe("get_guide's topics", () => {
       const message = said(style);
       expect({ style, message, told: message.includes(why) }).toMatchObject({ style, told: true });
     }
+  });
+
+  test("`workflow` says how long a checkpoint lasts, and what an artboard of insert_html lacks", () => {
+    const workflow = buildGuide("workflow");
+    expect(workflow).toContain(
+      `among the last ${HISTORY_LIMIT}, fewer than ${MAX_CHECKPOINTS} newer`,
+    );
+    expect(workflow).toContain("give it a `width` and a background");
   });
 
   test("an unknown topic is refused, listing the topics", async () => {

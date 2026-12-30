@@ -527,7 +527,14 @@ function checkDeclaration(property: string, value: string): DeclarationResult {
     return fail("unsupported-function", `\`${explained}()\` is not supported: ${why}`);
   }
   if (!matchesGrammar(property, ast)) {
-    return fail("invalid-value", notValidMessage(property, ast));
+    return fail(
+      "invalid-value",
+      notValidMessage(
+        property,
+        ast,
+        (given) => checkDeclaration(property, generateValue(given)).ok,
+      ),
+    );
   }
 
   const canonical = canonicalValue(property, ast);
@@ -615,8 +622,15 @@ export function matchesGrammar(property: string, ast: CssNode): boolean {
   return variants !== null && variants.every((variant) => matchesPlain(property, variant));
 }
 
-/** Why `ast` is refused for `property`, with the unit it lacks when that is all, as in JSX (`padding: 16`). */
-export function notValidMessage(property: string, ast: CssNode): string {
+/**
+ * Why `ast` is refused for `property`, with the unit it lacks when that is all, as in JSX
+ * (`padding: 16`): `accepts` says whether the value with it would be taken, past the grammar.
+ */
+export function notValidMessage(
+  property: string,
+  ast: CssNode,
+  accepts: (value: CssNode) => boolean,
+): string {
   const message = `not a valid value for \`${property}\`.`;
   if (ast.type !== "Value") return message;
   const bare = ast.children
@@ -634,7 +648,7 @@ export function notValidMessage(property: string, ast: CssNode): string {
       left.shift();
       return { type: "Dimension", value: node.value, unit: "px" };
     });
-    return matchesGrammar(property, given);
+    return matchesGrammar(property, given) && accepts(given);
   });
   return lacking === undefined
     ? message

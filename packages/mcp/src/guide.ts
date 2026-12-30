@@ -5,6 +5,7 @@ import {
   CLONE_TAG,
   CLONE_TEXT_TAG,
   HISTORY_LIMIT,
+  MAX_CHECKPOINTS,
   MAX_VARIANTS,
   MIX_SPACES,
   MVP_PROPERTIES,
@@ -205,7 +206,8 @@ const workflow = (connection: Connection) => [
         "as its own. ") +
     "So call it with `preview` first: if some of what it lists is not yours, undo a comment's task alone " +
     "(undo_comment_changes) or ask the user. checkpoint before a step you may regret, and `to` goes back " +
-    `there, as long as the change it follows is among the last ${HISTORY_LIMIT} and the file stays open.`,
+    `there, as long as the change it follows is among the last ${HISTORY_LIMIT}, fewer than ${MAX_CHECKPOINTS} newer ones ` +
+    "were set in the file, by anyone, and it stays open.",
   "10. **Transactions** apply several writes as one undo step, or none: begin_transaction, then its " +
     "`transactionId` in every read and write (a read without it sees the document), then " +
     "commit_transaction or rollback_transaction. The user sees nothing until the commit: to be watched " +
@@ -250,7 +252,7 @@ const workflow = (connection: Connection) => [
   "- **Pages hold artboards**, frames placed on the canvas. create_artboard makes a white flex column, " +
     "`box-sizing: border-box` and `position: relative`, of a fixed size: for a page as tall as its " +
     "content, set `height: fit-content` and a `min-height`. insert_html with a page as `parent` makes each " +
-    "top-level element an artboard, with only the styles it writes.",
+    "top-level element an artboard, with only the styles it writes: give it a `width` and a background.",
   "- **Nodes** are HTML elements: a Frame, a Text, an Image or an Svg. No attribute is stored (`href`, " +
     "`class`, `alt`), a tag that is not kept becomes a `div` or a `span`, and form controls are drawn.",
   "- **A Text is one node with its inline formatting**: `<p>Send <b>now</b><br>or later</p>`. A `span` with " +

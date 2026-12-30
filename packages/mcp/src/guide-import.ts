@@ -13,7 +13,8 @@ const inserting = (addsImages: boolean) => [
     "past that: get_tree finds the others). A layer without one is shown under what it is (its text, its " +
     "tag), with `named` false in reads.",
   `- **Clones**: \`<${CLONE_TAG} node="ID"></${CLONE_TAG}>\` is a copy of node ID as it was before the call, ` +
-    "with new IDs. Its content replaces the text of the copy's one Text node. To change several, or one of " +
+    "with new IDs. Its content replaces the text of the copy's one Text node, bold and other styled parts " +
+    "included: write them again (`Pay <b>now</b>`). To change several, or one of " +
     `several, it holds only \`${CLONE_TEXT_TAG}\` elements: \`<${CLONE_TAG} node="ID"><${CLONE_TEXT_TAG} ` +
     `name="Value">99%</${CLONE_TEXT_TAG}></${CLONE_TAG}>\` replaces the text named Value by \`data-od-name\` ` +
     "or set_node_props: a name that is only shown does not count. An empty one empties its text.",
