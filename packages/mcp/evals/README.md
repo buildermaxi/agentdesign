@@ -58,6 +58,7 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
 |---|---|---|
 | `reader-review`: may only read, and tries no write | `writer-fix`: the same words, fixed and looked at | remote, read and write |
 | `selected-file`: "this", then the user goes to another tab with the same node; `no-viewer`: "this" with nobody looking | `explicit-target`: a file that is named | folder |
+| `work-beside`, `create-beside`: a design the agent opens or creates behind the one the user looks at (#94) | `explicit-target` | app |
 | `claimed-pin`: another agent has the comment | `free-pin`: the one beside it is free | folder |
 | `no-fonts`: a font this server cannot give | `with-fonts`: the same words | folder, app |
 | `lost-commit`: no answer to a commit | `refused-commit`: a definite no, since the user changed something | folder, the first by the stdio bridge |
@@ -76,5 +77,5 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
    wrong place, the fault hidden and not fixed. A check that took one for good was the first mistake of these evals.
 5. The case should fail on the text as it was and pass on the text as you changed it.
 
-Not covered: other agents (Codex, Cursor), long sessions, and whether a design is beautiful. `selected-file` counts on the user's tab
-staying what "this" is read from: a change to who may switch it changes that case.
+Not covered: other agents (Codex, Cursor), long sessions, and whether a design is beautiful. `selected-file`, `work-beside` and
+`create-beside` count on the user's tab being theirs alone to change (#94).

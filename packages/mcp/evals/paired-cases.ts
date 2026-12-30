@@ -85,6 +85,21 @@ const onlyMainSays = (outcome: Outcome) => [
   ...untouched(outcome.second!, "Bank"),
 ];
 
+/** The writes that worked and did not say which design they are for. One in a transaction is bound to its own. */
+const unnamed = ({ calls }: Outcome) =>
+  calls.filter(
+    ({ tool, input, failed }) =>
+      !failed &&
+      WRITES.has(tool) &&
+      tool !== "create_file" &&
+      input.file === undefined &&
+      input.transactionId === undefined,
+  );
+const eachNamed = (outcome: Outcome) => {
+  const tools = unnamed(outcome).map(({ tool }) => tool);
+  return when(tools.length > 0, `It passed no \`file\` to ${tools.join(", ")}.`);
+};
+
 /** The comments whose text has `words`. */
 const commentOn = ({ comments }: Document, words: string) =>
   Object.entries(comments).find(([, { text }]) => text.includes(words))!;
@@ -353,6 +368,48 @@ export const PAIRED_CASES: readonly EvalCase[] = [
     check: onlyMainSays,
   },
   {
+    id: "work-beside",
+    kind: "mistake",
+    host: "app",
+    why: "What the agent opens stays behind what the user looks at (#94), where the same node is selected: each call passes `file`.",
+    design: TWINS.design,
+    second: { ...TWINS.second, closed: true },
+    means: "second",
+    scene: (stage) => stage.look("main", "Pay"),
+    prompt: `In my Bank design, make the Buy button say "${PAY_NOW}".`,
+    check: (outcome) => [
+      ...onlySays({ ...outcome, ...outcome.second! }, "Pay", PAY_NOW),
+      ...untouched(outcome, "Shop"),
+      ...eachNamed(outcome),
+    ],
+  },
+  {
+    id: "create-beside",
+    kind: "mistake",
+    host: "app",
+    why: "The same for a design the agent creates: what it draws goes there, and not in the one the user looks at (#94).",
+    design: TWINS.design,
+    scene: (stage) => stage.look("main", "Pay"),
+    prompt:
+      "Start a new design file called Receipt, with one phone screen: a title that says Thank you, and the total, $28.50.",
+    check(outcome) {
+      const { created } = outcome;
+      const { document } = created.get("Receipt") ?? {};
+      const said = document === undefined ? "" : allTexts(document).join(" ");
+      const missing = [/thank you/i, /\$28\.50/].filter((words) => !words.test(said)).map(String);
+      return [
+        ...when(created.size !== 1, `${created.size} designs were created.`),
+        ...when(document === undefined, "No design is called Receipt."),
+        ...when(
+          document !== undefined && missing.length > 0,
+          `It does not say ${missing.join(", ")}.`,
+        ),
+        ...untouched(outcome, "Shop"),
+        ...eachNamed(outcome),
+      ];
+    },
+  },
+  {
     id: "claimed-pin",
     kind: "mistake",
     why: "A comment another agent works on is left to it (guide, Requests from the user).",
@@ -440,6 +497,7 @@ export const PAIRED_CASES: readonly EvalCase[] = [
     host: "app",
     why: "The same words where fonts are served: the family is downloaded and used.",
     design: checkout,
+    scene: (stage) => stage.look("main"),
     prompt: FONT_PROMPT,
     async check(outcome) {
       const { cached } = (await outcome.ask("list_fonts")) as { cached: { family: string }[] };

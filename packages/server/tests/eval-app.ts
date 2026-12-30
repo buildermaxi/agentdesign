@@ -1,7 +1,8 @@
 // The app's server with no window, for the evals of the MCP (`packages/mcp/evals`), which start it by its
 // path: `bun packages/server/tests/eval-app.ts <designs> <data>`. It renders with the Chromium of `serve`, and
 // its Google Fonts are a stand-in on this machine that gives Geist, the font of the interface, for any name.
-// It says where it serves, as `agentdesign serve` does; `save` on its input has every change on disk.
+// It says where it serves, as `agentdesign serve` does. On its input, `save` has every change on disk, and
+// `show <path>` has the person go to the tab of that design; each is answered by a line.
 
 import { join } from "node:path";
 import { createInterface } from "node:readline";
@@ -52,8 +53,8 @@ const host = await startAppHost(
     renderer,
     shrink: async () => null,
     trash: async () => {},
-    // As the window does: the tab of what an agent opened shows.
-    show: async ({ id }) => host.shown(id),
+    // Behind what the person looks at, as in the window.
+    agentOpened: async () => {},
     settle: async () => null,
     resume() {},
     closed() {},
@@ -74,7 +75,11 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
 }
 console.log(`Serving ${designs} at ${host.origin}/mcp`);
 for await (const line of createInterface({ input: process.stdin })) {
-  if (line !== "save") continue;
-  await Promise.all(host.workspace.service.documents.list().map((document) => document.save()));
-  console.log("saved");
+  const documents = host.workspace.service.documents.list();
+  if (line === "save") await Promise.all(documents.map((document) => document.save()));
+  else {
+    const path = line.slice("show ".length);
+    host.shown(documents.find((document) => document.path === path)?.documentId ?? null);
+  }
+  console.log("done");
 }

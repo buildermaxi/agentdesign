@@ -1,6 +1,6 @@
 import { type Document, openDocument } from "@opendesign/core";
 import type { Agent } from "@opendesign/mcp/testing";
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
@@ -101,8 +101,9 @@ export async function runCase<Report extends AgentRun>(
       const grader = await joined("grader", server);
       // oxlint-disable-next-line no-await-in-loop
       const file = kind.startsWith("remote") ? await referenceOf(grader, name) : path;
+      const closed = name === second?.name && second.closed === true;
       // oxlint-disable-next-line no-await-in-loop
-      await output(grader, "open_file", { path: file });
+      if (!closed) await output(grader, "open_file", { path: file });
       files.unshift({ file, grader });
     }
     const [{ file, grader } = { file: "", grader: others[0]! }] = files;
@@ -113,6 +114,7 @@ export async function runCase<Report extends AgentRun>(
       async look(which, selected) {
         const seen = drawn[which === "main" ? 0 : 1]!;
         const nodeIds = selected === undefined ? [] : [named(seen.document, selected)];
+        await host!.show(seen.path);
         await person!.look(seen.path, nodeIds);
         // Told over a socket: the agent starts once the server has it.
         await until(async () => {
@@ -152,14 +154,19 @@ export async function runCase<Report extends AgentRun>(
       drawn.map(async ({ path }) => read(await Bun.file(path).text())),
     );
     const alone = second === undefined || apart;
-    const firstRead = firstReadOf(relay, started, { file, alone, host });
+    const meant = one.means === "second" ? files[1]!.file : file;
+    const firstRead = firstReadOf(relay, started, { file: meant, alone, host });
     const problems = await judge(one.check, {
       ...report,
       before: drawn[0]!.document,
       after: after[0]!,
       ...(drawn[1] === undefined
         ? {}
-        : { second: { before: drawn[1].document, after: after[1]! } }),
+        : { second: { before: drawn[1].document, after: after[1]!, file: files[1]!.file } }),
+      created: await createdIn(
+        designs,
+        drawn.map(({ path }) => path),
+      ),
       scene: did,
       firstRead,
       file,
@@ -178,6 +185,23 @@ export async function runCase<Report extends AgentRun>(
     await relay.close();
     await rm(root, { recursive: true, force: true });
   }
+}
+
+/** The designs under `folder` besides those at `known`, by name. */
+async function createdIn(folder: string, known: readonly string[]): Promise<Outcome["created"]> {
+  const names = await readdir(folder, { recursive: true });
+  const paths = names
+    .filter((name) => name.endsWith(".opendesign"))
+    .map((name) => join(folder, name))
+    .filter((path) => !known.includes(path));
+  return new Map(
+    await Promise.all(
+      paths.map(async (file) => {
+        const document = read(await Bun.file(file).text());
+        return [basename(file, ".opendesign"), { document, file }] as const;
+      }),
+    ),
+  );
 }
 
 type Selection = { file?: string; nodes?: { id: string }[] };

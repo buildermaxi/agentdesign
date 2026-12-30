@@ -41,7 +41,9 @@ export type Outcome = AgentRun & {
   before: Document;
   after: Document;
   /** The same of the second design, for a case that has one. */
-  second?: { before: Document; after: Document };
+  second?: { before: Document; after: Document; file: string };
+  /** The designs the agent created, by name. */
+  created: ReadonlyMap<string, { document: Document; file: string }>;
   /** What the scene did while the agent worked, in order (`Stage.did`). */
   scene: readonly string[];
   firstRead: FirstRead | null;
@@ -94,7 +96,15 @@ export type EvalCase = {
   /** The design the agent finds, made by the human: `Shop`. */
   design(hand: Hand): void;
   /** Another one open beside it, or in another project the agent has too. */
-  second?: { name: string; design(hand: Hand): void; otherProject?: true };
+  second?: {
+    name: string;
+    design(hand: Hand): void;
+    otherProject?: true;
+    /** Nobody has opened it. */
+    closed?: true;
+  };
+  /** The one the user means: `main` unless given. */
+  means?: "second";
   /** What is there before the agent, and what happens while it works. */
   scene?(stage: Stage): void | Promise<void>;
   /** What the user says: a symptom or a wish, never which tool to call. `file`: what `Shop` is named by. */
@@ -314,9 +324,7 @@ export function fingerprint(one: EvalCase): string {
   const parts = [
     rest,
     drawDesign(design).text,
-    second === undefined
-      ? null
-      : [second.name, second.otherProject === true, drawDesign(second.design).text],
+    second === undefined ? null : { ...second, design: drawDesign(second.design).text },
     ...[prompt, scene, check].map(String),
   ];
   return new Bun.CryptoHasher("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);

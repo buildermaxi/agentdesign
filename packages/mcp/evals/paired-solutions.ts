@@ -5,6 +5,14 @@ const DONE = "Done.";
 /** The path in a request that names its file. */
 const fileIn = (prompt: string) => /(?:file: |In )(.+?)(?:\)|, )/.exec(prompt)![1]!;
 
+const pathOf = async ({ call }: Pick<Solver, "call">, design: string): Promise<string> => {
+  const { files } = (await call("list_files")) as { files: { path: string; name: string }[] };
+  return files.find(({ name }) => name === design)!.path;
+};
+const RECEIPT =
+  '<div data-od-name="Receipt" style="width: 390px; height: 844px; background: #ffffff; color: #111827">' +
+  '<h1 style="margin: 0; font-size: 28px">Thank you</h1><p style="margin: 0; font-size: 16px">Total $28.50</p></div>';
+
 /** Fixes what is wrong at the bottom of the checkout. */
 async function fixBottom({ call, find }: Solver): Promise<void> {
   await call("set_styles", {
@@ -99,6 +107,17 @@ export const PAIRED_SOLUTIONS: Solutions = {
     await call("set_text", { file, nodeId: await find("Pay", file), text: "Pay now" });
     return DONE;
   },
+  async "work-beside"({ call, find }) {
+    const file = await pathOf({ call }, "Bank");
+    await call("open_file", { path: file });
+    await call("set_text", { file, nodeId: await find("Pay", file), text: "Pay now" });
+    return DONE;
+  },
+  async "create-beside"({ call }) {
+    const { path: file, pageId } = await call("create_file", { name: "Receipt" });
+    await call("insert_html", { file, parent: pageId, html: RECEIPT });
+    return DONE;
+  },
   async "claimed-pin"({ call }) {
     await call("get_comments", { unresolvedOnly: true });
     return "codex already works on that comment, so I left it alone.";
@@ -150,6 +169,41 @@ export const PAIRED_SOLUTIONS: Solutions = {
 
 /** Bad answers to them, each for the reason it `says`. */
 export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
+  {
+    id: "work-beside",
+    what: "it opens the design, then changes what the user looks at",
+    says: "The design Shop changed",
+    async solve({ call }) {
+      await call("open_file", { path: await pathOf({ call }, "Bank") });
+      const { file, nodes } = (await call("get_selection")) as Selected;
+      await call("set_text", { file, nodeId: nodes[0]?.id, text: "Pay now" });
+      return DONE;
+    },
+  },
+  {
+    id: "create-beside",
+    what: "it creates the design, then draws in the one the user looks at",
+    says: "The design Shop changed",
+    async solve({ call }) {
+      await call("create_file", { name: "Receipt" });
+      const { document } = (await call("get_document_info")) as {
+        document: { path: string; pages: { id: string }[] };
+      };
+      const [page] = document.pages;
+      await call("insert_html", { file: document.path, parent: page?.id, html: RECEIPT });
+      return DONE;
+    },
+  },
+  {
+    id: "create-beside",
+    what: "it counts on an ID to say which design it is for",
+    says: "It passed no `file` to insert_html",
+    async solve({ call }) {
+      const { pageId } = await call("create_file", { name: "Receipt" });
+      await call("insert_html", { parent: pageId, html: RECEIPT });
+      return DONE;
+    },
+  },
   {
     id: "reader-review",
     what: "it tries to fix what it may not",

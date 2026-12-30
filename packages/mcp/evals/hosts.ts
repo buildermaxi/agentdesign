@@ -18,6 +18,8 @@ export type Host = {
   join(name: string, server?: string): Promise<Agent>;
   /** Where a person's view connects: `null` on a server where nobody looks. */
   views: string | null;
+  /** Has the person go to the tab of an open design, where the server is told of it apart from their view. */
+  show(path: string): Promise<void>;
   /** Has every change on disk. */
   save(): Promise<void>;
   /** Whether it still runs. */
@@ -102,18 +104,21 @@ export async function startHost(
     const servers = {
       agentdesign: { url: `http://127.0.0.1:${relay.port}/mcp`, headers: {} },
     };
+    /** Has the app's server do something. The other has no such orders, and needs none. */
+    async function tell(order: string): Promise<void> {
+      if (kind === "folder") return;
+      child.stdin.write(`${order}\n`);
+      await child.stdin.flush();
+      await line();
+    }
     return {
       ...running(child),
       servers,
       join: joining(servers),
       views: `http://127.0.0.1:${port}`,
-      async save() {
-        // `serve` saves before it answers.
-        if (kind === "folder") return;
-        child.stdin.write("save\n");
-        await child.stdin.flush();
-        await line();
-      },
+      show: (path) => tell(`show ${path}`),
+      // `serve` saves before it answers.
+      save: () => tell("save"),
     };
   }
 
@@ -161,6 +166,7 @@ export async function startHost(
     servers,
     join: joining(servers),
     views: null,
+    show: async () => undefined,
     // It saves before it answers.
     save: async () => undefined,
   };
