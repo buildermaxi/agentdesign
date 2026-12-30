@@ -80,7 +80,7 @@ Then, on the server:
 
 This is for an agent on the same computer as the app, with the app open.
 
-**1. Add agentdesign to it.** For Claude Code, in the folder you work in:
+**1. Add agentdesign to it.** For Claude Code, in another terminal, in the folder you work in:
 
 ```bash
 claude mcp add --transport http agentdesign http://127.0.0.1:7431/mcp
@@ -132,7 +132,7 @@ If it reads nothing, or the wrong design: [docs/connect-an-agent.md](docs/connec
 ```bash
 bun install
 git config core.hooksPath .githooks   # once per clone
-bun run check                          # format, lint, types and tests
+bun run check                         # format, lint, types and tests
 ```
 
 It is an Electron app, in TypeScript from end to end. [AGENTS.md](AGENTS.md) says what the product is, how the code is laid out and the
