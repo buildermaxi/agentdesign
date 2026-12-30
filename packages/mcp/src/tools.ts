@@ -302,7 +302,8 @@ export type TransactionMode = "staged" | "live" | "refused";
  * How a tool picks its document among those open (#167). All but `none` take an optional `file`,
  * which decides when given. Without it, `document`: the only one open, else the only one holding
  * the call's IDs, else the call is refused; `active`: the tab the human looks at; `any`: the only
- * one open, else the active tab, else none (a read that says which file it is about); `every`: all
+ * one open, else the active tab, else none (a read that says which file it is about: what an agent
+ * opens is behind, so it may be another's); `every`: all
  * of them; `named`: none.
  */
 export type Routing = "document" | "active" | "any" | "every" | "named" | "none";
@@ -2282,7 +2283,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     annotations: READ_ONLY,
     description:
       "Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), " +
-      "and `document`: `file`, else the only open file, else the active one " +
+      "and `document`: `file`, else the only open file, else the one the user looks at " +
       "(or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), " +
       "`pages` with their `artboards` (place, size), " +
       "`fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and " +
@@ -2356,10 +2357,12 @@ export const TOOLS: readonly ToolDefinition[] = [
     needs: ["app"],
     // The Google Fonts families the file uses are downloaded.
     annotations: writes(false, true, true),
-    description:
-      "Opens a design file in a tab and shows it to the user; the others stay open. " +
-      `Returns \`path\`: pass it as \`file\` to the calls about it. At most ${MAX_TABS} files ` +
-      `may be open: past that, ask the user to close some. ${FONTS}`,
+    description: ({ place }) =>
+      (place?.kind === "folder"
+        ? "Opens a design file for your calls: the user sees it once they open it too. "
+        : "Opens a design file in a background tab: the user goes on seeing theirs. ") +
+      `Returns \`path\`: pass it as \`file\` to every call about it. At most ${MAX_TABS} files ` +
+      `may be open: then ask the user to close some. ${FONTS}`,
     inputSchema: z.strictObject({
       path: z.string().describe(`An absolute path ending in \`${FILE_EXTENSION}\`.`),
     }),
@@ -2386,10 +2389,11 @@ export const TOOLS: readonly ToolDefinition[] = [
     needs: ["app"],
     annotations: writes(false, false),
     description: ({ place }) =>
-      "Creates a design file with one page and opens it in a tab: at `path`, its missing folders " +
+      `Creates a design file with one page, ${place?.kind === "folder" ? "and opens it" : "in a background tab"}: ` +
+      "at `path`, its missing folders " +
       `created, or in the ${place?.kind === "folder" ? "folder served" : "user's projects folder"}. ` +
       "Never replaces a file (`already-exists`). " +
-      "Returns `path`, to pass as `file` to the calls about it, and `pageId`.",
+      "Returns `path`, to pass as `file` to every call about it, and `pageId`.",
     inputSchema: z
       .strictObject({
         path: z.string().optional().describe(`An absolute path ending in \`${FILE_EXTENSION}\`.`),

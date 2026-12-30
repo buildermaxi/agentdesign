@@ -84,6 +84,14 @@ describe("the tools' texts", () => {
   });
 });
 
+test("what opens a file says that it stays behind, and which `file` the next calls name (#94)", () => {
+  for (const name of ["open_file", "create_file"]) {
+    const { description } = tools.find((tool) => tool.name === name) as ListedTool;
+    expect(description).toContain("background tab");
+    expect(description).toMatch(/`path`.* as `file` to every call about it/);
+  }
+});
+
 describe("the tools' pointers to the guide", () => {
   test("each names a topic that exists", () => {
     const pointers = tools.flatMap((tool) => pointersOf(tool).map((topic) => [tool.name, topic]));

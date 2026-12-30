@@ -38,7 +38,7 @@ export function runAppProcess(port: ChannelPort, options: AppProcessOptions): vo
     },
     shrink: ask("shrink"),
     trash: ask("trash"),
-    show: ask("show"),
+    agentOpened: ask("agentOpened"),
     settle: ask("settle"),
     resume: (document) => post({ type: "resume", document }),
     closed: (document, message) => post({ type: "closed", document, message }),
