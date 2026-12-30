@@ -209,7 +209,8 @@ the app (`render-window.ts`). What is asked of the page is shared (`page.ts`), s
 2. Have the shared trace call it (`packages/mcp/src/testing/host-trace.ts`), or say in `NOT_TRACED` (`host-trace.test.ts`)
    where its host is tested.
 3. Add its refusals to `packages/server/tests/remote.test.ts`.
-4. Write its tables in [mcp.md](mcp.md) again: `UPDATE_MCP_REFERENCE=1 bun test packages/mcp/tests/reference.test.ts`.
+4. Write its tables in [mcp.md](mcp.md) again: `UPDATE_MCP_REFERENCE=1 bun test packages/mcp/tests/reference.test.ts`, and count
+   what it adds to what agents read (`UPDATE_CONTEXT=1`, below).
 
 **An agent is told only of what it is served.** One value, the `Connection` (`packages/mcp/src/connection.ts`), decides the tools
 registered and every text: instructions, descriptions, guide, prompts. A text that names a tool some connection lacks takes the
@@ -221,6 +222,19 @@ UPDATE_HOST_TRACE=1 bun test packages/mcp/tests/host-trace.test.ts && bun run fm
 ```
 
 It writes both fixtures again. Each line of their diff is a behavior that changed: the owner decides it, and the PR says it.
+
+**What agents are given to read is counted**, in UTF-8 bytes on each of the four `PROFILES`: the instructions, each tool and each
+of its parameters, each prompt, each topic of the guide, alone and as the whole answer (`context.test.ts`). `check` fails when one
+differs from `packages/mcp/tests/fixtures/context-baseline.json`, less included, and lists what changed, the largest first. Paste that
+list in the PR with what the new text is worth, then accept it:
+
+```sh
+UPDATE_CONTEXT=1 bun test packages/mcp/tests/context.test.ts && bun run fmt
+```
+
+The file has no total, so two branches that change two tools merge; after a conflict in it, run the command again. The totals have
+ceilings, in that test, which the command does not raise. Bytes are what we send: how many tokens a model gets of it is its
+client's to decide: it may show one of the two forms of an answer, or load a tool only when it is asked for.
 
 ## Adding a host
 `runHostTrace` plays one session of agents, a person and another program. The memory host, the document service and the

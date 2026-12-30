@@ -1,4 +1,8 @@
-import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import {
+  Client,
+  InMemoryTransport,
+  StreamableHTTPClientTransport,
+} from "@modelcontextprotocol/client";
 import {
   type Author,
   createDocument,
@@ -13,6 +17,8 @@ import {
   type AppService,
   type KnownFile,
   type AssetStore,
+  connectionOf,
+  createMcpServer,
   type CaptureRequest,
   type CaptureResult,
   createChangeFeed,
@@ -42,8 +48,9 @@ import {
   type RunningMcpServer,
   startMcpServer,
   type ToolError,
+  type ToolServices,
 } from "../src/index.ts";
-import { connectAgent, type ToolResult } from "../src/testing.ts";
+import { connectAgent, type ProfileName, PROFILES, type ToolResult } from "../src/testing.ts";
 
 /** A clock the test moves by hand. Starts far from 0 so merges only happen when a test wants them. */
 export function manualClock() {
@@ -347,6 +354,52 @@ export const everyService = () => ({
   transactions: createTransactions(),
   files: fakeFiles().files,
 });
+
+/** The SDK's client, connected to a server that is given what the host of `name` gives its own. */
+export async function connectProfile(name: ProfileName) {
+  const { connection } = PROFILES[name];
+  const { session, host } = memoryFixture();
+  const { assets, renderer, app, fonts, transactions, files } = everyService();
+  const has = (need: Parameters<typeof connection.services.has>[0]) =>
+    connection.services.has(need);
+  const services: ToolServices = {
+    documents: singleDocument(host),
+    images: assets,
+    ...(has("assets") ? { assets } : {}),
+    ...(has("renderer") ? { renderer } : {}),
+    ...(has("app") ? { app } : {}),
+    ...(has("fonts") ? { fonts } : {}),
+    ...(has("transactions") ? { transactions } : {}),
+    ...(has("files") ? { files } : {}),
+    ...(connection.references ? { references: { check: () => undefined } } : {}),
+  };
+  const { caller: id, place, writes } = connection;
+  const caller = id === undefined ? undefined : { id, writes, allowed: () => true };
+  expect(connectionOf(services, caller, { place })).toEqual({
+    ...connection,
+    caller: id,
+    notes: undefined,
+  });
+  const server = createMcpServer(services, {
+    ...(caller === undefined ? {} : { caller }),
+    ...(place === undefined ? {} : { place }),
+  });
+  const [ours, theirs] = InMemoryTransport.createLinkedPair();
+  const client = new Client({ name: "test-agent", version: "1.0.0" });
+  await Promise.all([server.connect(theirs), client.connect(ours)]);
+  const { tools } = await client.listTools();
+  return {
+    client,
+    session,
+    tools: tools as ListedTool[],
+    call: async (tool: string, args: Record<string, unknown> = {}) =>
+      (await client.callTool({ name: tool, arguments: args })) as ToolResult,
+    close: async () => {
+      await client.close();
+      await server.close();
+    },
+  };
+}
 
 const refuse = (path: string) => fileFailure("already-exists", `\`${path}\` already exists.`);
 

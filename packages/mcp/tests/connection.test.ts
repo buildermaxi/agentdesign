@@ -2,34 +2,27 @@
 // gives the connection of its profile is tested with it: `serve.test.ts`, `app-host.test.ts` and
 // `remote.test.ts` of `packages/server`.
 
-import { Client, InMemoryTransport } from "@modelcontextprotocol/client";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   buildGuide,
-  connectionOf,
-  createMcpServer,
   FULL_CONNECTION,
   guideTopics,
   serverInstructions,
-  singleDocument,
   TOOLS,
-  type ToolServices,
   VISUAL_CHECKS,
 } from "../src/index.ts";
 import { type ProfileName, PROFILES, servedTools } from "../src/testing.ts";
 import {
   canonical,
-  everyService,
+  connectProfile,
   expectSchemaRefusal,
   type ListedTool,
-  memoryFixture,
   output,
   pointersOf,
   sizeOf,
   TEXT_BUDGET,
   textsOf,
   toolError,
-  type ToolResult,
 } from "./helpers.ts";
 
 const NAMES = Object.keys(PROFILES) as ProfileName[];
@@ -39,50 +32,10 @@ afterEach(async () => {
   await Promise.all(cleanup.splice(0).map((close) => close()));
 });
 
-/** The SDK's client, connected to a server that is given what the host of `name` gives its own. */
 async function connectAs(name: ProfileName) {
-  const { connection } = PROFILES[name];
-  const { session, host } = memoryFixture();
-  const { assets, renderer, app, fonts, transactions, files } = everyService();
-  const has = (need: Parameters<typeof connection.services.has>[0]) =>
-    connection.services.has(need);
-  const services: ToolServices = {
-    documents: singleDocument(host),
-    images: assets,
-    ...(has("assets") ? { assets } : {}),
-    ...(has("renderer") ? { renderer } : {}),
-    ...(has("app") ? { app } : {}),
-    ...(has("fonts") ? { fonts } : {}),
-    ...(has("transactions") ? { transactions } : {}),
-    ...(has("files") ? { files } : {}),
-    ...(connection.references ? { references: { check: () => undefined } } : {}),
-  };
-  const { caller: id, place, writes } = connection;
-  const caller = id === undefined ? undefined : { id, writes, allowed: () => true };
-  expect(connectionOf(services, caller, { place })).toEqual({
-    ...connection,
-    caller: id,
-    notes: undefined,
-  });
-  const server = createMcpServer(services, {
-    ...(caller === undefined ? {} : { caller }),
-    ...(place === undefined ? {} : { place }),
-  });
-  const [ours, theirs] = InMemoryTransport.createLinkedPair();
-  const client = new Client({ name: "test-agent", version: "1.0.0" });
-  await Promise.all([server.connect(theirs), client.connect(ours)]);
-  cleanup.push(async () => {
-    await client.close();
-    await server.close();
-  });
-  const { tools } = await client.listTools();
-  return {
-    client,
-    session,
-    tools: tools as ListedTool[],
-    call: async (tool: string, args: Record<string, unknown> = {}) =>
-      (await client.callTool({ name: tool, arguments: args })) as ToolResult,
-  };
+  const connected = await connectProfile(name);
+  cleanup.push(connected.close);
+  return connected;
 }
 type Connected = Awaited<ReturnType<typeof connectAs>>;
 
