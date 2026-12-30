@@ -19,6 +19,7 @@ import { TO_MAIN } from "../../src/channels.ts";
 import type { RunReport } from "../../../../scripts/smoke-report.ts";
 import type { RunningApp } from "../driver.ts";
 import { broughtToFront, frontState, watchFront } from "./front.ts";
+import { processesLately } from "./processes.ts";
 import { CAMERA_STATE, FOCUSED_VALUE, HOME_SHOWN, NEXT_FRAMES, SNAPSHOT } from "./scripts.ts";
 
 export const AGENT: Author = { kind: "agent", id: "smoke" };
@@ -113,7 +114,7 @@ export async function check(name: string, body: () => Promise<void>): Promise<vo
   report.checks.push({
     group,
     check: name,
-    ...(error === undefined ? {} : { error, front: frontState() }),
+    ...(error === undefined ? {} : { error, front: frontState(), processes: processesLately() }),
   });
   saveReport();
   if (error === undefined) {
