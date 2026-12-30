@@ -53,7 +53,12 @@ export function overlapText(doc: Document, { draft, overlap }: DraftOverlap): st
 function subject(doc: Document, { nodes, changes }: Overlap): string {
   const [first, ...more] = nodes;
   if (first === undefined) {
-    return changes.some(({ path }) => path[0] === "meta") ? "the project notes" : "the same thing";
+    const [root, key] = changes[0]?.path ?? [];
+    if (root === "meta") return "the project notes";
+    if (root === "pages" && Object.hasOwn(doc.pages, String(key))) {
+      return `the page “${doc.pages[String(key)]!.name}”`;
+    }
+    return root === "tokens" ? "the tokens" : "the same thing";
   }
   return `“${nodeNameIn(doc, first)}”${more.length === 0 ? "" : ` and ${more.length} more`}`;
 }
@@ -78,7 +83,9 @@ export function versionsOf(doc: Document, { nodes, changes }: Overlap): Version[
       const [, , name, , mode] = patch.path;
       versions.push(asValues(`Token ${String(name)}`, patch, valueAt(doc, patch.path), mode));
     } else if (root === "meta") versions.push(asValues(null, patch, valueAt(doc, patch.path)));
-    else versions.push({ label: null, mine: "Your change", theirs: "As it is now" });
+    else if (root === "pages" && patch.path[2] === "name") {
+      versions.push(asValues(null, patch, valueAt(doc, patch.path)));
+    } else versions.push({ label: null, mine: "Your change", theirs: "As it is now" });
   }
   return versions;
 }

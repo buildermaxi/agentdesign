@@ -1369,7 +1369,7 @@ body::before {
 .od-layer-card {
   position: absolute;
   box-sizing: border-box;
-  width: 340px;
+  width: 380px;
   padding: 12px;
   border: 1px solid var(--od-ui-border);
   border-radius: 14px;

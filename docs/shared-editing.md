@@ -66,8 +66,7 @@ differs in the end: the text editor and its caret are not touched. It is a confl
   of it would change that one. So each command carries the list of the nodes it copied.
 
 On a conflict the agent's change stays. The gesture stops and becomes a **draft**, with its commands. It is never
-applied again on its own: the page shows its text and offers to copy it, to make it again over what is there now, or to
-drop it.
+applied again on its own: the person chooses, as below.
 
 The view decides for the open gesture. For what it has sent, the host decides, with the same function, against every
 change after `base` that the view had not seen. A reservation does not replace this check: the agent may have written
@@ -84,6 +83,29 @@ person has not seen. So is one asked over an edit of theirs that was then refuse
 The view's own operations are no such change: a quick series of Undos each count. A commit
 is stricter, since the view does not show an Undo before its answer: a text edited in that time is a draft if the Undo
 changed it.
+
+### Both versions, and the choice
+
+What is compatible is applied with no question: only a draft asks. `SharedDocument.overlap` says how the first one stands
+against the design **as it is now**, each time that changes, so a choice is never made on something out of date:
+
+- **Someone else changed the same thing**: what the person made and what is there show side by side in a card at that
+  layer, on the canvas. The bar over the design says it too, and "Show both" leads there. The card takes no focus, and moves
+  no camera or selection by itself. With no layer to show it at (deleted, hidden, locked, notes, a page), the choice is in the bar.
+- **"Keep mine"** makes the commands again over what is there. **"Keep the agent's"** ("Keep what is there" when it was no agent)
+  drops the draft and writes nothing: it is there already.
+- **"Keep both"** puts the person's text in a copy, right after the agent's. It is offered for a text alone, in the flow of its
+  parent. Two values of one property cannot both be, two boards or placed layers would lie one over the other, and a copy
+  of a whole tree is no longer the layer they changed.
+- **Deleted by the other side**: "Keep mine" brings back what was deleted, with the change. **Moved**: the draft applies where the
+  layer is now, unless the person moved it as well; then both places show.
+- **May have landed** (`uncertain`, or the file was read again): it is compared first. A draft the design already has is dropped with no
+  question, and never made twice. Else both versions show, and the person looks before it is applied.
+
+Whatever is kept is one edit of the person, which one undo takes back. Drafts are no part of the summary of what agents did
+(`docs/server.md`): dismissing it leaves them. They live in the page, and end with it.
+
+A draft nobody wrote over (refused for another reason) has the plain row: its text to copy, "Make it again", "Discard".
 
 ### A cut link
 

@@ -60,7 +60,14 @@ export function SharingBar(props: { sharing: ReadonlySignal<Sharing>; actions: S
   const text = draft === undefined ? "" : draftTexts(draft).join("\n");
   return (
     // Always there: a reader hears only of what changes in a region it knows.
-    <div class="od-sharing" role="status">
+    <div
+      class="od-sharing"
+      role="status"
+      onKeyDown={(event) => {
+        // On one of its buttons, Enter is not the canvas's, which would edit the text selected there.
+        if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
+      }}
+    >
       {editor === null ? null : (
         <div class="od-sharing-row">
           <span class="od-sharing-text">
