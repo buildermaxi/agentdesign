@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { wrongWith } from "./pr-title.ts";
 import { publish, repair } from "./publish-release.ts";
-import { versionReleasedBy } from "./release-commit.ts";
+import { releaseToTryAgain, versionReleasedBy } from "./release-commit.ts";
 import {
   changelogWith,
   type GitHubRelease,
@@ -77,6 +77,9 @@ class GitHub {
   uploaded = (asset: Asset): Asset[] => [asset];
   /** A change that fails, by what it starts with. */
   failing: string | undefined;
+  /** One that is made, but whose answer is lost, and whether GitHub answers nothing after it. */
+  lost: string | undefined;
+  silent = false;
 
   run: Run = async (command) => {
     if (command[0] !== "gh") return runIn(root)(command);
@@ -100,10 +103,14 @@ class GitHub {
       expect(args).toContain("make_latest=true");
       await git("tag", draft.tag_name, "HEAD");
     }
+    if (this.lost !== undefined && change.startsWith(this.lost)) throw new Error("socket hang up");
     return "";
   };
 
   async #read(path: string): Promise<string> {
+    if (this.silent && this.changes.some((each) => each.startsWith("PATCH"))) {
+      throw new Error("no answer");
+    }
     if (path.endsWith("/releases")) return JSON.stringify([this.releases]);
     if (path.endsWith("/pulls") || path.includes("/pulls?")) return JSON.stringify(this.pulls);
     if (path.includes("/check-runs")) return JSON.stringify({ check_runs: this.checks });
@@ -133,8 +140,10 @@ class GitHub {
   }
 }
 let ids = 100;
-const released = (version: string, draft = false): GitHubRelease => ({
+const BOT = "github-actions[bot]";
+const released = (version: string, draft = false, login = BOT): GitHubRelease => ({
   id: ids++,
+  author: { login },
   tag_name: `v${version}`,
   draft,
   prerelease: false,
@@ -354,6 +363,42 @@ test("only the release pull request, merged, is a release, and only once CI pass
   expect(await rejection(versionReleasedBy(github.run, elsewhere))).toContain("merge-base");
 });
 
+test("a release is tried again from its own commit, whatever was merged since", async () => {
+  const github = new GitHub();
+  const sha = await release("0.3.0");
+  await commit("ci: Repair the workflow (#10)");
+  await git("fetch", "--quiet");
+  expect(await rejection(releaseToTryAgain(github.run))).toContain("no release to try again");
+  const repo = { full_name: "buildermaxi/agentdesign" };
+  const [head, base] = [
+    { ref: "release/next", repo },
+    { ref: "main", repo },
+  ];
+  github.pulls = [{ merged_at: "2026-12-30T00:00:00Z", merge_commit_sha: sha, head, base }];
+  expect(await releaseToTryAgain(github.run)).toEqual({ version: "0.3.0", commit: sha });
+});
+
+test("a release pull request that `main` had passed is refused, and one with the right version is ready", async () => {
+  const github = new GitHub();
+  await commit("fix: Save twice (#1)");
+  await commit("feat!: Take one path (#2)");
+  // Made before the last change, and merged after it.
+  const sha = await release("0.2.1");
+  const repo = { full_name: "buildermaxi/agentdesign" };
+  const [head, base] = [
+    { ref: "release/next", repo },
+    { ref: "main", repo },
+  ];
+  github.pulls = [{ merged_at: "2026-12-30T00:00:00Z", merge_commit_sha: sha, head, base }];
+  const why = await rejection(versionReleasedBy(github.run, sha));
+  expect(why).toContain("0.2.1 was not made");
+  expect(why).toContain("0.3.0");
+  const next = await proposed("0.2.0");
+  expect(next.version).toBe("0.3.0");
+  expect(next.notes).toContain("Save twice");
+  expect(next.notes).toContain("Take one path");
+});
+
 const rejection = async (promise: Promise<unknown>): Promise<string> =>
   promise.then(
     () => "It did not fail.",
@@ -426,6 +471,31 @@ test.each<[string, (github: GitHub) => void, string]>([
   },
 );
 
+test("a draft someone wrote is never removed: the release waits for them", async () => {
+  const github = new GitHub();
+  const asked = { version: "0.3.0", commit: await release("0.3.0"), folder: await built() };
+  github.releases.push(released("0.3.0", true, "someone"));
+  const why = await rejection(publish(github.run, asked, { dry: false, waitMs: 0 }));
+  expect(why).toContain("someone");
+  expect(github.changes).toEqual([]);
+});
+
+test("when the answer to the last step is lost, it says what is so, or that it does not know", async () => {
+  const github = new GitHub();
+  const asked = { version: "0.3.0", commit: await release("0.3.0"), folder: await built() };
+  github.lost = "PATCH";
+  expect(await publish(github.run, asked, { dry: false, waitMs: 0 })).toBe("v0.3.0 is public.");
+
+  const other = new GitHub();
+  await git("tag", "-d", "v0.3.0");
+  Object.assign(other, { lost: "PATCH", silent: true });
+  const error = await publish(other.run, asked, { dry: false, waitMs: 0 }).catch((e: Error) => e);
+  const said = repair(asked, error as Error);
+  expect(said).toContain("may be public");
+  expect(said).not.toContain("`latest` is still");
+  expect(repair(asked, new Error("502"))).toContain("`latest` is still");
+});
+
 test("what was not built whole is not uploaded", async () => {
   const github = new GitHub();
   const asked = { version: "0.3.0", commit: await release("0.3.0"), folder: await built() };
@@ -461,7 +531,9 @@ test("a tag made by hand, where GitHub refuses it to the workflow, is taken as i
   // The tag is there: GitHub makes none.
   const run: Run = async (command) => (command.includes("PATCH") ? "" : make(command));
   expect(await publish(run, asked, { dry: false, waitMs: 0 })).toBe("v0.3.0 is public.");
-  expect(repair(asked, "why")).toContain(`git push origin ${asked.commit}:refs/tags/v0.3.0`);
+  expect(repair(asked, new Error("why"))).toContain(
+    `git push origin ${asked.commit}:refs/tags/v0.3.0`,
+  );
 });
 
 test("a rehearsal says the notes and changes nothing", async () => {

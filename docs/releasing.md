@@ -15,7 +15,8 @@ version and its notes. Merging it publishes, and nothing else does.
    that is public. It changes the version (`packages/desktop/package.json`, `packages/core/src/build-version.ts`, `bun.lock`) and
    `CHANGELOG.md`. With nothing for who uses agentdesign, there is no pull request.
 2. It asks for the checks of that branch, and their result shows on the pull request as `check`.
-3. You merge it, when you want to.
+3. You merge it, when you want to. If something was merged just before, wait for the *Release pull request* run to end: until then
+   the changelog does not have it. If it asks for a higher version, the release is refused, and the pull request is made again.
 4. CI runs on that commit of `main`. Once it passed, `release.yml` builds the files with no right to publish, uploads them to a draft,
    compares what GitHub has with what was built, and only then makes it public, with its tag and as `latest`.
 5. `verify-release.yml` downloads what is public as anyone does, and installs it on x64 and arm64.
@@ -33,7 +34,8 @@ it is out.
 | `docs`, `refactor`, `test`, `ci`, `build`, `chore` | Behind the scenes | none of their own |
 | no type: from before this rule | Changes | minor |
 
-`feat(mcp): …` says the part it is about. CI refuses a pull request with no type; Dependabot's `Bump …` counts as `build`. The rule
+`feat(mcp): …` says the part it is about. CI refuses a pull request with no type, and `edited title` shows in red
+when a later edit takes it away; Dependabot's `Bump …` counts as `build`. The rule
 starts after 0.2.0. The version of the file format and the ones of the protocols are apart: no release changes them.
 
 ## Settings of the repository
@@ -57,17 +59,17 @@ happened. What is left is at most a draft, which only who writes to the reposito
 
 - **CI failed on the commit of the release**: run its failed jobs again. The release goes on by itself once it passed.
 - **GitHub or the network failed**: run the failed jobs of the *Release* run again.
-- **The workflow was wrong**: merge its repair, then Actions → Release → Run workflow, with the commit of the merged release pull request
-  and "Publish it".
+- **The workflow was wrong**: merge its repair, then Actions → Release → Run workflow, on `main`, with "Publish". It finds the commit
+  of the release by itself.
 - **GitHub refuses the tag**: a workflow's token cannot tag a commit whose workflows are not those of `main` any more. Make it by
   hand, `git push origin <commit>:refs/tags/v<version>`, then run the failed jobs again.
 - **The code was wrong**: merge a `fix:`. The release pull request then has the version after, and tells all since the last one that
   is public. A number is used once.
+- **Someone has a draft of that version**: it is never removed. Keep what it says elsewhere, delete it, then run the failed jobs again.
 - **It is public, and `verify` failed**: the summary has the command that repairs each thing.
 
 ## Try it without publishing
 
 - `bun run release-pr`: the version and the notes there would be now. It only reads.
-- Actions → Release → Run workflow, with a commit and without "Publish it": builds it and says what would be published. With the head of
-  `release/next`, that is the next release.
+- Actions → Release → Run workflow, on `release/next` and without "Publish": builds the next release and says what would be published.
 - `bun run release <version>` builds the files on your machine.

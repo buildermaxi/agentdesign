@@ -20,6 +20,8 @@ import {
 import { FILES, readSums, sha256 } from "./verify-release.ts";
 
 const SUMS = "SHA256SUMS";
+/** Who a draft is of when this made it: the token of a workflow. Any other is someone's work. */
+const WORKFLOW = "github-actions[bot]";
 export type Release = { version: string; commit: string; folder: string };
 
 /** The hash of each file of `folder`, which are those of a release and what `SHA256SUMS` says. */
@@ -66,6 +68,12 @@ async function taggedAt(run: Run, version: string): Promise<string | null> {
   return run(["gh", "api", `repos/{owner}/{repo}/commits/v${version}`, "--jq", ".sha"]);
 }
 
+/** Whether the version is public could not be asked, after a last step that did not answer. */
+class MaybePublic extends Error {}
+
+const isPublic = (releases: readonly GitHubRelease[], tag: string) =>
+  releases.some((each) => each.tag_name === tag && !each.draft);
+
 export async function publish(
   run: Run,
   { version, commit, folder }: Release,
@@ -75,7 +83,7 @@ export async function publish(
   const hashes = await hashesOf(folder);
   const releases = await readReleases(run);
   const tagged = await taggedAt(run, version);
-  const isOut = releases.some((each) => each.tag_name === tag && !each.draft);
+  const isOut = isPublic(releases, tag);
   if (tagged !== null && tagged !== commit && !dry) {
     throw new Error(`${tag} is on another commit, ${tagged}: a version is used once.`);
   }
@@ -90,6 +98,12 @@ export async function publish(
 
   const drafts = (all: readonly GitHubRelease[]) =>
     all.filter((each) => each.draft && each.tag_name === tag);
+  const written = drafts(releases).find(({ author }) => author.login !== WORKFLOW);
+  if (written !== undefined) {
+    throw new Error(
+      `${written.author.login} has a draft of ${tag}, which is left as it is. Keep what it says elsewhere and delete it, or give it another tag.`,
+    );
+  }
   for (const { id } of drafts(releases)) {
     // oxlint-disable-next-line no-await-in-loop -- what a run that failed left, rarely more than one
     await run(["gh", "api", "--method", "DELETE", `repos/{owner}/{repo}/releases/${id}`]);
@@ -117,19 +131,30 @@ export async function publish(
   sameFiles(draft, hashes);
   const shown = ["-F", "draft=false", "-F", "prerelease=false", "-f", "make_latest=true"];
   const it = `repos/{owner}/{repo}/releases/${draft.id}`;
-  await run(["gh", "api", "--method", "PATCH", it, ...shown]);
+  try {
+    await run(["gh", "api", "--method", "PATCH", it, ...shown]);
+  } catch (error) {
+    // It may have been done, and only the answer lost.
+    const now = await readReleases(run).catch(() => {
+      throw new MaybePublic(`${String(error)}\nThen GitHub did not say what is public.`);
+    });
+    if (!isPublic(now, tag)) throw error;
+  }
   return `${tag} is public.`;
 }
 
 /** What to do about a release that failed, for a person. */
-export const repair = (
-  { version, commit }: Release,
-  why: string,
-): string => `### ${version} was not published
+export const repair = ({ version, commit }: Release, error: Error): string => `### ${
+  error instanceof MaybePublic ? `${version} may be public, or not` : `${version} was not published`
+}
 
-${why}
+${error.message}
 
-\`latest\` is still the version before it. A draft may be left, which nobody else sees: the next try removes it.
+${
+  error instanceof MaybePublic
+    ? "Run the failed jobs again: it looks first, and changes nothing if it is public."
+    : "`latest` is still the version before it. A draft may be left, which nobody else sees: the next try removes it."
+}
 
 - **It may have been GitHub or the network**: run the failed jobs of this run again.
 - **GitHub refuses the tag** ("Resource not accessible", or 404 on the last step): \`main\` changed a workflow since. \
@@ -157,7 +182,7 @@ if (import.meta.main) {
   try {
     await say(await publish(runIn(ROOT), release, { dry: !options.includes("--publish") }));
   } catch (error) {
-    await say(repair(release, error instanceof Error ? error.message : String(error)));
+    await say(repair(release, error instanceof Error ? error : new Error(String(error))));
     process.exitCode = 1;
   }
 }

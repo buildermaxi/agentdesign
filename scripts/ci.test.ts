@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { join } from "node:path";
 
-type Step = { if?: string; uses?: string; run?: string; env?: object };
+type Step = { if?: string; uses?: string; run?: string; env?: object; with?: object };
 type Job = {
   if?: string;
   needs?: string[];
@@ -68,6 +68,12 @@ test("what may write to the repository uses actions of a known commit, and insta
   const used = steps.flatMap(({ uses }) => uses ?? []);
   expect(used.length).toBeGreaterThan(8);
   expect(used.filter((each) => !/@[0-9a-f]{40}$/.test(each))).toEqual([]);
+  // A build may write to the cache of `main`: no program that may publish comes from there.
+  const buns = [update, all[1]!]
+    .flatMap((each) => Object.values(each.jobs).flatMap((job) => job.steps ?? []))
+    .filter(({ uses }) => uses?.startsWith("oven-sh/setup-bun@"));
+  expect(buns.length).toBeGreaterThan(3);
+  for (const bun of buns) expect(bun.with).toMatchObject({ "no-cache": true });
 });
 
 const verdict = jobs.check?.steps.at(-1)?.run ?? "";

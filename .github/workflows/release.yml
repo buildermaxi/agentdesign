@@ -1,6 +1,6 @@
 # Publishes a version: what `scripts/install.sh` installs. Merging the release pull request starts it
 # (`release-pr.yml`), once CI passed on that commit of `main`, and nothing else does. By hand, it starts again one
-# that failed, with the workflow of now, or rehearses: it then builds any commit and publishes nothing.
+# that failed, with the workflow of now, or rehearses: it then builds the branch it is run on and publishes nothing.
 # `docs/releasing.md` is the guide.
 #
 # After CI and not on a tag: a tag that a workflow makes with its own token starts no other.
@@ -13,18 +13,12 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
-      commit:
-        description: The full commit of the merged release pull request, or any one to rehearse
-        required: true
       publish:
-        description: Publish it. Without this, it only builds, and says what the release would be
+        description: Publish the release that failed. Without this, it only builds this branch, and says what would be
         type: boolean
         default: false
 
 permissions: {}
-
-env:
-  COMMIT: ${{ inputs.commit || github.event.workflow_run.head_sha }}
 
 jobs:
   find:
@@ -37,6 +31,7 @@ jobs:
       checks: read
       pull-requests: read
     outputs:
+      commit: ${{ steps.find.outputs.commit }}
       version: ${{ steps.find.outputs.version }}
     steps:
       # The scripts of `main`, which look at the commit without running anything of it.
@@ -45,15 +40,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # Never from the cache: what builds may write there, and `publish` would run it.
       - &bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+          no-cache: true
       - id: find
         env:
           GH_TOKEN: ${{ github.token }}
-          REHEARSE: ${{ github.event_name == 'workflow_dispatch' && !inputs.publish && '--rehearse' || '' }}
-        run: bun scripts/release-commit.ts "$COMMIT" $REHEARSE
+          WHICH: ${{ github.event.workflow_run.head_sha || (inputs.publish && '--again' || '--rehearse') }}
+        run: bun scripts/release-commit.ts "$WHICH"
 
   build:
     needs: find
@@ -65,7 +62,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: ${{ env.COMMIT }}
+          ref: ${{ needs.find.outputs.commit }}
           persist-credentials: false
       - *bun
       - run: bun install --frozen-lockfile
@@ -96,6 +93,7 @@ jobs:
           path: out/release
       - env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.find.outputs.commit }}
           VERSION: ${{ needs.find.outputs.version }}
         run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release
 
@@ -116,6 +114,7 @@ jobs:
       - *files
       - env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.find.outputs.commit }}
           VERSION: ${{ needs.find.outputs.version }}
         run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release --publish
 

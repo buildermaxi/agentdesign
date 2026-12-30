@@ -32,6 +32,7 @@ export const runIn =
 
 export type GitHubRelease = {
   id: number;
+  author: { login: string };
   tag_name: string;
   draft: boolean;
   prerelease: boolean;
@@ -78,6 +79,21 @@ export async function versionAt(git: Run, commit: string): Promise<string> {
   const [version] = text.match(VERSION_FILES[MANIFEST]!) ?? [];
   if (version === undefined) throw new Error(`${MANIFEST} of ${commit} has no version.`);
   return version;
+}
+
+/** The commit that gave the version `commit` says. */
+export const commitOfVersion = (git: Run, commit: string): Promise<string> => {
+  const log = ["git", "log", "-1", "--first-parent", "--format=%H", `-G"version": "`];
+  return git([...log, commit, "--", MANIFEST]);
+};
+
+/**
+ * The version that `commit` had to be, when the one it says is under it: what was merged just before the release
+ * pull request asked for more, and is in the commit all the same.
+ */
+export async function versionDue(git: Run, last: string, commit: string): Promise<string | null> {
+  const due = versionAfter(last, await changesBetween(git, `v${last}`, commit));
+  return due !== null && compare(due, await versionAt(git, commit)) > 0 ? due : null;
 }
 
 /** The changes from `from`, not included, to `to`, the last one first. Those that made a version are not told. */
@@ -180,15 +196,18 @@ export async function proposalAt(
 ): Promise<Proposal | string> {
   const source = await versionAt(git, commit);
   const all = await changesBetween(git, `v${last}`, commit);
+  const pending = compare(source, last) > 0;
   let since = all;
-  if (compare(source, last) > 0) {
-    const pattern = `-G"version": "`;
-    const which = ["git", "log", "-1", "--first-parent", "--format=%H", pattern, commit];
-    since = await changesBetween(git, await git([...which, "--", MANIFEST]), commit);
+  let due: string | null = null;
+  if (pending) {
+    const at = await commitOfVersion(git, commit);
+    since = await changesBetween(git, at, commit);
+    // A version that was refused, as it had to be another, is no version to go on from.
+    due = await versionDue(git, last, at);
   }
-  const version = versionAfter(compare(source, last) > 0 ? source : last, since);
+  const version = due ?? versionAfter(pending ? source : last, since);
   if (version === null) {
-    return compare(source, last) > 0
+    return pending
       ? `${source} was merged and is not published yet. Nothing since then makes another version.`
       : `Nothing since ${last} reaches who uses agentdesign.`;
   }

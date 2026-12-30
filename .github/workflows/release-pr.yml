@@ -32,6 +32,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.5
+          # Never from the cache: what other jobs run may write there.
+          no-cache: true
       # It installs nothing: the script has no dependency.
       - env:
           GH_TOKEN: ${{ github.token }}

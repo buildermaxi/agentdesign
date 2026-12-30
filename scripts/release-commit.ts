@@ -3,7 +3,17 @@
 // not pass, is refused.
 
 import { appendFile } from "node:fs/promises";
-import { BRANCH, ROOT, type Run, runIn, versionAt } from "./release-notes.ts";
+import {
+  BRANCH,
+  commitOfVersion,
+  lastPublished,
+  readReleases,
+  ROOT,
+  type Run,
+  runIn,
+  versionAt,
+  versionDue,
+} from "./release-notes.ts";
 
 type Pull = {
   merged_at: string | null;
@@ -37,21 +47,43 @@ export async function versionReleasedBy(run: Run, commit: string): Promise<strin
 If the code is wrong, merge a \`fix:\`: the release pull request then has the version after ${version}.`,
     );
   }
+  const due = await versionDue(run, lastPublished(await readReleases(run)), commit);
+  if (due !== null) {
+    throw new Error(
+      `${version} was not made: \`main\` had changed since the release pull request was, and is ${due} with what was merged.
+It is made again as ${due}: merge that one.`,
+    );
+  }
   return version;
 }
 
+/** The release that `main` says, to try again: the pull request that gave its version. */
+export async function releaseToTryAgain(run: Run): Promise<{ version: string; commit: string }> {
+  const commit = await commitOfVersion(run, "origin/main");
+  const version = await versionReleasedBy(run, commit);
+  if (version !== null) return { version, commit };
+  throw new Error(
+    "There is no release to try again: no release pull request gave `main` its version.",
+  );
+}
+
 if (import.meta.main) {
-  const [commit = "", ...options] = process.argv.slice(2);
-  if (!/^[0-9a-f]{40}$/.test(commit) || options.some((each) => each !== "--rehearse")) {
-    console.error("Usage: bun scripts/release-commit.ts <full commit> [--rehearse]");
+  const [which = "", ...rest] = process.argv.slice(2);
+  if (!/^(?:[0-9a-f]{40}|--again|--rehearse)$/.test(which) || rest.length > 0) {
+    console.error("Usage: bun scripts/release-commit.ts <full commit> | --again | --rehearse");
     process.exit(2);
   }
   const run = runIn(ROOT);
-  // A rehearsal publishes nothing, so it takes any commit: the release pull request before it is merged.
-  const version = options.includes("--rehearse")
-    ? await versionAt(run, commit)
-    : await versionReleasedBy(run, commit);
+  let commit = which;
+  let version: string | null;
+  if (which === "--again") ({ version, commit } = await releaseToTryAgain(run));
+  else if (which === "--rehearse") {
+    // It publishes nothing, so it takes what is checked out: the release pull request before it is merged.
+    commit = await run(["git", "rev-parse", "HEAD"]);
+    version = await versionAt(run, commit);
+  } else version = await versionReleasedBy(run, commit);
   console.log(version === null ? "Not a release." : `${version}, from ${commit}.`);
   const output = process.env.GITHUB_OUTPUT;
-  if (output !== undefined) await appendFile(output, `version=${version ?? ""}\n`);
+  if (output !== undefined)
+    await appendFile(output, `version=${version ?? ""}\ncommit=${commit}\n`);
 }
