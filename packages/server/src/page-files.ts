@@ -1,4 +1,4 @@
-import { INVITATION_PATH, SESSION_PATH, SYNC_PATH } from "@opendesign/core";
+import { IMAGES_PATH, INVITATION_PATH, SESSION_PATH, SYNC_PATH } from "@opendesign/core";
 import * as fs from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -117,6 +117,8 @@ export function pageSecurityPolicy(origin: string, remote?: { project: string | 
   const views = project === null ? "" : `${origin}${project}${SYNC_PATH}/`;
   const connects = [
     ...(views === "" ? [] : [views, views.replace(/^http/, "ws")]),
+    // Where a person's paste adds the images of the layers it brings (#118).
+    ...(remote === undefined || project === null ? [] : [`${origin}${project}${IMAGES_PATH}`]),
     ...(remote === undefined ? [] : [`${origin}${SESSION_PATH}`, `${origin}${INVITATION_PATH}`]),
   ];
   return [

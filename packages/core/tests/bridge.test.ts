@@ -156,6 +156,8 @@ describe("parseMainMessage", () => {
     },
     { type: "image-chosen", id: 2, result: { ok: false, reason: "canceled", message: "" } },
     { type: "image-chosen", id: 3, result: { ok: false, reason: "failed", message: "too big" } },
+    { type: "layers-whole", id: 1, html: "<div></div>" },
+    { type: "layers-whole", id: 1, html: null },
     { type: "images-resolved", id: 1, results: [] },
     {
       type: "images-resolved",
@@ -362,6 +364,9 @@ describe("parseMainMessage", () => {
     { type: "images-resolved", id: 1, results: [{ ok: false }] },
     { type: "image-chosen", id: 1, result: { ok: false, reason: "nope", message: "" } },
     { type: "image-chosen", id: 1, result: { ok: false, reason: "canceled" } },
+    { type: "layers-whole", id: 0, html: null },
+    { type: "layers-whole", id: 1 },
+    { type: "layers-whole", id: 1, html: 1 },
     { type: "image-chosen", id: 0, result: { ok: false, reason: "canceled", message: "" } },
     { type: "font-families" },
     ...[
@@ -426,6 +431,9 @@ describe("parseRendererMessage", () => {
     { type: "document-state", path: "/a.opendesign", unsaved: false, agents: ["claude", "codex"] },
     { type: "choose-image", id: 2 },
     { type: "add-image", id: 3, bytes: new Uint8Array([1, 2]) },
+    { type: "layers-copying", copy: "0123456789abcdef" },
+    { type: "layers-copied", copy: "0123456789abcdef", html: "<div></div>", text: "" },
+    { type: "layers-wait", id: 5, copy: "0123456789abcdef" },
     { type: "resolve-images", id: 4, sources: ["https://example.com/a.png", "data:,"] },
     { type: "installed-fonts", result: { ok: true, faces: [] } },
     {
@@ -551,6 +559,10 @@ describe("parseRendererMessage", () => {
     { type: "choose-image", id: 0 },
     { type: "choose-image", id: 1, extra: true },
     { type: "add-image", id: 1 },
+    { type: "layers-copying", copy: "short" },
+    { type: "layers-copied", copy: "0123456789abcdef", html: "<div></div>" },
+    { type: "layers-copied", copy: "0123456789abcdef", html: null, text: "" },
+    { type: "layers-wait", id: 5, copy: "../../../../etc/passwd" },
     { type: "add-image", id: 0, bytes: new Uint8Array() },
     // Never a path to read, nor bytes of another kind.
     { type: "add-image", id: 1, bytes: "/home/me/a.png" },

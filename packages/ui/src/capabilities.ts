@@ -64,8 +64,9 @@ const NATIVE: ReadonlySet<string> = new Set([
 const BROWSER_KEYS: ReadonlySet<string> = new Set(["close", "next-tab", "previous-tab"]);
 
 function isThere(action: ActionDefinition, { native }: Capabilities): boolean {
-  // Cut, Copy, Paste and Quit are items of the app's menu: a browser has its own.
-  return native || (action.kind !== "role" && !NATIVE.has(action.id));
+  // Quitting is the app's. Cut, Copy and Paste have their keys in a browser too: they are listed with
+  // the others, the palette running none of them (`inPalette`).
+  return native || (action.role !== "quit" && !NATIVE.has(action.id));
 }
 
 const withoutKeys = (action: ActionDefinition): ActionDefinition => ({

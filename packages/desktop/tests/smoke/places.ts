@@ -4,14 +4,14 @@
 
 import { openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
-import { app, type WebContents } from "electron";
+import { app, clipboard, ClipboardItem, type WebContents } from "electron";
 import { chmod, readdir, readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
 import { assert, assertEqual, check, menuAction, waitFor } from "./harness.ts";
-import { output } from "./mcp.ts";
+import { copyClipboard, output, wholeCopy } from "./mcp.ts";
 import { STATUS } from "./scripts.ts";
 
 /** The server, as these checks need it. */
@@ -150,6 +150,47 @@ async function nameLayer(page: WebContents, id: string, name: string): Promise<v
   })()`);
 }
 
+/** Selects a layer of the design shown, in its row. */
+const selectLayer = (page: WebContents, id: string) =>
+  waitFor("the layer in the panel", async () =>
+    (await page.executeJavaScript(`(() => {
+      const row = document.querySelector('[data-layer-id="${id}"] .od-layer-name');
+      for (const type of ["pointerdown", "pointerup"]) {
+        row?.dispatchEvent(new PointerEvent(type, { pointerId: 1, bubbles: true }));
+      }
+      return row !== null;
+    })()`)) === true
+      ? true
+      : undefined,
+  );
+
+/** Waits for a picture one pixel wide to be drawn in the design shown. */
+const pixelShows = (page: WebContents) =>
+  waitFor("the picture on the canvas", async () =>
+    (await page.executeJavaScript(
+      `[...document.querySelectorAll(".od-canvas img[data-od-id]")].some((one) => one.naturalWidth === 1)`,
+    )) === true
+      ? true
+      : undefined,
+  );
+
+/** Copies a layer of the design shown, once its image is read there. `host`: where it may be from. */
+async function copyLayer(page: WebContents, id: string, host: string): Promise<void> {
+  await clipboard.write([new ClipboardItem({ "text/plain": "before" })]);
+  await selectLayer(page, id);
+  page.copy();
+  const { layers, written } = await wholeCopy();
+  const [image] = layers.images.values();
+  assert(image !== undefined && "data" in image, "the image was not read", image);
+  assert(!written.includes(host), "the copy says where it is from");
+}
+
+/** Pastes on the canvas: a field that was typed in keeps the focus, and its own paste. */
+async function pasteLayers(page: WebContents): Promise<void> {
+  await page.executeJavaScript("document.activeElement?.blur()");
+  page.paste();
+}
+
 const designIn = async (file: string) => {
   const opened = openDocument(await readFile(file, "utf8"));
   assert(opened.ok, `${file} is no design`, opened);
@@ -257,6 +298,59 @@ export async function placesTogether(
     await pageNamed(bank.file, "Before leaving");
     assertEqual(await shop.pages(), ["Of the Shop"], "the Shop's, after an undo in the Bank's");
     assertEqual(await shop.pages(file), ["Of this machine"], "the local one");
+  });
+
+  await check("layers go from this machine to the server and back, with their image", async () => {
+    // A pixel of its own: neither place has it before.
+    const picture =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
+    const { pages } = await designIn(file);
+    const pageId = Object.keys(pages)[0] as string;
+    const size = { width: 120, height: 90 };
+    // By the person: this machine's agents did nothing here, as the next check says.
+    const human = async (name: "createArtboard" | "insertHtml", input: object) => {
+      const made = await running.inside.human(file, name, input);
+      assert(made.ok, `${name} was refused`, made);
+      return made.output as { nodeId: string };
+    };
+    const { nodeId } = await human("createArtboard", { pageId, name: "Travels", ...size });
+    const stored = await running.inside.addImage(new Uint8Array(Buffer.from(picture, "base64")));
+    assert(stored.ok, "the library refused the picture", stored);
+    const html = `<img data-od-name="Pixel" alt="" src="${stored.src}">`;
+    await human("insertHtml", { parent: nodeId, html });
+    const previous = await copyClipboard();
+    /** The boards called Travels in the design of a file, once there are `count`. */
+    const travels = (at: string, count: number) =>
+      waitFor(`${count} boards in ${at}`, async () => {
+        const { nodes } = await designIn(at);
+        const boards = Object.keys(nodes).filter((id) => nodes[id]?.name === "Travels");
+        return boards.length === count ? boards : undefined;
+      });
+    try {
+      await showTab(page, mine);
+      await copyLayer(running.page, nodeId, host);
+      await showTab(page, tabNamed("Shop"));
+      await pasteLayers(running.page);
+      const [there] = await travels(shop.file, 1);
+      await pixelShows(running.page);
+      assertEqual(await textOf(running.page, ".od-message-box"), "", "what is said of it");
+      await copyLayer(running.page, there as string, host);
+      await showTab(page, tabNamed("Bank"));
+      await pasteLayers(running.page);
+      await travels(bank.file, 1);
+      await pixelShows(running.page);
+      menuAction("undo");
+      await travels(bank.file, 0);
+      await showTab(page, tabNamed("Shop"));
+      menuAction("undo");
+      await travels(shop.file, 0);
+      // Nothing stays selected: the panel has the page's name again.
+      const gone = await running.inside.human(file, "deleteNodes", { nodeIds: [nodeId] });
+      assert(gone.ok, "the board was not deleted", gone);
+    } finally {
+      if (previous.length === 0) clipboard.clear();
+      else await clipboard.write(previous);
+    }
   });
 
   await check(

@@ -1,6 +1,8 @@
 import {
   type BridgeApi,
   type CachedFontFace,
+  type ChosenImage,
+  createCopies,
   type HostList,
   hostListPath,
   imagePath,
@@ -70,6 +72,12 @@ export type BrowserViewOptions = {
   newSuffix?: () => string;
   /** Who signed in, where one does (`remote-page.ts`). */
   account?: PageAccount;
+  /** Adds an image to the library of the server, where one takes them from a page (`remote-page.ts`). */
+  addImage?: (bytes: Uint8Array<ArrayBuffer>) => Promise<ChosenImage>;
+  /** Reads an image of the server, to copy it. */
+  readImage?: RendererOptions["readImage"];
+  /** Puts what was copied on the clipboard. The page must be the one in use. */
+  writeClipboard?: (html: string, text: string) => Promise<void>;
   /**
    * The server refused this page something, or its link stays down, which is all a browser tells of
    * a socket refused: the access may have ended.
@@ -88,6 +96,11 @@ const COPIED_MS = 3_000;
 /** Why nothing goes from this page to the library of the server, or to its fonts. */
 const NO_UPLOAD =
   "this page cannot add images to the library of the server yet. An agent can, and so can the app.";
+const NO_DOWNLOAD =
+  "this page brings no image of an HTML to the server yet. Paste the image itself, or ask an agent.";
+const NO_IMAGES_COPIED =
+  "The browser did not let this page finish the copy: the layers are copied without their images. " +
+  "Copy them again, and stay on this page a moment.";
 const NO_FONTS =
   "A browser does not list the fonts of this computer. These are the ones the server has.";
 /** The MCP endpoint of the server, whatever project the page is of. */
@@ -145,6 +158,16 @@ export async function fetchPage(
   return { status: response.status, text: await response.text() };
 }
 
+const refusedImage = (message: string): ChosenImage => ({ ok: false, reason: "failed", message });
+
+async function writeClipboard(view: Window, html: string, text: string): Promise<void> {
+  const item = new ClipboardItem({
+    "text/html": new Blob([html], { type: "text/html" }),
+    "text/plain": new Blob([text], { type: "text/plain" }),
+  });
+  await view.navigator.clipboard.write([item]);
+}
+
 export function startBrowserView(options: BrowserViewOptions): BrowserView {
   const { container } = options;
   const base = options.base.replace(/\/$/, "");
@@ -173,6 +196,13 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   let copiedTimer: unknown = null;
   let explainTimer: unknown = null;
 
+  // What it holds may not be read without asking the person; another copy takes the page's focus away,
+  // and the browser then refuses the write.
+  const copies = createCopies<null>({
+    read: () => Promise.resolve(null),
+    write: options.writeClipboard ?? ((html, text) => writeClipboard(view, html, text)),
+  });
+
   let listener: ((message: unknown) => void) | null = null;
   const tell = (message: MainMessage) => listener?.(message);
   const bridge: BridgeApi = { send: handle, onMessage: (next) => (listener = next) };
@@ -182,6 +212,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     return scope === null ? "" : under + imagePath(scope, hash);
   };
   const resources: ResourceUrls = { ...resourcesAt(under), image };
+  const addImage = options.addImage ?? (() => Promise.resolve(refusedImage(NO_UPLOAD)));
   // --- What the renderer asks ---------------------------------------------------------------------
 
   function handle(message: RendererMessage): void {
@@ -207,15 +238,25 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
         tabs = tabs.filter((tab) => tab !== moved).toSpliced(message.index, 0, moved);
         return tellTabs();
       }
-      case "choose-image":
-      case "add-image":
-        return tell({
-          type: "image-chosen",
-          id: message.id,
-          result: { ok: false, reason: "failed", message: NO_UPLOAD },
+      case "layers-copying":
+        return copies.began(message.copy, null);
+      case "layers-copied":
+        return void copies.finished(message.copy, message.html, message.text).then((ok) => {
+          if (!ok) tell({ type: "status", message: NO_IMAGES_COPIED });
         });
+      case "layers-wait":
+        return void copies
+          .whole(message.copy)
+          .then((html) => tell({ type: "layers-whole", id: message.id, html }));
+      case "add-image":
+        return void addImage(message.bytes as Uint8Array<ArrayBuffer>).then((result) =>
+          tell({ type: "image-chosen", id: message.id, result }),
+        );
+      case "choose-image":
+        return tell({ type: "image-chosen", id: message.id, result: refusedImage(NO_UPLOAD) });
       case "resolve-images": {
-        const results = message.sources.map(() => ({ ok: false as const, message: NO_UPLOAD }));
+        const why = options.addImage === undefined ? NO_UPLOAD : NO_DOWNLOAD;
+        const results = message.sources.map(() => ({ ok: false as const, message: why }));
         return tell({ type: "images-resolved", id: message.id, results });
       }
       case "font-families-read":
@@ -795,6 +836,8 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     // It may name a font or an image that is not here.
     onEdited: explainSoon,
     onFontFailed: explainSoon,
+    installed,
+    ...(options.readImage === undefined ? {} : { readImage: options.readImage }),
   });
   const bar = dom.createElement("div");
   container.querySelector(".od-stage")?.before(bar);

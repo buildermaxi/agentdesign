@@ -1,12 +1,20 @@
 import {
+  assetHash,
   type ChosenImage,
+  type CopiedLayers,
   type Document,
   findDeclarationImages,
   findImageSources,
+  fitLayers,
+  getDescendants,
   type InsertHtmlOutput,
+  isBeingRead,
   isSvgSource,
+  listAssetReferences,
   MAX_IMAGE_BYTES,
   MAX_RESOLVED_IMAGES,
+  type NodeId,
+  readCopiedLayers,
   readImageHeader,
   replaceImageSources,
   type ResolvedImage,
@@ -16,6 +24,8 @@ import {
 import { readPasted } from "./clipboard.ts";
 import type { HumanSession } from "./app.ts";
 import type { Editor, InsertedImage, InsertPlace } from "./editor.ts";
+import { fromBase64, LACK_WORDS } from "./layer-copy.ts";
+import { imageUsers, missingFonts, shownInstead } from "./missing-resources.ts";
 
 /** What the canvas says about what was dropped or pasted on it (#171), until it is closed. */
 export type CanvasMessage = {
@@ -39,6 +49,12 @@ export type InserterHost = {
   chooseImage(): Promise<ChosenImage>;
   /** Adds the outside images of pasted HTML to the library: one result per source. */
   resolveImages(sources: string[]): Promise<ResolvedImage[]>;
+  /** The layers copy `id` was made from, if it was in this page. */
+  copiedAs(id: string): readonly NodeId[];
+  /** Copy `id` once its images are read, as the clipboard's HTML; `null` when they never will be. */
+  wholeCopy(id: string): Promise<string | null>;
+  /** Whether a font family shows here now: installed, or downloaded. */
+  hasFont(family: string): boolean;
   /** Shows `message` over the canvas, instead of the last one; `null` takes it away. */
   say(message: CanvasMessage | null): void;
   timers: Timers;
@@ -55,6 +71,10 @@ export type Inserter = {
 export const INSERT_WAIT_MS = 400;
 /** Between two looks at whether the server has what was pasted. */
 const ANSWER_LOOK_MS = 250;
+/** How long a font is waited for before it is said to be missing: its server may be downloading it. */
+export const FONT_WAIT_MS = 5_000;
+/** The most tokens a line names. */
+const MAX_NAMED_TOKENS = 20;
 /** The most lines a message has: past them, it says how many more. */
 const MAX_LINES = 50;
 /** The most characters of an image's source a line quotes: a `data:` URL is its whole image. */
@@ -68,6 +88,8 @@ const IMAGE_FORMATS = "PNG, JPEG, WebP, GIF or AVIF";
 export function createInserter(host: InserterHost): Inserter {
   /** The last insertion: what an earlier one finds out late is no longer said. */
   let last = 0;
+  /** What the last copy pasted became: pasted again, it goes beside it. */
+  let pastedAs: { id: string; nodes: readonly NodeId[] } | null = null;
 
   /** The outcome of `work`, the canvas saying that images are being added if it takes a while. */
   async function waiting<T>(work: Promise<T>): Promise<T> {
@@ -200,14 +222,8 @@ export function createInserter(host: InserterHost): Inserter {
       host.say(lines.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: capped(lines) });
     sayChanges();
     const isOver = () => insertion !== last || host.target() !== target;
-    // Only once it is in the design does its server give an image of it. While it is away, it gives none,
-    // which says nothing of its library.
-    while (target.session.opening()?.unanswered !== false) {
-      // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
-      await new Promise<void>((resolve) => host.timers.setTimeout(resolve, ANSWER_LOOK_MS));
-      if (isOver()) return;
-    }
-    const missing = await target.editor.countMissingImages(nodeIds, new Set(added.values()));
+    if (!(await answered(target, isOver))) return;
+    const { length: missing } = await target.editor.missingImages(nodeIds, new Set(added.values()));
     if (missing === 0 || isOver()) return;
     const [what, places] =
       missing === 1
@@ -215,6 +231,157 @@ export function createInserter(host: InserterHost): Inserter {
         : [`${missing} images are`, "their places are"];
     lines.unshift(`${what} not in the library of this design's project: ${places} empty.`);
     sayChanges();
+  }
+
+  /** What the layers of copy `id` are here: pasted while they are selected, it goes beside them. */
+  const ownNodes = (id: string) => [
+    ...host.copiedAs(id),
+    ...(pastedAs?.id === id ? pastedAs.nodes : []),
+  ];
+
+  const pause = () =>
+    new Promise<void>((resolve) => host.timers.setTimeout(resolve, ANSWER_LOOK_MS));
+
+  /**
+   * Waits for the server to have what was inserted: only then does it give an image of it. While it is
+   * away, it gives none, which says nothing of its library. False once it is `isOver`.
+   */
+  async function answered(target: InsertTarget, isOver: () => boolean): Promise<boolean> {
+    while (target.session.opening()?.unanswered !== false) {
+      // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
+      await pause();
+      if (isOver()) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Adds the images of `copied` to the library, one after the other as a server takes few at once,
+   * but for those the design shows already. By reference: what each was added from, and why others
+   * were not.
+   */
+  async function addCopied({ images }: CopiedLayers, there: ReadonlySet<string>) {
+    const added = new Map<string, string>();
+    const refused = new Map<string, string>();
+    for (const [hash, image] of images) {
+      const src = `asset://${hash}`;
+      if (there.has(src)) continue;
+      if ("lacks" in image) {
+        refused.set(hash, `did not come: ${LACK_WORDS[image.lacks]}.`);
+        continue;
+      }
+      const bytes = fromBase64(image.data);
+      const header = bytes === null ? null : readImageHeader(bytes);
+      if (bytes === null || header?.ok !== true) {
+        refused.set(hash, "was not added: what was copied is no image.");
+        continue;
+      }
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      const result = await host.addImage(bytes);
+      if (!result.ok) refused.set(hash, `was not added: ${result.message}`);
+      // The library names it by its bytes: another name is another image.
+      else if (result.src !== src) refused.set(hash, "was not added: it is another image.");
+      else added.set(`data:${header.type};base64,${image.data}`, src);
+    }
+    return { added, refused };
+  }
+
+  /** Pastes layers copied from this design or another, and says what of them could not come. */
+  async function insertLayers(
+    copied: CopiedLayers,
+    place: InsertPlace,
+    target: InsertTarget,
+  ): Promise<void> {
+    const insertion = ++last;
+    const isOver = () => insertion !== last || host.target() !== target;
+    host.say(null);
+    const there = new Set(listAssetReferences(target.session.document));
+    const { added, refused } = await waiting(
+      (async () => {
+        const needed = [...copied.images.keys()].some((hash) => !there.has(`asset://${hash}`));
+        if (needed && isBeingRead(copied)) {
+          const whole = readCopiedLayers(await host.wholeCopy(copied.id));
+          if (typeof whole === "object" && whole.id === copied.id) copied = whole;
+        }
+        return addCopied(copied, there);
+      })(),
+    );
+    if (host.target() !== target) return;
+    if (!(await sized(target, place, { html: copied.html, added }))) return;
+    // Read now: they may have changed while the images were added.
+    const { tokens } = target.session.document;
+    const fitted = fitLayers(copied, tokens, target.editor.shownMode());
+    const run = target.editor.insertMarkup(place, { html: fitted.html, notAdded: [] });
+    if (!run.ok) {
+      host.say({ title: "It was not pasted", lines: [run.message] });
+      return;
+    }
+    const { nodeIds, diagnostics } = run.output;
+    const lines = diagnosticLines(diagnostics, new Map(), tokens);
+    if (nodeIds.length === 0) {
+      host.say({ title: "Nothing of it can be pasted here", lines: capped(lines) });
+      return;
+    }
+    pastedAs = { id: copied.id, nodes: nodeIds };
+    if (fitted.taken.length > 0) {
+      lines.push(
+        `This design has its own value for ${tokenNames(fitted.taken)}: the layers have it now.`,
+      );
+    }
+    if (fitted.flattened.length > 0) {
+      lines.push(
+        `This design has no ${tokenNames(fitted.flattened)}: the layers have the value of the mode ` +
+          `“${copied.mode}”, and not those of the others.`,
+      );
+    }
+    const say = (missing: readonly string[]) => {
+      const all = [...missing, ...lines];
+      host.say(all.length === 0 ? null : { title: PASTED_WITH_CHANGES, lines: capped(all) });
+    };
+    say([]);
+    if (!(await answered(target, isOver))) return;
+    const missing = await target.editor.missingImages(nodeIds, new Set(added.values()));
+    if (isOver()) return;
+    const hashes = missing.flatMap((src) => assetHash(src) ?? []);
+    const lost = Array.from(
+      imageUsers(target.session.document, hashes),
+      ([hash, users]) =>
+        `The image of ${users} ${refused.get(hash) ?? "is not in the library of this design's project."} ` +
+        "Its place is empty.",
+    );
+    if (lost.length > 0) say(lost);
+    const fonts = await fontsLacking(target, nodeIds, isOver);
+    if (fonts.length > 0) say([...lost, ...fonts]);
+  }
+
+  /** A line for each font of `nodeIds` that is still not here after a while. */
+  async function fontsLacking(
+    target: InsertTarget,
+    nodeIds: readonly NodeId[],
+    isOver: () => boolean,
+  ): Promise<string[]> {
+    for (let waited = 0; ; waited += ANSWER_LOOK_MS) {
+      const { document } = target.session;
+      const pasted = nodeIds.flatMap((id) => [id, ...getDescendants(document, id)]);
+      const nodes = Object.fromEntries(
+        pasted.flatMap((id) => {
+          const node = document.nodes[id];
+          return node === undefined ? [] : [[id, node]];
+        }),
+      );
+      const lacking = missingFonts({ ...document, nodes }, host.hasFont);
+      if (lacking.length === 0) return [];
+      if (waited >= FONT_WAIT_MS) {
+        return lacking.map(
+          (font) =>
+            `The font “${font.family}” is not on this computer, nor downloaded for this design: ` +
+            shownInstead(font),
+        );
+      }
+      // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
+      await pause();
+      if (isOver()) return [];
+    }
   }
 
   return {
@@ -231,11 +398,21 @@ export function createInserter(host: InserterHost): Inserter {
       // Before anything waits: the clipboard's data is there during its event only.
       const pasted = readPasted(data);
       const target = host.target();
-      const place = target?.editor.insertPlace() ?? null;
+      const layers =
+        pasted.kind === "layers"
+          ? { artboards: pasted.layers.artboards, own: ownNodes(pasted.layers.id) }
+          : undefined;
+      const place = target?.editor.insertPlace(layers) ?? null;
       if (target === null || place === null) return;
-      if (pasted.kind === "images") await insertFiles(pasted.files, place, target);
+      if (pasted.kind === "layers") await insertLayers(pasted.layers, place, target);
+      else if (pasted.kind === "unreadable-layers") {
+        host.say({
+          title: "The copied layers cannot be read",
+          lines: ["They may come from another version of agentdesign."],
+        });
+      } else if (pasted.kind === "images") await insertFiles(pasted.files, place, target);
       else if (pasted.kind === "markup") await insertMarkup(pasted.html, place, target);
-      else host.say({ title: "The clipboard has no image, SVG or HTML", lines: [] });
+      else host.say({ title: "The clipboard has no layer, image, SVG or HTML", lines: [] });
     },
     async placeImage() {
       const target = host.target();
@@ -284,6 +461,12 @@ function diagnosticLines(
     counts.set(diagnostic.message, (counts.get(diagnostic.message) ?? 0) + 1);
   }
   return Array.from(counts, ([line, count]) => (count === 1 ? line : `${line} (${count} times)`));
+}
+
+function tokenNames(names: readonly string[]): string {
+  const more = names.length - MAX_NAMED_TOKENS;
+  const shown = names.slice(0, MAX_NAMED_TOKENS).join(", ") + (more > 0 ? ` and ${more} more` : "");
+  return names.length === 1 ? `the token ${shown}` : `the tokens ${shown}`;
 }
 
 function capped(lines: readonly string[]): string[] {

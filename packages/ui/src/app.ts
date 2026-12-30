@@ -63,6 +63,8 @@ import { ExportDialog, type ExportTried, exportedNodes } from "./export-dialog.t
 import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
+import { type Copier, createCopier } from "./layer-copy.ts";
+import { familyCheck, installedProbe } from "./missing-resources.ts";
 import { type Actions, createActions } from "./actions.ts";
 import { computed, effect, type ReadonlySignal, type Signal, signal } from "@preact/signals";
 import { h, render } from "preact";
@@ -146,6 +148,10 @@ export type RendererOptions = {
   capabilities?: Capabilities;
   /** Where images and fonts load from; the server's address for what needs no document by default. */
   resources?: ResourceUrls;
+  /** Reads the bytes of an image at its address (`resources`): over the page's network by default. */
+  readImage?: (address: string) => Promise<Uint8Array | null>;
+  /** Whether this computer has a font family: told by the width of a text by default. */
+  installed?: (family: string) => boolean;
   /** Called after the canvas's selection changed, with the new one. */
   onSelection?: (ids: readonly NodeId[]) => void;
   /** Called after the person changed the document. */
@@ -323,6 +329,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   const capabilities = options.capabilities ?? APP_CAPABILITIES;
   const { native } = capabilities;
   const resources = options.resources ?? SERVER_RESOURCES;
+  const installed = options.installed ?? installedProbe(options.container.ownerDocument);
   const thereActions = actionsFor(capabilities);
   const there: ReadonlySet<string> = new Set(thereActions.map(({ id }) => id));
   const inWindow = options.page !== "document";
@@ -448,17 +455,19 @@ export function startRenderer(options: RendererOptions): Renderer {
   const canvasTool = signal<CanvasTool>("move");
   const canvasZoom = signal(1);
   const canvasMessage = signal<CanvasMessage | null>(null);
+  /** What `Renderer.say` was given: under what the canvas says of the last paste, until that is closed. */
+  const hostMessage = signal<CanvasMessage | null>(null);
   const toolbar: ToolbarHost = {
     platform: isMac ? "mac" : "other",
     tool: canvasTool,
     zoom: canvasZoom,
-    message: canvasMessage,
+    message: computed(() => canvasMessage.value ?? hostMessage.value),
     version: actions.version,
     has: (id) => there.has(id) && (open?.writable !== false || !WRITING.has(id)),
     available: (id) => possible(id, null),
     arrangeable: () => open?.editor.arrangeable("align-left") ?? "few",
     run: (id) => actions.run(id),
-    dismiss: () => (canvasMessage.value = null),
+    dismiss: () => ((canvasMessage.peek() === null ? hostMessage : canvasMessage).value = null),
     // Read once a document shows.
     get design() {
       return reviewed;
@@ -1255,8 +1264,35 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (outcome.ok && outcome.notice !== null) showStatus(outcome.notice);
   }
 
+  /** The copies pasted before they were whole, asked of the main process (`layers-wait`). */
+  const awaited = new Map<number, (html: string | null) => void>();
+  let awaitedId = 0;
+
+  const copier: Copier = createCopier({
+    target: () => open,
+    imageReader(hash) {
+      const address = resources.image(hash);
+      return options.readImage === undefined
+        ? () => readImage(address)
+        : () => options.readImage!(address);
+    },
+    began: (copy) => bridge.send({ type: "layers-copying", copy }),
+    whole: (copy, html, text) => bridge.send({ type: "layers-copied", copy, html, text }),
+    say: (message) => (canvasMessage.value = message),
+    timers,
+  });
+
   const inserter: Inserter = createInserter({
     target: () => open,
+    copiedAs: copier.copiedAs,
+    wholeCopy(copy) {
+      const id = ++awaitedId;
+      return new Promise((resolve) => {
+        awaited.set(id, resolve);
+        bridge.send({ type: "layers-wait", id, copy });
+      });
+    },
+    hasFont: (family) => familyCheck(cachedFonts.peek(), installed)(family),
     chooseImage,
     addImage(bytes) {
       const id = ++imageId;
@@ -1281,16 +1317,31 @@ export function startRenderer(options: RendererOptions): Renderer {
    * takes it (a field, a text or a comment being written, what covers the canvas).
    */
   function onPaste(event: ClipboardEvent): void {
-    const { clipboardData, defaultPrevented } = event;
-    const focus = dom.activeElement;
-    if (open?.writable === false) return;
-    if (clipboardData === null || defaultPrevented || open === null) return;
-    if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(focus)) return;
-    if (agentsArea.contains(focus)) return;
+    const { clipboardData } = event;
+    if (open?.writable === false || clipboardData === null || !isOfCanvas(event)) return;
     event.preventDefault();
     void inserter.paste(clipboardData);
   }
   dom.addEventListener("paste", onPaste);
+
+  /** Copy and Cut of the selected layers (#118), where a paste is the canvas's. */
+  function onCopy(event: ClipboardEvent): void {
+    const { clipboardData, type } = event;
+    // A text of the page that is selected is what the person sees to copy.
+    if (clipboardData === null || !isOfCanvas(event) || dom.getSelection()?.isCollapsed === false)
+      return;
+    if (copier.copy(clipboardData, type === "cut")) event.preventDefault();
+  }
+  dom.addEventListener("copy", onCopy);
+  dom.addEventListener("cut", onCopy);
+
+  /** Whether an event of the clipboard is about the canvas: a design shows, and nothing else takes it. */
+  function isOfCanvas({ defaultPrevented }: ClipboardEvent): boolean {
+    const focus = dom.activeElement;
+    if (defaultPrevented || open === null) return false;
+    if (actions.mode() !== null || dialogs.shown || libraryShown || isTyping(focus)) return false;
+    return signInAsked === null && !agentsArea.contains(focus);
+  }
 
   /**
    * The text field the user types in, if one has the focus. A checkbox, a button or a slider is
@@ -1479,6 +1530,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     fontRegistry.setDocument(null);
     panels.value = null;
     canvasMessage.value = null;
+    hostMessage.value = null;
     documentArea.hidden = true;
     showHome();
   }
@@ -1925,6 +1977,12 @@ export function startRenderer(options: RendererOptions): Renderer {
         return askExport();
       case "exported":
         return exported(message.id, message.outcome);
+      case "layers-whole": {
+        const resolve = awaited.get(message.id);
+        awaited.delete(message.id);
+        resolve?.(message.html);
+        return;
+      }
       case "images-resolved": {
         const resolve = resolving.get(message.id);
         resolving.delete(message.id);
@@ -2063,9 +2121,21 @@ export function startRenderer(options: RendererOptions): Renderer {
     reloadImages: () => open?.editor.reloadImages(),
     reloadFonts: () => fontRegistry.retry(),
     failedFonts: () => fontRegistry.failed(),
-    say: (message) => (canvasMessage.value = message),
-    said: () => canvasMessage.peek(),
+    say: (message) => (hostMessage.value = message),
+    said: () => hostMessage.peek(),
   };
+}
+
+/** How long an image to copy is waited for. */
+const READ_IMAGE_MS = 20_000;
+
+async function readImage(address: string): Promise<Uint8Array | null> {
+  if (address === "") return null;
+  const answer = await fetch(address, {
+    redirect: "error",
+    signal: AbortSignal.timeout(READ_IMAGE_MS),
+  });
+  return answer.ok ? new Uint8Array(await answer.arrayBuffer()) : null;
 }
 
 /** Whether `id` is of the text field that has the focus, when one has. */

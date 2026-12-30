@@ -3,9 +3,12 @@
 
 import {
   BUILD_VERSION,
+  type CopiedLayers,
   createDocument,
   getPages,
+  isBeingRead,
   MERGE_WINDOW_MS,
+  readCopiedLayers,
   serializeDocument,
   validateDocument,
 } from "@opendesign/core";
@@ -101,6 +104,19 @@ function menuItem(menu: string, label: string): MenuItem {
     ?.submenu?.items.find((entry) => entry.label === label);
   assert(item !== undefined, `no ${menu} → ${label} menu item`);
   return item;
+}
+
+/** The layers on the clipboard once their images are read, and the clipboard's HTML as it is written. */
+export function wholeCopy(): Promise<{ layers: CopiedLayers; written: string }> {
+  return waitFor("a whole copy of layers on the clipboard", async () => {
+    const [item] = await clipboard.read();
+    if (item?.types.includes("text/html") !== true) return undefined;
+    const html = await item.getType("text/html");
+    const text = html instanceof Blob ? await html.text() : String(html);
+    const layers = readCopiedLayers(text);
+    if (typeof layers === "string" || isBeingRead(layers)) return undefined;
+    return { layers, written: decodeURIComponent(text) };
+  });
 }
 
 /**

@@ -2,7 +2,7 @@
 // Node, with its real `ws`, SQLite and Chromium, behind a reverse proxy. `bun run smoke:serve`. Who
 // may reach what is in `remote.test.ts`.
 
-import { createSyncClient, readImageHeader } from "@opendesign/core";
+import { createSyncClient, isBeingRead, readCopiedLayers, readImageHeader } from "@opendesign/core";
 import { MAX_WAIT_MS } from "@opendesign/mcp";
 import { connectAgent, type ToolResult, workingIn } from "@opendesign/mcp/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
@@ -316,6 +316,104 @@ test("through a public tunnel, agents, a browser and a restart: each goes on whe
     await tunnel.close();
   }
 }, 120_000);
+
+test("layers copied in a project are pasted in another, in a browser, with their images", async () => {
+  const front = await startProxy("tailscale");
+  const home = join(base, "copies");
+  const stored = join(home, "data");
+  const owner = (...args: string[]) => accessTo(stored, ...args);
+  await Promise.all(["from", "to"].map((name) => fs.mkdir(join(home, name), { recursive: true })));
+  const add = async (name: string) =>
+    /\(([0-9a-f]{16})\)/.exec(await owner("project", "add", name, join(home, name)))?.[1] ?? "";
+  const [from, to] = [await add("from"), await add("to")];
+  await owner("agent", "add", "codex");
+  await owner("person", "add", "Ann");
+  // She may only look at what she copies from.
+  await owner("grant", "Ann", "from", "read");
+  await owner("grant", "Ann", "to", "write");
+  await owner("grant", "codex", "from", "write");
+  await owner("grant", "codex", "to", "write");
+  const tokenOf = async (name: string) => (await owner("token", name)).split("\n")[0] ?? "";
+  const server = await startServer(stored, front);
+  const browser = await chromium.launch({ chromiumSandbox: true, timeout: 20_000 });
+  const at = (project: string) => `${front.url}/projects/${project}`;
+  const headers = bearer(await tokenOf("codex"));
+  const agents = await Promise.all([from, to].map((one) => agentIn(at(one), "codex", headers)));
+  try {
+    const [source, target] = agents as [(typeof agents)[0], (typeof agents)[0]];
+    const made = output(await source.call("create_file", { name: "card" })) as Made;
+    const there = output(await target.call("create_file", { name: "page" })) as Made;
+    const size = { width: 90, height: 90 };
+    const board = output(
+      await source.call("create_artboard", { pageId: made.pageId, name: "Board", ...size }),
+    ) as Made;
+    const body = new Uint8Array(await fs.readFile(PHOTO));
+    const uploaded = await fetch(`${at(from)}/images`, { method: "POST", headers, body });
+    const { src } = (await uploaded.json()) as { src: string };
+    const html = `<img alt="" src="${src}" style="width: 80px; height: 80px">`;
+    output(await source.call("insert_html", { parent: board.nodeId, html }));
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    context.setDefaultTimeout(15_000);
+    // A Chrome with a window lets the page in front write. This one is asked for it.
+    const clipboard = ["clipboard-read", "clipboard-write"];
+    await context.grantPermissions(clipboard, { origin: front.url });
+    const page = await context.newPage();
+    const problems: string[] = [];
+    page.on("console", (said) => {
+      if (said.type() === "error") problems.push(`${said.text()} ${said.location().url}`);
+    });
+    const picture = page.locator(".od-canvas img[data-od-id]");
+    const loaded = () =>
+      until(() =>
+        picture.evaluateAll((all) =>
+          all.some((one) => (one as unknown as { naturalWidth: number }).naturalWidth > 0),
+        ),
+      );
+    await page.goto(`${at(from)}#${encodeURIComponent(made.path)}`);
+    await page.getByLabel("Token").fill(await tokenOf("Ann"));
+    await page.keyboard.press("Enter");
+    await page.locator(".od-gate").waitFor({ state: "detached" });
+    await loaded();
+    // Until she signed in, the server refused what it was asked: the browser said so.
+    problems.length = 0;
+    await page.locator(".od-viewport").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("ControlOrMeta+a");
+    await page.keyboard.press("ControlOrMeta+c");
+    const held = () =>
+      page.evaluate(`navigator.clipboard.read().then(async ([item]) =>
+        (await item.getType("text/html")).text())`) as Promise<string>;
+    await until(async () => {
+      const copied = readCopiedLayers(await held());
+      return typeof copied === "object" && !isBeingRead(copied);
+    });
+    const copied = readCopiedLayers(await held());
+    expect(typeof copied === "object" && [...copied.images.values()]).toEqual([
+      { data: Buffer.from(body).toString("base64") },
+    ]);
+
+    // Another page, which knows nothing of the first.
+    await page.goto("about:blank");
+    await page.goto(`${at(to)}#${encodeURIComponent(there.path)}`);
+    await page.locator(".od-viewport").click({ position: { x: 5, y: 5 } });
+    await page.keyboard.press("ControlOrMeta+v");
+    await loaded();
+    const saved = () => fs.readFile(join(home, "to/page.opendesign"), "utf8");
+    await until(async () => (await saved()).includes(src));
+    expect(await page.locator(".od-message-box").count()).toBe(0);
+    await page.keyboard.press("ControlOrMeta+z");
+    await until(async () => !(await saved()).includes(src));
+    expect(problems).toEqual([]);
+  } finally {
+    await Promise.all(agents.map((agent) => agent.close().catch(() => undefined)));
+    await browser.close();
+    server.kill("SIGTERM");
+    await server.exited;
+    await front.close();
+  }
+}, 120_000);
+
+type Made = Record<"path" | "pageId" | "nodeId", string>;
 
 /** An agent of the server whose project is at `address`, which works in that one. */
 const agentIn = async (address: string, name: string, headers: Record<string, string>) => {

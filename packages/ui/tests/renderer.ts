@@ -29,8 +29,12 @@ export function editorOn(
     blocks?: Record<string, Rect>;
     /** The images that load: happy-dom loads none. */
     images?: readonly string[];
-    /** While `away`, the server answers nothing about the changes. */
-    link?: { away: boolean };
+    /** While `away`, the server answers nothing about the changes; `readOnly`, the person may only look. */
+    link?: { away: boolean; readOnly?: boolean };
+    /** Gives the bytes of an image of the design, to copy it: none does by default. */
+    readImage?: (address: string) => Promise<Uint8Array | null>;
+    /** Whether the computer has a font: all of them by default. */
+    installed?: (family: string) => boolean;
   } = {},
 ) {
   const { window, container } = page();
@@ -67,6 +71,8 @@ export function editorOn(
     container,
     now: () => time,
     timers: clock.timers,
+    readImage: options.readImage ?? (async () => null),
+    installed: options.installed ?? (() => true),
     editor: {
       isMac: false,
       timers: clock.timers,

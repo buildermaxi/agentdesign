@@ -2120,7 +2120,7 @@ describe("the browser and the proxy", () => {
       const policy = one.headers.get("content-security-policy") ?? "";
       const own = `${remote.url}/projects/${shop}/sync/`;
       expect(policy).toContain(
-        `connect-src ${own} ${own.replace("http", "ws")} ${remote.url}/auth/session ${remote.url}/auth/invitation;`,
+        `connect-src ${own} ${own.replace("http", "ws")} ${remote.url}/projects/${shop}/images ${remote.url}/auth/session ${remote.url}/auth/invitation;`,
       );
       expect(policy).toContain(`font-src ${remote.url}/renderer.woff2 ${own};`);
       expect(policy).toContain("frame-ancestors 'none'");

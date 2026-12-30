@@ -7,6 +7,7 @@ import {
   type Document,
   MAX_TABS,
   type ProjectsReport,
+  readCopiedLayers,
   serializeDocument,
   type SharedClientOptions,
   type SyncClient,
@@ -18,7 +19,12 @@ import {
 } from "@opendesign/core";
 import { describe, expect, test } from "bun:test";
 import type { Measure } from "../src/boxes.ts";
-import { EXPLAIN_AFTER_MS, FILES_EVERY_MS, startBrowserView } from "../src/browser.ts";
+import {
+  type BrowserViewOptions,
+  EXPLAIN_AFTER_MS,
+  FILES_EVERY_MS,
+  startBrowserView,
+} from "../src/browser.ts";
 import { BRIEF_OUTAGE_MS, QUIET_LINK_MS } from "../src/following.ts";
 import { createEditor } from "../src/editor.ts";
 import { THUMBNAIL_AGAIN_MS } from "../src/home.tsx";
@@ -91,6 +97,7 @@ function visit(
     make?: () => FontFace;
     writes?: boolean;
     isMac?: boolean;
+    given?: Pick<BrowserViewOptions, "addImage" | "readImage" | "writeClipboard">;
   } = {},
 ) {
   const { window, container } = page();
@@ -254,6 +261,7 @@ function visit(
     editor: { isMac: options.isMac ?? false, timers: clock.timers, measure },
     fonts: { set: { add: () => undefined }, make: options.make ?? (() => ({}) as FontFace) },
     installed: (family) => family === "Arial",
+    ...options.given,
   });
   const query = <T extends Element = HTMLElement>(selector: string) =>
     container.querySelector(selector) as T | null;
@@ -1140,6 +1148,82 @@ describe("a design the page may change", () => {
     await settle();
     expect(v.texts()).toContain("Pasted");
     expect(v.query(".od-message-box")!.textContent).toContain("cannot add images");
+  });
+
+  /** The page of `card`, its artboard selected, with a clipboard that `writeClipboard` writes. */
+  async function copying(given: NonNullable<Parameters<typeof visit>[0]>["given"]) {
+    const v = visit({ hash: card, writes: true, given });
+    const link = v.link("card");
+    link.read();
+    link.edits("self");
+    await settle();
+    v.key("a", { ctrlKey: true });
+    const clipboard: Record<string, string> = {};
+    return {
+      v,
+      clipboard,
+      async send(type: "copy" | "paste", files: File[] = []) {
+        const event = new v.window.Event(type, { bubbles: true, cancelable: true });
+        const clipboardData = {
+          files,
+          getData: (kind: string) => clipboard[kind] ?? "",
+          setData: (kind: string, text: string) => (clipboard[kind] = text),
+        };
+        Object.defineProperty(event, "clipboardData", { value: clipboardData });
+        v.window.document.body.dispatchEvent(event);
+        await settle();
+      },
+    };
+  }
+
+  test("a copy reads its images from its own server, and the page puts them on the clipboard", async () => {
+    const read: string[] = [];
+    const written: string[] = [];
+    const c = await copying({
+      readImage: async (address) => {
+        read.push(address);
+        return new Uint8Array([1, 2, 3]);
+      },
+      writeClipboard: async (html) => void written.push(html),
+    });
+    await c.send("copy");
+    expect(read).toHaveLength(1);
+    expect(read[0]).toContain(`/images/${HASH}`);
+    expect(written).toHaveLength(1);
+    const whole = readCopiedLayers(written[0]);
+    expect(typeof whole === "object" && whole.images.get(HASH)).toEqual({ data: "AQID" });
+    // Nothing of where it was read.
+    expect(decodeURIComponent(written[0]!)).not.toContain("/sync/");
+    expect(c.v.status()).toBeNull();
+  });
+
+  test("a clipboard the browser keeps from the page is said, and a paste here has all of it", async () => {
+    const c = await copying({
+      readImage: async () => new Uint8Array([1, 2, 3]),
+      writeClipboard: () => Promise.reject(new Error("NotAllowedError")),
+    });
+    await c.send("copy");
+    expect(c.v.status()).toContain("copied without their images");
+    const [before] = c.v.texts();
+    await c.send("paste");
+    // No image loads here: the size of this one is waited for, then done without.
+    c.v.clock.advance(20_000);
+    await settle();
+    expect(c.v.texts()).toEqual([before!, before!]);
+  });
+
+  test("an image pasted goes to a server that takes it", async () => {
+    const sent: Uint8Array[] = [];
+    const c = await copying({
+      addImage: async (bytes) => {
+        sent.push(bytes);
+        return { ok: true, src: `asset://${HASH}`, width: 20, height: 10 };
+      },
+    });
+    const bytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1]);
+    await c.send("paste", [new File([bytes], "a.png", { type: "image/png" })]);
+    expect(sent).toEqual([bytes]);
+    expect(c.v.query(".od-message-box")).toBeNull();
   });
 });
 

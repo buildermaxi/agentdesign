@@ -23,6 +23,7 @@ import {
   type InvitationView,
   projectPath,
   readCode,
+  IMAGES_PATH,
   SESSION_PATH,
   SYNC_PATH,
   SYNC_SOCKET_PATH,
@@ -638,7 +639,7 @@ export async function serveRemote(
     });
     const project = await projectOf(projectId);
     if (res.destroyed) return;
-    if (rest === "/images")
+    if (rest === IMAGES_PATH)
       return receiveImage(req, res, { project, projectId, asker, role, share });
     if (!rest.startsWith(`${SYNC_PATH}/`)) throw new Refusal(404, "Nothing is here.");
     // The mount knows no project: its paths start at its own.
