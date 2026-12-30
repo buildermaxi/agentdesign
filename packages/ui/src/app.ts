@@ -373,9 +373,12 @@ export function startRenderer(options: RendererOptions): Renderer {
   });
   // What stands at the edge of the canvas stands beside the panel over it.
   effect(() => canvas.style.setProperty("--od-canvas-left", `${leftEnd(layout)}px`));
-  /** What the canvas's bars take of its bottom: more in a small window, where they take several lines. */
+  /**
+   * What the canvas's bars take of its bottom: more in a small window, where they take several lines, and
+   * under the card that takes the person through what agents did.
+   */
   const barsHeight = (): number => {
-    const bars = documentArea.querySelector(".od-bars");
+    const bars = documentArea.querySelector(".od-away-card, .od-bars:not(:has(.od-away-card))");
     return bars === null
       ? 0
       : canvas.getBoundingClientRect().bottom - bars.getBoundingClientRect().top;

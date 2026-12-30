@@ -125,6 +125,19 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
 - **No text to copy has a token**: a snippet names the variable or the file the client reads, and `invite` prints the token once, apart.
 - A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
 
+### Since the person last looked
+`ui/src/away-work.ts` counts what agents did while a design was out of sight, for a person who comes back: no history to browse.
+
+- **What they last saw is the last change their view showed in front and current**: the page visible, the design its active tab, the
+  link live, every known change applied. The page keeps it, with the drafts: one loaded again has seen nothing, and tells nothing.
+- **It counts what is confirmed and still stands**: the requests of `work` after that revision, less the undone ones, and the comments
+  resolved since, by who the changes say. A person's own changes are not in it. It is told once the page holds the revision of the list.
+- **What is not known is said, with no count**: another opening of a design that differs, more requests than the list keeps, a comment
+  nobody is known to have resolved, a list that does not answer (asked three times) or that the server lacks.
+- **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. "Back to my view" goes back to
+  the view before the first step. Left unanswered, it goes on from where it began. Dismissing it forgets the summary alone, never a draft.
+- The app goes through the steps in the Agents panel. A browser has no such panel: the card itself has the steps, for a reader too.
+
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
   machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told
