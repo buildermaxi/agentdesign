@@ -429,7 +429,7 @@ describe("normalizeDeclarations: var()", () => {
     ["color: var(--c red)", "invalid-value"],
     ["--x: var(--c)", "unsupported-property"],
     ["font: var(--c)", "var-in-shorthand-not-supported"],
-    ["border-top: 1px solid var(--c)", "var-in-shorthand-not-supported"],
+    ["outline: 1px solid var(--c)", "var-in-shorthand-not-supported"],
   ] as const)("%s → %s, storing nothing", (text, reason) => {
     expectRejected(text, reason);
   });
@@ -470,6 +470,45 @@ describe("normalizeDeclarations: var() in shorthands and fallbacks (#124)", () =
     const diagnostic = expectRejectedWith(EXAMPLE_TOKENS, "border: var(--radius) solid");
     expect(diagnostic.message).toContain("in mode `dark`");
     expect(diagnostic.message).toContain("`25%`");
+  });
+
+  test("a border of one side is read as `border` is, with its messages (#119)", () => {
+    const values = [
+      "",
+      "1px",
+      "0",
+      "-1px",
+      "1pt",
+      "calc(1px * 2)",
+      "var(--hairline)",
+      "var(--none)",
+    ]
+      .concat("calc(var(--hairline) * 2)", "var(--radius)", "var(--grow)", "var(--missing)")
+      .flatMap((width) => ["", "solid", "wavy"].map((style) => `${width} ${style}`))
+      .flatMap((line) =>
+        ["", "red", "var(--line)", "var(--lift)", "rgb(0 0 0 / var(--fade))", "var(--missing, red)"]
+          .flatMap((color) => [`${line} ${color}`, `${color} ${line}`])
+          .map((value) => value.trim().replaceAll(/\s+/g, " ")),
+      )
+      .filter((value) => value !== "");
+    for (const side of ["top", "right", "bottom", "left"]) {
+      // What each says, with the names of its longhands and its own put aside.
+      const said = (property: string, value: string) => {
+        const { styles, diagnostics } = read(`${property}: ${value}`);
+        return {
+          styles: Object.entries(styles).filter(([name]) => name.startsWith(`border-${side}-`)),
+          reasons: diagnostics.map(({ reason }) => reason),
+          messages: diagnostics.map(({ message }) =>
+            message
+              .replaceAll(/`border-(?:top|right|bottom|left)-/g, "`border-*-")
+              .replaceAll(new RegExp(`\`${property}(?=[:\`])`, "g"), "`border*"),
+          ),
+        };
+      };
+      for (const value of values) {
+        expect(said(`border-${side}`, value), value).toEqual(said("border", value));
+      }
+    }
   });
 
   test("a shorthand taking no token names its longhands", () => {

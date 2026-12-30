@@ -1616,6 +1616,34 @@ describe("insert_html and set_svg: inline svg", () => {
     expect(await find("--gap")).toEqual([first, second]);
   });
 
+  test("a token in the border of one side is seen by find_nodes, its color search and the exports (#119)", async () => {
+    const f = await fixture();
+    output(await f.call("set_token", { name: "--line", type: "color", value: "#d0d5dd" }));
+    const border = "border-top: 1px solid var(--line)";
+    const inserted = output<{ nodeIds: string[]; diagnostics: unknown[] }>(
+      await f.call("insert_html", {
+        parent: f.ids.card,
+        html: `<div style="${border}">a</div>`,
+      }),
+    );
+    expect(inserted.diagnostics).toEqual([]);
+    const [id = ""] = inserted.nodeIds;
+    const find = async (args: object) =>
+      output<{ matches: { id: string; via?: string[] }[] }>(
+        await f.call("find_nodes", { ...args }),
+      ).matches.map((match) => [match.id, match.via]);
+    expect(await find({ token: "--line" })).toEqual([[id, undefined]]);
+    expect(await find({ value: "#D0D5DD" })).toEqual([[id, ["var(--line)"]]]);
+    expect(await find({ property: "border-top", value: "#d0d5dd" })).toEqual([
+      [id, ["var(--line)"]],
+    ]);
+    // What is read is what can be written.
+    const read = JSON.stringify(output(await f.call("get_node", { nodeId: id, compact: true })));
+    expect(read).toContain("1px solid var(--line)");
+    const exported = JSON.stringify((await f.call("export_html", { nodeId: id })).content);
+    expect(exported).toContain(border);
+  });
+
   test("a fallback of an unknown token is stored in its place, with a diagnostic (#124)", async () => {
     const f = await fixture();
     const result = output<{ diagnostics: { reason: string; message: string }[] }>(

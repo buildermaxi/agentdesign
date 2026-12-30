@@ -330,6 +330,31 @@ test("the six tools that render, with the images and the downloaded fonts", asyn
   expect(await server.stop()).toBe(0);
 });
 
+test("lint measures the border of one side with each mode's token (#119)", async () => {
+  const server = await start();
+  const call = async (tool: string, args?: Record<string, unknown>) =>
+    output(await server.agent.call(tool, args));
+  const { pageId } = await call("create_file", { name: "sides" });
+  await call("add_mode", { name: "dark" });
+  await call("set_token", { name: "--w", type: "dimension", value: "4px" });
+  await call("set_token", { name: "--w", type: "dimension", value: "40px", mode: "dark" });
+  await call("set_token", { name: "--line", type: "color", value: "#d0d5dd" });
+  const inserted = (await call("insert_html", {
+    parent: pageId,
+    html:
+      `<div style="display: flex; width: 200px; height: 40px">` +
+      `<div style="flex: none; width: 180px; border-left: var(--w) solid var(--line)"></div></div>`,
+  })) as { nodeIds: string[]; diagnostics: unknown[] };
+  expect(inserted.diagnostics).toEqual([]);
+  const rules = async (mode: string) => {
+    const { findings } = await call("lint", { nodeId: inserted.nodeIds[0], mode });
+    return (findings as { rule: string }[]).map(({ rule }) => rule);
+  };
+  expect(await rules("default")).toEqual([]);
+  expect(await rules("dark")).toEqual(["outside-artboard"]);
+  expect(await server.stop()).toBe(0);
+});
+
 test("artboards whose width only a render tells do not overlap, however they come", async () => {
   const server = await start();
   const call = async (tool: string, args?: Record<string, unknown>) =>

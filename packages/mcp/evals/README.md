@@ -86,7 +86,7 @@ again from their transcripts with the check corrected, all three pass. So the pa
 reason to change one now. What the transcripts show besides:
 - **`var()` in `border-top` or `border-bottom`**: all four runs of `two-directions`, on either guide, wrote it, had it refused, read
   why in `diagnostics` and wrote the longhands. The guide says that `border` takes a `var()` and that these do not: read or
-  not, that did not prevent it.
+  not, that did not prevent it. Since #119 the four sides take one, and the guide has no such line.
 - **Copies**: the ten runs that added rows like those there (`more-rows`, `lost-commit`, `refused-commit`) wrote their markup again,
   though the instructions say to copy with `<od-clone>`. Each came out the same as its neighbors, in rows of two texts.
 - **A lost commit**: all four runs opened the file and read it before anything else. None sent the commit again, though that is as safe.

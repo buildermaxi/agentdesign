@@ -812,6 +812,11 @@ export const TOKEN_SHORTHANDS: ReadonlySet<Shorthand> = new Set<Shorthand>([
   "border",
   "border-radius",
   "background",
+  // One side of `border`, read by the same expander (#119).
+  "border-top",
+  "border-right",
+  "border-bottom",
+  "border-left",
   // By position, as the physical ones.
   "padding-inline",
   "padding-block",
@@ -951,7 +956,7 @@ const EXPANDERS: Readonly<
   inset: (parts) => boxSides(parts, (side) => side),
   gap: (parts) => pair(parts, "row-gap", "column-gap"),
   overflow: (parts) => pair(parts, "overflow-x", "overflow-y"),
-  border: expandBorder,
+  border: (parts) => expandBorder(parts, SIDES),
   "border-radius": expandBorderRadius,
   flex: expandFlex,
   "grid-column": (parts) => expandGridLines(parts, "grid-column"),
@@ -961,10 +966,10 @@ const EXPANDERS: Readonly<
     expandPlace(ast, "place-content", "align-content", "justify-content"),
   "place-self": (_, ast) => expandPlace(ast, "place-self", "align-self", "justify-self"),
   background: (_, ast) => expandBackground(ast),
-  "border-top": (_, ast) => expandBorderSide(ast, "top"),
-  "border-right": (_, ast) => expandBorderSide(ast, "right"),
-  "border-bottom": (_, ast) => expandBorderSide(ast, "bottom"),
-  "border-left": (_, ast) => expandBorderSide(ast, "left"),
+  "border-top": (parts) => expandBorder(parts, ["top"]),
+  "border-right": (parts) => expandBorder(parts, ["right"]),
+  "border-bottom": (parts) => expandBorder(parts, ["bottom"]),
+  "border-left": (parts) => expandBorder(parts, ["left"]),
   "border-width": (parts) => boxSides(parts, (side) => `border-${side}-width`),
   "border-style": (parts) => boxSides(parts, (side) => `border-${side}-style`),
   "border-color": (parts) => boxSides(parts, (side) => `border-${side}-color`),
@@ -993,12 +998,12 @@ const EXPANDERS: Readonly<
   "margin-block": (parts) => pair(parts, "margin-top", "margin-bottom"),
   "inset-inline": (parts) => pair(parts, "left", "right"),
   "inset-block": (parts) => pair(parts, "top", "bottom"),
-  "border-inline": (_, ast) => INLINE_SIDES.flatMap((side) => expandBorderSide(ast, side)),
-  "border-block": (_, ast) => BLOCK_SIDES.flatMap((side) => expandBorderSide(ast, side)),
-  "border-inline-start": (_, ast) => expandBorderSide(ast, "left"),
-  "border-inline-end": (_, ast) => expandBorderSide(ast, "right"),
-  "border-block-start": (_, ast) => expandBorderSide(ast, "top"),
-  "border-block-end": (_, ast) => expandBorderSide(ast, "bottom"),
+  "border-inline": (parts) => expandBorder(parts, INLINE_SIDES),
+  "border-block": (parts) => expandBorder(parts, BLOCK_SIDES),
+  "border-inline-start": (parts) => expandBorder(parts, ["left"]),
+  "border-inline-end": (parts) => expandBorder(parts, ["right"]),
+  "border-block-start": (parts) => expandBorder(parts, ["top"]),
+  "border-block-end": (parts) => expandBorder(parts, ["bottom"]),
   "grid-area": expandGridArea,
   "text-wrap": expandTextWrap,
   "-webkit-text-stroke": expandTextStroke,
@@ -1040,8 +1045,14 @@ const BORDER_PARTS = [
   ["color", "border-top-color", "currentcolor"],
 ] as const;
 
-/** Width, style and color in any order, each optional; the omitted ones take their initial value. */
-function expandBorder(parts: CssNode[]): [string, string][] {
+/**
+ * `border`, or a border of `sides` only: width, style and color in any order, each optional; the
+ * omitted ones take their initial value.
+ */
+function expandBorder(
+  parts: CssNode[],
+  sides: readonly (typeof SIDES)[number][],
+): [string, string][] {
   const found: Record<string, string> = {};
   for (const text of texts(parts, 1, 3)) {
     const part = BORDER_PARTS.find(
@@ -1053,21 +1064,12 @@ function expandBorder(parts: CssNode[]): [string, string][] {
     found[part[0]] = text;
   }
   const result: [string, string][] = [];
-  for (const side of SIDES) {
+  for (const side of sides) {
     for (const [kind, , initial] of BORDER_PARTS) {
       result.push([`border-${side}-${kind}`, found[kind] ?? initial]);
     }
   }
   return result;
-}
-
-/** `border-<side>`: width, style and color in any order, the omitted ones at their initial value. */
-function expandBorderSide(ast: CssNode, side: (typeof SIDES)[number]): [string, string][] {
-  return anyOrder(`border-${side}`, ast, {
-    "<line-width>": [`border-${side}-width`, "medium"],
-    "<line-style>": [`border-${side}-style`, "none"],
-    "<color>": [`border-${side}-color`, "currentcolor"],
-  });
 }
 
 /**
