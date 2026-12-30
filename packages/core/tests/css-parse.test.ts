@@ -27,6 +27,13 @@ const readSpaced = (length: number) => {
   expect(declarations).toHaveLength(1);
 };
 
+const twentyTimes = <T>(list: readonly T[]) => Array.from({ length: 20 }, () => list).flat();
+/** What css-tree reads in part, or not at all, `count` times. */
+const readUnreadable = (chunk: string) => (count: number) => {
+  const { diagnostics } = parseDeclarationList(chunk.repeat(count));
+  expect(diagnostics).toHaveLength(count);
+};
+
 describe("parseDeclarationList", () => {
   test("keeps declarations in reading order", () => {
     expect(parseDeclarationList("padding: 8px; padding-left: 0")).toEqual({
@@ -262,4 +269,25 @@ describe("parseDeclarationList", () => {
   test("a value with a long run of whitespace inside is read in linear time", () => {
     expect(growthRatio(readSpaced, 1000, 8000)).toBeLessThan(24);
   }, 60_000);
+
+  test("a long list is read as a short one, rules and unreadable chunks among it", () => {
+    const parts = "a: b; & c { d: e } @f { g: h } i; /* ; */ j: (;); @k; ";
+    const once = parseDeclarationList(parts);
+    expect(once.declarations.map(({ property }) => property)).toEqual(["a", "j"]);
+    expect(once.diagnostics).toHaveLength(4);
+    const many = parseDeclarationList(parts.repeat(20));
+    expect(many.declarations).toEqual(twentyTimes(once.declarations));
+    expect(many.diagnostics).toEqual(twentyTimes(once.diagnostics));
+    // A `;` before the block of a rule is part of it, however far the block is.
+    const far = parseDeclarationList(`& a; ${"b: c; ".repeat(20)} d { e: f } g: h`);
+    expect(far.declarations.map(({ property }) => property)).toEqual(["g"]);
+  });
+
+  test.each(["& a;", "a;"])(
+    "many `%s` are read in linear time",
+    (chunk) => {
+      expect(growthRatio(readUnreadable(chunk), 1000, 8000)).toBeLessThan(24);
+    },
+    60_000,
+  );
 });

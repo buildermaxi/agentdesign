@@ -637,7 +637,7 @@ function stroke(utility: string, value: string): string | undefined {
 
 /** `0.5` or `50%` as 50; `undefined` for what is no whole percentage from 0 up. */
 function percent(value: string | undefined): number | undefined {
-  const [, number, sign] = /^(\d*\.?\d+)(%?)$/.exec(value ?? "") ?? [];
+  const [, number, sign] = /^(\d+(?:\.\d+)?|\.\d+)(%?)$/.exec(value ?? "") ?? [];
   if (number === undefined) return undefined;
   const all = Number(number) * (sign === "%" ? 1 : 100);
   const whole = Math.round(all);
@@ -646,7 +646,7 @@ function percent(value: string | undefined): number | undefined {
 
 /** A length in `px` or `rem` as pixels, a `rem` being 16; `undefined` for any other value. */
 function pixels(value: string): number | undefined {
-  const [, number, unit] = /^(-?\d*\.?\d+)(px|rem)?$/.exec(value) ?? [];
+  const [, number, unit] = /^(-?(?:\d+(?:\.\d+)?|\.\d+))(px|rem)?$/.exec(value) ?? [];
   if (number === undefined || (unit === undefined && Number(number) !== 0)) return undefined;
   return Number(number) * (unit === "rem" ? 16 : 1);
 }
@@ -664,7 +664,7 @@ function spacingSteps(px: number): string | undefined {
 /** The values whose type Tailwind sees by itself: it is told of any other (`text-[color:red]`). */
 const PLAIN_TYPES: Readonly<Record<string, RegExp>> = {
   color: /^(?:#|(?:rgba?|hsla?|oklch|oklab|color-mix)\()/,
-  length: /^\d*\.?\d+(?:px|r?em)$/,
+  length: /^(?:\d+(?:\.\d+)?|\.\d+)(?:px|r?em)$/,
   image: /^(?:url|(?:linear|radial|conic)-gradient)\(/,
   shadow: /^(?:-?[\d.]|inset )/,
 };

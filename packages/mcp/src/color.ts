@@ -14,7 +14,7 @@ const clamp = (value: number, low = 0, high = 1) => Math.min(high, Math.max(low,
 function component(text: string | undefined, percent: number): number | undefined {
   if (text === undefined) return undefined;
   if (text === "none") return 0;
-  const match = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(text);
+  const match = /^(-?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)(%?)$/i.exec(text);
   if (match === null) return undefined;
   const value = Number(match[1]);
   if (!Number.isFinite(value)) return undefined;

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { resolveToken, TOKEN_TYPES, type Tokens, validateTokenValue } from "../src/index.ts";
+import { growthRatio } from "./helpers.ts";
 
 describe("validateTokenValue", () => {
   test.each([
@@ -131,3 +132,17 @@ describe("resolveToken", () => {
     }
   });
 });
+
+/** Resolves the first of `size` tokens that point to one another. */
+const resolveChain = (size: number) => {
+  const items: Tokens["items"] = {};
+  for (let i = 0; i < size; i++) {
+    const value = i === size - 1 ? "1px" : `var(--t${i + 1})`;
+    items[`--t${i}`] = { type: "dimension", values: { default: value } };
+  }
+  expect(resolveToken({ modes: ["default"], items }, "--t0")).toEqual({ ok: true, value: "1px" });
+};
+
+test("a long chain of aliases is followed in linear time", () => {
+  expect(growthRatio(resolveChain, 2000, 16_000)).toBeLessThan(24);
+}, 60_000);

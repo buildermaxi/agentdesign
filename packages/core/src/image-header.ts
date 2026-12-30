@@ -308,9 +308,11 @@ export function isSvgSource(bytes: Uint8Array): boolean {
   let rest = ascii(bytes, 0, 1024)
     .replace(/^\xEF\xBB\xBF/, "")
     .trimStart();
+  if (/^<\?xml/i.test(rest) && rest.includes(">"))
+    rest = rest.slice(rest.indexOf(">") + 1).trimStart();
   for (;;) {
     if (/^<svg[\s>]/i.test(rest)) return true;
-    const close = rest.startsWith("<!--") ? "-->" : /^<(?:\?xml|!doctype)/i.test(rest) ? ">" : null;
+    const close = rest.startsWith("<!--") ? "-->" : /^<!doctype/i.test(rest) ? ">" : null;
     const end = close === null ? -1 : rest.indexOf(close, "<!--".length);
     if (close === null || end === -1) return false;
     rest = rest.slice(end + close.length).trimStart();

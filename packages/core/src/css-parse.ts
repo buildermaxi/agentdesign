@@ -100,12 +100,13 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
   const comment = unclosedCommentStart(text);
   const readable = comment === null ? text : text.slice(0, comment);
   // css-tree ends the list early after some unreadable chunks (`& a;`, `@media(`): read on from there.
+  const endOf = readingEnds(readable);
   for (
-    let start = skipCssSpace(readable, 0);
+    let start = skipCssBlank(readable, 0);
     start < readable.length;
-    start = skipCssSpace(readable, start)
+    start = skipCssBlank(readable, start)
   ) {
-    const rest = start === 0 ? readable : readable.slice(start);
+    const rest = readable.slice(start, endOf(start));
     const ast = parseList(rest);
     const list = ast.type === "DeclarationList" ? ast : null;
     for (const node of list?.children ?? []) {
@@ -142,6 +143,73 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
     );
   }
 }
+
+/** How many chunks of a declaration list css-tree is given at once: more than a style often has. */
+const CHUNKS_AT_ONCE = 16;
+
+/**
+ * Where to stop reading a declaration list from an offset of `text`, asked in order: a few chunks
+ * further, as css-tree reads all it is given again after some chunks (`& a;`), and for each error.
+ */
+function readingEnds(text: string): (start: number) => number {
+  let last = -1;
+  let count = 0;
+  do last = text.indexOf(";", last + 1);
+  while (last !== -1 && ++count <= CHUNKS_AT_ONCE);
+  if (last === -1) return () => text.length;
+  const ends = chunkEnds(text);
+  let next = 0;
+  return (start) => {
+    while (next < ends.length && (ends[next] as number) <= start) next++;
+    return ends[next + CHUNKS_AT_ONCE - 1] ?? text.length;
+  };
+}
+
+/**
+ * Where each chunk of a declaration list ends, as css-tree reads it: after its `;`, or after the
+ * block of a rule (`& a { … }`) or an at-rule.
+ */
+function chunkEnds(text: string): number[] {
+  const semicolons: number[] = [];
+  const blocks: { open: number; end: number }[] = [];
+  const closers: number[] = [];
+  tokenize(text, (type, start, end) => {
+    if (closers.length === 0) {
+      if (type === tokenTypes.Semicolon) semicolons.push(end);
+      // Left open, it holds the rest.
+      if (type === tokenTypes.LeftCurlyBracket) blocks.push({ open: start, end: text.length });
+    }
+    const closer = CLOSERS.get(type);
+    if (closer !== undefined) closers.push(closer);
+    else if (type === closers.at(-1)) {
+      closers.pop();
+      const block = blocks.at(-1);
+      if (closers.length === 0 && type === tokenTypes.RightCurlyBracket && block) block.end = end;
+    }
+  });
+  const ends: number[] = [];
+  let semicolon = 0;
+  let block = 0;
+  for (let at = skipCssBlank(text, 0); at < text.length; at = skipCssBlank(text, at)) {
+    while ((semicolons[semicolon] ?? Infinity) <= at) semicolon++;
+    while ((blocks[block]?.open ?? Infinity) < at) block++;
+    const line = semicolons[semicolon] ?? text.length;
+    const next = blocks[block];
+    // What comes before the block of a rule may hold a `;`, not what comes before an at-rule's.
+    const holds =
+      next !== undefined && (text[at] === "&" || (text[at] === "@" && next.open < line));
+    at = holds ? next.end : line;
+    ends.push(at);
+  }
+  return ends;
+}
+
+const CLOSERS: ReadonlyMap<number, number> = new Map([
+  [tokenTypes.Function, tokenTypes.RightParenthesis],
+  [tokenTypes.LeftParenthesis, tokenTypes.RightParenthesis],
+  [tokenTypes.LeftSquareBracket, tokenTypes.RightSquareBracket],
+  [tokenTypes.LeftCurlyBracket, tokenTypes.RightCurlyBracket],
+]);
 
 const HAS_OPENER = /[([{]/;
 const HAS_CLOSER = /[)\]}]/;
@@ -352,6 +420,16 @@ function skipCssSpace(text: string, index: number): number {
   return i;
 }
 
+/** The first offset from `index` that is neither whitespace nor in a comment. */
+function skipCssBlank(text: string, index: number): number {
+  let i = skipCssSpace(text, index);
+  while (text.startsWith("/*", i)) {
+    const end = text.indexOf("*/", i + 2);
+    i = end === -1 ? text.length : skipCssSpace(text, end + 2);
+  }
+  return i;
+}
+
 /** CSS whitespace only: `trim` would also strip characters such as U+00A0, which CSS reads as text. */
 export function cssTrim(text: string): string {
   return trimOf(text, CSS_WHITESPACE);
@@ -455,13 +533,18 @@ export function generateValue(ast: CssNode): string {
 
 /** Splits on `separator` outside parentheses, each part trimmed. */
 export function splitTop(text: string, separator: RegExp): string[] {
-  const parts = [""];
+  const parts: string[] = [];
   let depth = 0;
-  for (const character of text) {
-    if (character === "(") depth++;
-    if (character === ")") depth--;
-    if (depth === 0 && separator.test(character)) parts.push("");
-    else parts[parts.length - 1] += character;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x28) depth++;
+    else if (code === 0x29) depth--;
+    else if (depth === 0 && separator.test(text[i] as string)) {
+      parts.push(text.slice(from, i));
+      from = i + 1;
+    }
   }
+  parts.push(text.slice(from));
   return parts.map((part) => part.trim()).filter((part) => part !== "");
 }

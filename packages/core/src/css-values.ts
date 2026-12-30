@@ -1109,13 +1109,22 @@ function urlsOf(ast: CssNode): string[] {
 /** A `url()` of a value: its target, read as CSS reads it, and where the whole `url(…)` is written. */
 export type UrlLocation = { url: string; start: number; end: number };
 
+/** How deep the fallbacks of unknown tokens are followed: far past what anyone writes. */
+export const MAX_FALLBACK_DEPTH = 32;
+
 /**
  * Every `url()` of `value`, in order, with its offsets in `value`, but those in the fallback of a
- * token `isToken` knows: it is never used. Never throws.
+ * token `isToken` knows: it is never used. `depth`: how many fallbacks `value` is in, the deepest of
+ * which are not followed, as a style that has them is refused. Never throws.
  */
-export function locateUrls(value: string, isToken: (name: string) => boolean): UrlLocation[] {
-  const ast = parseCssValue(value, true);
+export function locateUrls(
+  value: string,
+  isToken: (name: string) => boolean,
+  depth = 0,
+): UrlLocation[] {
   const found: UrlLocation[] = [];
+  if (depth > MAX_FALLBACK_DEPTH) return found;
+  const ast = parseCssValue(value, true);
   if (ast === null) return found;
   walk(ast, (node) => {
     if (node.type === "Function" && asciiLowercase(node.name) === "var") {
@@ -1127,7 +1136,7 @@ export function locateUrls(value: string, isToken: (name: string) => boolean): U
     } else if (node.type === "Raw" && node.loc) {
       // A `var()`'s fallback, which css-tree leaves as text: stored when the token is unknown.
       const at = node.loc.start.offset;
-      for (const url of locateUrls(node.value, isToken)) {
+      for (const url of locateUrls(node.value, isToken, depth + 1)) {
         found.push({ url: url.url, start: at + url.start, end: at + url.end });
       }
     }

@@ -237,6 +237,9 @@ describe("isSvgSource", () => {
       "<!-- <svg>",
       "<!-- <svg> -->",
       "<!-- a --> b --><svg>",
+      // An XML declaration comes first, and once.
+      '<!-- a --><?xml version="1.0"?><svg>',
+      '<?xml version="1.0"?><?xml version="1.0"?><svg>',
       "<!doctype svg",
       `<!--${" ".repeat(1024)}--><svg>`,
     ]) {
@@ -245,7 +248,7 @@ describe("isSvgSource", () => {
   });
 
   test("comments that lead to no `<svg>` are read in linear time", () => {
-    // Twice as many: about twice as long.
-    expect(growthRatio(readComments, 7, 14)).toBeLessThan(8);
+    // Four times as many: about four times as long.
+    expect(growthRatio(readComments, 3, 12)).toBeLessThan(9);
   }, 60_000);
 });
