@@ -44,7 +44,7 @@ a failure before you change a text: the check may be what is wrong. What was not
 - `scene`: the agent did well, but never came to what the case is about, so it proves nothing.
 
 **Before and after:** `--baseline` compares two runs of the same model, effort, Claude Code, number of samples and fixture (the prompt, the designs,
-the scene and the check of a case), all judged, and says what differs when they are not comparable. Two samples of a case show a
+the scene and the check of a case, with the helpers they call), all judged, and says what differs when they are not comparable. Two samples of a case show a
 text that breaks it, not one that makes it a little better or worse.
 
 **First read (#32):** each sample has the first call that told the agent something of a design, by the product's own rule
@@ -65,9 +65,10 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
 | `auto-width`: variants of an artboard as wide as its content | `fixed-width` | folder |
 
 ## Results
-On 2026-12-30, with `claude-opus-5-6` at Claude Code's own effort, Claude Code 2.1.358 and build `0ea4577`: 57 runs, $14.63 at
-list price ($0.88, $9.55 and $4.20 for the three parts below), all judged. Their files are
-not in git: a change to a text still runs its own "before".
+On 2026-12-30, with `claude-opus-5-6` at Claude Code's own effort and Claude Code 2.1.358: 57 runs, all judged, $14.64 at list
+price. The first read (6 runs, $0.88) and today's texts (37, $9.55) were on build `0ea4577`; the shorter guide (14, $4.20) on
+`0e311b5`, that build with another guide, which is in no branch of the repository. The files of the runs are not in git: a change
+to a text still runs its own "before".
 
 **First read (#32)**, three samples each. All six were of the right design, on the right server:
 
@@ -95,7 +96,8 @@ that write (`new-screen`, `more-rows`, `two-directions`, `writer-fix`, `free-pin
 | | Today's guide | Shorter |
 |---|---|---|
 | Samples that pass | 14 of 14, one of them judged again | 14 of 14 |
-| Calls, those refused | 214, 5 | 202, 5 |
+| Calls | 214 | 202 |
+| Calls that gave an error: refused, or their answer lost on purpose (`lost-commit`) | 3, 2 | 3, 2 |
 | Tokens the model was given, over all its turns | 3.29 M | 2.90 M |
 | At list price | $4.28 | $4.20 |
 
