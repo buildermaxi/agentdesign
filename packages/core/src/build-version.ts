@@ -5,7 +5,7 @@ declare const AGENTDESIGN_BUILD: string | undefined;
  * The last version that was released: the same as `version` in the `package.json` of `desktop` (a test
  * checks it). The release pull request alone changes both. No build is called that: one made from a clone says so.
  */
-export const SOURCE_VERSION = "0.2.0";
+export const SOURCE_VERSION = "0.3.0";
 
 /**
  * The build this program is of. The same in all that was built together (the command, the server, its
