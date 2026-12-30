@@ -39,7 +39,7 @@ beforeAll(async () => {
   base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-remote-")));
   data = join(base, "data");
   await fs.mkdir(join(base, "shop"));
-  proxy = await startProxy();
+  proxy = await startProxy("tailscale");
 });
 afterAll(async () => {
   child?.kill("SIGKILL");
@@ -129,46 +129,41 @@ test("an owner gives an access, an agent and a person work with it, and it is ta
   expect(await child.exited).toBe(0);
 }, 60_000);
 
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 const words = (text: string, font = "monospace") =>
   `<p style="margin: 0; font: 20px ${font}">${text}</p>`;
 
-// What Cloudflare Access does, on this machine: who has neither the service token nor the cookie of
-// its sign-in is sent to another site, and a call has 100 s to be answered.
-test("behind a door of its own, agents, a browser and a restart: each goes on where it was", async () => {
-  const door = {
-    headers: { "cf-access-client-id": "an-id.access", "cf-access-client-secret": "a-secret" },
-    cookie: "CF_Authorization=let-in",
-  };
-  const guarded = await startProxy(door);
-  const home = join(base, "guarded");
+// The other route: what Cloudflare Tunnel adds to a request. The test above has what Tailscale Serve does.
+test("through a public tunnel, agents, a browser and a restart: each goes on where it was", async () => {
+  const tunnel = await startProxy("cloudflare");
+  const home = join(base, "tunnel");
   const [folder, stored] = [join(home, "designs"), join(home, "data")];
   await fs.mkdir(folder, { recursive: true });
   const owner = (...args: string[]) => accessTo(stored, ...args);
   const project =
-    /\(([0-9a-f]{16})\)/.exec(await owner("project", "add", "Guarded", folder))?.[1] ?? "";
+    /\(([0-9a-f]{16})\)/.exec(await owner("project", "add", "Tunnel", folder))?.[1] ?? "";
   await owner("agent", "add", "codex");
   await owner("person", "add", "Ann");
-  await owner("grant", "codex", "Guarded", "write");
-  await owner("grant", "Ann", "Guarded", "write");
+  await owner("grant", "codex", "Tunnel", "write");
+  await owner("grant", "Ann", "Tunnel", "write");
   const tokenOf = async (name: string) => {
     const [token = "", said = ""] = (await owner("token", name)).split("\n");
     return { token, id: /The token ([0-9a-f]{16})/.exec(said)?.[1] ?? "" };
   };
-  const origin = `${guarded.url}/projects/${project}`;
-  let server = await startServer(stored, guarded);
+  const origin = `${tunnel.url}/projects/${project}`;
+  let server = await startServer(stored, tunnel);
   const browser = await chromium.launch({ chromiumSandbox: true, timeout: 20_000 });
   const closing: (() => Promise<unknown>)[] = [];
   try {
     const first = await tokenOf("codex");
-    const bearer = (token: string) => ({ ...door.headers, authorization: `Bearer ${token}` });
-    // With no service token, the server is never reached: said by what the door answers.
-    const outside = await fetch(`${origin}/mcp`, {
-      method: "POST",
-      redirect: "manual",
-      headers: { authorization: `Bearer ${first.token}` },
-      body: "{}",
-    });
-    expect(outside.status).toBe(302);
+    // The address is public: who has no credential reads the page, the same for all, and nothing else.
+    const outside = await Promise.all(
+      [`${origin}/mcp`, `${origin}/sync/files`, `${tunnel.url}/auth/session`].map(async (url) => {
+        const { status, headers } = await fetch(url);
+        return [status, headers.get("set-cookie")];
+      }),
+    );
+    expect(outside).toEqual([401, 401, 401].map((status) => [status, null]));
 
     // An agent through the bridge, its secrets in a file.
     const headers = join(home, "headers");
@@ -183,12 +178,8 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     const html = words("Before", "'Nowhere Sans', monospace");
     await bridged("insert_html", { parent: board.nodeId, html });
 
-    // Ann passes the door, then signs in: the server's own sign-in is another one.
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     context.setDefaultTimeout(15_000);
-    const [cookie = "", value = ""] = door.cookie.split("=");
-    const passes = () => context.addCookies([{ name: cookie, value, url: guarded.url }]);
-    await passes();
     const ann = await tokenOf("Ann");
     const page = await context.newPage();
     const layer = (text: string) => page.locator(".od-canvas [data-od-id]", { hasText: text });
@@ -218,21 +209,29 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     });
 
     // The network cuts the view: it links again, and has what happened meanwhile.
-    expect(guarded.cut()).toBeGreaterThan(0);
+    expect(tunnel.cut()).toBeGreaterThan(0);
     await bridged("insert_html", { file: path, parent: board.nodeId, html: words("Cut off") });
     await layer("Cut off").last().waitFor();
     expect(typeof cursor).toBe("string");
 
-    // The door's own session ends: the page says whose sign-in it is.
-    await context.clearCookies({ name: cookie });
-    guarded.cut();
-    const again = page.getByRole("button", { name: "Sign in in another tab" });
+    // Someone puts another sign-in page in front: each says so, and the bridge gives it no token. The
+    // browser may pass it, and the page then goes on without being loaded again.
+    const seen = tunnel.guardSaw.length;
+    tunnel.guard("gate=let-in");
+    tunnel.cut();
+    const late = startBridge(["--url", `${origin}/mcp`, "--headers", headers]);
+    closing.push(() => late.close());
+    const refused = await late.call("list_files", {});
+    expect(JSON.stringify(refused)).toContain("asks for a sign-in or a check of its own");
+    const again = page.getByRole("button", { name: "Open it in another tab" });
     const [tab] = await Promise.all([context.waitForEvent("page"), again.click()]);
-    await passes();
+    await context.addCookies([{ name: "gate", value: "let-in", url: tunnel.url }]);
     await tab.close();
-    // It goes on without being loaded again.
     await again.waitFor({ state: "detached" });
     await layer("Cut off").last().waitFor();
+    tunnel.guard(null);
+    expect(tunnel.guardSaw.length).toBeGreaterThan(seen);
+    expect(tunnel.guardSaw.filter(({ authorization }) => authorization !== undefined)).toEqual([]);
 
     // A token is renewed with both valid for a while: nothing is refused between the two.
     const second = await tokenOf("codex");
@@ -261,7 +260,7 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     server.kill("SIGKILL");
     await server.exited;
     expect(await fs.readFile(join(folder, "card.opendesign"), "utf8")).toContain("Just before");
-    server = await startServer(stored, guarded);
+    server = await startServer(stored, tunnel);
     // As after any start, a file is opened first: the agent is told so.
     output(await renewed.call("open_file", { path }));
     await write("Back again");
@@ -270,7 +269,7 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
 
     // Her token taken back, the page keeps what it shows and asks for what signs her in: a code.
     const linkFor = async (name: string) =>
-      /Link {2}(\S+)/.exec(await owner("invite", name, "Guarded", "--url", guarded.url))?.[1] ?? "";
+      /Link {2}(\S+)/.exec(await owner("invite", name, "Tunnel", "--url", tunnel.url))?.[1] ?? "";
     await owner("revoke", ann.id);
     await page.locator(".od-gate").getByText("Your session ended").waitFor();
     await signIn((await linkFor("Ann")).split("#code=")[1] ?? "");
@@ -281,13 +280,12 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     // once she says so.
     const phone = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     phone.setDefaultTimeout(15_000);
-    await phone.addCookies([{ name: cookie, value, url: guarded.url }]);
     const tablet = await phone.newPage();
     await tablet.goto(await linkFor("Ann"));
     const field = tablet.getByLabel("Token");
     await field.waitFor();
     expect(tablet.url()).toBe(origin);
-    await tablet.getByText("signs this browser in as Ann, to edit Guarded.").waitFor();
+    await tablet.getByText("signs this browser in as Ann, to edit Tunnel.").waitFor();
     expect(await owner("list")).toContain("not used yet");
     await tablet.getByRole("button", { name: "Sign in" }).click();
     await tablet.locator(".od-gate").waitFor({ state: "detached" });
@@ -307,7 +305,7 @@ test("behind a door of its own, agents, a browser and a restart: each goes on wh
     await browser.close();
     server.kill("SIGTERM");
     await server.exited;
-    await guarded.close();
+    await tunnel.close();
   }
 }, 120_000);
 

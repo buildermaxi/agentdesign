@@ -86,7 +86,7 @@ function planOfShard(shard: string): Plan {
 }
 
 /** The switches of `bun run smoke`, and those of `--only=remote` for a server that is there already. */
-const SWITCH = /^--(only|shard|origin|port|headers|door)=(.+)$/;
+const SWITCH = /^--(only|shard|origin|port)=(.+)$/;
 
 /** What `args`, the command line, asks for. Throws on what it does not know: a typo would run less. */
 export function planOf(args: readonly string[]): Plan {

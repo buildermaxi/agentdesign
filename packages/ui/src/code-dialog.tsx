@@ -4,7 +4,6 @@ import {
   type CodePart,
   formatCode,
   type GivenCode,
-  isAccessText,
   isServerOrigin,
   type Platform,
   type PlacesReport,
@@ -13,11 +12,10 @@ import {
   readInvitation,
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
-import { ChevronDown, ChevronRight, KeyRound, Link, Server, Shield } from "lucide-preact";
+import { KeyRound, Link, Server } from "lucide-preact";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { Button, TextInput } from "./controls.tsx";
 import { Dialog, DialogField } from "./dialog.tsx";
-import { Icon } from "./icon.tsx";
 import { hostOf, thisMachine } from "./place-names.ts";
 import { whatFor } from "./sign-in.tsx";
 
@@ -57,11 +55,10 @@ export function CodeDialog(props: CodeDialogProps) {
   const { busy, answer } = props.tried.value;
   const keeps = props.places.value?.keeps ?? null;
   const machine = thisMachine(platform);
-  const [typed, setTyped] = useState({ address: "", code: "", clientId: "", clientSecret: "" });
+  const [typed, setTyped] = useState({ address: "", code: "" });
   /** The same, at once: two fields may be filled together, as by a keeper of passwords. */
   const latest = useRef(typed);
   const [unread, setUnread] = useState<Problem | null>(null);
-  const [open, setOpen] = useState(false);
   const refused: Problem | null = answer?.is === "refused" ? answer : null;
   const found = unread ?? refused;
   // With no address to correct, it is said of the code.
@@ -69,25 +66,17 @@ export function CodeDialog(props: CodeDialogProps) {
     () => (found?.of === "address" && origin !== null ? { ...found, of: "code" as const } : found),
     [found, origin],
   );
-  const access = open || problem?.of === "access";
 
   type Typed = typeof typed;
   function read(now: Typed): GivenCode | Problem {
-    const more = { clientId: now.clientId.trim(), clientSecret: now.clientSecret.trim() };
-    // The main process answers nothing it could not read.
-    if (!isAccessText(more.clientId) || !isAccessText(more.clientSecret)) {
-      return { of: "access", message: "This is too long to be a service token." };
-    }
     if (origin !== null) {
       const code = readCodeFor(origin, now.code);
-      return code.ok
-        ? { origin, code: code.value, ...more }
-        : { of: "code", message: code.message };
+      return code.ok ? { origin, code: code.value } : { of: "code", message: code.message };
     }
     const all = readInvitation(now.address, now.code);
     if (all.ok) {
       return isServerOrigin(all.value.origin)
-        ? { origin: all.value.origin, code: all.value.code, ...more }
+        ? { origin: all.value.origin, code: all.value.code }
         : { of: "address", message: "This is not the address of a server: look at its port." };
     }
     // With a code that is one, what is left to be wrong is the address.
@@ -99,8 +88,7 @@ export function CodeDialog(props: CodeDialogProps) {
 
   function look(now: Typed): void {
     const given = read(now);
-    const half = (now.clientId.trim() === "") !== (now.clientSecret.trim() === "");
-    props.look("of" in given || half ? null : given);
+    props.look("of" in given ? null : given);
   }
   function type(change: Partial<Typed>, whole: boolean): void {
     const now = { ...latest.current, ...change };
@@ -123,8 +111,6 @@ export function CodeDialog(props: CodeDialogProps) {
   /** It was sent: the field to correct has the keys once it is refused. */
   const sent = useRef(false);
   useEffect(() => {
-    // It stays open while it is corrected.
-    if (problem?.of === "access") setOpen(true);
     if (busy || problem === null || !sent.current) return;
     sent.current = false;
     card.current?.querySelector<HTMLElement>(`[data-part="${problem.of}"] input`)?.focus();
@@ -201,43 +187,6 @@ export function CodeDialog(props: CodeDialogProps) {
             onInput={(event) => typeCode(input(event))}
           />
         </DialogField>
-        {origin !== null && !access ? null : (
-          <div class="od-dialog-more" data-part="access">
-            <button
-              type="button"
-              class="od-dialog-fold"
-              aria-expanded={access}
-              onClick={() => setOpen(!access)}
-            >
-              <Icon of={Shield} />
-              <span>Behind Cloudflare Access</span>
-              <Icon of={access ? ChevronDown : ChevronRight} />
-            </button>
-            {!access ? null : (
-              <>
-                <p>The app cannot open its sign-in page, so it sends a service token instead.</p>
-                <DialogField label="Client ID">
-                  <TextInput
-                    {...field}
-                    value={typed.clientId}
-                    onInput={(event) => type({ clientId: input(event) }, false)}
-                    onChange={() => look(latest.current)}
-                  />
-                </DialogField>
-                <DialogField label="Client secret" problem={why("access")}>
-                  <TextInput
-                    {...field}
-                    type="password"
-                    aria-invalid={why("access") !== null}
-                    value={typed.clientSecret}
-                    onInput={(event) => type({ clientSecret: input(event) }, false)}
-                    onChange={() => look(latest.current)}
-                  />
-                </DialogField>
-              </>
-            )}
-          </div>
-        )}
       </div>
     </Dialog>
   );

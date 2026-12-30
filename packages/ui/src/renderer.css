@@ -3921,48 +3921,6 @@ body::before {
   margin-top: 2px;
 }
 
-/* What few need, a press away, between two lines: the second is the foot's. */
-.od-dialog-more {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  margin-bottom: -24px;
-  padding-bottom: 24px;
-  border-top: 1px solid var(--od-ui-border-soft);
-}
-
-.od-dialog-fold {
-  display: flex;
-  gap: 9px;
-  align-items: center;
-  height: 56px;
-  margin-bottom: -18px;
-  padding: 0;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--od-ui-text-secondary);
-  font: inherit;
-  font-weight: 500;
-}
-
-.od-dialog-fold span {
-  flex: 1;
-  text-align: start;
-}
-
-.od-dialog-fold .od-icon {
-  color: var(--od-ui-icon);
-}
-
-.od-dialog-fold:hover {
-  color: var(--od-ui-text);
-}
-
-.od-dialog-fold:focus-visible {
-  outline: 2px solid var(--od-ui-accent);
-}
-
 .od-dialog-body .od-dialog-problem {
   color: var(--od-ui-danger);
 }

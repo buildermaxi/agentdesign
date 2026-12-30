@@ -26,8 +26,8 @@ transactions.
 
        agentdesign serve --remote <data folder> --url <https URL>... [--port <port>]
 
-Serves the projects of <data folder> to agents and people of other machines, through a proxy on this
-one that has the TLS. People open the same address in a browser and sign in with a code; those who may
+Serves the projects of <data folder> to agents and people of other machines, through Tailscale
+Serve or Cloudflare Tunnel on this one, which has the TLS. People open the same address in a browser and sign in with a code; those who may
 write edit there, and take over the same way. Agents have a token, and their project's own MCP
 address. \`agentdesign access <data folder>\` says which projects, and who may reach them.
   --url <https URL>

@@ -26,12 +26,7 @@ const INVITATION = {
   project: ann.projects[0]!,
   expiresAt: "2026-12-29T12:05:00.000Z",
 };
-const given = (origin: string) => ({
-  origin,
-  code: "4HN80VC5RJ2D",
-  clientId: "",
-  clientSecret: "",
-});
+const given = (origin: string) => ({ origin, code: "4HN80VC5RJ2D" });
 
 type Link = {
   /** Where it is: `null` for this machine. */
@@ -219,13 +214,11 @@ test("removing the server the window is on takes the window back first", async (
   expect(h.places.report().here).toBeNull();
 });
 
-test("what the person changes for a server is tried by the window on it too", async () => {
+test("a server the person asks for is tried by the window on it too", async () => {
   const h = harness();
   await h.places.goTo(SHOP);
   await h.places.tryNow(HOME);
   expect(h.links[1]!.tried).toBe(1);
-  expect(await h.places.servers.setAccess(HOME, "id", "s3cret")).toBeNull();
-  expect(h.links[1]!.tried).toBe(2);
 });
 
 test("a code is told of, then adds its server, and lets in the window that waits there", async () => {

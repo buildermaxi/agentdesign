@@ -76,9 +76,7 @@ export { createHostClient, type HostClient, type NotThere } from "./host-client.
 export {
   createRemoteClient,
   lookAtServer,
-  readHeaders,
   readRemoteAddress,
-  type RemoteAccess,
   remoteAddress,
   type RemoteAddress,
   type RemoteClient,

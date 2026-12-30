@@ -142,7 +142,7 @@ page edits a design at a time, and another takes over with "Edit here". It canno
 create, rename or delete a design: an agent can create one.
 
 It is for the programs of this machine: put no proxy in front of it. For agents on other machines, the same server
-runs with `--remote`, gives each project to those you name, and needs a proxy with TLS on this machine:
+runs with `--remote`, gives each project to those you name, and needs Tailscale Serve or Cloudflare Tunnel on this machine, for an address with TLS:
 
 ```bash
 bun run access ~/agentdesign-data project add Shop ~/designs

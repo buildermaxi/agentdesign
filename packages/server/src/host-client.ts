@@ -5,7 +5,9 @@ import {
   hostActionPath,
   type HostList,
   hostListPath,
+  isInFront,
   MAX_SYNC_MESSAGE_LENGTH,
+  readRefusal,
   SYNC_BEAT_MS,
   SYNC_SOCKET_PATH,
   type SyncSocket,
@@ -56,7 +58,7 @@ export type HostClient = {
 /**
  * `nothing`: no server answers there now. `other`: a program does, and is no agentdesign server. Of
  * one elsewhere alone: `signed-out`, the credential is not valid, or there is none; `no-access`, it
- * opens nothing there; `elsewhere`, what is in front of the server asks for its own sign-in.
+ * opens nothing there; `elsewhere`, another sign-in page is in front of the server.
  */
 export type NotThere = {
   ok: false;
@@ -74,17 +76,17 @@ export type HostClientOptions = {
 /** How long a program at an address may take to say which it is. */
 const IDENTITY_TIMEOUT_MS = 3000;
 /** The same for one elsewhere, and how long it may say nothing in the middle of an answer. */
-const FAR_TIMEOUT_MS = 20_000;
+export const FAR_TIMEOUT_MS = 20_000;
 /** It says that it is there more often than that, to who listens (`aliveMs`). */
 const FAR_SILENCE_MS = SYNC_BEAT_MS * 3;
 /** The connections kept to one elsewhere: each costs several round trips to make. */
 const FAR_CONNECTIONS = 16;
 const MAX_IDENTITY_BYTES = 64 * 1024;
 
-/** Asks for `target`, an address below the one of the server. */
+/** Asks for `target`, an address below the one of the server. `anonymous`: it does not say who asks. */
 export type Ask = (
   target: string,
-  options?: RequestOptions,
+  options?: RequestOptions & { anonymous?: boolean },
   body?: Uint8Array,
 ) => Promise<IncomingMessage>;
 
@@ -94,7 +96,7 @@ export function asking(address: string, { far }: HostClientOptions = {}): Ask {
   const send = tls ? requestTls : request;
   const kept =
     far && new (tls ? TlsAgent : Agent)({ keepAlive: true, maxSockets: FAR_CONNECTIONS });
-  return function ask(target, options = {}, body) {
+  return function ask(target, { anonymous = false, ...options } = {}, body) {
     return new Promise((resolve, reject) => {
       const reads = (options.method ?? "GET") === "GET";
       const req = send(
@@ -105,7 +107,7 @@ export function asking(address: string, { far }: HostClientOptions = {}): Ask {
           agent: (reads && kept) || false,
           ...(far === undefined ? {} : { timeout: FAR_TIMEOUT_MS }),
           ...options,
-          headers: { ...far?.headers(), ...options.headers },
+          headers: { ...(anonymous ? {} : far?.headers()), ...options.headers },
         },
         resolve,
       );
@@ -113,7 +115,7 @@ export function asking(address: string, { far }: HostClientOptions = {}): Ask {
       req.on("error", (error) => {
         // It was cut as it was taken again: a read is asked anew, once.
         if (reads && req.reusedSocket)
-          ask(target, { ...options, agent: false }, body).then(resolve, reject);
+          ask(target, { ...options, anonymous, agent: false }, body).then(resolve, reject);
         else reject(error);
       });
       req.end(body);
@@ -268,20 +270,22 @@ export function whyRefused(
   body: string,
   wanted = "a project of an agentdesign server",
 ): NotThere {
-  const said = wordsOf(body);
+  const said = readRefusal(body);
   const refused = (reason: NotThere["reason"], message: string): NotThere => ({
     ok: false,
     reason,
     message,
   });
-  if (status === 401 && said !== null) return refused("signed-out", said);
-  if ((status === 403 || status === 404) && said !== null) return refused("no-access", said);
-  if ((status >= 300 && status < 400) || status === 401 || status === 403) {
+  if (isInFront(status, body)) {
     return refused(
       "elsewhere",
-      `What protects ${new URL(address).host} did not let this app in (HTTP ${status}).`,
+      `Something in front of ${new URL(address).host} asks for a sign-in or a check of its own ` +
+        `(HTTP ${status}), which this app cannot pass. Ask the server's owner to remove it: ` +
+        "agentdesign signs people in itself.",
     );
   }
+  if (status === 401 && said !== undefined) return refused("signed-out", said);
+  if ((status === 403 || status === 404) && said !== undefined) return refused("no-access", said);
   if (status >= 500 || status === 408 || status === 429) {
     const why = `${address} does not answer: ${said ?? `HTTP ${status}.`}`;
     return { ...refused("nothing", why), reached: true };

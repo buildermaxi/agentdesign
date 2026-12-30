@@ -1335,12 +1335,12 @@ describe("images and fonts", () => {
     const bob = remote.token("person", "Bob", { shop: "read" });
     const at = readRemoteAddress(`${remote.url}/projects/${shop}`);
     if (typeof at === "string") throw new Error(at);
-    const client = createRemoteClient(at, { token: () => bob.token, headers: () => ({}) });
+    const client = createRemoteClient(at, () => bob.token);
     const why = () => client.act("new", {}).catch((error: Error) => error.message);
     expect(await why()).toBe("Your access to this project is to read it.");
     // One it has not got is no refusal.
     const ann = remote.token("person", "Ann", { shop: "write" });
-    const writer = createRemoteClient(at, { token: () => ann.token, headers: () => ({}) });
+    const writer = createRemoteClient(at, () => ann.token);
     expect(await writer.act("trash", { paths: [] })).toBeNull();
     remote.store.grant(bob.principal, shop, null);
     expect(await why()).toContain("no access to it");
@@ -1589,7 +1589,8 @@ describe("the browser and the proxy", () => {
       forwarded: "for=127.0.0.1",
       "x-real-ip": "127.0.0.1",
       "tailscale-user-login": "owner@example.com",
-      "cf-access-authenticated-user-email": "owner@example.com",
+      "x-forwarded-user": "owner@example.com",
+      "cf-connecting-ip": "127.0.0.1",
     };
     expect(await statusOf(`/projects/${shop}/mcp`, post(claims))).toBe(401);
     expect(await fetch(`${local}/mcp`, post({ host })).then(({ status }) => status)).toBe(404);

@@ -2,9 +2,6 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { TokenStore } from "./remote-link.ts";
 
-/** A `TokenStore` that also tells whether something is kept, without asking the system to read it. */
-export type SecretStore = TokenStore & { has(): boolean };
-
 /** The system's own keeper of secrets: Electron's `safeStorage`. */
 export type Vault = {
   /** Whether what it encrypts can be read by this user alone. */
@@ -14,11 +11,11 @@ export type Vault = {
 };
 
 /**
- * The secrets of the servers elsewhere, one for each under its address in the file at `path`,
+ * The tokens of the servers elsewhere, one for each under its address in the file at `path`,
  * encrypted by the system. Where the system has no keeper of secrets, none is written: it is given
  * again at each start.
  */
-export function createSecretStore(path: string, origin: string, vault: Vault): SecretStore {
+export function createSecretStore(path: string, origin: string, vault: Vault): TokenStore {
   /**
    * What the file holds, nothing for a damaged one; `null` when there is no file. Throws when it
    * cannot be read: what it holds is not known then.
@@ -66,7 +63,6 @@ export function createSecretStore(path: string, origin: string, vault: Vault): S
     }
   }
   return {
-    has: () => vault.safe && own() !== undefined,
     read() {
       const kept = own();
       if (kept === undefined || !vault.safe) return null;

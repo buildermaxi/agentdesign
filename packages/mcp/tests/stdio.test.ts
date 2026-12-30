@@ -62,7 +62,13 @@ async function serve(services: ToolServices, port = 0): Promise<RunningMcpServer
  * the `list_changed` notifications it gets, of the tools and of the prompts. `build`: what makes it
  * another build than this one.
  */
-async function bridged(url: string, name: string, era: Era, build: readonly string[] = []) {
+async function bridged(
+  url: string,
+  name: string,
+  era: Era,
+  build: readonly string[] = [],
+  headers: readonly string[] = [],
+) {
   let listChanged = 0;
   let promptsChanged = 0;
   const client = new Client(
@@ -78,7 +84,7 @@ async function bridged(url: string, name: string, era: Era, build: readonly stri
   );
   const transport = new StdioClientTransport({
     command: process.execPath,
-    args: [...build, BRIDGE, "--url", url],
+    args: [...build, BRIDGE, "--url", url, ...headers],
     stderr: "pipe",
   });
   // Drained so the bridge never blocks on a full pipe; what it logs is not under test here.
@@ -424,7 +430,12 @@ describe("the bridge process", () => {
     const folder = await mkdtemp(join(tmpdir(), "opendesign-bridge-"));
     cleanup.push(() => rm(folder, { recursive: true }));
     const [file, bad] = [join(folder, "headers"), join(folder, "bad")];
-    await writeFile(file, "# the agent's\nAuthorization: Bearer secret-token\nX-Door: open\n");
+    await writeFile(
+      file,
+      "# the agent's\nAuthorization: Bearer secret-token\nX-Door: open\n" +
+        "CF-Access-Client-Id: service-id.access\nCF-Access-Client-Secret: service-secret\n",
+    );
+    const sent: [string, string][][] = [];
     await writeFile(bad, "Authorization Bearer secret-token");
     const seen: (string | null)[][] = [];
     const door = Bun.serve({
@@ -432,7 +443,9 @@ describe("the bridge process", () => {
       hostname: "127.0.0.1",
       fetch(request) {
         seen.push([request.headers.get("authorization"), request.headers.get("x-door")]);
-        return new Response("", { status: 401 });
+        sent.push([...request.headers]);
+        const error = { code: -32000, message: "No valid credential." };
+        return Response.json({ jsonrpc: "2.0", error, id: null }, { status: 401 });
       },
     });
     cleanup.push(() => door.stop(true));
@@ -444,8 +457,14 @@ describe("the bridge process", () => {
       params: { name: "create_page", arguments: { name: "P" }, _meta: MODERN_ENVELOPE },
     });
     expect(await bridge.answer(1)).toMatchObject({ result: { isError: true } });
-    expect(seen.length).toBeGreaterThan(0);
-    for (const headers of seen) expect(headers).toEqual(["Bearer secret-token", "open"]);
+    // What the guide of 0.2.0 had for Cloudflare Access is sent to nobody.
+    expect(JSON.stringify(sent)).not.toMatch(/cf-access|service-id|service-secret/i);
+    // Each connection asks once with none, to see that it is the server.
+    expect(seen[0]).toEqual([null, null]);
+    const [bare, given] = [0, 1].map((at) => seen.filter((_, i) => i % 2 === at));
+    expect(given!.length).toBeGreaterThan(0);
+    for (const headers of bare!) expect(headers).toEqual([null, null]);
+    for (const headers of given!) expect(headers).toEqual(["Bearer secret-token", "open"]);
 
     for (const [url, path, why] of [
       ["http://design.example.com/mcp", file, "needs an https URL"],
@@ -459,6 +478,57 @@ describe("the bridge process", () => {
       expect(run.stderr.toString()).not.toContain("secret-token");
     }
   });
+});
+
+const IN_FRONT = "asks for a sign-in or a check of its own";
+const NOT_OURS = "is not the agentdesign server";
+test.each([
+  ["sends elsewhere", 302, "", IN_FRONT],
+  ["refuses in its own page", 401, "<h1>Sign in</h1>", IN_FRONT],
+  ["checks the browser", 403, "<h1>Just a moment...</h1>", IN_FRONT],
+  ["is the answer", 200, "<h1>Sign in</h1>", NOT_OURS],
+  ["has nothing there", 404, "<h1>Not found</h1>", NOT_OURS],
+  ["fails", 503, "<h1>Try later</h1>", null],
+])("another page that %s is told, and has none of the headers", async (_, status, body, why) => {
+  const folder = await mkdtemp(join(tmpdir(), "opendesign-bridge-"));
+  cleanup.push(() => rm(folder, { recursive: true }));
+  const file = join(folder, "headers");
+  await writeFile(file, "Authorization: Bearer secret-token\n");
+  const seen: string[] = [];
+  let followed = 0;
+  const listen = (answer: () => Response) => {
+    const made = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        seen.push(JSON.stringify([...request.headers]));
+        return answer();
+      },
+    });
+    cleanup.push(() => made.stop(true));
+    return `http://127.0.0.1:${made.port}`;
+  };
+  const login = listen(() => (followed++, new Response("<h1>Sign in</h1>")));
+  const front = listen(
+    () => new Response(body, { status, headers: { location: `${login}/login` } }),
+  );
+  const bridge = spawnBridge(["--url", `${front}/mcp`, "--headers", file]);
+  bridge.send({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "create_page", arguments: { name: "P" }, _meta: MODERN_ENVELOPE },
+  });
+  const { result } = (await bridge.answer(1)) as { result: ToolResult };
+  const { reason, message } = toolError(result);
+  expect(reason).toBe(why === null ? "app-not-running" : "request-refused");
+  if (why !== null) expect(message).toContain(why);
+  // Its own reason too, which the agent may act on.
+  expect(message).toContain(body);
+  if (why === IN_FRONT) expect(message).toContain("the server's owner removes it");
+  expect(seen.length).toBeGreaterThan(0);
+  expect(followed).toBe(0);
+  expect(seen.join()).not.toMatch(/secret-token|authorization/i);
 });
 
 /** A TCP relay to the app at `url`, which `cut` stops: connections drop, new ones are refused. */
@@ -528,12 +598,15 @@ describe("an app that goes away while it answers (#263)", () => {
  */
 function gateway(status: number | null, { keeps = true } = {}) {
   const state: {
+    /** The headers of each request. */
+    seen: Headers[];
     status: number | null;
     said: string;
     app: string;
     cut: number | null;
     calls: number;
   } = {
+    seen: [],
     status,
     said: "No.",
     app: "",
@@ -544,6 +617,7 @@ function gateway(status: number | null, { keeps = true } = {}) {
     port: 0,
     hostname: "127.0.0.1",
     async fetch(request) {
+      state.seen.push(request.headers);
       if (state.status !== null) return new Response(state.said, { status: state.status });
       const body = await request.text();
       if (body.includes('"tools/call"')) state.calls += 1;
@@ -563,12 +637,17 @@ function gateway(status: number | null, { keeps = true } = {}) {
   return { url: `http://127.0.0.1:${door.port}/mcp`, state, stop: () => door.stop(true) };
 }
 
+/** A refusal in the words of an agentdesign server. */
+const refusalOf = (message: string) =>
+  JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message }, id: null });
+
 describe("a bridge to a server behind a proxy (#20)", () => {
   test.each([
     [401, "Its token is missing, wrong or ended"],
     [404, "no such project, or no access to it"],
   ])("refused at the opening with %d, says so and not to start the app", async (status, why) => {
-    const { url } = gateway(status);
+    const { url, state } = gateway(status);
+    state.said = refusalOf("No.");
     const agent = await bridged(url, "stdio-agent", "modern");
     const told = agent.client.getInstructions() ?? "";
     expect(told).toContain(`HTTP ${status}`);
@@ -579,6 +658,36 @@ describe("a bridge to a server behind a proxy (#20)", () => {
     expect(refused.message).toContain(why);
     expect(refused.message).toContain("Do not send it again");
   });
+
+  test.each([
+    [302, ""],
+    [401, "<h1>Sign in</h1>"],
+    [403, "<h1>Just a moment...</h1>"],
+  ])(
+    "another sign-in page put in front meanwhile (%d) gets one request, and no token after it",
+    async (status, page) => {
+      const folder = await mkdtemp(join(tmpdir(), "opendesign-bridge-"));
+      cleanup.push(() => rm(folder, { recursive: true }));
+      const file = join(folder, "headers");
+      await writeFile(file, "Authorization: Bearer secret-token\n");
+      const { url, state } = gateway(null);
+      state.app = (await serve({ documents: singleDocument(memoryFixture().host) })).url;
+      const agent = await bridged(url, "stdio-agent", "modern", [], ["--headers", file]);
+      await agent.call("create_page", { name: "Before" });
+      Object.assign(state, { status, said: page, seen: [] });
+      for (const name of ["One", "Two", "Three"]) {
+        // oxlint-disable-next-line no-await-in-loop -- one after the other, as an agent calls
+        const refused = toolError(await agent.call("create_page", { name }));
+        expect(refused.reason).toBe("request-refused");
+        expect(refused.message).toContain(IN_FRONT);
+        expect(refused.message).not.toContain("Its token");
+      }
+      expect(state.seen.filter((headers) => headers.has("authorization"))).toHaveLength(1);
+      // Removed, the next call goes through.
+      state.status = null;
+      output(await agent.call("create_page", { name: "After" }));
+    },
+  );
 
   test("the server behind it not up yet, is told of the tools once it is, and finds how to work", async () => {
     const { url, state } = gateway(502);

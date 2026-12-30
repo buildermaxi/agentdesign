@@ -51,7 +51,8 @@ const USAGE = `Usage: agentdesign <command>
   up [--url <https URL>] [--port <port>] [--folder <folder>]
                     Starts the server in the background, now and with the machine, and gives it an
                     address. Again, it repairs or changes that. Without --url: a private address of
-                    your tailnet, through Tailscale. With it: the address of your own proxy.
+                    your tailnet, through Tailscale. With it: a public address of yours,
+                    through Cloudflare Tunnel.
                     --folder is where the first designs go (default ~/designs).
                     --tailscale goes back from --url to Tailscale.
   status [--json]   Whether it runs, where, whether it can save, whether visual checks can run, and
@@ -307,11 +308,14 @@ const ROOT =
 
 function notReached({ url, port, httpsPort }: Setup, reached: Exclude<Reached, "yes">): string {
   if (reached === "guarded") {
-    return "Something before it asks who comes first (Cloudflare Access, perhaps): open it in a browser to see it.";
+    return (
+      "Something in front of it asks for a sign-in of its own, which the app and agents cannot pass: " +
+      "remove it, as agentdesign signs people in itself."
+    );
   }
   return httpsPort === null
     ? `It does not answer there yet, or something else does: lead ${url} to http://127.0.0.1:${port} in ` +
-        `your proxy, with the \`Host\` left as it is (${GUIDE}#cloudflare-tunnel-or-your-own-proxy).`
+        `your tunnel, with the \`Host\` left as it is (${GUIDE}#cloudflare-tunnel).`
     : "It does not answer there yet. A first certificate can take a minute: `agentdesign status` says when it does.";
 }
 
@@ -629,15 +633,15 @@ async function lookAtAddress(system: InstalledSystem, setup: Setup): Promise<Fou
   if (reached === "guarded") {
     return {
       result: "unknown",
-      reason: "Something before it asks who comes first, so what is behind was not seen.",
-      repair: "Open the address in a browser.",
+      reason: "Something in front of it asks for its own sign-in, so the server was not seen.",
+      repair: "Remove the sign-in that is in front of the address.",
       detail: notReached(setup, reached),
     };
   }
   const failed = { result: "failed", reason: "It does not lead to the server." } as const;
   const detail = notReached(setup, reached);
   if (setup.httpsPort === null) {
-    return { ...failed, repair: "Lead it to the server in your proxy, with its `Host`.", detail };
+    return { ...failed, repair: "Lead it to the server in your tunnel, with its `Host`.", detail };
   }
   const { code } = await system.run("tailscale", ["status"]);
   if (code !== 0) {
