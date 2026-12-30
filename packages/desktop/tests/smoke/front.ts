@@ -8,6 +8,7 @@
 import { app, type BrowserWindow } from "electron";
 import type { FrontState } from "../../../../scripts/smoke-report.ts";
 import type { RunningApp } from "../driver.ts";
+import { processesLately, watchProcesses } from "./processes.ts";
 
 /** How long the window may take to show before the run ends: nothing could be checked. */
 const SHOW_MS = 10_000;
@@ -37,6 +38,7 @@ export function paintWhenCovered(): void {
 export function keepInFront(running: RunningApp): void {
   watched = running;
   focusGiven = undefined;
+  watchProcesses();
 }
 
 /** Whether the window manager refuses the window the focus. */
@@ -58,21 +60,21 @@ function openWindow(): BrowserWindow | undefined {
 }
 
 /**
- * Whether the page the window shows is visible to Chromium. One that does not answer is not, or not
- * yet: the page may go while it is asked (a file the app opens as it starts, a tab that closes).
+ * Whether the page the window shows is visible to Chromium. One that does not answer (`silent`) is not,
+ * or not yet: the page may go while it is asked (a file the app opens as it starts, a tab that closes).
  */
-async function pageVisible(running: RunningApp): Promise<boolean> {
+async function pageState(running: RunningApp): Promise<"visible" | "hidden" | "silent"> {
   const { page } = running;
-  if (page.isDestroyed()) return false;
+  if (page.isDestroyed()) return "silent";
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([
       page
         .executeJavaScript(`document.visibilityState`)
-        .then((state: unknown) => state === "visible")
-        .catch(() => false),
-      new Promise<boolean>((resolve) => {
-        timer = setTimeout(() => resolve(false), ANSWER_MS);
+        .then((state: unknown) => (state === "visible" ? "visible" : "hidden"))
+        .catch(() => "silent" as const),
+      new Promise<"silent">((resolve) => {
+        timer = setTimeout(() => resolve("silent"), ANSWER_MS);
       }),
     ]);
   } finally {
@@ -90,9 +92,9 @@ async function holds(probe: () => boolean | Promise<boolean>, deadline: number):
 
 /**
  * Shows the window, in front and with the focus, unless it already is. Throws when its page stays
- * hidden (a locked screen, say): every check would fail, for that alone.
+ * hidden (a locked screen, say), or does not answer: every check would fail, for that alone.
  */
-export async function broughtToFront(): Promise<void> {
+export async function broughtToFront(showMs = SHOW_MS): Promise<void> {
   const window = openWindow();
   const running = watched;
   if (window === undefined || running === undefined) return;
@@ -108,12 +110,20 @@ export async function broughtToFront(): Promise<void> {
     if (window.isDestroyed()) return;
   }
   focusGiven = focusGiven === true || window.isFocused();
-  if (!(await holds(() => pageVisible(running), Date.now() + SHOW_MS))) {
+  let state: Awaited<ReturnType<typeof pageState>> = "silent";
+  const isVisible = async () => (state = await pageState(running)) === "visible";
+  if (await holds(isVisible, Date.now() + showMs)) return;
+  if (state === "silent") {
     throw new Error(
-      `The smoke test's window does not show: nothing can be checked. Is the screen locked, or ` +
-        `asleep? Run it again with the window left in front, or on a display of its own.`,
+      `The page of the smoke test's window did not answer for ${showMs / 1000} s: nothing can be ` +
+        `checked. What the app's processes did meanwhile says whether the machine gave them no ` +
+        `time to run:\n${processesLately().join("\n")}`,
     );
   }
+  throw new Error(
+    `The smoke test's window does not show: nothing can be checked. Is the screen locked, or ` +
+      `asleep? Run it again with the window left in front, or on a display of its own.`,
+  );
 }
 
 /**

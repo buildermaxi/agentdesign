@@ -72,6 +72,20 @@ export function testCases(junit: string): TestCase[] {
   );
 }
 
+/** What Bun says of one it ended: a test may fail for a `TimeoutError` of its own. */
+const ENDED =
+  /<testcase ([^>]*[^/])>\s*<failure type="TimeoutError" message="test timed out[^"]*"/g;
+
+/** The tests of a JUnit report that Bun ended at their time limit. */
+export function testsEnded(junit: string): string[] {
+  return [...junit.matchAll(ENDED)].map(([, attributes]) => {
+    const [file, group, name] = ["file", "classname", "name"].map((key) =>
+      attribute(attributes!, key),
+    );
+    return [file, group, name].filter((part) => part !== "").join(" › ");
+  });
+}
+
 const attribute = (attributes: string, name: string) =>
   unescapeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1] ?? "");
 
@@ -86,7 +100,7 @@ export async function runTests({
   only?: readonly string[];
   quiet?: boolean;
   env?: Readonly<Record<string, string>>;
-}): Promise<{ exitCode: number; notRun: string[] }> {
+}): Promise<{ exitCode: number; notRun: string[]; ended: string[] }> {
   const folder = await mkdtemp(join(tmpdir(), "opendesign-junit-"));
   try {
     const report = join(folder, "report.xml");
@@ -99,15 +113,25 @@ export async function runTests({
     });
     const exitCode = await child.exited;
     const file = Bun.file(report);
-    const notRun = filesNotRun(testFiles(root), (await file.exists()) ? await file.text() : "");
-    return { exitCode: exitCode === 0 && notRun.length > 0 ? 1 : exitCode, notRun };
+    const junit = (await file.exists()) ? await file.text() : "";
+    const notRun = filesNotRun(testFiles(root), junit);
+    const failed = exitCode === 0 && notRun.length > 0 ? 1 : exitCode;
+    return { exitCode: failed, notRun, ended: testsEnded(junit) };
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
 }
 
 if (import.meta.main) {
-  const { exitCode, notRun } = await runTests({ root: join(import.meta.dir, "..") });
+  const { exitCode, notRun, ended } = await runTests({ root: join(import.meta.dir, "..") });
+  if (ended.length > 0) {
+    // What such a test left undone fails later, in whichever test runs by then (#92).
+    console.error(
+      "\nThese tests passed their time limit, and Bun ended their processes. Look at them first: a " +
+        "test that failed after one of them may have failed for that alone.",
+    );
+    for (const test of ended) console.error(`  ${test}`);
+  }
   if (notRun.length > 0) {
     console.error(`\nbun test did not run ${notRun.length} test files:`);
     for (const file of notRun) console.error(`  ${file}`);

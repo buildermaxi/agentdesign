@@ -52,11 +52,12 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   display). When `packages/desktop` or `packages/ui` change, it is a gate too, and CI runs it. Never with
   `--no-sandbox`: if the OS blocks Chromium's sandbox, change the OS setting (see `.github/workflows/ci.yml`).
   It shows a real window and takes the focus: leave the machine alone meanwhile. A failure that says the window
-  was hidden or lost the focus may be only that: run it again before you look further. `-- --only=<group>,<group>` runs
-  some of its groups while you work; the gate is the whole of it, which CI runs in two (`--shard`). A new group goes in
-  `scripts/smoke-plan.ts` and in `smoke/main.ts`: they are compared, and one that did not run fails. A group needs no
-  other to have run before it. A failure ends with what to type to see it again, and leaves `out/smoke/*.json`, without
-  paths or secrets, which CI keeps. It needs `install-browser` once.
+  was hidden or lost the focus may be only that: run it again before you look further. One also lists what the app's
+  processes did in its last seconds: no CPU used, with long waits for one or many faults from disk, is the machine's.
+  `-- --only=<group>,<group>` runs some of its groups while you work; the gate is the whole of it, which CI runs in
+  two (`--shard`). A new group goes in `scripts/smoke-plan.ts` and in `smoke/main.ts`: they are compared, and one that
+  did not run fails. A group needs no other to have run before it. A failure ends with what to type to see it again,
+  and leaves `out/smoke/*.json`, without paths or secrets, which CI keeps. It needs `install-browser` once.
 - `bun run serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]`: the MCP server with no Electron, on Node,
   and the editor for a browser at its address.
   `bun run install-browser`, once per machine, downloads the headless Chromium of its screenshots.
