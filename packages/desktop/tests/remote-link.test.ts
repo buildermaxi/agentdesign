@@ -763,11 +763,14 @@ test("with the access taken back, why a sign-in failed is said, and stays as the
   const refused = one.told.asks.at(-1);
   expect(refused).toMatchObject({ busy: false, why: "removed" });
   expect(refused?.message).toContain("code");
-  const told = one.told.asks.length;
   const before = asked.length;
   await until(() => asked.length > before + 4);
-  // Nor is it said again, over what is being typed since.
-  expect(one.told.asks).toHaveLength(told);
+  expect(one.told.asks.at(-1)).toEqual(refused);
+  // Wrong in the same way once more, it is answered all the same.
+  const told = one.told.asks.length;
+  one.pause();
+  await one.signIn("4HN8-0VC5");
+  expect(one.told.asks.slice(told)).toEqual([refused!]);
 });
 
 test("resumed while its link still lives, a server is waited for again once that link goes", async () => {

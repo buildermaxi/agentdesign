@@ -800,6 +800,11 @@ export function startRenderer(options: RendererOptions): Renderer {
 
   /** What is asked of the person in the place of what shows, while it is. */
   let signInAsked: SignInAsked | null = null;
+  /**
+   * What was said of a text typed over since. The question comes again with it each time the server is
+   * looked at: it is not of what is there now, until that is sent.
+   */
+  const corrected = new Set<string>();
   function showSignIn(ask: SignInAsked | null): void {
     // The keys are for it, and a dialog would keep them.
     if (ask !== null && signInAsked === null) dialogs.hide();
@@ -807,6 +812,10 @@ export function startRenderer(options: RendererOptions): Renderer {
     // until it is sent.
     const goesOn = ask !== null && ask.id === signInAsked?.id && !ask.busy;
     if (ask !== signInAsked && !goesOn) giveCode(null);
+    if (!goesOn) corrected.clear();
+    if (ask !== null && ask.message !== null && corrected.has(ask.message)) {
+      ask = { ...ask, message: null };
+    }
     signInAsked = ask;
     isAsked.value = ask !== null;
     if (ask === null) {
@@ -826,7 +835,10 @@ export function startRenderer(options: RendererOptions): Renderer {
         why: ask.why,
         project: ask.project,
         invitation: answer?.is === "good" ? answer.invitation : null,
-        signIn: (token) => bridge.send({ type: "sign-in", id, token }),
+        signIn(token) {
+          corrected.clear();
+          bridge.send({ type: "sign-in", id, token });
+        },
         app: { machine: thisMachine(platform), typed: lookAtTyped },
         leave: { label: `Work on ${thisMachine(platform)}`, run: () => goTo(null) },
       }),
@@ -838,6 +850,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     const { origin } = signInAsked;
     const code = readCodeFor(origin, text);
     // What was refused is no longer what is there.
+    if (signInAsked.message !== null) corrected.add(signInAsked.message);
     signInAsked = { ...signInAsked, message: null };
     giveCode(code.ok ? { origin, code: code.value } : null);
     showSignIn(signInAsked);

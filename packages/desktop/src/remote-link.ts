@@ -155,8 +155,6 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   let lost: AccessLost | undefined;
   /** Why the last sign-in typed failed: it stays said until there is another, whatever a look finds. */
   let refusal: string | null = null;
-  /** The question as it was last asked: the same is not asked again over what is being typed. */
-  let asked: string | null = null;
   let stopListening = noop;
   let retry: unknown = null;
   let nextTry: number | null = null;
@@ -195,11 +193,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     // One word about it at a time.
     sayNothing();
     asking = true;
-    const question = { message, busy, ...(lost === undefined ? {} : { why: lost }) };
-    const text = JSON.stringify(question);
-    if (text === asked) return;
-    asked = text;
-    options.ask(question);
+    options.ask({ message, busy, ...(lost === undefined ? {} : { why: lost }) });
   }
 
   function up(server: RemoteClient, { identity, account }: Extract<Found, { is: "there" }>): void {
@@ -211,7 +205,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     sayNothing();
     if (asking) options.ask(null);
     asking = false;
-    asked = refusal = null;
+    refusal = null;
     const own = typeof address === "string" ? null : address.project;
     const writes = account.projects.find(({ id }) => id === own)?.writes === true;
     options.onAccount({ account, project: identity.folder, writes });

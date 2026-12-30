@@ -233,6 +233,7 @@ test("one that is paused is asked nothing until the person asks, and no other is
   h.all.watch(true);
   await h.pass(120_000);
   expect([...new Set(h.asked.map(({ origin }) => origin))]).toEqual([LAB]);
+  expect(h.asked.length).toBeGreaterThan(1);
   const of = (origin: string) => h.list().find((one) => one.origin === origin)!.link;
   expect(of(HOME)).toMatchObject({ paused: h.iso(0), nextTry: null });
   expect(of(LAB).paused).toBeNull();

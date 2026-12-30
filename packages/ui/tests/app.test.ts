@@ -268,6 +268,23 @@ describe("renderer", () => {
       await settle();
       expect(gate()?.querySelector('[role="alert"]')?.textContent).toBe("It is whole.");
     }
+    // Corrected since: the server looked at again says the same of the former, which is not of this one.
+    const alert = () => gate()?.querySelector('[role="alert"]')?.textContent;
+    const refused = { ...ask, why: "removed", project: "Shop", message: "It is whole." } as const;
+    await type("4hn8");
+    r.deliver({ type: "sign-in", ask: refused });
+    await settle();
+    expect(alert()).toBe("");
+    // What the server says of itself is news.
+    r.deliver({ type: "sign-in", ask: { ...refused, message: "It does not answer." } });
+    await settle();
+    expect(alert()).toBe("It does not answer.");
+    // Sent, the same answer is of what was sent.
+    await type("4hn8-0vc5");
+    gate()!.querySelector("button")!.click();
+    r.deliver({ type: "sign-in", ask: refused });
+    await settle();
+    expect(alert()).toBe("It is whole.");
     r.deliver({ type: "sign-in", ask: null });
     r.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: true } });
     r.deliver({
