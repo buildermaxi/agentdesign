@@ -41,8 +41,9 @@ offers, not that a render will succeed.
 
 ## Which design a call is about
 
-**Pass on the `file` you were given.** Several designs can be open. `create_file`, `open_file` and `list_files` return a `path`,
-which every tool about a design takes as `file`. It still works after the person renames the design, or looks at another one:
+**Pass on the `file` you were given.** Several designs can be open. `create_file` and `open_file` return a `path`,
+which every tool about a design takes as `file`. It still works after the person renames the design, or looks at another one. A `path` of
+`list_files` may be of a design that is not open: give it to `open_file` first.
 
 ```
 create_file      { "name": "Checkout" }
@@ -60,7 +61,7 @@ get_tokens       {}
                               "files": ["/home/ann/designs/Checkout.opendesign", "/home/ann/designs/Home.opendesign"], … } }
 ```
 
-**Nobody looks at the design:** there is then no selection to read, and `viewed` says so. The agent asks which node is meant, or finds
+**Nobody has the design open in a window or a page:** there is then no selection to read, and `viewed` says so. The agent asks which node is meant, or finds
 it with `find_nodes`:
 
 ```

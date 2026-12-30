@@ -59,7 +59,7 @@ and the server and its agents go on once the window closes.
 ## Without the app
 
 The same server with no window and no Electron. It serves the designs of one folder, over HTTP on this machine only, to agents and to a
-browser, where they can be edited too. It needs [Node](https://nodejs.org) 24 or later beside Bun. From a clone:
+browser, where they can be edited too. It needs [Node](https://nodejs.org) 24 or later beside Bun. From a clone, after `bun install`:
 
 ```sh
 bun run install-browser                      # once: the headless Chromium of the visual checks
@@ -70,8 +70,9 @@ A relative folder counts from the root of the clone. It prints its address, by d
 app first, or pass `--port`. The app started after it can join it. Ctrl+C stops it.
 
 **An agent** connects as it does to the app, and creates or opens files of that folder, and nothing outside it. Every write is on disk before
-it is answered. One that cannot be saved fails and changes nothing, and the version with it is kept in `.opendesign-recovery`, beside the
-design. The app may have the same file open: neither writes over the other's changes.
+it is answered. When one cannot be saved, the call fails and the version with it is kept in `.opendesign-recovery`, beside the design, if the
+disk takes it. The answer says what was kept, and whether the design may have the change all the same:
+[what is saved, and when](connect-an-agent.md#what-is-saved-and-when). The app may have the same file open: neither writes over the other's changes.
 
 **Images** come from the app's library, or from `--assets <folder>` (an empty folder, or a library), and **downloaded fonts** from the app's,
 or from `--fonts <folder>`. Not there yet: adding images or fonts, and telling an agent of a missing font.
@@ -92,9 +93,10 @@ It is for the programs of this machine: put no proxy in front of it. For other m
 [remote-access.md](remote-access.md) does all of this with one command, `agentdesign`, and is where to start.
 [self-hosting.md](self-hosting.md) does it by hand as a service, with backups and the move of a project. This is the least of it, to see it
 run. The same server, with `--remote`, gives each project (a folder of designs) to those you name. It needs Tailscale Serve or Cloudflare
-Tunnel on this machine, for [an address with TLS](self-hosting.md#an-address-tailscale-serve):
+Tunnel on this machine, for [an address with TLS](self-hosting.md#an-address-tailscale-serve). It needs Node 24 too. After `bun install`:
 
 ```sh
+mkdir -p ~/designs
 bun run access ~/agentdesign-data project add Shop ~/designs
 bun run access ~/agentdesign-data agent add claude
 bun run access ~/agentdesign-data grant claude Shop write
@@ -125,7 +127,7 @@ agentdesign was named opendesign. The two can be installed and run together: age
 The images of a design are in the data folder of the app that made it, so agentdesign shows them as missing until it has a copy. With
 agentdesign closed, and before it has images of its own (this replaces its index of them):
 
-```sh
+```bash
 # Linux
 mkdir -p ~/.config/agentdesign && cp -R ~/.config/Electron/{assets,fonts} ~/.config/agentdesign/
 # Mac

@@ -4,7 +4,7 @@ agentdesign is a design tool for your coding agent. Ask Claude Code, Codex or Cu
 in front of you. You watch, leave a comment where something is off, and change by hand what you like.
 
 The agent works through [MCP](https://modelcontextprotocol.io), the usual way for an agent to use another program. What it makes is
-HTML with inline styles, in a file on your computer.
+HTML with its styles written inline, kept in a file on your computer.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/app-dark.webp">
@@ -15,14 +15,14 @@ HTML with inline styles, in a file on your computer.
 
 ## What makes it different
 
-- **The canvas is the code.** A design is HTML, drawn by Chromium, the engine of Chrome. The screen you look at is the code you get, and
-  an agent can also read it as React or Tailwind.
+- **The canvas is the code.** A design is HTML, drawn by Chromium, the engine of Chrome. The screen you look at is the code you get: ask
+  the agent for it as HTML, React or Tailwind.
 - **The agent is told what went wrong.** When part of what it writes is refused, the answer says which part and why. It can also look
   at a picture of its work, and check it for cut text, weak contrast or a narrow screen.
 - **Every change has an author, and can be undone.** You can undo what an agent did for one comment. An agent can take back its own
   work, and not yours.
-- **Your designs are files of yours.** Each is one file on your computer, readable in any text editor. The images and fonts it uses
-  are copied to your computer too. There is no account to make and no cloud.
+- **Your designs are files of yours.** Each is one `.opendesign` file, which is JSON, in `Documents/agentdesign` unless you choose
+  another folder. The images and fonts it uses are copied to your computer too. There is no account to make and no cloud.
 
 It is young. It has no reusable components, no clickable prototypes and no hover states, and two people cannot edit one design at the
 same time.
@@ -53,10 +53,13 @@ Leave the window open, and [connect your agent](#connect-your-agent).
 
 ### On a Linux server
 
-This is for designs you open in a browser from your other devices, on a machine that is always on. It needs Debian 13, or Ubuntu 24.04 or
-later, with 2 GB of memory, and [Tailscale](https://tailscale.com/download), a private network between your devices, on the server and on each of them. In
-Tailscale's [DNS settings](https://login.tailscale.com/admin/dns), turn on MagicDNS and HTTPS Certificates. Then, as a normal user and not
-`root`:
+This is for designs you open in a browser from your other devices, on a machine that is always on. It needs:
+
+- Debian 13, or Ubuntu 24.04 or later, with systemd, on x64 or arm64, and 2 GB of memory.
+- [Tailscale](https://tailscale.com/download), a private network between your devices, on the server and on each of them. In its
+  [DNS settings](https://login.tailscale.com/admin/dns), turn on MagicDNS and HTTPS Certificates.
+
+Then, as a normal user and not `root`:
 
 ```bash
 curl -fsSL -o install-agentdesign.sh https://github.com/buildermaxi/agentdesign/releases/latest/download/install.sh &&
@@ -111,7 +114,7 @@ It should answer with the name and the size you see on the canvas. Your agent is
 > Design a sign-up screen for a sea swimming club in that artboard, at the size of a phone.
 
 It shows on the canvas as it is made. To ask for a change, press <kbd>C</kbd>, click on what is off and write. Then tell the agent to look
-at your comments.
+at your comments. To use the screen in your project, ask the agent for its HTML, React or Tailwind code.
 
 If it reads nothing, or the wrong design: [docs/connect-an-agent.md](docs/connect-an-agent.md#when-it-reads-nothing-or-the-wrong-design).
 
@@ -119,7 +122,7 @@ If it reads nothing, or the wrong design: [docs/connect-an-agent.md](docs/connec
 
 | Document | For |
 |---|---|
-| [On your computer](docs/on-your-computer.md) | who runs the app: its files, its port, designs with no window, the move from opendesign |
+| [On your computer](docs/on-your-computer.md) | who runs the app: its files, its port, designs with no window, the move from opendesign, its former name |
 | [Connect an agent](docs/connect-an-agent.md) | who connects one, here or to a server: each client, tokens, what is saved and when, what to do when it fails |
 | [The MCP](docs/mcp.md) | who wants to know what an agent can do: every tool, and how a call names its design |
 | [On a server, from your other devices](docs/remote-access.md) | who sets a server up with the install script |
