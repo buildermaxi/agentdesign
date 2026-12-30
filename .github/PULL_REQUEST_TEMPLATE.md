@@ -1,3 +1,6 @@
+<!-- The title: `feat: …`, `fix: …`, `perf: …`, `revert: …`, `docs: …`, `refactor: …`, `test: …`, `ci: …`, `build: …` or `chore: …`,
+with `!` before the colon if it breaks something. It becomes a line of the release notes -->
+
 ## Intention
 <!-- 1–2 sentences: what problem this solves and why -->
 

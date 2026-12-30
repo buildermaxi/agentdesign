@@ -4,10 +4,12 @@
 # of a pull request, which must not wait for GitHub's downloads: there, `install` in `ci.yml` has a mirror.
 name: Verify release
 on:
-  # Not `release`: one that a workflow publishes with its own token starts no other.
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
+  # `release.yml` calls it. Not `release`: one that a workflow publishes with its own token starts no other.
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
   workflow_dispatch:
     inputs:
       version:
@@ -19,8 +21,6 @@ permissions: {}
 jobs:
   verify:
     name: verify ${{ matrix.arch }}
-    # The tag of a release that failed has nothing to look at.
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     permissions:
@@ -40,7 +40,7 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile
-      # Not as root, in a home of its own. For a tag, `head_branch` is its name.
+      # Not as root, in a home of its own.
       - env:
-          VERSION: ${{ inputs.version || github.event.workflow_run.head_branch }}
+          VERSION: ${{ inputs.version }}
         run: bun run verify-release "$VERSION" --install
