@@ -102,13 +102,13 @@ jobs:
       - uses: ./.github/actions/electron
       - run: bun run dmg 0.0.1
       - env:
-          SCREENSHOT: ${{ runner.temp }}/app.png
+          SCREENSHOTS: ${{ runner.temp }}/screens
         run: bun packages/desktop/tests/installed-app.ts out/dmg/AgentDesign-macos-${{ matrix.arch }}.dmg 0.0.1
       - if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: dmg-${{ matrix.arch }}-screen
-          path: ${{ runner.temp }}/app.png
+          path: ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
   # Not a required check of `main`: `smoke` needs a visible window that has the focus, which a hosted

@@ -50,15 +50,35 @@ async function until<T>(
 
 /** Whether macOS keeps a key of that name. It asks for the entry, not for what is in it. */
 const hasKey = (name: string) => output("security", "find-generic-password", "-s", name).ok;
+/** The names of the keys of that kind, whichever app they are of: without what is in them. */
+const keyNames = () =>
+  output("security", "dump-keychain").text.match(/(?<="svce"<blob>=")[^"]* Safe Storage(?=")/g) ??
+  [];
 const programOf = (app: string) => join(app, "Contents/MacOS/AgentDesign");
 const isRunning = (app: string) => output("pgrep", "-f", programOf(app)).ok;
 
 /** Opens the app as the Finder does, and closes it once `work` is done. */
-async function opened(app: string, args: string[], work: () => Promise<void>): Promise<void> {
-  must("open", app, "--args", ...args);
+async function opened(
+  name: string,
+  app: string,
+  args: string[],
+  work: () => Promise<void>,
+): Promise<void> {
+  const said = join(await mkdtemp(join(tmpdir(), "agentdesign-said-")), "output.txt");
+  must("open", "--stdout", said, "--stderr", said, app, "--args", ...args);
   try {
     await work();
+  } catch (error) {
+    console.error(`The app is ${isRunning(app) ? "running" : "closed"}. It wrote:`);
+    console.error(await readFile(said, "utf8").catch(() => "nothing"));
+    throw error;
   } finally {
+    // What a person would see, on a failure too.
+    const shot = process.env.SCREENSHOTS;
+    if (shot !== undefined) {
+      await mkdir(shot, { recursive: true });
+      output("screencapture", "-x", join(shot, `${name}.png`));
+    }
     output("pkill", "-f", programOf(app));
     await until("The end of the app", () => (isRunning(app) ? undefined : true));
   }
@@ -121,7 +141,7 @@ try {
     "its processor",
   );
 
-  await opened(app, [], async () => {
+  await opened("first-start", app, [], async () => {
     const identity = await until("The start of the app", async () => {
       const said = await createHostClient(ORIGIN).identity();
       return said.ok ? said.identity : undefined;
@@ -130,8 +150,6 @@ try {
     const known = must("lsappinfo", "info", "-only", "name", about("CFBundleIdentifier"));
     equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name in the Dock");
     await design(version);
-    const shot = process.env.SCREENSHOT;
-    if (shot !== undefined) output("screencapture", "-x", shot);
   });
 
   // With the sign-in of a server kept, it asks macOS for the key of its secrets as it starts.
@@ -139,8 +157,13 @@ try {
   await mkdir(DATA, { recursive: true });
   const secrets = { [new URL(project).origin]: Buffer.from("none").toString("base64") };
   await writeFile(join(DATA, "servers.json"), JSON.stringify(secrets));
-  await opened(app, [`--join=${project}`], async () => {
-    await until(`The key "${KEY}"`, () => (hasKey(KEY) ? true : undefined));
+  await opened("with-a-sign-in", app, [`--join=${project}`], async () => {
+    try {
+      await until(`The key "${KEY}"`, () => (hasKey(KEY) ? true : undefined));
+    } catch (error) {
+      console.error(`The keys there are: ${keyNames().join(", ") || "none"}.`);
+      throw error;
+    }
     equal(hasKey("AgentDesign Safe Storage"), false, `a key beside "${KEY}"`);
   });
 } finally {
