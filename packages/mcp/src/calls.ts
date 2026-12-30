@@ -116,8 +116,8 @@ function hasOwnModes(answer: unknown): boolean {
   return Array.isArray(modes) && modes.some((mode) => mode !== DEFAULT_MODE);
 }
 
-/** Whether a call of `tool` answered with something of a design. */
-function readsDesign(tool: unknown, result: Record<string, unknown>): boolean {
+/** Whether a call of `tool` answered with something of a design: what counts as an agent's read of it (#32). */
+export function readsDesign(tool: unknown, result: Record<string, unknown>): boolean {
   if (result.isError === true || !isReadTool(tool)) return false;
   if (tool === "get_tokens" && hasOwnModes(result.structuredContent)) return true;
   const field = FOUND.get(tool);
