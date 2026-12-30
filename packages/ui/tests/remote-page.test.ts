@@ -133,6 +133,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
       scope: null,
       state: null,
       revision: 0,
+      current: false,
       features: [],
       pending: 0,
       drafts: [],

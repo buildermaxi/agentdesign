@@ -167,7 +167,12 @@ function visit(
         get scope() {
           return scope;
         },
-        revision: 0,
+        get revision() {
+          return revision;
+        },
+        get current() {
+          return status.state === "live";
+        },
         features,
         pending: 0,
         get drafts() {
@@ -220,10 +225,13 @@ function visit(
     changes.set(link, (patches) => {
       if (document === null) return;
       applyAll(document, patches);
-      asked.onChange?.({ revision: 1, patches, author: { kind: "agent", id: "a" } } as never);
+      const author = { kind: "agent", id: "claude" } as const;
+      asked.onChange?.({ revision, patches, author, n: null });
     });
     return link.client;
   };
+  /** The last change of the host. */
+  let revision = 0;
   const changes = new Map<Link, (patches: never[]) => void>();
   /** What the server answers, by path; none for one that does not answer. */
   const answers: Record<string, unknown> = {
@@ -265,6 +273,7 @@ function visit(
     link: (name: string) => links.findLast((link) => link.path === path(name))!,
     /** An agent runs a command on the host: every link that holds the document gets the patches. */
     agent(name: string, command: string, input: unknown) {
+      revision++;
       const { patches } = designs[name]!.execute(command, input);
       for (const link of links) {
         if (link.path === path(name) && !link.closed) changes.get(link)?.(patches as never[]);
@@ -1125,4 +1134,41 @@ function started(readOnly: boolean): string[] {
 test("a read-only editor starts no gesture: a drag, an arrow key; one that writes does", () => {
   expect(started(false)).toContain("begin");
   expect(started(true)).toEqual([]);
+});
+
+describe("what agents did in a design behind another tab", () => {
+  test("is told and gone through in the page, which has no Agents panel, to who may only read too", async () => {
+    const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
+    v.link("card").read();
+    await settle();
+    v.window.location.hash = `#${encodeURIComponent(path("other"))}`;
+    v.window.dispatchEvent(new v.window.Event("hashchange"));
+    await settle();
+    v.link("other").read();
+    await settle();
+    v.agent("card", "setNodeProps", { nodeIds: [v.designs.card!.board], name: "Checkout" });
+    expect(v.query(".od-away-card")).toBeNull();
+    await v.click(tabOf("card"));
+    await settle();
+    const card = () => v.query(".od-away-card")?.textContent;
+    const press = async (words: string) => {
+      const buttons = [...v.container.querySelectorAll<HTMLElement>(".od-away-card button")];
+      buttons.find(({ textContent }) => textContent === words)!.click();
+      await settle();
+    };
+    expect(card()).toContain("claude changed 1 board.");
+    expect(v.link("card").selected).toEqual([]);
+    await press("Review changes");
+    expect(card()).toContain("Checkout");
+    expect(card()).toContain("1 of 1 · Changed by claude");
+    expect(v.link("card").selected).toEqual([v.designs.card!.board]);
+    // Another tab, and back: they are still at it.
+    await v.click(tabOf("other"));
+    expect(card()).toBeUndefined();
+    await v.click(tabOf("card"));
+    expect(card()).toContain("Checkout");
+    await press("Back to my view");
+    expect(v.link("card").selected).toEqual([]);
+    expect(card()).toContain("claude changed 1 board.");
+  });
 });

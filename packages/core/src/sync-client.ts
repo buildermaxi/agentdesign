@@ -70,12 +70,13 @@ export type SyncTransport = {
 
 /**
  * `connecting`: with no link, or reading the document: what is shown is the last known. `stuck`: where
- * the last try stopped, once one did: no link to the host, or one, and no text through it. `live`: every
+ * the last try stopped, once one did: no link to the host, or one, and no text through it. `reread`: the
+ * link holds, and the file was only read again on the host. `live`: every
  * change comes as it is made. `closed`: the document was closed on the host, or the client was.
  * `failed`: the host refused for good, or what it says makes no sense: trying again is useless.
  */
 export type SyncStatus =
-  | { state: "connecting"; stuck?: "link" | "text" }
+  | { state: "connecting"; stuck?: "link" | "text"; reread?: true }
   | { state: "live" }
   | { state: "closed" }
   | { state: "failed"; reason: SyncRefusalReason; message: string };
@@ -99,6 +100,11 @@ export type SyncClient = {
   readonly document: Document | null;
   /** The last change it holds. */
   readonly revision: number;
+  /**
+   * It is live, and `document` holds every change the host is known to have made: just after a cut,
+   * those missed are still to come.
+   */
+  readonly current: boolean;
   /** What a resource is asked for with (`imagePath`); `null` before the first connection. */
   readonly scope: SyncScope | null;
   /** The features the host granted last. */
@@ -457,7 +463,7 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     gap = stopTimer(gap);
     latest = revision;
     // Still where the last try stopped, until the text is there.
-    if (status.state !== "connecting") become({ state: "connecting" });
+    if (status.state !== "connecting") become({ state: "connecting", reread: true });
     const timer = timers.setTimeout(() => {
       if (link === own && scope === asked) relink("text");
     }, SNAPSHOT_TIMEOUT_MS);
@@ -703,6 +709,9 @@ export function createSyncClient(options: SyncClientOptions): SyncClient {
     },
     get revision() {
       return seen;
+    },
+    get current() {
+      return status.state === "live" && follows() && seen >= latest;
     },
     get scope() {
       return scope;

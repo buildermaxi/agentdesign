@@ -125,6 +125,22 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
 - **No text to copy has a token**: a snippet names the variable or the file the client reads, and `invite` prints the token once, apart.
 - A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
 
+### Since the person last looked
+`ui/src/away-work.ts` tells what agents did while a design was out of sight, to a person who comes back: no history to browse.
+
+- **What they last saw is the design as their view showed it in front and current**: the page visible, the design its active tab, the
+  link live, every known change applied. The page keeps it, with the drafts: one loaded again has seen nothing, and tells nothing.
+- **It counts what agents changed since and still differs from that.** Each change comes to the page with its author. Work done and
+  undone meanwhile is nothing; what they had seen and an agent took back is a change. So are the comments agents resolved or replied to.
+- **An absence ends at the last change the server had made when they came back**, not at the last the page has: it may still be on its
+  way. The list `work` says which it is, so it is asked for at each return. It also says who made changes that came all at once.
+- **What is not known is said, with no count**: another opening of a design that differs, a list as long as it may be, a comment nobody is
+  known to have resolved, a list the server lacks or does not give (asked three times). What was told before stays.
+- **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. What is typed in a field is
+  kept first, and the review waits for one that is refused. "Back to my view" goes back to the view before the first step. Left
+  unanswered, it stays, and the next absence adds to it. Dismissing it forgets the summary alone, never a draft.
+- The app goes through the steps in the Agents panel. A browser has no such panel: the card itself has the steps, for a reader too.
+
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
   machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told

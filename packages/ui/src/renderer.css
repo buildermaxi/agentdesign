@@ -1329,7 +1329,8 @@ body::before {
   line-height: 1.4;
 }
 
-/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), above its bars. */
+/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), or what agents did meanwhile
+   (`away-card.tsx`), above its bars. */
 .od-canvas-message-area {
   position: absolute;
   right: 2px;
@@ -1337,8 +1338,74 @@ body::before {
   left: 2px;
   z-index: 1;
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
   pointer-events: none;
+}
+
+.od-canvas-message {
+  display: flex;
+  justify-content: center;
+  max-width: 100%;
+}
+
+/* What agents did since the person last saw the design (`away-card.tsx`). */
+.od-away-card {
+  box-sizing: border-box;
+  width: 440px;
+  max-width: 100%;
+  padding: 10px 12px 12px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 14px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 24px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  pointer-events: auto;
+}
+
+.od-away-section {
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--od-ui-border-soft);
+}
+
+.od-away-head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 24px;
+}
+
+.od-away-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.od-away-head .od-ui-button {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+}
+
+.od-away p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.od-away-what {
+  font-weight: 500;
+}
+
+.od-away-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.od-away-actions:not(:empty) {
+  margin-top: 10px;
 }
 
 /* A message in a card, with its details and a button to close it (`message-box.tsx`). */
