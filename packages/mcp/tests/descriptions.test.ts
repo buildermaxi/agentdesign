@@ -1,14 +1,7 @@
-import {
-  HISTORY_LIMIT,
-  MAX_BATCH_ENTRIES,
-  MAX_MOVED_CHILDREN,
-  MAX_NAMED_NODES,
-  SVG_ELEMENTS,
-} from "@opendesign/core";
+import { MAX_NAMED_NODES } from "@opendesign/core";
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import {
   buildGuide,
-  FONT_WAIT_MS,
   GUIDE_TOPIC_NAMES,
   type GuideTopic,
   LINT_RULES,
@@ -55,6 +48,10 @@ const toolNamed = (name: string) => {
   if (tool === undefined) throw new Error(`No tool ${name}`);
   return tool;
 };
+
+const parameter = (tool: string, name: string) =>
+  (toolNamed(tool).inputSchema as { properties: Record<string, { description: string }> })
+    .properties[name]?.description;
 
 describe("the tools' texts", () => {
   test("stay within one budget, descriptions and parameters together", () => {
@@ -104,6 +101,15 @@ describe("the tools' pointers to the guide", () => {
     expect(loose).toEqual([]);
   });
 
+  test("what replaced a pointer says the rule itself (#120)", () => {
+    for (const tool of ["insert_html", "move_nodes", "duplicate_nodes", "move_page", "move_mode"]) {
+      expect(parameter(tool, "index")).toContain("Past the end counts as the end.");
+    }
+    for (const tool of ["set_styles", "set_text", "set_node_props"]) {
+      expect(parameter(tool, "updates")).toContain("one undo step");
+    }
+  });
+
   test("`file` and `transactionId` send to their rule wherever they are taken", () => {
     const own = new Set(["get_transaction_diff", "commit_transaction", "rollback_transaction"]);
     for (const tool of tools) {
@@ -129,92 +135,43 @@ describe("the tools' pointers to the guide", () => {
       "import",
       [
         '<od-clone node="ID"></od-clone>',
-        "clone-text-ambiguous",
         '<od-text name="Value">99%</od-text>',
-        "clone-text-unknown",
-        "clone-text-ambiguous-name",
-        "unknown-clone",
+        "a name that is only shown does not count",
         "namedCut",
         `at most ${MAX_NAMED_NODES}`,
-        "after its tag",
         "image-not-added",
-        "call-limit",
-        "50 images and 200 MB",
-        "unknown-asset",
       ],
     ],
     [
       ["insert_html", "set_svg"],
       "import",
-      [
-        [...SVG_ELEMENTS].join(", "),
-        "foreignObject",
-        "url(#id)",
-        "quoted or not",
-        "presentation attributes",
-      ],
+      ["url(#id)", "presentation attributes", "`currentColor`"],
     ],
-    [["insert_html", "set_styles"], "css", ["calc(var(--s) * 2)", "image-not-added"]],
-    [
-      ["insert_html", "set_styles", "set_text", "set_text_styles", "create_artboard", "set_token"],
-      "workflow",
-      ["font-downloading", "missing-font", "first that is not generic"],
-    ],
-    [["add_google_font"], "workflow", ["all its weights but 1 and 1000"]],
-    [["open_file"], "workflow", ["Opening a file downloads"]],
-    [
-      ["screenshot", "lint", "get_computed_styles", "render_breakpoints", "render_modes"],
-      "workflow",
-      ["font-downloading", `up to ${FONT_WAIT_MS / 1000} s`],
-    ],
-    [
-      ["screenshot", "render_breakpoints", "render_modes"],
-      "workflow",
-      ["2000 pixels on its long side", "divided by it is a CSS pixel", "clipped to the node"],
-    ],
+    [["insert_html", "set_styles"], "css", ["calc(var(--s) * 2)", "`https` or `data:` URL"]],
     [
       ["create_artboard"],
       "workflow",
-      ["`background-color: #ffffff`", "`box-sizing: border-box`", "`position: relative`"],
+      ["white flex column", "`box-sizing: border-box`", "`position: relative`"],
     ],
-    [["set_text"], "workflow", ["`white-space: pre-wrap`", "`sup`"]],
-    [
-      ["set_styles", "set_text", "set_node_props"],
-      "workflow",
-      [`At most ${MAX_BATCH_ENTRIES} entries`, "`updates[3]`", "`update` in its diagnostic"],
-    ],
-    [
-      ["duplicate_nodes", "create_variants"],
-      "workflow",
-      ["`{ sourceId, id, named }`", `At most ${MAX_NAMED_NODES} in all`, "`namedCut` past"],
-    ],
-    [
-      ["insert_html", "move_nodes", "duplicate_nodes", "move_page", "move_mode"],
-      "workflow",
-      ["index-clamped"],
-    ],
-    [
-      ["move_nodes"],
-      "workflow",
-      ["`affectedParents`", `at most ${MAX_MOVED_CHILDREN} \`children\``, "`childrenCut`"],
-    ],
+    [["set_text"], "workflow", ["one node with its inline formatting", "keeps the ranges"]],
+    [["duplicate_nodes", "create_variants"], "workflow", ["`copies`", "`{ sourceId, id }`"]],
     [
       ["begin_transaction"],
       "workflow",
       [
-        "bound to the document",
         `${TRANSACTION_IDLE_MS / 60_000} minutes`,
-        "undo_my_changes is refused",
+        "undo_my_changes and checkpoint are refused",
         "a read without it sees the document",
       ],
     ],
+    [["get_document_info"], "workflow", ["`drafts`", "`session`"]],
     [
       ["undo_comment_changes", "get_comments"],
       "workflow",
       [
-        "as `forComment` to every",
+        "as `forComment` in every write",
         "commit_transaction alone",
-        "only your own",
+        "undoes your part",
         "while the file stays open",
         "after the commit",
       ],
@@ -231,24 +188,8 @@ describe("the tools' pointers to the guide", () => {
         "**`renamed`**",
       ],
     ],
-    [["checkpoint"], "workflow", ["stays undone", `${HISTORY_LIMIT} entries`, "list_checkpoints"]],
-    [
-      ["lint"],
-      "lint",
-      [
-        ...LINT_RULES.map((rule) => `- \`${rule}\`: `),
-        "4.5:1, or 3:1",
-        "24 px, or 18.67 px and bold",
-        "5% at each end",
-        "0.5 of the font size",
-        "more than 0.5 px and at most 2 px",
-        "44 × 44 px",
-        "data.undecided",
-        "not-rendered",
-      ],
-    ],
-    [["get_computed_styles"], "lint", ["border box", "`overflow-wrap`", "unknown-node"]],
-    [["get_computed_styles"], "workflow", ["**Overlays**", "`offsetBox`", "`containingBlock`"]],
+    [["lint"], "lint", ["`data.undecided`", "`data.on`", "`filtered`", "`notChecked`"]],
+    [["get_computed_styles"], "lint", ["border box", "`overflow-wrap`", "`containingBlock`"]],
     [["render_breakpoints"], "lint", ["`min-width` and `max-width` set aside", "4096 px"]],
     [["get_accessibility_tree"], "lint", ["already named by", '`role` "none"']],
   ];

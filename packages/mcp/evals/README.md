@@ -69,7 +69,7 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
 
 ## Results
 On 2026-12-30, with `claude-opus-5-6` at Claude Code's own effort and Claude Code 2.1.358: 57 runs, all judged, $14.64 at list
-price. The first read (6 runs, $0.88) and today's texts (37, $9.55) were on build `0ea4577`; the shorter guide (14, $4.20) on
+price. The first read (6 runs, $0.88) and the texts of that day (37, $9.55) were on build `0ea4577`; the shorter guide (14, $4.20) on
 `0e311b5`, that build with another guide, which is in no branch of the repository. The files of the runs are not in git: a change
 to a text still runs its own "before".
 
@@ -80,7 +80,7 @@ to a text still runs its own "before".
 | `first-read` | 3.9, 2.1, 2.0 | 2, 1, 1 | `get_selection`, the first time after `open_file` |
 | `first-read-remote` | 4.5, 4.1, 6.4 | 3, 3, 3 | `open_file`, a selection that was empty, then `get_document_info` |
 
-**Today's texts**, two samples of the 15 cases of the pairs and of `new-screen`, `more-rows` and `two-directions`: no failure was
+**The texts of that day**, two samples of the 15 cases of the pairs and of `new-screen`, `more-rows` and `two-directions`: no failure was
 the agent's. `create-beside` failed two samples of three for its check, which did not find "Thank you" in `Thank<br>you`: judged
 again from their transcripts with the check corrected, all three pass. So the pairs say what a later text breaks, and give no
 reason to change one now. What the transcripts show besides:
@@ -96,7 +96,7 @@ reason to change one now. What the transcripts show besides:
 **A shorter default guide**, 20 KB and not 34: a summary of the CSS in place of its lists, left to the `css` topic. Seven cases
 that write (`new-screen`, `more-rows`, `two-directions`, `writer-fix`, `free-pin`, `lost-commit`, `create-beside`), two samples each:
 
-| | Today's guide | Shorter |
+| | The guide of that day | Shorter |
 |---|---|---|
 | Samples that pass | 14 of 14, one of them judged again | 14 of 14 |
 | Calls | 214 | 202 |
@@ -106,7 +106,8 @@ that write (`new-screen`, `more-rows`, `two-directions`, `writer-fix`, `free-pin
 
 It is lighter, and broke nothing here. Whether the designs are better or worse, two samples cannot tell. Three of the four runs
 that draw the most (`new-screen`, `two-directions`) asked for the `css` topic by themselves; the others did without. The price says
-nothing: it depends on what was still in the model's cache. That guide is not in the product: these are the figures to decide with.
+nothing: it depends on what was still in the model's cache. That guide was never in the product. #120 went further, to 9 KB, with the
+`css` topic apart as here: `smoke.ts` proves that the cases can still be done with it, and no model has run on it yet.
 
 ## Add a case
 1. Start from a mistake seen in a real session, not from a rule of ours. The first nine were written from our texts,

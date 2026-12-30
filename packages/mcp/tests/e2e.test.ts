@@ -13,7 +13,7 @@ test("end to end over HTTP: an agent builds the milestone 1 card, uses every bas
     const { tools } = await client.listTools();
     expect(tools).toHaveLength(45);
     const { guide } = output<{ guide: string }>(await call("get_guide"));
-    expect(guide).toContain("### Properties");
+    expect(guide).toContain("## How to work");
 
     const { pageId, board, card, title, amount, send, cancel } = await buildWalletCard(
       async (tool, args) => output(await call(tool, args)),

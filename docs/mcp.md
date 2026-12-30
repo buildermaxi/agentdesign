@@ -103,7 +103,7 @@ The first sentence of each tool's description, and that of the connections told 
 | `get_tailwind` | As get_jsx, with Tailwind CSS 4 classes; `unsupported` lists what no class can hold. | yes | yes | yes | yes |
 | `get_tokens` | Returns `modes`, the token modes (the first is the default), and `tokens`, each with `name`, `type`, `values` (per mode, as stored) and `value` (in the first mode); one that points to another token also has `aliases` and `resolved`, per mode. | yes | yes | yes | yes |
 | `find_nodes` | Lists, in document order, nodes that meet every criterion given. | yes | yes | yes | yes |
-| `get_guide` | Returns `guide`, Markdown for agents: how to work here, the exact supported CSS, and the list of its topics.<br>**Remote, read:** Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its topics. | yes | yes | yes | yes |
+| `get_guide` | Returns `guide`, Markdown for agents: how to work here, and the list of its topics.<br>**Remote, read:** Returns `guide`, Markdown for agents: how to inspect a design here, and the list of its topics. | yes | yes | yes | yes |
 | `get_document_info` | Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`, else the only open file, else the one the user looks at (or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk).<br>**Remote:** Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), and `document`: `file`: `name`, `path`, `schema`, `notesExcerpt` (get_notes), `pages` with their `artboards` (place, size), `fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and `lastSave` (`ok: false`: last changes not on disk). | yes | yes | yes | yes |
 | `get_notes` | Returns the project's `notes`, its brief (or empty), and their `length`. | yes | yes | yes | yes |
 | `list_files` | Lists the user's design files, as their Home shows them, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Folder:** Lists the design files of the folder served, the latest changed first: `path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` (no longer on disk).<br>**Remote:** Lists `projects`, all those you may reach (`id`, `name`, `writes`: whether you may change it, `unavailable`: its designs cannot be listed now), and `files`, their designs, the latest changed first: `project` (its ID), `path`, `name`, `modified`, `pages` (how many; null if unreadable), `missing` (no longer on disk), `open`, and `active`: what the person looks at, their "this". | yes | yes | yes | yes |
@@ -117,7 +117,7 @@ The first sentence of each tool's description, and that of the connections told 
 
 | Tool | Does | App | Folder | Remote, write | Remote, read |
 | --- | --- | --- | --- | --- | --- |
-| `screenshot` | Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel): look at it after each set of writes.<br>**Remote, read:** Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel). | yes | yes | yes | yes |
+| `screenshot` | Renders a node as the canvas shows it, clipped from its artboard, and returns its image, with `width`, `height` and `scale` (image pixels per CSS pixel). | yes | yes | yes | yes |
 | `export_file` | Writes a node, without what is behind it, to a file on the user's disk: an image, transparent but for `jpeg`, or a `pdf` with a page per node. | yes | yes | – | – |
 | `get_computed_styles` | Measures nodes as Chrome lays them out. | yes | yes | yes | yes |
 | `lint` | Checks a node and everything inside it as Chrome renders it. | yes | yes | yes | yes |
@@ -175,12 +175,11 @@ The first sentence of each tool's description, and that of the connections told 
 <!-- generated: topics -->
 | Topic | With the right to write | To read only |
 | --- | --- | --- |
-| `workflow` | how to work here, step by step, exploring directions, and what a document holds | how to inspect a design here, step by step |
-| `css` | the exact supported CSS: properties, keywords, values, shorthands, tokens | – |
-| `review` | the loop that checks a design after each section: what to look for, how to fix it | how to check a design: what to look for, and what to report |
-| `lint` | what each lint rule checks, its thresholds, and what the other measuring tools answer | what each lint rule checks, its thresholds, and what the other measuring tools answer |
-| `devices` | artboard sizes, safe areas, a phone's status bar and home indicator | screen sizes and safe areas |
-| `import` | porting HTML or JSX from another tool: what is accepted, what to rewrite, and what insert_html does with clones, images and icons | – |
+| `workflow` | how to work here, and what a document holds | how to inspect a design here |
+| `css` | every property, unit, function and shorthand a style may use, and how it takes a token | – |
+| `review` | how to check a design with the tools here, and what they do not see | how to check a design with the tools here, and what they do not see |
+| `lint` | how to read lint's findings, and what the other measuring tools answer | how to read lint's findings, and what the other measuring tools answer |
+| `import` | porting HTML or JSX from another tool, and what insert_html does with names, clones, images and icons | – |
 | `code` | handing a design to a codebase: what get_jsx and get_tailwind return and count on | handing a design to a codebase: what get_jsx and get_tailwind return and count on |
 | `access` | short: where you are connected, what you may do now, how to go on when that changed | short: where you are connected, what you may do now, how to go on when that changed |
 <!-- end: topics -->
