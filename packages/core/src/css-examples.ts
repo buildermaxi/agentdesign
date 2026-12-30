@@ -1767,6 +1767,34 @@ export const TOKEN_EXAMPLES: {
       declaration: "border: 1px solid color-mix(in srgb, var(--line) 40%, #fff)",
       styles: borderOf("1px", "solid", "color-mix(in srgb,var(--line) 40%,#fff)"),
     },
+    // One side of a border, as `border` takes them (#119).
+    ...(["top", "right", "bottom", "left"] as const).flatMap((side) => [
+      {
+        declaration: `border-${side}: 1px solid var(--line)`,
+        styles: oneBorder(side, "1px", "solid", "var(--line)"),
+      },
+      {
+        declaration: `border-${side}: var(--edge) dashed calc(var(--hairline) * 2)`,
+        styles: oneBorder(side, "calc(var(--hairline)*2)", "dashed", "var(--edge)"),
+      },
+    ]),
+    {
+      declaration: "border-top: var(--none) solid var(--line)",
+      styles: oneBorder("top", "var(--none)", "solid", "var(--line)"),
+    },
+    {
+      declaration: "border-left: var(--hairline) solid",
+      styles: oneBorder("left", "var(--hairline)", "solid", "currentcolor"),
+    },
+    {
+      declaration: "border-bottom: 1px solid color-mix(in srgb, var(--line) 40%, #fff)",
+      styles: oneBorder("bottom", "1px", "solid", "color-mix(in srgb,var(--line) 40%,#fff)"),
+    },
+    {
+      declaration: "border-right: 1px solid var(--missing, var(--brand))",
+      styles: oneBorder("right", "1px", "solid", "var(--brand)"),
+      diagnostics: ["var-fallback-used"],
+    },
     // Logical names, by position, and another name of a property (#126).
     {
       declaration: "padding-inline: var(--space) calc(var(--gutter) * 2)",
@@ -1855,10 +1883,16 @@ export const TOKEN_EXAMPLES: {
     // A shorthand that takes no token.
     ["flex: var(--grow)", "var-in-shorthand-not-supported"],
     ["grid-row: var(--grow)", "var-in-shorthand-not-supported"],
+    ["border-color: var(--line)", "var-in-shorthand-not-supported"],
+    ["border-inline-start: 1px solid var(--line)", "var-in-shorthand-not-supported"],
     // A token whose type, or value in a mode, does not fit.
     ["padding: var(--line)", "invalid-value"],
     ["border: var(--grow) solid", "token-mismatch"],
     ["border: var(--radius) solid", "token-mismatch"],
+    ["border-top: var(--grow) solid", "token-mismatch"],
+    ["border-left: var(--radius) solid", "token-mismatch"],
+    ["border-right: 1px solid var(--missing)", "unknown-token"],
+    ["border-bottom: var(--line) solid var(--brand)", "invalid-value"],
     // What the tokens leave does not fit, in a mode or whatever they hold.
     ["width: calc(var(--brand) * 2)", "token-mismatch"],
     ["width: calc(var(--none) + 8px)", "token-mismatch"],

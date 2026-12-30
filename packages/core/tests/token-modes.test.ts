@@ -8,6 +8,7 @@ import {
   exportRenderPage,
   type JsonValue,
   openDocument,
+  resolveStyleValue,
   resolveToken,
   serializeDocument,
   type StyleDiagnostic,
@@ -218,6 +219,34 @@ describe("setToken in modes", () => {
     ]);
     expect(w.doc.nodes[div]?.styles["border-top-width"]).toBe("var(--w)");
   });
+});
+
+test("`border-top` keeps its tokens: each mode gives its own width and color (#119)", () => {
+  const { w, div } = twoModes();
+  w.ok("setToken", { name: "--w", type: "dimension", value: "1px" });
+  w.ok("setToken", { name: "--w", type: "dimension", value: "3px", mode: "dark" });
+  w.ok("setToken", { name: "--line", type: "color", value: "#eee" });
+  w.ok("setToken", { name: "--line", type: "color", value: "#333", mode: "dark" });
+  const { output } = w.ok<{ diagnostics: StyleDiagnostic[] }>("setStyles", {
+    nodeIds: [div],
+    style: "border-top: var(--w) solid var(--line)",
+  });
+  expect(output.diagnostics).toEqual([]);
+  const read = (mode: string) =>
+    ["width", "style", "color"].map((kind) => {
+      const property = `border-top-${kind}`;
+      const value = w.doc.nodes[div]?.styles[property] as string;
+      return resolveStyleValue(property, value, w.doc.tokens, mode);
+    });
+  expect(read("light")).toEqual(["1px", "solid", "#eee"]);
+  expect(read("dark")).toEqual(["3px", "solid", "#333"]);
+  // A value that would not fit there any more is refused, the style that uses it named.
+  w.rejected(
+    "setToken",
+    { name: "--w", type: "dimension", value: "50%", mode: "dark" },
+    "rejected",
+    `(\`${div}\`, \`border-top-width\`)`,
+  );
 });
 
 describe("aliases", () => {

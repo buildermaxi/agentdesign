@@ -20,7 +20,6 @@ import {
   OTHER_NAMES,
   SHORTHAND_LONGHANDS,
   SHORTHANDS,
-  TOKEN_SHORTHANDS,
   SVG_TAG,
   TAGS,
   TOKEN_TYPES,
@@ -195,11 +194,10 @@ function supportedCss(connection: Connection): string[] {
       "`box-shadow: 0 1px 2px var(--line)`, a gradient stop, `font-family: var(--body), serif`). " +
       "The token must exist, and the value it leaves fit the property in every mode. A `0` " +
       "token does not add in `calc()`: write it `0px`. A token used by a style cannot be deleted.",
-    `Of the shorthands, ${code([...TOKEN_SHORTHANDS].filter((name) => !Object.hasOwn(OTHER_NAMES, name)))} ` +
-      "and the other names of one longhand take a `var()`, as a part of the " +
-      "value or inside one (`padding: var(--s) calc(var(--s) * 2)`, `border: 1px solid " +
-      "var(--line)`, `background: var(--brand)`): each longhand it lands on stores it. In any " +
-      "other, write the longhands out.",
+    "A shorthand takes one too, as a part of the value or inside one (`padding: var(--s) " +
+      "calc(var(--s) * 2)`, `border-top: 1px solid var(--line)`, `background: var(--brand)`): each " +
+      "longhand it lands on stores it. Not `border-color`, `border-width`, `outline`, `flex` or " +
+      "`font`, among others: the refusal has the longhands to write.",
     "A fallback is not stored: `var(--x, 8px)` stores `var(--x)` when `--x` exists, and `8px` " +
       "otherwise, with a `var-fallback-used` diagnostic: create the token first to use it.",
   ];

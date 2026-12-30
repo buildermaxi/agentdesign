@@ -122,10 +122,13 @@ describe("compactStyles", () => {
       "column-gap: var(--gutter); row-gap: var(--space)",
     );
     expect(compact("border: 1px solid var(--line)")).toBe("border: 1px solid var(--line)");
+    expect(compact("border-bottom: 1px solid var(--line)")).toBe(
+      "border-bottom: 1px solid var(--line)",
+    );
     expect(compact("background: var(--brand)")).toBe("background: var(--brand)");
     // No `var()` is accepted in these, so none is written.
     for (const text of [
-      "border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--line)",
+      "outline-width: 1px; outline-style: solid; outline-color: var(--line)",
       "flex-grow: var(--grow); flex-shrink: 1; flex-basis: 0%",
     ]) {
       expect(read(text)).toEqual(compactStyles(read(text), TOKENS));
