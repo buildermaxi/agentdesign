@@ -97,16 +97,23 @@ async function serviceHost(
   /** The files whose close was refused once: the next one discards their last changes. */
   const warned = new Set<string>();
 
-  async function show(path: string): Promise<void> {
-    const looked = await workspace.view(path);
+  /** The tab of the file, made behind what the window shows if there is none. */
+  async function tabOf(path: string): Promise<DocumentView> {
+    const there = tabs.get(service.at(path)?.documentId ?? "");
+    if (there !== undefined) return there;
+    const looked = await workspace.view(path, { focus: false });
     if (!looked.ok) throw new Error(looked.message);
-    const id = looked.view.document?.documentId ?? "";
-    tabs.get(id)?.close();
-    tabs.set(id, looked.view);
+    tabs.set(looked.view.document?.documentId ?? "", looked.view);
+    return looked.view;
   }
-  async function shown<R extends FileResult | CreatedFileResult>(result: Promise<R>): Promise<R> {
+  async function goTo(path: string): Promise<void> {
+    const tab = await tabOf(path);
+    for (const other of tabs.values()) if (other !== tab) other.focus(false);
+    tab.focus();
+  }
+  async function behind<R extends FileResult | CreatedFileResult>(result: Promise<R>): Promise<R> {
     const answer = await result;
-    if (answer.ok) await show(answer.path);
+    if (answer.ok) await tabOf(answer.path);
     return answer;
   }
   function opened(path: string) {
@@ -122,9 +129,9 @@ async function serviceHost(
       assets: images.store,
       app: {
         version: app.version,
-        open: (path) => shown(app.open(path)),
-        create: (path) => shown(app.create(path)),
-        createNew: (name) => shown(app.createNew(name)),
+        open: (path) => behind(app.open(path)),
+        create: (path) => behind(app.create(path)),
+        createNew: (name) => behind(app.createNew(name)),
         files: () => app.files(),
       },
     },
@@ -156,6 +163,7 @@ async function serviceHost(
     save: async (path) => (await opened(path).save()).ok,
     requestReached: (path, request) => requestReached(opened(path).host, request),
     human: {
+      goTo,
       run: (path, command, input) => opened(path).human.execute(command, input),
       undo: async (path) => step(await opened(path).human.undo()),
       redo: async (path) => step(await opened(path).human.redo()),
@@ -190,7 +198,7 @@ async function serviceHost(
           chooseDestination: async () => null,
         });
         if (!opening.ok) throw new Error(opening.message);
-        await show(opening.path);
+        await goTo(opening.path);
         return opening.path;
       },
     },

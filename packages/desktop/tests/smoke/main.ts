@@ -70,6 +70,7 @@ import {
   waitForCamera,
   writeDocument,
 } from "./harness.ts";
+import { backgroundChecks } from "./background.ts";
 import { browserChecks } from "./browser.ts";
 import { agentsChecks, agentsOffChecks } from "./agents.ts";
 import { appearanceChecks } from "./appearance.ts";
@@ -1071,6 +1072,7 @@ async function run(): Promise<void> {
     await group("mcp", () => mcpChecks(running, folder));
     await group("comments", () => commentChecks(running, folder));
     await group("tabs", () => tabChecks(running, folder));
+    await group("background", () => backgroundChecks(running, folder));
     await group("agents", () => agentsChecks(running, folder));
     await group("files", () => fileChecks(running, folder));
 

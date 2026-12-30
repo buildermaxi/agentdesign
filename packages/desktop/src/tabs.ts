@@ -50,8 +50,16 @@ export type TabsDeps<P> = {
    * it did, or will not.
    */
   prepare(): () => void;
-  /** Makes the page of a new tab. `onState`: what the page says since. */
-  createPage(id: number, path: string, onState: (state: TabState) => void): TabPage<P>;
+  /**
+   * Makes the page of a new tab. `behind`: it does not show next. `onState`: what the page says
+   * since.
+   */
+  createPage(
+    id: number,
+    path: string,
+    behind: boolean,
+    onState: (state: TabState) => void,
+  ): TabPage<P>;
   /** Opens a file on the server. Never throws. */
   open(path: string): Promise<{ ok: true; document: HostDocument } | Failure>;
   /** Creates an untitled file there and opens it. Never throws. */
@@ -90,8 +98,11 @@ export type Tabs<P = unknown> = {
   open(path: string): Promise<boolean>;
   /** New (#168): an untitled file, opened. */
   create(): Promise<boolean>;
-  /** Shows a document that the server has open: an agent opened it. */
-  show(document: HostDocument): Promise<void>;
+  /**
+   * An agent opened the document on the server: it gets a last tab behind what the window shows, unless
+   * it has one. What shows is the person's to change (#94).
+   */
+  agentOpened(document: HostDocument): Promise<void>;
   /** The server closed the document by itself: so does its tab, and the user is told why. */
   closed(document: HostDocument, message: string): void;
   /** Opens every document again on a server that was just started: the tabs stay. */
@@ -194,9 +205,9 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     entry.view.destroy();
   }
 
-  function add({ id: document, path }: HostDocument): void {
+  function add({ id: document, path }: HostDocument, behind: boolean): Entry {
     const id = ++lastId;
-    const view = deps.createPage(id, path, (state) => {
+    const view = deps.createPage(id, path, behind, (state) => {
       if (!isOpen(entry)) return;
       // Changed since the user was told what the page would lose: the same again is news.
       if (state.unsaved && !entry.unsaved && entry.warned?.change === null) forget(entry);
@@ -219,7 +230,7 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
       serverHolds: 0,
     };
     entries = [...entries, entry];
-    show(entry);
+    return entry;
   }
 
   function forget(entry: Entry): void {
@@ -243,16 +254,9 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     letGo(entry);
   }
 
-  /** The tab of `document` shows, made if there is none. False: there can be no more. */
-  function showDocument(document: HostDocument): boolean {
-    const there = tabOf(document);
-    if (there !== undefined) {
-      show(there);
-      return true;
-    }
-    if (entries.length >= MAX_TABS) return false;
-    add(document);
-    return true;
+  /** The tab of `document`, made last in the bar if there is none. `null`: there can be no more. */
+  function tabFor(document: HostDocument, behind: boolean): Entry | null {
+    return tabOf(document) ?? (entries.length >= MAX_TABS ? null : add(document, behind));
   }
 
   async function opened(ask: TabsDeps<P>["create"], path?: string): Promise<boolean> {
@@ -282,7 +286,11 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     const closing = tabOf(found.document)?.closing ?? null;
     // Closed by the person just before: once it is, it opens again.
     if (closing !== null && (await closing)) return askedFor(ask);
-    if (showDocument(found.document)) return true;
+    const entry = tabFor(found.document, false);
+    if (entry !== null) {
+      show(entry);
+      return true;
+    }
     deps.report(
       `${MAX_TABS} documents are open, the most there can be: close one first to open ` +
         `${basename(found.document.path)}.`,
@@ -401,16 +409,16 @@ export function createTabs<P>(deps: TabsDeps<P>): Tabs<P> {
     },
     open: (path) => opened(() => deps.open(path), path),
     create: () => opened(deps.create),
-    async show(document) {
+    async agentOpened(document) {
       const closed = tabOf(document)?.closing ?? null;
       if (closed !== null && (await closed)) return;
       const server = serversLeft;
       await leaving;
-      if (!gone && server === serversLeft && !showDocument(document)) {
-        deps.report(
-          `An agent opened ${basename(document.path)}, which has no tab: ${MAX_TABS} are open.`,
-        );
-      }
+      if (gone || server !== serversLeft || tabOf(document) !== undefined) return;
+      if (tabFor(document, true) !== null) return deps.onChange();
+      deps.report(
+        `An agent opened ${basename(document.path)}, which has no tab: ${MAX_TABS} are open.`,
+      );
     },
     closed(document, message) {
       const entry = tabOf(document);

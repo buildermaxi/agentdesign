@@ -14,7 +14,7 @@ const WRITING = [
   "Always read the `diagnostics` a write returns: what the document does not support is listed there, never silently dropped. Fix it or tell the user.",
   "Check each section before the next: screenshot it and look at the image, then run lint, and fix what they show with small writes, never by starting over.",
   "To explore several directions, copy an artboard with create_variants, change each copy, compare them in one screenshot, then delete the ones not kept with delete_nodes.",
-  "Several files may be open: pass `file`, the path open_file or create_file returned, to every call about a document. list_files finds the file the user names.",
+  "Several files may be open, and yours open behind the one the user looks at: pass `file`, the path open_file or create_file returned, to every call about a document. list_files finds the file the user names.",
   "Before a set of writes, call start_working_on_nodes, so the user sees where you work, and finish_working_on_nodes when you are done.",
   "The user can undo every write. undo_my_changes takes back yours and no one else's: all of them, or those after a checkpoint you set. begin_transaction prepares several writes, to apply as one step or drop.",
   "The user asks for changes with comments pinned to nodes: get_comments reads them, claim_comment shows you work on one. wait_for_changes waits for the user, instead of polling.",

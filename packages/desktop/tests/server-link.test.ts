@@ -27,7 +27,7 @@ const native: NativeSide = {
   },
   shrink: async (png) => png,
   trash: async () => undefined,
-  show: async () => undefined,
+  agentOpened: async () => undefined,
   settle: async () => null,
   resume: () => undefined,
   closed: () => undefined,

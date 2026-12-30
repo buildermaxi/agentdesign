@@ -80,8 +80,11 @@ export type NativeSide = {
   /** A card's thumbnail, from a captured artboard. `null` for bytes that are no image. */
   shrink(png: Uint8Array): Promise<Uint8Array | null>;
   trash(path: string): Promise<void>;
-  /** An agent opened the document: its tab shows. Resolves once it does. */
-  show(document: HostDocument): Promise<void>;
+  /**
+   * An agent opened the document: it gets a tab, behind what the window shows. Resolves once it has
+   * it.
+   */
+  agentOpened(document: HostDocument): Promise<void>;
   /**
    * The document is about to close here: ends what the person is doing in its page, which is held
    * until `resume` or `closed`. Gives why something of it would be lost, or `null`.
@@ -254,14 +257,16 @@ export async function startAppHost(
     },
   });
 
-  /** What an agent opened or created: it has its path, and the person sees it. */
+  /** What an agent opened or created: it has its path, and the person sees its tab. */
   async function toldAgent<R extends FileResult>(result: Promise<R>): Promise<R> {
     const answer = await result;
     const document = answer.ok ? service.at(answer.path) : undefined;
     if (document === undefined) return answer;
     document.tellPath();
     projects.opened(document.path);
-    await native.show(describe(document));
+    // Home may be in front, and stays there: it lists the file.
+    routes.changed("files");
+    await native.agentOpened(describe(document));
     return answer;
   }
   /** An agent lists the files: those open among them. */

@@ -31,7 +31,7 @@ let base: string;
 let designs: string;
 let host: AppHost;
 let client: HostClient;
-let shown: HostDocument[];
+let openedByAgents: HostDocument[];
 let closed: string[];
 let trashed: string[];
 let said: string[];
@@ -60,9 +60,8 @@ const native: NativeSide = {
     trashed.push(path);
     await fs.rm(path);
   },
-  async show(document) {
-    shown.push(document);
-    host.shown(document.id);
+  async agentOpened(document) {
+    openedByAgents.push(document);
   },
   async settle({ path }) {
     page.asked.push(`settle ${path}`);
@@ -95,7 +94,7 @@ beforeEach(async () => {
   base = await fs.realpath(await fs.mkdtemp(join(tmpdir(), "opendesign-app-host-")));
   designs = join(base, "designs");
   await fs.mkdir(designs);
-  [shown, closed, trashed, said] = [[], [], [], []];
+  [openedByAgents, closed, trashed, said] = [[], [], [], []];
   page = { lost: null, asked: [] };
   await start();
 });
@@ -267,7 +266,7 @@ describe("what a person does to files", () => {
   test("a rename keeps the document, and its former path for the agent told of it", async () => {
     const bot = await agent();
     await call(bot, "open_file", { path: await put("a") });
-    const { id } = shown[0] as HostDocument;
+    const { id } = openedByAgents[0] as HostDocument;
     expect(await client.act("rename", { document: id, name: "b" })).toEqual({ ok: true });
     await call(bot, "create_page", { name: "Second", file: file("a") });
     expect(await client.act("save", { document: id })).toEqual({ ok: true, path: file("b") });
@@ -365,7 +364,7 @@ describe("what a person does to files", () => {
     const board = async (name: string) =>
       (await call(bot, "create_artboard", { pageId, name, ...size, file: path })).nodeId as string;
     const nodes = [await board("A"), await board("B")];
-    const { id } = shown[0] as HostDocument;
+    const { id } = openedByAgents[0] as HostDocument;
     const asked = { document: id, names: [], scale: 1, mode: "default", replace: false };
     const to = join(base, "out", "a.pdf");
     const pdf = { ...asked, nodes, to, format: "pdf" };
@@ -411,7 +410,7 @@ describe("what a person does to files", () => {
     const out = join(base, "out");
     await fs.mkdir(out);
     await fs.writeFile(join(out, "A.png"), "theirs");
-    const { id } = shown[0] as HostDocument;
+    const { id } = openedByAgents[0] as HostDocument;
     const names = ["A.png", "B.png", "A.png"];
     const same = { document: id, names, scale: 1, mode: "default", replace: false };
     const asked = { ...same, nodes, to: out, format: "png" };
@@ -472,14 +471,54 @@ describe("what an agent does", () => {
     );
   });
 
-  test("a file it opens shows, and is the active one", async () => {
-    const path = await put("a");
+  test("a file it opens leaves the one in front, which is the active one", async () => {
+    const [mine, path] = [await put("mine"), await put("a")];
+    const { id } = await open(mine);
+    host.shown(id);
     const bot = await agent();
     await call(bot, "open_file", { path });
-    expect(shown.map((one) => one.path)).toEqual([path]);
-    expect(await call(bot, "get_document_info")).toMatchObject({ document: { path } });
+    expect(openedByAgents.map((one) => one.path)).toEqual([path]);
+    // Without `file`, it is the one the person looks at: the agent names its own.
+    expect(await call(bot, "get_document_info")).toMatchObject({ document: { path: mine } });
+    expect(await call(bot, "get_selection")).toMatchObject({ file: mine });
+    expect(await call(bot, "get_document_info", { file: path })).toMatchObject({
+      document: { path },
+      tabs: [
+        { path: mine, active: true },
+        { path, active: false },
+      ],
+    });
+    // With Home in front, none is active.
     host.shown(null);
-    expect(await call(bot, "get_document_info")).toMatchObject({ tabs: [{ active: false }] });
+    expect(await call(bot, "get_document_info")).toMatchObject({
+      document: null,
+      tabs: [{ active: false }, { active: false }],
+    });
+  });
+
+  test("a file it creates or opens is told to Home, which may be in front", async () => {
+    const changed: HostList[] = [];
+    const stop = client.listen(
+      (list) => changed.push(list),
+      () => undefined,
+    );
+    const bot = await agent();
+    // The stream is open once it says something: asked again until then.
+    await until(async () => {
+      await call(bot, "get_document_info");
+      return changed.includes("agents");
+    });
+    expect(changed).not.toContain("files");
+    const { path } = await call(bot, "create_file", { path: file("a") });
+    await until(() => changed.includes("files"));
+    const listed = (await client.list("files")) as { projects: { path: string }[] };
+    expect(listed.projects.map((one) => one.path)).toContain(path as string);
+    changed.length = 0;
+    const elsewhere = join(base, "elsewhere.opendesign");
+    await fs.copyFile(path as string, elsewhere);
+    await call(bot, "open_file", { path: elsewhere });
+    await until(() => changed.includes("files"));
+    stop();
   });
 
   test("its calls are told, and in whose lists something changed", async () => {
