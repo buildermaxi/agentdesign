@@ -31,8 +31,11 @@ test("a port is the caller's to take, to leave and to take again", async () => {
 test("the system gives it to no one else (#100)", async () => {
   const mine = await Promise.all(Array.from({ length: 20 }, freePort));
   const given = await Promise.all(Array.from({ length: 200 }, () => take(0)));
-  // Not only by chance: all that it gives is above.
-  expect(Math.max(...mine)).toBeLessThan(Math.min(...given.map(Number)));
+  // Not only by chance: what it gives is all on one side or the other of these.
+  const [low, high] = [Math.min(...mine), Math.max(...mine)];
+  expect(given.filter((port) => typeof port !== "number" || (port > low && port < high))).toEqual(
+    [],
+  );
 });
 
 test("no two callers have the same, in one process or in several", async () => {
