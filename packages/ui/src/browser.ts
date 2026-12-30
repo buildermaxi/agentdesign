@@ -569,6 +569,9 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   const sharingActions = {
     edit: () => active?.following.actions.edit(),
     again: (n: number) => active?.following.actions.again(n),
+    keep: (n: number, how: "mine" | "both") => active?.following.actions.keep(n, how),
+    keepTheirs: (n: number) => active?.following.actions.keepTheirs(n),
+    showOverlap: () => active?.following.actions.showOverlap(),
     discardField: (id: number) => active?.following.actions.discardField(id),
     discard: (ns: readonly number[]) => active?.following.actions.discard(ns),
     copy: (text: string) => copyText(view, text),

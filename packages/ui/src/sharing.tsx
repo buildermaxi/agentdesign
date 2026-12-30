@@ -1,8 +1,10 @@
 /** @jsxImportSource preact */
-import type { SyncDraft, SyncOutcomeReason } from "@opendesign/core";
+import type { Document, SyncDraft, SyncOutcomeReason } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
 import { Button } from "./controls.tsx";
 import type { PendingField } from "./drafts.ts";
+import { type OverlapActions, OverlapChoice } from "./overlap-choice.tsx";
+import { draftTexts, type OverlapShown, overlapText } from "./overlap-words.ts";
 
 export type FieldDraft = PendingField & { id: number; target: string };
 
@@ -22,9 +24,13 @@ export type Sharing = {
   live: boolean;
   /** Why the first one could not be made again just now. */
   problem: string | null;
+  /** The first one, when someone else changed the same thing: `null` otherwise. */
+  overlap: (OverlapShown & { doc: Document }) | null;
 };
 
-export type SharingActions = {
+export type SharingActions = OverlapActions & {
+  /** Goes to the layer both changed, where the choice is. */
+  showOverlap(): void;
   edit(): void;
   again(n: number): void;
   discard(ns: readonly number[]): void;
@@ -47,14 +53,21 @@ const WHY: Readonly<Partial<Record<SyncOutcomeReason, string>>> = {
 };
 
 export function SharingBar(props: { sharing: ReadonlySignal<Sharing>; actions: SharingActions }) {
-  const { editor, drafts, fields, live, problem } = props.sharing.value;
+  const { editor, drafts, fields, live, problem, overlap } = props.sharing.value;
   const { actions } = props;
   const [draft] = drafts;
   const [field] = fields;
   const text = draft === undefined ? "" : draftTexts(draft).join("\n");
   return (
     // Always there: a reader hears only of what changes in a region it knows.
-    <div class="od-sharing" role="status">
+    <div
+      class="od-sharing"
+      role="status"
+      onKeyDown={(event) => {
+        // On one of its buttons, Enter is not the canvas's, which would edit the text selected there.
+        if (!event.ctrlKey && !event.metaKey) event.stopPropagation();
+      }}
+    >
       {editor === null ? null : (
         <div class="od-sharing-row">
           <span class="od-sharing-text">
@@ -78,7 +91,27 @@ export function SharingBar(props: { sharing: ReadonlySignal<Sharing>; actions: S
           <Button onClick={() => actions.discardField(field.id)}>Discard</Button>
         </div>
       )}
-      {draft === undefined ? null : (
+      {draft === undefined ? null : overlap !== null ? (
+        <div class="od-sharing-row">
+          {overlap.isAtLayer ? (
+            <span class="od-sharing-text">{overlapText(overlap.doc, overlap)}</span>
+          ) : (
+            <OverlapChoice
+              doc={overlap.doc}
+              of={overlap}
+              actions={actions}
+              disabled={overlap.disabled}
+              problem={overlap.problem}
+            />
+          )}
+          {drafts.length === 1 ? null : <span class="od-sharing-count">1 of {drafts.length}</span>}
+          {text === "" ? null : <Button onClick={() => actions.copy(text)}>Copy my text</Button>}
+          {overlap.isAtLayer ? <Button onClick={actions.showOverlap}>Show both</Button> : null}
+          {drafts.length === 1 ? null : (
+            <Button onClick={() => actions.discard(drafts.map(({ n }) => n))}>Discard all</Button>
+          )}
+        </div>
+      ) : (
         <div class="od-sharing-row">
           <span class="od-sharing-text">
             {WHY[draft.refusal.reason] ??
@@ -101,18 +134,4 @@ export function SharingBar(props: { sharing: ReadonlySignal<Sharing>; actions: S
       )}
     </div>
   );
-}
-
-/** What was written in a draft, the last of each text: the one thing that is long to make again. */
-export function draftTexts({ operation }: SyncDraft): string[] {
-  const commands = operation.kind === "edit" ? operation.commands : [operation];
-  const texts = new Map<unknown, string>();
-  for (const { name, input } of commands) {
-    if (typeof input !== "object" || input === null) continue;
-    const { nodeId, text } = input as { nodeId?: unknown; text?: unknown };
-    if (typeof text !== "string") continue;
-    // A comment is on a node, whose own text it is not.
-    texts.set(name === "setText" ? nodeId : {}, text);
-  }
-  return [...texts.values()].filter((text) => text.trim() !== "");
 }

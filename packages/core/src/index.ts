@@ -579,6 +579,7 @@ export {
   type SyncTransport,
   type SyncWork,
 } from "./sync-client.ts";
+export type { Overlap } from "./draft-overlap.ts";
 export {
   createSharedDocument,
   type SharedClientOptions,

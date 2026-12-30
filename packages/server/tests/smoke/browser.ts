@@ -783,13 +783,57 @@ test("a link cut around a commit makes it once; a text someone else changed is k
   await page.keyboard.press("Escape");
   await call("set_text", { nodeId: first, text: "The agent's" });
   network.restore();
-  await sharing(page).getByText("Someone else changed the same thing first").waitFor();
+  await sharing(page).getByText("both changed “The agent's”").waitFor();
   await layer(page, "The agent's").last().waitFor();
-  expect(await sharing(page).textContent()).toContain("The person's");
+  const choice = page.locator(".od-layer-card");
+  await choice.waitFor();
+  expect(await choice.textContent()).toContain("The person's");
   await page.waitForTimeout(500);
   expect(await saved()).not.toContain("The person's");
-  await button(page, "Make it again").click();
+  // Right under the text both changed, wherever the camera takes it.
+  const isUnder = async () => {
+    const [text, card] = [
+      await layer(page, "The agent's").last().boundingBox(),
+      await choice.boundingBox(),
+    ];
+    return text !== null && card !== null && Math.abs(card.y - text.y - text.height - 10) <= 1;
+  };
+  await until(isUnder);
+  await page.mouse.move(700, 300);
+  await page.mouse.wheel(0, 40);
+  await until(isUnder);
+  await button(page, "Show both").press("Enter");
+  await page.keyboard.press("Enter");
   await until(savedOnce("The person's"));
+  expect(await page.locator(".od-sharing-row").count()).toBe(0);
+  expect(await choice.isVisible()).toBe(false);
+  // One change of theirs, which one undo takes back.
+  await page.keyboard.press("Control+z");
+  await until(savedOnce("The agent's"));
+}, 60_000);
+
+test("a text changed on a board an agent deleted meanwhile: kept, it comes back with the board", async () => {
+  const { board } = await design("card", words("Hello"));
+  const network = await farAway();
+  const page = await visit(`#${encodeURIComponent(file("card"))}`);
+  await layer(page, "Hello").last().waitFor();
+  network.cut();
+  await page.getByText("The link to the server is down").waitFor();
+  await pick(page, "Hello");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.type("Mine");
+  await page.keyboard.press("Escape");
+  await call("delete_nodes", { nodeIds: [board] });
+  network.restore();
+  await sharing(page)
+    .getByText("deleted “card board”, with “Hello” in it, which you changed.")
+    .waitFor();
+  expect(await layer(page, "Hello").count()).toBe(0);
+  await sharing(page).getByRole("button", { name: "Keep mine" }).click();
+  await until(savedOnce("Mine"));
+  await layer(page, "Mine").last().waitFor();
+  expect(await saved()).toContain('"card board"');
   expect(await page.locator(".od-sharing-row").count()).toBe(0);
 }, 60_000);
 

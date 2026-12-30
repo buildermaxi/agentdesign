@@ -621,6 +621,171 @@ describe("what agents did while the person was away", () => {
     expect(p.following().shared.client.drafts).toHaveLength(1);
     await p.press("Dismiss");
     expect(p.following().shared.client.drafts).toHaveLength(1);
-    expect(p.container.querySelector(".od-sharing")?.textContent).toContain("was not made");
+    expect(bar(p)).toContain("You and claude both changed “Cart”.");
+    expect(choice(p)).toContain("nameYoursMineclaudeCart");
   }, 60_000);
+});
+
+const bar = (p: { container: HTMLElement }) =>
+  p.container.querySelector(".od-sharing")?.textContent;
+const choice = (p: { container: HTMLElement }) =>
+  p.container.querySelector(".od-layer-card")?.textContent;
+
+/** A title both changed: the person's is kept aside, the agent's is in the design. */
+async function bothChanged(own: string, then?: (p: Awaited<ReturnType<typeof opened>>) => void) {
+  const p = await opened();
+  const { nodeId } = p.agentDoes("createNode", {
+    parent: p.artboard,
+    type: "Text",
+    tag: "p",
+    text: "Title",
+  });
+  await p.pass();
+  p.agentDoes("setText", { nodeId, text: "Agent" });
+  p.following().shared.execute("setText", { nodeId, text: own }, { time: 0 });
+  then?.(p);
+  await p.pass(200);
+  const texts = () =>
+    Object.values(p.host.session.document.nodes).flatMap((node) =>
+      node.type === "Text" ? [node.text] : [],
+    );
+  return { ...p, title: nodeId!, texts };
+}
+
+describe("what the person and an agent both changed", () => {
+  test("shows both at the layer, moving nothing, and keeps the one that is chosen", async () => {
+    const p = await bothChanged("Mine");
+    expect(p.texts()).toEqual(["Agent"]);
+    expect(bar(p)).toContain("You and claude both changed “Agent”.");
+    expect(choice(p)).toBe(
+      "You and claude both changed “Agent”.YoursMineclaudeAgentKeep mineKeep the agent’sKeep both",
+    );
+    expect(p.renderer.viewState()?.selection).toEqual([]);
+    // The bar leads there, with the keys on the choice.
+    await p.press("Show both", ".od-sharing");
+    expect(p.renderer.viewState()?.selection).toEqual([p.title]);
+    expect(p.container.ownerDocument.activeElement?.textContent).toBe("Keep mine");
+    await p.press("Keep mine", ".od-layer-card");
+    await p.pass();
+    expect(p.texts()).toEqual(["Mine"]);
+    expect(choice(p)).toBe("");
+    expect(bar(p)).toBe("");
+    expect(p.container.ownerDocument.activeElement?.classList).toContain("od-canvas");
+    p.renderer.history("undo");
+    await p.pass();
+    expect(p.texts()).toEqual(["Agent"]);
+  });
+
+  test("the agent’s is kept by writing nothing, and both by a copy", async () => {
+    const theirs = await bothChanged("Mine");
+    const { revision } = theirs.host;
+    await theirs.press("Keep the agent’s", ".od-layer-card");
+    await theirs.pass();
+    expect(theirs.texts()).toEqual(["Agent"]);
+    expect(theirs.host.revision).toBe(revision);
+    expect(bar(theirs)).toBe("");
+
+    const p = await bothChanged("Mine");
+    await p.press("Keep both", ".od-layer-card");
+    await p.pass();
+    expect(p.texts()).toEqual(["Agent", "Mine"]);
+  });
+
+  test("follows the design as it goes on: what is shown is what is there now", async () => {
+    const p = await bothChanged("Mine");
+    p.agentDoes("setText", { nodeId: p.title, text: "Agent, later" });
+    await p.pass();
+    expect(choice(p)).toContain("YoursMineclaudeAgent, later");
+    // The agent writes the same: there is nothing left to choose.
+    p.agentDoes("setText", { nodeId: p.title, text: "Mine" });
+    await p.pass();
+    expect(choice(p)).toBe("");
+    expect(bar(p)).toBe("");
+    expect(p.following().shared.client.drafts).toEqual([]);
+  });
+
+  test("is not settled by what they are typing, which they may take back", async () => {
+    const p = await bothChanged("Mine");
+    const { shared } = p.following();
+    p.link.drop();
+    await p.pass(50);
+    shared.beginGesture({ time: 0 });
+    shared.execute("setText", { nodeId: p.title, text: "Mine" }, { time: 0 });
+    p.link.restore();
+    p.deliver({ type: "document", path: PATH });
+    await p.pass(200);
+    expect(shared.client.current).toBe(true);
+    expect(shared.client.drafts).toHaveLength(1);
+    shared.undo();
+    await p.pass();
+    p.agentDoes("setNodeProps", { nodeIds: [p.artboard], name: "Later" });
+    await p.pass(200);
+    expect(p.texts()).toEqual(["Agent"]);
+    expect(shared.client.drafts).toHaveLength(1);
+    expect(choice(p)).toContain("YoursMineclaudeAgent");
+  });
+
+  test("is settled once the server has what they made by themselves", async () => {
+    const p = await bothChanged("Mine");
+    const { shared } = p.following();
+    shared.beginGesture({ time: 0 });
+    shared.execute("setText", { nodeId: p.title, text: "Mine" }, { time: 0 });
+    shared.commitGesture();
+    await p.pass(200);
+    expect(p.texts()).toEqual(["Mine"]);
+    expect(shared.client.drafts).toEqual([]);
+    expect(choice(p)).toBe("");
+    expect(bar(p)).toBe("");
+  });
+
+  test("waits for a field that is refused, as a review does", async () => {
+    const p = await bothChanged("Mine");
+    const field = typeIn(p, "Page name", "");
+    const { selection } = p.renderer.viewState()!;
+    await p.press("Show both", ".od-sharing");
+    expect(p.renderer.viewState()?.selection).toEqual(selection);
+    expect(field.isConnected).toBe(true);
+    expect(p.container.textContent).toContain("Correct this first");
+    expect(choice(p)).toContain("YoursMine");
+  });
+
+  test("of a deleted layer can still be brought back once their access is had again", async () => {
+    const p = await bothChanged("Mine", (at) =>
+      at.agentDoes("deleteNodes", { nodeIds: [at.artboard] }),
+    );
+    const text = JSON.stringify({ type: "refused", reason: "access-ended", message: "It ended." });
+    p.deliver({ type: "link-text", link: 1, text });
+    await p.pass(100);
+    p.deliver({ type: "document", path: PATH });
+    await p.pass(300);
+    expect(bar(p)).toContain("claude deleted “A”, with “Agent” in it, which you changed.");
+    await p.press("Keep mine", ".od-sharing");
+    await p.pass(100);
+    expect(p.texts()).toEqual(["Mine"]);
+  });
+
+  test("of a layer the agent deleted, is chosen in the bar, and brought back", async () => {
+    const p = await bothChanged("Mine", (at) =>
+      at.agentDoes("deleteNodes", { nodeIds: [at.artboard] }),
+    );
+    expect(choice(p)).toBe("");
+    expect(bar(p)).toContain("claude deleted “A”, with “Agent” in it, which you changed.");
+    expect(bar(p)).toContain("YoursMineclaudeDeleted");
+    expect(p.texts()).toEqual([]);
+    await p.press("Keep mine", ".od-sharing");
+    await p.pass();
+    expect(p.texts()).toEqual(["Mine"]);
+    expect(bar(p)).toBe("");
+  });
+
+  test("of a layer that is hidden, is chosen in the bar once it cannot be shown", async () => {
+    const p = await bothChanged("Mine", (at) =>
+      at.agentDoes("setNodeProps", { nodeIds: [at.artboard], hidden: true }),
+    );
+    expect(bar(p)).toContain("Show both");
+    await p.press("Show both", ".od-sharing");
+    expect(bar(p)).toContain("YoursMineclaudeAgent");
+    await p.press("Keep the agent’s", ".od-sharing");
+    expect(bar(p)).toBe("");
+  });
 });

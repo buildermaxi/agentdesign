@@ -288,6 +288,9 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
       actions: {
         edit: () => following?.actions.edit(),
         again: (n) => following?.actions.again(n),
+        keep: (n, how) => following?.actions.keep(n, how),
+        keepTheirs: (n) => following?.actions.keepTheirs(n),
+        showOverlap: () => following?.actions.showOverlap(),
         discardField: (id) => following?.actions.discardField(id),
         discard: (ns) => following?.actions.discard(ns),
         copy: (text) => copyText(view, text),

@@ -1012,6 +1012,29 @@ describe("a design the page may change", () => {
     expect(link.asks).toEqual(["take-over", "deleteNodes"]);
   });
 
+  test("gives the choice back with the right to edit", async () => {
+    const { v, link } = await edited();
+    const commands = [
+      {
+        name: "setText",
+        input: { nodeId: v.designs.card!.text, text: "Mine" },
+        copied: [],
+        created: [],
+      },
+    ];
+    const keep = () =>
+      [...v.query(".od-layer-card")!.querySelectorAll("button")].find(
+        ({ textContent }) => textContent === "Keep mine",
+      )!;
+    link.edits("other");
+    link.client.setAside(1, { kind: "edit", ids: "abcdef1", entry: "gesture", commands }, conflict);
+    await settle();
+    expect(keep().disabled).toBe(true);
+    link.edits("self");
+    await settle();
+    expect(keep().disabled).toBe(false);
+  });
+
   test("keeps what the server did not take, until the person makes it again or drops it", async () => {
     const { v, link } = await edited();
     const { text } = v.designs.card!;
@@ -1035,8 +1058,9 @@ describe("a design the page may change", () => {
     draft(2, "gone");
     draft(3, "gone");
     await settle();
-    expect(row(v)).toContain("Someone else changed the same thing first");
-    expect(row(v)).toContain("Typed");
+    expect(row(v)).toContain("You and someone else both changed “Hello”.");
+    const choice = () => v.query(".od-layer-card")?.textContent;
+    expect(choice()).toContain("“Hello”.YoursTypedNowHelloKeep mine");
     expect(row(v)).toContain("1 of 3");
     expect(leaves()).toBe(false);
     // Not on another tab, and still there on the way back.
@@ -1051,13 +1075,16 @@ describe("a design the page may change", () => {
     expect(button(v, "Make it again")!.disabled).toBe(true);
     link.become({ state: "live" });
     await settle();
-    expect(button(v, "Make it again")!.disabled).toBe(false);
-
-    button(v, "Make it again")!.click();
+    expect(button(v, "Make it again")).toBeUndefined();
+    [...v.query(".od-layer-card")!.querySelectorAll("button")]
+      .find(({ textContent }) => textContent === "Keep mine")!
+      .click();
     await settle();
     expect(v.texts()).toEqual(["Typed"]);
     expect(link.asks).toEqual(["setText,setText"]);
     expect(row(v)).toContain("1 of 2");
+    // What it was on was never there: there is nothing to show beside it.
+    expect(choice()).toBe("");
     button(v, "Make it again")!.click();
     await settle();
     expect(row(v)).toContain("It could not be made again");
