@@ -28,6 +28,7 @@ import {
 import { click, key, type Modifier, typeText } from "./input.ts";
 import { connect, output } from "./mcp.ts";
 import { focusRefused } from "./front.ts";
+import { killRenderer } from "./kill-renderer.ts";
 import { NODE_RECTS, TAB_BAR } from "./scripts.ts";
 
 /** The platform modifier: ⌘ on a Mac, Ctrl elsewhere. It selects the deepest node. */
@@ -65,6 +66,16 @@ const board = (name: string) =>
   `<div style="width: 200px; height: 150px; background-color: #3b82f6"><p>${name}</p></div>`;
 
 type Bar = { tabs: { name: string | null; active: boolean; agents: string | null }[] };
+
+/** Kills the page `contents`, and waits until it is loaded again. */
+async function crashPage(contents: WebContents): Promise<void> {
+  const killed = contents.getOSProcessId();
+  killRenderer(contents);
+  await waitFor("the page to be loaded again", async () => {
+    const pid = contents.getOSProcessId();
+    return pid > 0 && pid !== killed && !contents.isLoading() ? true : undefined;
+  });
+}
 
 export async function backgroundChecks(running: RunningApp, folder: string): Promise<void> {
   const { tabs, server, window } = running;
@@ -342,6 +353,96 @@ export async function backgroundChecks(running: RunningApp, folder: string): Pro
         });
         /* oxlint-enable no-await-in-loop */
       }
+      assert(await closeAll(running), "close was refused");
+    });
+
+    /** `crashPage` for the page of `tab`, until it shows its document. */
+    const crash = async (tab: DrivenTab) => {
+      await crashPage(tab.page.contents);
+      await running.agree(tab);
+    };
+
+    await check("a design behind that crashes comes back with no key taken (#104)", async () => {
+      assert(await openFile(running, at("theirs")), "open failed");
+      const behind = await tabOf("theirs");
+      const state = async () => [
+        await behind.page.contents.executeJavaScript(`document.visibilityState`),
+        behind.page.view.getVisible(),
+        behind.page.view.getBounds(),
+      ];
+      tabs.activate(null);
+      await click(bar, (await bar.executeJavaScript(CENTER(".od-home-search"))) as number[]);
+      await typeText(bar, "from-ho");
+      const before = await state();
+      await undisturbed(bar, () => crash(behind));
+      assertEqual(await state(), before, "the page behind Home");
+      await key(bar, "Backspace", [], 7);
+
+      assert(await tabs.open(at("mine")), "open failed");
+      const { page } = running;
+      await waitForCamera(running, "at rest");
+      const rects = (await page.executeJavaScript(NODE_RECTS)) as Record<string, number[]>;
+      const [x, y, width, height] = rects[title] as [number, number, number, number];
+      await click(page, [x + Math.min(width / 2, 12), y + height / 2], [PLATFORM]);
+      await key(page, "Enter");
+      await typeText(page, "Not");
+      await undisturbed(page, () => crash(behind));
+      // The window's own page is behind too: it takes them as it loads, and they come back to the same text.
+      const typing = await front(page);
+      await crashPage(bar);
+      await waitFor("the bar again", async () =>
+        (await readBar()).tabs.length === 2 ? true : undefined,
+      );
+      assertEqual(await front(page), typing, "what is in front, the bar loaded again");
+      await typeText(page, " lost");
+      await key(page, "Escape");
+      const after = await running.controller.host.read();
+      const node = after.ok ? after.document.nodes[title] : undefined;
+      assert(
+        node?.type === "Text" && node.text.includes("Not lost"),
+        "what was typed around the crash",
+        node,
+      );
+      // It shows and takes the keys once gone to, as any other.
+      tabs.activate(behind.id);
+      await drawn(running);
+      await waitFor("the keys in the design that crashed", async () =>
+        (await behind.page.contents.executeJavaScript(`document.hasFocus()`)) === true
+          ? true
+          : undefined,
+      );
+    });
+
+    await check("the design that shows has the keys again after its own crash", async () => {
+      assert(await openFile(running, at("mine")), "open failed");
+      const shown = await tabOf("mine");
+      const { contents, view } = shown.page;
+      const hasKeys = async () =>
+        contents.isFocused() && (await contents.executeJavaScript(`document.hasFocus()`)) === true;
+      assert((await hasKeys()) || focusRefused(), "the design has not the keys to begin with");
+      await crash(shown);
+      await drawn(running);
+      await waitFor("the keys", async () =>
+        (await hasKeys()) || focusRefused() ? true : undefined,
+      );
+      assert(view.getVisible(), "the design does not show");
+      // Unless its name is being typed in the bar.
+      menuAction("rename");
+      await waitFor("the field of the name", async () =>
+        ((await bar.executeJavaScript(HOLDS)) as { field: string }).field.includes("rename")
+          ? true
+          : undefined,
+      );
+      await typeText(bar, "Mine to na");
+      await undisturbed(bar, async () => {
+        await crash(shown);
+        await drawn(running);
+        await waitForCamera(running, "at rest");
+      });
+      await key(bar, "Escape");
+      await waitFor("the keys after the name", async () =>
+        (await hasKeys()) || focusRefused() ? true : undefined,
+      );
       assert(await closeAll(running), "close was refused");
     });
   } finally {

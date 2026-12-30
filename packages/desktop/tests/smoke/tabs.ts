@@ -501,7 +501,7 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
         assertEqual(webContents.getFocusedWebContents()?.id, running.page.id, `the keys ${what}`);
       };
       await hasKeys("on Home, once a page waits");
-      // One more view there would send Home a move of the mouse, which ends a drag of the bar.
+      // One more view there would send Home a move of the mouse, which ends a drag made of a test's events.
       const views = running.window.contentView.children;
       assert(
         !views.some((view) => view instanceof WebContentsView && view.webContents === page),
