@@ -13,6 +13,7 @@ import {
   type Timers,
 } from "@opendesign/core";
 import { signal } from "@preact/signals";
+import { onTestFinished } from "bun:test";
 import { Window } from "happy-dom";
 import { options as preactOptions } from "preact";
 import type { CommandRun, SelectedText } from "../src/editor.ts";
@@ -27,9 +28,24 @@ import type { ToolbarHost } from "../src/toolbar.tsx";
 
 export const HUMAN: Author = { kind: "human" };
 
-/** A fresh happy-dom page. Its elements are typed as the DOM's: the scene only uses the DOM API. */
+const opened = new Set<Window>();
+
+async function closePages(): Promise<void> {
+  const pages = [...opened];
+  opened.clear();
+  await Promise.all(pages.map((window) => window.happyDOM.close()));
+}
+
+/**
+ * A fresh happy-dom page, closed once its test ended: happy-dom keeps each page that is not, with all
+ * that it shows, for as long as the process lives (#130). Its elements are typed as the DOM's: the scene
+ * only uses the DOM API.
+ */
 export function page(): { window: Window; container: HTMLElement } {
   const window = new Window();
+  opened.add(window);
+  // Not a function of this page's own: Bun keeps what it is given here, and the page with it.
+  onTestFinished(closePages);
   const container = window.document.createElement("div");
   window.document.body.append(container);
   return { window, container: container as unknown as HTMLElement };

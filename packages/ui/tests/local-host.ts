@@ -23,12 +23,15 @@ import { HUMAN } from "./helpers.ts";
 /** The ID of the document shown, as its server would have it. */
 export const LOCAL_DOCUMENT = "local";
 
-/** The person never leaves the design: `away-work.test.ts` has what they missed. */
-const NO_OVERLAP = {
+/**
+ * The person never leaves the design: `away-work.test.ts` has what they missed. One for each document: a
+ * signal that they shared would keep every editor that listens to it.
+ */
+const noOverlap = () => ({
   shown: signal(null),
   keep: () => undefined,
   keepTheirs: () => undefined,
-};
+});
 
 const nobodyAway = () =>
   createAway({
@@ -240,7 +243,7 @@ export function localHost(
         generation: ++generation,
         session: handOf(session),
         away: nobodyAway(),
-        overlap: NO_OVERLAP,
+        overlap: noOverlap(),
       });
     },
     /** Asks, and gives what names the answer: an agent's change waits for the gesture going on. */
