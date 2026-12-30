@@ -37,6 +37,7 @@ import {
   type Snapshot,
   snapshot,
   waitFor,
+  killRenderer,
 } from "./harness.ts";
 
 type TreeEntry = { id: string; name: string; children?: TreeEntry[] };
@@ -162,17 +163,9 @@ async function hangRenderer(running: RunningApp): Promise<void> {
   }
 }
 
-/**
- * Kills the renderer process from outside. Not `forcefullyCrashRenderer`: that asks the renderer
- * to crash itself, and a hung one on a CI runner stayed alive long after.
- */
-function killRenderer(running: RunningApp): void {
-  process.kill(running.page.getOSProcessId(), "SIGKILL");
-}
-
 /** Kills the hung renderer, then waits for the reloaded window to have the document open again. */
 async function recover(running: RunningApp): Promise<void> {
-  killRenderer(running);
+  killRenderer(running.page);
   await openedDocument(running);
 }
 

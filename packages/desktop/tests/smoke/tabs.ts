@@ -17,6 +17,7 @@ import {
   closeAll,
   drawn,
   execute,
+  killRenderer,
   menuAction,
   openedDocument,
   waitFor,
@@ -526,11 +527,8 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
       await hasKeys("in a design opened from another");
       assert(await closeAll(running), "close was refused");
       const crashed = await ready();
-      const gone = new Promise<void>((resolve) => {
-        crashed.once("render-process-gone", () => resolve());
-      });
-      crashed.forcefullyCrashRenderer();
-      await gone;
+      killRenderer(crashed);
+      await waitFor("the page to crash", async () => (crashed.isCrashed() ? true : undefined));
       await hasKeys("on Home, once that page crashed");
       assert(await tabs.open(paths[0] as string), "open failed");
       assert(tabs.active?.page.contents.id !== crashed.id, "the tab has the page that crashed");
