@@ -203,6 +203,7 @@ const CLONE_ATTRIBUTE = "node";
 /** The other attributes `CLONE_TAG` reads: overrides of the copy's root. */
 const CLONE_OVERRIDES: ReadonlySet<string> = new Set(["style", "data-od-name"]);
 
+const FORM_CONTROLS: ReadonlySet<string> = new Set(["input", "textarea", "select"]);
 /**
  * Dropped with all their content: scripts, embedded content, form controls and void elements. An
  * `svg` is not an HTML element: it is read as an Svg node, its content sanitized.
@@ -221,10 +222,7 @@ const DROPPED: ReadonlySet<string> = new Set([
   "audio",
   "canvas",
   "picture",
-  // Form controls.
-  "input",
-  "textarea",
-  "select",
+  ...FORM_CONTROLS,
   // Void elements: they have no content to keep. An `hr` is drawn (`RULE_STYLES`).
   "br",
   "wbr",
@@ -747,7 +745,11 @@ function readElement(
 
   const tag = acceptedTag(element);
   if (tag === null) {
-    report("unsupported-element", `\`<${written}>\` is not supported: dropped with its content.`);
+    const instead = FORM_CONTROLS.has(written) ? " Draw the control with a `div`." : "";
+    report(
+      "unsupported-element",
+      `\`<${written}>\` is not supported: dropped with its content.${instead}`,
+    );
     return null;
   }
   const src = tag === IMAGE_TAG ? imageSource(element) : undefined;

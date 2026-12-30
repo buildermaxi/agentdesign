@@ -527,7 +527,7 @@ function checkDeclaration(property: string, value: string): DeclarationResult {
     return fail("unsupported-function", `\`${explained}()\` is not supported: ${why}`);
   }
   if (!matchesGrammar(property, ast)) {
-    return fail("invalid-value", `not a valid value for \`${property}\`.`);
+    return fail("invalid-value", notValidMessage(property, ast));
   }
 
   const canonical = canonicalValue(property, ast);
@@ -613,6 +613,32 @@ function checkDeclaration(property: string, value: string): DeclarationResult {
 export function matchesGrammar(property: string, ast: CssNode): boolean {
   const variants = mathVariants(ast);
   return variants !== null && variants.every((variant) => matchesPlain(property, variant));
+}
+
+/** Why `ast` is refused for `property`, with the unit it lacks when that is all, as in JSX (`padding: 16`). */
+export function notValidMessage(property: string, ast: CssNode): string {
+  const message = `not a valid value for \`${property}\`.`;
+  if (ast.type !== "Value") return message;
+  const bare = ast.children
+    .toArray()
+    .flatMap((node) => (node.type === "Number" && Number(node.value) !== 0 ? [node.value] : []));
+  // No property takes more than four lengths side by side but a track list: past that, no guess.
+  if (bare.length > 4) return message;
+  // One alone, the last first (`flex: 1 1 8`), then all (`padding: 8 16`).
+  const lacking = [...bare.map((number) => [number]).toReversed(), bare].find((numbers) => {
+    if (numbers.length === 0) return false;
+    const left = [...numbers];
+    const given = clone(ast) as typeof ast;
+    given.children = given.children.map((node) => {
+      if (node.type !== "Number" || node.value !== left[0]) return node;
+      left.shift();
+      return { type: "Dimension", value: node.value, unit: "px" };
+    });
+    return matchesGrammar(property, given);
+  });
+  return lacking === undefined
+    ? message
+    : `${message} A length needs a unit: \`${lacking.map((number) => `${number}px`).join(" ")}\`.`;
 }
 
 function matchesPlain(property: string, ast: CssNode): boolean {
