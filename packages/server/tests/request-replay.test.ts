@@ -69,6 +69,8 @@ async function playOnApp(
     /** How long they take, the agent listening meanwhile. */
     after?: (edit: PersonEdit) => number;
     patienceMs?: number;
+    /** How long a save is waited for. */
+    saveMs?: number;
   } = {},
 ): Promise<ReplayResult[]> {
   let results: ReplayResult[] = [];
@@ -101,6 +103,7 @@ async function playOnApp(
         url: `${host.origin}/mcp`,
         renders: false,
         ...(person.patienceMs === undefined ? {} : { patienceMs: person.patienceMs }),
+        ...(person.saveMs === undefined ? {} : { saveMs: person.saveMs }),
         open: async (name, text) => {
           const design = await writeIn(designs)(name, text);
           await host.workspace.app.open(design.path);
@@ -123,13 +126,18 @@ async function playOnApp(
   return results;
 }
 
+/** A disk that takes `ms` more for each file. */
+const slowly =
+  (ms: number): typeof writeDesignFile =>
+  async (...write) => {
+    await Bun.sleep(ms);
+    return writeDesignFile(...write);
+  };
+
 test("the app's server: each failing case is caught, each control passes", async () => {
   const results = await playOnApp({
-    // A slow disk: what is read right after an answer is not there yet.
-    writeFile: async (...write) => {
-      await Bun.sleep(150);
-      return writeDesignFile(...write);
-    },
+    // What is read right after an answer is not there yet.
+    writeFile: slowly(150),
   });
   expect(problems(results)).toEqual([]);
   expect(caught(results)).toEqual(CAUGHT);
@@ -146,7 +154,11 @@ const other: typeof styles = ({ nodeId }) => ({
 });
 
 test("a person who edits something else is waited for, and no case passes on it", async () => {
-  const results = await playOnApp({}, { styles: other, patienceMs: 1000 });
+  const results = await playOnApp(
+    // Slower than the person's patience, as a busy machine may be: no save is cut short by it (#131).
+    { writeFile: slowly(500) },
+    { styles: other, patienceMs: 250 },
+  );
   expect(failed(results)).toEqual([
     "stale state, failing case",
     "unrelated edits, control",
@@ -162,7 +174,7 @@ test("a reply saved with other words is seen", async () => {
       writeFile: (path, text, how) =>
         writeDesignFile(path, text.replace("Done: 24px", "WRONG: 9px"), how),
     },
-    { patienceMs: 1000 },
+    { saveMs: 1000 },
   );
   expect(failed(results)).toContain("saved content, control");
 }, 60_000);

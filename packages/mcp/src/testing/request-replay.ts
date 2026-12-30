@@ -45,6 +45,8 @@ export type ReplayHost = {
   renders: boolean;
   /** How long what the person does may take, in ms: 10 s unless given. */
   patienceMs?: number;
+  /** How long it may take to save, in ms: 10 s unless given. A busy machine takes its time. */
+  saveMs?: number;
   /** For a host with an access: takes the agent's right to write, and gives it back. */
   access?: { take(): Promise<void>; give(): Promise<void> };
 };
@@ -69,7 +71,7 @@ const STYLE = Object.entries(ASKED)
   .join("; ");
 /** What the person sets, where nothing is asked. */
 const OPACITY = "0.6";
-/** How long the host may take to save. */
+/** See `ReplayHost.saveMs`. */
 const SAVE_MS = 10_000;
 /** See `ReplayHost.patienceMs`. */
 const PATIENCE_MS = 10_000;
@@ -303,7 +305,7 @@ function read(text: string): Document {
 async function notSaved(play: Play, patient = false): Promise<string | null> {
   const { call, file, path } = play;
   let problem = "the file never held what agents read";
-  const said = await poll(Math.min(SAVE_MS, play.host.patienceMs ?? SAVE_MS), async () => {
+  const said = await poll(play.host.saveMs ?? SAVE_MS, async () => {
     const onDisk = read(await fs.readFile(path, "utf8"));
     const nodeIds = Object.keys(onDisk.nodes);
     const known = await call("get_node", { file, nodeIds }).then(

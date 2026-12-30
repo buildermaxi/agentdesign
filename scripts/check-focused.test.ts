@@ -169,6 +169,7 @@ test("fails", () => expect(true).toBe(false));
       exitCode: 0,
       notRun: [],
       ended: [],
+      killed: [],
     });
     const problems = await checkFocused(await readSources(root));
     expect(problems.map(({ file, line }) => `${file}:${line}`)).toEqual(["audit.test.ts:3"]);
