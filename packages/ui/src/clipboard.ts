@@ -59,7 +59,7 @@ const FRAGMENT_END = "<!--EndFragment-->";
 const WRAPPING = /<(?:(?:meta|\/?html)(?=[\s>])|\/?body(?=\s*>))/gi;
 
 const TAG_END = />/g;
-const COMMENT_END = /-->/g;
+const COMMENT_END = /--!?>/g;
 const STYLE_END = /<\/style>/gi;
 
 /** `html` with the style sheets of its `<head>` in its place. */

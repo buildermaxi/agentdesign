@@ -24,6 +24,11 @@ describe("what a paste on the canvas brings", () => {
   test("an image comes before the `<img>` a browser gives with it, not before text", () => {
     const copied = { "text/html": '<meta charset="utf-8"><img src="https://a.test/a.png">' };
     expect(readPasted(clipboard(copied, [PNG]))).toEqual({ kind: "images", files: [PNG] });
+    // A comment ends at either, as in a browser.
+    for (const end of ["-->", "--!>"]) {
+      const commented = { "text/html": `<!-- a > b ${end}<img src="https://a.test/a.png">` };
+      expect([end, readPasted(clipboard(commented, [PNG])).kind]).toEqual([end, "images"]);
+    }
     const cells = { "text/html": "<table><tr><td>12</td></tr></table>", "text/plain": "12" };
     expect(readPasted(clipboard(cells, [PNG])).kind).toBe("markup");
   });
