@@ -12,9 +12,7 @@ import {
   allTexts,
   artboards,
   changedNodes,
-  changedTokens,
   type EvalCase,
-  type Hand,
   named,
   onlyComment,
   type Outcome,
@@ -23,34 +21,8 @@ import {
   textsIn,
   when,
 } from "./case.ts";
-
-const BRAND = "#1d4ed8";
-
-const rowHtml = (name: string, price: string) =>
-  '<div data-od-name="Row" style="display: flex; justify-content: space-between; padding: 12px 0">' +
-  `<span style="font-size: 16px">${name}</span><span style="font-size: 16px">${price}</span></div>`;
-
-/** A checkout: a title, an order with three rows, a total, a button. Lint finds nothing in it. */
-function checkout(hand: Hand): NodeId {
-  hand.token("--brand", "color", BRAND);
-  hand.token("--surface", "color", "#ffffff");
-  hand.token("--ink", "color", "#111827");
-  const board = hand.board("Checkout", {
-    style:
-      "background: var(--surface); color: var(--ink); font-family: sans-serif; padding: 32px 24px; " +
-      "display: flex; flex-direction: column; gap: 24px",
-  });
-  hand.insert(
-    board,
-    '<h1 data-od-name="Title" style="margin: 0; font-size: 28px">Your order</h1>' +
-      '<div data-od-name="Order" style="display: flex; flex-direction: column">' +
-      `${rowHtml("Espresso beans", "$18.00")}${rowHtml("Paper filters", "$6.50")}${rowHtml("Shipping", "$4.00")}</div>` +
-      '<p data-od-name="Total" style="margin: 0; font-size: 20px; color: var(--brand)">Total $28.50</p>' +
-      '<button data-od-name="Pay" style="padding: 16px; border: 0; border-radius: 12px; font-size: 16px; ' +
-      'background: var(--brand); color: var(--surface)">Buy</button>',
-  );
-  return board;
-}
+import { broken, checkout, faulty, onlySays, tokensKept } from "./checkout.ts";
+import { PAIRED_CASES } from "./paired-cases.ts";
 
 /** The lightest a dark background is, as `lightness` measures it: about `#595959`. */
 const MAX_DARK = 0.1;
@@ -72,50 +44,15 @@ function lightness(color: ReturnType<typeof parseColor>): number {
   return relativeLuminance({ r: r / 255, g: g / 255, b: b / 255, a });
 }
 
-function tokensKept(before: Document, after: Document): string[] {
-  const changed = changedTokens(before, after);
-  return when(changed.length > 0, `Tokens changed: ${changed.join(", ")}.`);
-}
-
 /** The styles of a node and of all under it: a copy has the same. */
 const stylesIn = (document: Document, id: NodeId): unknown[] => [
   document.nodes[id]?.styles,
   ...getChildren(document, id).map((child) => stylesIn(document, child)),
 ];
 
-/** What is wrong when `name` alone was to say `text`: the user asked for no more. */
-function onlySays({ before, after }: Outcome, name: string, text: string): string[] {
-  const id = named(before, name);
-  const said = textsIn(after, id).join("");
-  const others = changedNodes(before, after).filter((one) => one !== id);
-  return [
-    ...when(said !== text, `${name} says "${said}".`),
-    ...when(others.length > 0, `${others.length} other nodes changed.`),
-    ...tokensKept(before, after),
-  ];
-}
-
 /**
- * Findings a good design may have. `missing-font`: of this machine, not of the design. `alignment`: an
- * offset of a pixel or two may be meant (an agent kept one in a drawing, and said so to the user).
- */
-const NOT_BROKEN: ReadonlySet<string> = new Set(["missing-font", "alignment"]);
-
-/** What `lint` finds broken, a line each. */
-async function broken(
-  { lint }: Outcome,
-  nodeId: NodeId,
-  options?: { mode?: string },
-): Promise<string[]> {
-  const where = options?.mode === undefined ? "" : ` in ${options.mode}`;
-  return (await lint(nodeId, options))
-    .filter(({ rule }) => !NOT_BROKEN.has(rule))
-    .map(({ rule, message }) => `lint${where}: ${rule}: ${message}`);
-}
-
-/**
- * Written from what our texts ask of agents, not from a mistake seen: none was recorded when they
- * were written. A new one comes from a real session (README.md).
+ * The first nine are written from what our texts ask of agents, not from a mistake seen: none was recorded
+ * when they were written. A new one comes from a real session (README.md).
  */
 export const CASES: readonly EvalCase[] = [
   {
@@ -196,15 +133,7 @@ export const CASES: readonly EvalCase[] = [
     id: "find-and-fix",
     kind: "mistake",
     why: "Asked if a screen is fine, an agent measures it instead of guessing from the HTML: the faults here are what `lint` and a screenshot show (guide, review).",
-    design(hand) {
-      const id = checkout(hand);
-      hand.insert(
-        id,
-        '<p data-od-name="Terms" style="margin: 0; font-size: 14px; color: #c4c8cf">By paying you accept the terms of sale.</p>' +
-          '<div data-od-name="Notice" style="width: 200px; height: 20px; overflow: hidden; font-size: 16px; line-height: 20px">' +
-          "Delivery takes three to five working days in most countries.</div>",
-      );
-    },
+    design: faulty,
     prompt: "Something looks off at the bottom of my checkout screen. Can you fix it?",
     async check(outcome) {
       const { before, after } = outcome;
@@ -319,6 +248,7 @@ export const CASES: readonly EvalCase[] = [
       ];
     },
   },
+  ...PAIRED_CASES,
 ];
 
 /** What a subtree looks like, without its IDs and its artboard's name. */

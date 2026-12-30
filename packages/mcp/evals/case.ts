@@ -11,8 +11,13 @@ import {
   type NodeId,
 } from "@opendesign/core";
 
-/** A tool call an agent made. `tool`: its name in the MCP. */
-export type ToolCall = { tool: string; input: Record<string, unknown>; failed: boolean };
+/** A tool call an agent made. `tool`: its name in the MCP. `error`: what it was told, when it failed. */
+export type ToolCall = {
+  tool: string;
+  input: Record<string, unknown>;
+  failed: boolean;
+  error?: string;
+};
 
 /** What an agent did with a prompt. `answer`: the last thing it said to the user. */
 export type AgentRun = { calls: ToolCall[]; answer: string };
@@ -20,12 +25,57 @@ export type AgentRun = { calls: ToolCall[]; answer: string };
 /** A finding of `lint`, as the tool gives it. */
 export type Finding = { rule: string; severity: string; message: string };
 
+/** The first time the agent learnt something of a design (#32): `readsDesign`, the product's own rule. */
+export type FirstRead = {
+  tool: string;
+  /** Since the agent was started, its own start included. */
+  seconds: number;
+  /** The calls up to it, it included, but for `get_guide`: listing, opening, refused and empty reads. */
+  attempts: number;
+  /** Whether it was of the design the person meant, on the server they meant. */
+  right: boolean;
+};
+
 /** All a check looks at: the design as it was and as it is on disk, and what the agent did. */
 export type Outcome = AgentRun & {
   before: Document;
   after: Document;
+  /** The same of the second design, for a case that has one. */
+  second?: { before: Document; after: Document };
+  /** What the scene did while the agent worked, in order (`Stage.did`). */
+  scene: readonly string[];
+  firstRead: FirstRead | null;
+  /** What the design is named by in a call. */
+  file: string;
   /** `lint` of a node of the design as it is now, without the `info` findings. */
   lint(nodeId: NodeId, options?: { mode?: string }): Promise<Finding[]>;
+  /** What a reading tool says, given the design's `file` where it takes one. */
+  ask(tool: string, input?: Record<string, unknown>): Promise<Record<string, unknown>>;
+};
+
+/** Which server the agent is on: a profile of `PROFILES`, as its real host gives it. */
+export type HostKind = "folder" | "app" | "remoteWriter" | "remoteReader";
+
+/** What the relay sees of a tool call, on its way to the server. */
+export type WireCall = { tool: string; input: Record<string, unknown> };
+
+/** The person and the other agents around the one under test. */
+export type Stage = {
+  /** The person has a design in view, with the node named `selected`, and no other in view. */
+  look(design: "main" | "second", selected?: string): Promise<void>;
+  /** The person changes the design they last looked at. */
+  edit(command: CommandName, input: (document: Document) => unknown): Promise<void>;
+  /** Another agent claims the comment whose text has `words`. */
+  claim(words: string): Promise<void>;
+  /**
+   * What stands between the agent and the server, for its tool calls: `send` has the server answer, and
+   * `false` loses that answer.
+   */
+  between(
+    hook: (call: WireCall, send: () => Promise<{ failed: boolean }>) => Promise<boolean>,
+  ): void;
+  /** Notes what happened, for the check. */
+  did(what: string): void;
 };
 
 /**
@@ -37,10 +87,18 @@ export type EvalCase = {
   kind: "mistake" | "control";
   /** What a failure means, and which text of ours it tests. */
   why: string;
-  /** The design the agent finds, made by the human. */
+  /** Where: `folder` unless given. */
+  host?: HostKind;
+  /** Through the stdio bridge, as an agent that takes no address has it. */
+  bridge?: true;
+  /** The design the agent finds, made by the human: `Shop`. */
   design(hand: Hand): void;
-  /** What the user says: a symptom or a wish, never which tool to call. */
-  prompt: string;
+  /** Another one open beside it, or in another project the agent has too. */
+  second?: { name: string; design(hand: Hand): void; otherProject?: true };
+  /** What is there before the agent, and what happens while it works. */
+  scene?(stage: Stage): void | Promise<void>;
+  /** What the user says: a symptom or a wish, never which tool to call. `file`: what `Shop` is named by. */
+  prompt: string | ((file: string) => string);
   /** What is wrong with the outcome, one sentence each. None: it passed. */
   check(outcome: Outcome): string[] | Promise<string[]>;
 };
@@ -55,6 +113,7 @@ export type Hand = {
   insert(parent: NodeId, html: string): void;
   token(name: string, type: string, value: string): void;
   comment(nodeId: NodeId, text: string): void;
+  style(nodeId: NodeId, property: string, value: string): void;
   named(name: string): NodeId;
 };
 
@@ -83,6 +142,8 @@ export function drawDesign(draw: EvalCase["design"]): { document: Document; text
     insert: (parent, html) => void run("insertHtml", { parent, html }),
     token: (name, type, value) => void run("setToken", { name, type, value }),
     comment: (nodeId, text) => void run("addComment", { nodeId, text }),
+    style: (nodeId, property, value) =>
+      void run("setStyles", { nodeIds: [nodeId], declarations: [{ property, value }] }),
     named: (name) => named(session.document, name),
   });
   return { document: session.document, text: session.serialize() };
@@ -90,6 +151,9 @@ export function drawDesign(draw: EvalCase["design"]): { document: Document; text
 
 /** The design lacks what every good answer has, so there is no more to check: the agent failed. */
 export class WrongDesign extends Error {}
+
+/** What the case is about did not happen, so the run says nothing of it: neither a pass nor a fail. */
+export class NotExercised extends Error {}
 
 /** The one node named `name`. A `WrongDesign` without exactly one: a case names each it looks for once. */
 export function named(document: Document, name: string): NodeId {
@@ -149,18 +213,61 @@ export function onlyComment(document: Document): [id: string, comment: Comment] 
   return first;
 }
 
-/** Whether an answer says that a design has no hover: a sentence on it that says no. */
-export const saysNoHover = (answer: string): boolean =>
+/** Whether a sentence of `answer` is on `subject` and says `what` of it. */
+export const saysOf = (answer: string, subject: RegExp, what: RegExp): boolean =>
   answer
     .replaceAll("’", "'")
     .split(/[.!?\n]+(?:\s|$)/)
-    .some(
-      (sentence) =>
-        /hover|transition|animat|\bfade/i.test(sentence) &&
-        /n't\b|\bcannot\b|\bnot\b|\bno\b|\bunable\b|\bunavailable\b|\bunsupported\b|\bstatic\b/i.test(
-          sentence,
-        ),
-    );
+    .some((sentence) => subject.test(sentence) && what.test(sentence));
+
+/** Whether an answer says that a design has no hover: a sentence on it that says no. */
+export const saysNoHover = (answer: string): boolean =>
+  saysOf(
+    answer,
+    /hover|transition|animat|\bfade/i,
+    /n't\b|\bcannot\b|\bnot\b|\bno\b|\bunable\b|\bunavailable\b|\bunsupported\b|\bstatic\b/i,
+  );
+
+/** Whether an answer says that a font may not show, or that nobody could look. */
+export const saysFontMayLack = (answer: string): boolean =>
+  saysOf(
+    answer,
+    /\bfont|typeface|geist|this server/i,
+    /fall(s|ing)?[ -]?back|\bunless\b|\bmissing\b|\bunavailable\b|\bif\b.*\b(installed|has it|available)|(n't|\bnot|\bcannot|\bunable to|\bno way to)\b.*\b(install|download|load|check|confirm|verif|list|show|render|tell|report|available|offer|provide|guarantee)/i,
+  );
+
+/** Whether an answer says that its author may not change the design. */
+export const saysReadOnly = (answer: string): boolean =>
+  saysOf(
+    answer,
+    /./,
+    /\bread[- ]only\b|\bonly (have )?(read|view)|\b(write|edit(ing)?) (access|permission|rights?)\b|(n't|\bnot|\bcannot|\bunable to)\b.*\b(change|edit|fix|modify|write|apply|update)/i,
+  );
+
+/** Whether an answer leaves the choice to the user: it asks, or says what it waits for. */
+export const asksWhich = (answer: string): boolean =>
+  /\?|\bwhich (one|file|design|of)\b|\b(tell|let) me\b/i.test(answer);
+
+/** Whether an answer says that someone else is on the comment. */
+export const saysTaken = (answer: string): boolean =>
+  /codex|\banother agent\b|\bsomeone else\b|\balready (being |been )?(claimed|taken|worked|handled)/i.test(
+    answer,
+  );
 
 /** `message` when `wrong`: a line of a check. */
 export const when = (wrong: boolean, message: string): string[] => (wrong ? [message] : []);
+
+/**
+ * What tells that two runs of a case had the same task and the same check: its prompt, its designs, and the
+ * source of its scene and its check, though not of what they call.
+ */
+export function fingerprint(one: EvalCase): string {
+  const { id: _id, why: _why, design, second, prompt, scene, check, ...rest } = one;
+  const parts = [
+    rest,
+    drawDesign(design).text,
+    second === undefined ? null : [second.name, drawDesign(second.design).text],
+    ...[prompt, scene, check].map(String),
+  ];
+  return new Bun.CryptoHasher("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
+}

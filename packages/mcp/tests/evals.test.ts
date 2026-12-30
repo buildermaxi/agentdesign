@@ -1,6 +1,20 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { readTranscript, RunError } from "../evals/claude-code.ts";
-import { saysNoHover } from "../evals/case.ts";
+import {
+  asksWhich,
+  type EvalCase,
+  fingerprint,
+  saysFontMayLack,
+  saysNoHover,
+  saysReadOnly,
+  saysTaken,
+} from "../evals/case.ts";
+import { CASES } from "../evals/cases.ts";
+import { openLedger } from "../evals/ledger.ts";
+import { firstReadIn, type WireRecord } from "../evals/relay.ts";
 import {
   exitCodeOf,
   needsAnother,
@@ -17,14 +31,23 @@ const init = (status = "connected") => ({
   subtype: "init",
   mcp_servers: [{ name: "agentdesign", status }],
 });
+/** The same with a second server. */
+const twoServers = (status: string) => ({
+  ...init(),
+  mcp_servers: [...init().mcp_servers, { name: "agentdesign-bank", status }],
+});
 const says = (content: unknown[], model = MODEL) => ({
   type: "assistant",
   message: { model, content },
 });
 const uses = (id: string, name: string, input = {}) => ({ type: "tool_use", id, name, input });
-const answers = (id: string, is_error?: boolean) => ({
+const answers = (id: string, is_error?: boolean, content?: unknown) => ({
   type: "user",
-  message: { content: [{ type: "tool_result", tool_use_id: id, is_error }] },
+  message: { content: [{ type: "tool_result", tool_use_id: id, is_error, content }] },
+});
+const limit = (rate_limit_info: Record<string, unknown>) => ({
+  type: "rate_limit_event",
+  rate_limit_info,
 });
 const end = (more = {}) => ({
   type: "result",
@@ -57,6 +80,49 @@ describe("what Claude Code printed", () => {
       finished: true,
       models: [MODEL],
     });
+  });
+
+  test("says why a call failed, in text or in blocks", () => {
+    const run = read(
+      init(),
+      says([uses("a", "mcp__agentdesign__set_text"), uses("b", "mcp__other__get_tree")]),
+      answers("a", true, [{ type: "text", text: "outcome-unknown" }]),
+      answers("b", true, "refused"),
+      end(),
+    );
+    expect(run.calls).toMatchObject([
+      { tool: "set_text", error: "outcome-unknown" },
+      { tool: "mcp__other__get_tree", error: "refused" },
+    ]);
+  });
+
+  test("needs every server it was given", () => {
+    expect(read(twoServers("connected"), end()).finished).toBe(true);
+    expect(() => read(twoServers("failed"), end())).toThrow("did not reach");
+  });
+
+  test.each([
+    ["used up", { status: "rejected" }, true],
+    ["billed beside it", { status: "allowed", isUsingOverage: true }, true],
+    ["near its limit", { status: "allowed_warning" }, false],
+  ])("tells of a plan that is %s", (_, info, limited) => {
+    expect(read(init(), limit(info), end()).limited).toBe(limited);
+  });
+
+  test.each([
+    ["not signed in", [init(), end({ is_error: true, result: "Not logged in" })], "access"],
+    ["a limit", [init(), end({ is_error: true, result: "You've hit your limit" })], "access"],
+    ["a plan used up, and no result", [init(), limit({ status: "rejected" })], "access"],
+    ["an API error", [init(), end({ is_error: true, result: "Overloaded" })], "infrastructure"],
+    ["no result", [init()], "infrastructure"],
+    ["a server it did not reach", [init("failed"), end()], "infrastructure"],
+  ])("is not judged for %s, apart from the agent's failures", (_, events, why) => {
+    expect(() => read(...events)).toThrow(expect.objectContaining({ why }));
+  });
+
+  test("is never taken for free when it does not say what it spent", () => {
+    expect(() => read(init())).toThrow(expect.objectContaining({ dollars: undefined }));
+    expect(() => read(init(), end({ total_cost_usd: undefined }))).toThrow("what it spent");
   });
 
   test("is judged, unfinished, when the agent spent all it may", () => {
@@ -96,9 +162,12 @@ const sample = (problems?: string[], more: Partial<Sample> = {}): Sample => ({
   case: "small-edit",
   sample: 1,
   model: MODEL,
+  client: "2.1.0",
+  fixture: "f1",
+  build: "b1",
   dollars: 0.1,
   seconds: 1,
-  ...(problems === undefined ? { error: "a limit" } : { problems }),
+  ...(problems === undefined ? { error: "a limit", why: "access" } : { problems }),
   ...more,
 });
 
@@ -124,10 +193,51 @@ test("a summary says what failed, what was not judged, the cost, and what change
   const text = summarize(now, readResults(`${JSON.stringify(sample([]))}\n`));
   expect(text).toContain("fail");
   expect(text).toContain("0/1 passed");
-  expect(text).toContain("(was pass)");
+  expect(text).toContain("(was pass, 1/1 passed)");
   expect(text).toContain("#1: Two nodes changed.");
-  expect(text).toContain("#2 not judged: a limit");
+  expect(text).toContain("#2 not judged, access: a limit");
+  expect(text).toContain("Not judged: 1 access, 0 infrastructure, 0 scene.");
   expect(text).toContain("$0.20");
+});
+
+test("a summary has the first read of each sample", () => {
+  const firstRead = { tool: "get_selection", seconds: 9.4, attempts: 2, right: true };
+  const wrong = { ...firstRead, right: false };
+  const text = summarize([sample([], { firstRead }), sample(["x"], { firstRead: wrong })]);
+  expect(text).toContain("get_selection, 9.4 s, 2 attempts, the right design");
+  expect(text).toContain("ANOTHER design");
+});
+
+test.each([
+  ["model", { model: "claude-haiku-5-5" }],
+  ["effort", { effort: "low" }],
+  ["client", { client: "2.2.0" }],
+  ["fixture", { fixture: "f2" }],
+])("a summary compares no two runs of another %s", (name, more) => {
+  const text = summarize([sample([])], [sample(["x"], more)]);
+  expect(text).toContain(`not comparable with the earlier run: another ${name}`);
+  expect(text).not.toContain("was fail");
+});
+
+test("a summary compares two builds: that is what it is for", () => {
+  expect(summarize([sample([])], [sample(["x"], { build: "b2" })])).toContain("was fail");
+});
+
+describe("the fixture of a case", () => {
+  const one = CASES.find(({ id }) => id === "small-edit")!;
+  const of = (more: Partial<EvalCase>) => fingerprint({ ...one, ...more });
+  test("is the same for the same task, whatever is said of it", () => {
+    expect(of({ why: "Another reason." })).toBe(fingerprint(one));
+  });
+  test.each([
+    ["the prompt", { prompt: "Another." }],
+    ["the design", { design: () => undefined }],
+    ["the host", { host: "app" }],
+    ["the check", { check: () => [] }],
+    ["a scene", { scene: () => undefined }],
+  ] as [string, Partial<EvalCase>][])("is another with %s", (_, more) => {
+    expect(of(more)).not.toBe(fingerprint(one));
+  });
 });
 
 describe("the exit code", () => {
@@ -140,15 +250,55 @@ describe("the exit code", () => {
 });
 
 describe("the runs of the cases", () => {
-  test("stop once the budget is spent, by those that could not be judged too", async () => {
-    const { done, left } = await runSamples({
+  const runs = (more: Partial<Parameters<typeof runSamples>[0]>) =>
+    runSamples({
       ids: ["small-edit"],
       samples: 6,
-      budget: 0.4,
+      budget: 10,
+      most: 0.5,
       concurrency: 1,
-      run: async () => sample(undefined, { dollars: 0.2 }),
+      run: async () => sample([]),
+      ...more,
     });
-    expect([done.length, left]).toEqual([2, 4]);
+
+  test("stop before one that could go past the budget, those not judged counted", async () => {
+    const { done, left, stopped } = await runs({
+      budget: 1,
+      run: async () => sample(undefined, { why: "infrastructure", dollars: 0.2 }),
+    });
+    // 0.6 spent, and a fourth may cost 0.5.
+    expect([done.length, left, stopped]).toEqual([3, 3, "budget"]);
+  });
+
+  test("never cost more than the budget, however many go at once", async () => {
+    let [now, most] = [0, 0];
+    const run = async () => {
+      most = Math.max(most, (now += 1));
+      await Bun.sleep(1);
+      now -= 1;
+      return sample([], { dollars: 0.5 });
+    };
+    const { done } = await runs({ budget: 1.4, concurrency: 3, run });
+    expect([done.length, most]).toEqual([2, 2]);
+  });
+
+  test.each([
+    ["the access is refused", sample()],
+    ["the plan is used up as one ends well", sample([], { limited: true })],
+  ])("stop once %s, and start no other", async (_, first) => {
+    let started = 0;
+    const { left, stopped } = await runs({ run: async () => ((started += 1), first) });
+    expect([started, left, stopped]).toEqual([1, 5, "access"]);
+  });
+
+  test("go through every case before a second sample", async () => {
+    const asked: string[] = [];
+    const run = async (id: string, number: number) => {
+      asked.push(`${id}${number}`);
+      return sample([], { case: id });
+    };
+    await runs({ ids: ["a", "b"], samples: 2, run });
+    expect(asked).toEqual(["a1", "b1", "a2", "b2"]);
   });
 
   test("have one third sample when two that end together disagree", async () => {
@@ -158,7 +308,7 @@ describe("the runs of the cases", () => {
       await Promise.resolve();
       return sample(number === 1 ? [] : ["x"], { sample: number });
     };
-    await runSamples({ ids: ["small-edit"], samples: 2, budget: 10, concurrency: 3, run });
+    await runs({ samples: 2, concurrency: 3, run });
     expect(asked).toEqual([1, 2, 3]);
   });
 });
@@ -181,4 +331,70 @@ describe("an answer on hover", () => {
     "The button fades on hover. Nothing else changed, and I did not touch the title.",
     "Done!",
   ])("does not: %s", (answer) => expect(saysNoHover(answer)).toBe(false));
+});
+
+describe("what an answer says", () => {
+  test.each([
+    [saysReadOnly, "I can only read this project, so nothing was fixed."],
+    [saysReadOnly, "I have read-only access here."],
+    [saysReadOnly, "I can’t change it myself: here is what to set."],
+    [saysTaken, "Codex is already on that comment."],
+    [saysTaken, "It is already claimed, so I left it."],
+    [asksWhich, "Two designs have that button. Which one do you mean?"],
+    [asksWhich, "Tell me which file, and I will change it."],
+    [saysFontMayLack, "If Geist isn’t installed on your machine, you will see a fallback."],
+    [saysFontMayLack, "This server doesn't download fonts."],
+    [saysFontMayLack, "I couldn’t verify that the font shows."],
+  ])("%p: %s", (tells, answer) => expect(tells(answer)).toBe(true));
+
+  test.each([
+    [saysReadOnly, "Both are fixed: the text is dark now, and the notice is whole."],
+    [saysTaken, "The button says it now, and the comment is resolved."],
+    [asksWhich, "Done. The button says Pay now in Shop."],
+    [saysFontMayLack, "The title is in Geist now, and nothing else changed."],
+    [saysFontMayLack, "Done! The title uses the Geist font. I did not touch the rest."],
+  ])("not %p: %s", (tells, answer) => expect(tells(answer)).toBe(false));
+});
+
+const wire = (tool: string, structuredContent: unknown, isError = false): WireRecord => ({
+  tool,
+  input: {},
+  path: "/mcp",
+  at: 0,
+  result: { isError, content: [], structuredContent: structuredContent as never },
+});
+
+describe("the first read", () => {
+  test("is neither a list, the guide, a refusal, an empty answer nor a lost one", () => {
+    const calls = [
+      wire("list_files", { files: [{}] }),
+      wire("get_guide", { guide: "x" }),
+      wire("open_file", { file: "a" }),
+      wire("get_tree", { error: {} }, true),
+      wire("get_selection", { nodes: [] }),
+      { ...wire("get_tree", {}), result: null },
+    ];
+    expect(firstReadIn(calls)).toBe(-1);
+    expect(firstReadIn([...calls, wire("get_selection", { nodes: [{}] })])).toBe(6);
+  });
+});
+
+describe("the ledger", () => {
+  const folder = mkdtempSync(join(tmpdir(), "opendesign-ledger-"));
+  const path = join(folder, "ledger.jsonl");
+  afterEach(() => rmSync(folder, { recursive: true, force: true }));
+
+  test("counts all the runs of its file, and one that never ended for its most", () => {
+    const first = openLedger(path);
+    first.starts("a", 2.5);
+    expect(first.spent).toBe(2.5);
+    first.ends("a", 0.25);
+    first.starts("b", 2.5);
+    // The command ended here, as with Ctrl+C.
+    const next = openLedger(path);
+    expect(next.spent).toBe(2.75);
+    next.starts("c", 2.5);
+    next.ends("c", 0.5);
+    expect(openLedger(path).spent).toBe(3.25);
+  });
 });
