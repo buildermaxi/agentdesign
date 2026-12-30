@@ -1264,25 +1264,28 @@ export async function renderChecks(
         const count = () => created++;
         app.on("browser-window-created", count);
         try {
-          const started = Date.now();
-          const ended = (result: { ok: boolean; reason?: string }) => ({
-            outcome: result.ok ? "ok" : result.reason,
-            ms: Date.now() - started,
-          });
+          const outcomes: (string | undefined)[] = [];
+          const ended = (result: { ok: boolean; reason?: string }) => {
+            const outcome = result.ok ? "ok" : result.reason;
+            outcomes.push(outcome);
+            return outcome;
+          };
           const queued = 20;
-          const [first, ...behind] = await Promise.all([
+          const captures = Promise.all([
             slow.capture(testRequest(`<img src="asset://${hash}">`)).then(ended),
             ...Array.from({ length: queued }, () => slow.capture(testRequest("")).then(ended)),
           ]);
-          assertEqual(first?.outcome, "timeout", "the stuck capture");
+          // All end within their time, counted from the call. A timer as long as theirs, set after them, goes
+          // off after them however busy the machine is; then what they do as they end.
+          await new Promise((resolve) => setTimeout(() => setImmediate(resolve), timeoutMs));
+          assertEqual(outcomes.length, 1 + queued, "captures ended within their time");
+          const [first, ...behind] = await captures;
+          assertEqual(first, "timeout", "the stuck capture");
           assertEqual(
-            behind.map(({ outcome }) => outcome),
+            behind,
             behind.map(() => "timeout"),
             "the captures queued behind it",
           );
-          // All end within their time, counted from the call, with some slack.
-          const late = [first, ...behind].filter((end) => (end?.ms ?? 0) >= timeoutMs + 500);
-          assertEqual(late, [], "captures that outlived their time");
           // The stuck capture's window only: an expired capture never opens one.
           assertEqual(created, 1, "windows created by the timed-out captures");
           assertEqual(slow.window, null, "the stuck window is gone");
