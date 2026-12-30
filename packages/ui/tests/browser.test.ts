@@ -1005,8 +1005,9 @@ describe("a design the page may change", () => {
     draft(2, "gone");
     draft(3, "gone");
     await settle();
-    expect(row(v)).toContain("Someone else changed the same thing first");
-    expect(row(v)).toContain("Typed");
+    expect(row(v)).toContain("You and someone else both changed “Hello”.");
+    const choice = () => v.query(".od-layer-card")?.textContent;
+    expect(choice()).toContain("YoursTypedNowHello");
     expect(row(v)).toContain("1 of 3");
     expect(leaves()).toBe(false);
     // Not on another tab, and still there on the way back.
@@ -1021,13 +1022,16 @@ describe("a design the page may change", () => {
     expect(button(v, "Make it again")!.disabled).toBe(true);
     link.become({ state: "live" });
     await settle();
-    expect(button(v, "Make it again")!.disabled).toBe(false);
-
-    button(v, "Make it again")!.click();
+    expect(button(v, "Make it again")).toBeUndefined();
+    [...v.query(".od-layer-card")!.querySelectorAll("button")]
+      .find(({ textContent }) => textContent === "Keep mine")!
+      .click();
     await settle();
     expect(v.texts()).toEqual(["Typed"]);
     expect(link.asks).toEqual(["setText,setText"]);
     expect(row(v)).toContain("1 of 2");
+    // What it was on was never there: there is nothing to show beside it.
+    expect(choice()).toBe("");
     button(v, "Make it again")!.click();
     await settle();
     expect(row(v)).toContain("It could not be made again");

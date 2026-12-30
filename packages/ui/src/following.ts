@@ -7,10 +7,12 @@ import {
   type SyncState,
   type Timers,
 } from "@opendesign/core";
+import { signal } from "@preact/signals";
 import type { HumanSession, Renderer } from "./app.ts";
 import { type Away, createAway, type WorkAnswer } from "./away-work.ts";
 import type { CommentWork } from "./comments.ts";
 import type { ViewState } from "./editor.ts";
+import type { DraftOverlap, OverlapShown } from "./overlap-words.ts";
 import type { FieldDraft, Sharing, SharingActions } from "./sharing.tsx";
 import { timeAt } from "./time-ago.ts";
 
@@ -35,7 +37,10 @@ export type Following = {
   readonly away: Away;
   /** The page is in front with it, or no longer: what the person sees of it, and may have missed. */
   looked(front: boolean): void;
-  readonly actions: Pick<SharingActions, "edit" | "again" | "discard" | "discardField">;
+  readonly actions: Pick<
+    SharingActions,
+    "edit" | "again" | "discard" | "discardField" | "keep" | "keepTheirs" | "showOverlap"
+  >;
   /** Its text came: `show` it. */
   readonly ready: boolean;
   /** Shows it in the renderer, as it was left (`leave`), once it is `ready`. */
@@ -85,6 +90,9 @@ export function followDocument(options: FollowingOptions): Following {
   let writable = false;
   /** Why its first draft could not be made again. */
   let problem: string | null = null;
+  const overlap = signal<OverlapShown | null>(null);
+  /** The draft whose layer is there and cannot be shown: hidden, or locked. */
+  let unshown: number | null = null;
   let view: ViewState | undefined;
   let fields: FieldDraft[] = [];
   let lastField = 0;
@@ -99,6 +107,54 @@ export function followDocument(options: FollowingOptions): Following {
     read: options.readWork,
     timers,
   });
+
+  /**
+   * Looks at the first draft against the design as it is now, which any change may have changed. One the
+   * design has already leaves nothing to choose, as notes typed twice: it is no draft any more.
+   */
+  function compareDraft(): void {
+    const { client } = shared;
+    let of: DraftOverlap | null = null;
+    // Before the changes missed are there, it would be of a design that is not the one there is.
+    while (client.current && shared.document !== null) {
+      const [draft] = client.drafts;
+      const found = draft === undefined ? null : shared.overlap(draft.n);
+      if (draft === undefined || found === null) break;
+      if (found.state !== "landed") {
+        if (found.clashes && found.state === "differs") of = { draft, overlap: found };
+        break;
+      }
+      client.discard(draft.n);
+      problem = null;
+    }
+    const isShown = of !== null && of.overlap.nodes.length > 0 && of.draft.n !== unshown;
+    overlap.value =
+      of === null ? null : { ...of, problem, disabled: !shared.editable, isAtLayer: isShown };
+  }
+
+  /** The person or someone else changed the design, or a draft came or went. */
+  function tellDrafts(): void {
+    if (shared.client.drafts.length === 0 && overlap.peek() === null) return;
+    compareDraft();
+    onTold();
+  }
+
+  /** Makes the draft in the design, over what is there or beside it. */
+  function keep(n: number, how: "mine" | "both"): void {
+    // What is being typed or dragged is done: the draft comes after it.
+    if (shown()) renderer().settle();
+    const made = shared.again(n, { time: now() }, how);
+    problem = made.ok ? null : made.message;
+    compareDraft();
+    onTold();
+  }
+
+  function discard(ns: readonly number[]): void {
+    for (const n of ns) shared.client.discard(n);
+    problem = null;
+    compareDraft();
+    onTold();
+  }
 
   /** Says that the link is down, unless it is back at once. */
   function waitForLink(): void {
@@ -143,6 +199,7 @@ export function followDocument(options: FollowingOptions): Following {
           }
           known = true;
         }
+        compareDraft();
         roleChanged();
         away.look();
         if (state !== "live") options.onAnswered?.();
@@ -151,9 +208,11 @@ export function followDocument(options: FollowingOptions): Following {
         if (!current()) return;
         away.changed(change);
         away.look();
+        tellDrafts();
       },
       onReset() {
         if (current()) away.reset();
+        if (current()) tellDrafts();
         options.onShow();
       },
       onShown(patches) {
@@ -168,7 +227,10 @@ export function followDocument(options: FollowingOptions): Following {
       onEditor() {
         if (current()) roleChanged();
       },
-      onDraft: onTold,
+      onDraft() {
+        if (current()) compareDraft();
+        onTold();
+      },
       onState(state) {
         if (current()) ({ path } = state);
         if (shown()) renderer().stateChanged();
@@ -219,6 +281,7 @@ export function followDocument(options: FollowingOptions): Following {
     get sharing() {
       const { drafts, editor, features } = shared.client;
       const mayEdit = features.includes("write") && !isOver();
+      const compared = overlap.peek();
       return {
         // Before the first answer, nobody is known to edit it.
         editor: !mayEdit || shared.document === null || editor === "self" ? null : editor,
@@ -226,26 +289,29 @@ export function followDocument(options: FollowingOptions): Following {
         fields,
         live: shared.client.status.state === "live",
         problem: drafts.length === 0 ? null : problem,
+        overlap:
+          compared === null || shared.document === null
+            ? null
+            : { ...compared, doc: shared.document },
       };
     },
     actions: {
       edit: () => shared.client.takeOver(),
-      again(n) {
-        // What is being typed or dragged is done: the draft comes after it.
-        if (shown()) renderer().settle();
-        const made = shared.again(n, { time: now() });
-        problem = made.ok ? null : made.message;
+      again: (n) => keep(n, "mine"),
+      keep,
+      keepTheirs: (n) => discard([n]),
+      showOverlap() {
+        const of = overlap.peek();
+        if (of === null || !shown() || renderer().showOverlap()) return;
+        unshown = of.draft.n;
+        compareDraft();
         onTold();
       },
       discardField(fieldId) {
         fields = fields.filter((field) => field.id !== fieldId);
         onTold();
       },
-      discard(ns) {
-        for (const n of ns) shared.client.discard(n);
-        problem = null;
-        onTold();
-      },
+      discard,
     },
     away,
     looked(isInFront) {
@@ -257,7 +323,13 @@ export function followDocument(options: FollowingOptions): Following {
     },
     show() {
       writable = shared.editable;
-      renderer().follow({ generation: id, session: sessionOf(shared), view, away });
+      renderer().follow({
+        generation: id,
+        session: sessionOf(shared, tellDrafts),
+        view,
+        away,
+        overlap: { shown: overlap, keep, keepTheirs: (n) => discard([n]) },
+      });
       shared.client.select(renderer().viewState()?.selection ?? []);
     },
     leave() {
@@ -297,14 +369,19 @@ function fieldTarget(view: ViewState | undefined, document: SharedDocument["docu
 }
 
 /** The document of a view as the renderer edits it. */
-function sessionOf(shared: SharedDocument): HumanSession {
+function sessionOf(shared: SharedDocument, changed: () => void): HumanSession {
   const { client } = shared;
+  /** The person's own change may be to what a draft is about. */
+  const told = <T>(result: T): T => {
+    if (shared.gesture === null) changed();
+    return result;
+  };
   return {
     beginGesture: shared.beginGesture,
     renewGesture: shared.renewGesture,
-    commitGesture: shared.commitGesture,
-    cancelGesture: shared.cancelGesture,
-    execute: shared.execute,
+    commitGesture: () => told(shared.commitGesture()),
+    cancelGesture: () => told(shared.cancelGesture()),
+    execute: (name, input, meta) => told(shared.execute(name, input, meta)),
     undo: shared.undo,
     redo: shared.redo,
     get document() {
@@ -354,6 +431,7 @@ function sessionOf(shared: SharedDocument): HumanSession {
 /** The page is about no document, or about one that is not shared. */
 export const NOT_SHARED: Sharing = {
   editor: null,
+  overlap: null,
   drafts: [],
   fields: [],
   live: false,

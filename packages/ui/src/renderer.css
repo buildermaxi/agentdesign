@@ -81,6 +81,7 @@ body::before,
 .od-scene-empty,
 .od-hud,
 .od-comments,
+.od-layer-card,
 .od-canvas-free,
 .od-palette-backdrop,
 .od-dialog-area,
@@ -1362,6 +1363,76 @@ body::before {
   box-shadow: 0 8px 24px var(--od-ui-shadow);
   color: var(--od-ui-text);
   pointer-events: auto;
+}
+
+/* The choice between the person's change and what is there: beside the layer, or in the bar over all. */
+.od-layer-card {
+  position: absolute;
+  box-sizing: border-box;
+  width: 340px;
+  padding: 12px;
+  border: 1px solid var(--od-ui-border);
+  border-radius: 14px;
+  background: var(--od-ui-surface);
+  box-shadow: 0 8px 24px var(--od-ui-shadow);
+  color: var(--od-ui-text);
+  user-select: text;
+}
+
+.od-layer-card[hidden] {
+  display: none;
+}
+
+.od-overlap-choice {
+  display: grid;
+  flex: 1 1 340px;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.od-overlap-choice p,
+.od-overlap-version dl,
+.od-overlap-version dd {
+  margin: 0;
+}
+
+.od-overlap-what {
+  font-weight: 600;
+}
+
+.od-overlap-version {
+  display: grid;
+  gap: 4px;
+}
+
+.od-overlap-version dl {
+  display: grid;
+  grid-template-columns: fit-content(96px) minmax(0, 1fr);
+  gap: 4px 10px;
+}
+
+/* In the bar, all is in the color of what it says. */
+.od-layer-card dt,
+.od-layer-card .od-overlap-label {
+  color: var(--od-ui-text-muted);
+}
+
+.od-overlap-version dd {
+  max-height: 84px;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+
+.od-overlap-problem {
+  color: var(--od-ui-danger);
+}
+
+.od-overlap-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .od-away-section {

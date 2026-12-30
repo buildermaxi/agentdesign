@@ -8,7 +8,7 @@ import {
 } from "@opendesign/core";
 import type { Renderer, RendererOptions } from "../../src/app.ts";
 import { startBrowserView } from "../../src/browser.ts";
-import { draftTexts } from "../../src/sharing.tsx";
+import { draftTexts } from "../../src/overlap-words.ts";
 import type { Link } from "./link.ts";
 
 export const PATH = "/designs/latency.opendesign";

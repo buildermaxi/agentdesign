@@ -117,6 +117,7 @@ import {
   type NameLabel,
   readHudColors,
 } from "./hud.ts";
+import { createLayerCard } from "./layer-card.ts";
 import {
   type ComputedStyle,
   domMetrics,
@@ -184,6 +185,10 @@ export type Editor = {
    * shown stays.
    */
   reveal(ids: readonly NodeId[]): boolean;
+  /** What is said of one layer goes in it, over the canvas: hidden until `showCardAt`. */
+  readonly layerCard: HTMLElement;
+  /** Keeps the card beside node `id`, whenever it is in sight; `null`: nothing is said of any. */
+  showCardAt(id: NodeId | null): void;
   /** Whether what `reveal` last showed is still what is shown: the person went nowhere since. */
   stillRevealed(): boolean;
   /** Shows the page, the camera and the selection of `was` again: what is left of them. */
@@ -793,6 +798,10 @@ export function createEditor(
   });
   comments.refresh(page);
 
+  const layerCard = createLayerCard(viewport);
+  /** The layer it is beside, if there is something to say of one. */
+  let cardNode: NodeId | null = null;
+
   // The HUD is drawn just before a frame is painted: a `ResizeObserver` callback runs after layout
   // and before paint, and observing the canvas again from an animation frame callback re-arms it.
   const frames =
@@ -833,6 +842,9 @@ export function createEditor(
     placeText();
     scene.placePlates(boxes.get());
     comments.place(camera.current(), boxes.get());
+    if (cardNode !== null) {
+      layerCard.place(camera.current(), boxes.get().get(cardNode), freeArea(size));
+    }
     if (hoverStale) {
       hoverStale = false;
       hover =
@@ -2171,7 +2183,12 @@ export function createEditor(
     if ((target as Element | null)?.closest(`[${KEEPS_TEXT_ATTRIBUTE}], [${OVERLAY_ATTRIBUTE}]`)) {
       return;
     }
-    if (!viewport.contains(target) || comments.contains(target)) leaveText();
+    if (
+      !viewport.contains(target) ||
+      comments.contains(target) ||
+      layerCard.element.contains(target)
+    )
+      leaveText();
   }
 
   /** Tells the app what part of a text is selected now: the Typography fields write to it. */
@@ -3394,6 +3411,12 @@ export function createEditor(
       requestFrame();
       return true;
     },
+    layerCard: layerCard.element,
+    showCardAt(id) {
+      cardNode = id;
+      if (id === null) layerCard.element.hidden = true;
+      else requestFrame();
+    },
     stillRevealed() {
       if (revealed === null || revealed.page !== page) return false;
       const { by, camera: at } = revealed;
@@ -3490,6 +3513,7 @@ export function createEditor(
       frames?.disconnect();
       resizes?.disconnect();
       comments.destroy();
+      layerCard.element.remove();
       boxes.destroy();
       camera.destroy();
       scene.destroy();

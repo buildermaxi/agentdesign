@@ -62,7 +62,7 @@ import { createGate, SignIn } from "./sign-in.tsx";
 import type { CommentWork, UndoCommentRun } from "./comments.ts";
 import { type CanvasMessage, createInserter, type Inserter } from "./insert.ts";
 import { type Actions, createActions } from "./actions.ts";
-import { computed, effect, type Signal, signal } from "@preact/signals";
+import { computed, effect, type ReadonlySignal, type Signal, signal } from "@preact/signals";
 import { h, render } from "preact";
 import { CULLING_HOOK, CULLING_MIN_NODES } from "./culling.ts";
 import { type PendingField, pendingFields, settleDrafts } from "./drafts.ts";
@@ -75,6 +75,8 @@ import {
   type PanelHost,
 } from "./panel-host.ts";
 import { createNotesDraft, type NotesDraft } from "./notes-draft.ts";
+import { type OverlapActions, OverlapChoice } from "./overlap-choice.tsx";
+import type { OverlapShown } from "./overlap-words.ts";
 import { createPanelStore, type PanelStore } from "./panel-store.ts";
 import { Shell } from "./panels.tsx";
 import type { ToolbarHost } from "./toolbar.tsx";
@@ -170,6 +172,8 @@ export type Renderer = {
   stopped(): void;
   /** Ends what the person is in the middle of, kept: their typing, their drag. */
   settle(): void;
+  /** Goes to the layer of `Followed.overlap`, with the keys on its choice: false if it cannot show. */
+  showOverlap(): boolean;
   /** What would be lost if the panels were replaced without committing. */
   pendingFields(): PendingField[];
   /**
@@ -202,6 +206,8 @@ export type Followed = {
   view?: ViewState | undefined;
   /** What agents did in it since the person last saw it, for as long as it is followed. */
   away: Away;
+  /** What the person made that someone else's change stands against, and the choice between them. */
+  overlap: OverlapActions & { shown: ReadonlySignal<OverlapShown | null> };
 };
 
 /** A document as the person's hand changes it, and what its host tells of it. */
@@ -274,6 +280,9 @@ type Open = {
   /** The part of a text selected in the text editor. */
   selectedText: Signal<SelectedText | null>;
   away: Away;
+  overlap: Followed["overlap"];
+  /** The choice beside a layer goes, with the editor it is over. */
+  endOverlap: () => void;
 };
 
 const HUMAN: Author = { kind: "human" };
@@ -1396,6 +1405,7 @@ export function startRenderer(options: RendererOptions): Renderer {
       open.editor.leaveText();
       endGesture(open, true);
     }
+    open?.endOverlap();
     open?.editor.destroy();
     open = null;
     fontRegistry.setDocument(null);
@@ -1406,7 +1416,8 @@ export function startRenderer(options: RendererOptions): Renderer {
   }
 
   /** Shows the document of `session`, once no other is. */
-  function present({ generation, session, view: seen, away }: Followed, held: boolean): void {
+  function present(followed: Followed, held: boolean): void {
+    const { generation, session, view: seen, away } = followed;
     const { writable } = session;
     // Its faces first, so the scene lays its text out with them as soon as they load.
     fontRegistry.setDocument(session.document);
@@ -1434,7 +1445,10 @@ export function startRenderer(options: RendererOptions): Renderer {
       working: signal(editor.working()),
       selectedText: signal(null),
       away,
+      overlap: followed.overlap,
+      endOverlap: () => undefined,
     };
+    created.endOverlap = showOverlaps(created);
     keepHeld(created, held);
     open = created;
     const target = created;
@@ -1466,6 +1480,31 @@ export function startRenderer(options: RendererOptions): Renderer {
       chooseImage,
       fonts: panelFonts,
     };
+  }
+
+  /** Keeps the choice between the person's change and what is there beside the layer both changed. */
+  function showOverlaps({ editor, session, overlap }: Open): () => void {
+    const { layerCard } = editor;
+    return effect(() => {
+      const of = overlap.shown.value;
+      const had = layerCard.contains(dom.activeElement);
+      const isAtLayer = of !== null && of.isAtLayer;
+      const choice = isAtLayer
+        ? h(OverlapChoice, {
+            doc: session.document,
+            of,
+            actions: overlap,
+            disabled: of.disabled,
+            problem: of.problem,
+          })
+        : null;
+      render(choice, layerCard);
+      editor.showCardAt(isAtLayer ? of.overlap.nodes[0]! : null);
+      // The button pressed is gone: the keys go on to the next choice, or back to the canvas.
+      if (!had || layerCard.contains(dom.activeElement)) return;
+      if (isAtLayer) layerCard.querySelector("button")?.focus({ preventScroll: true });
+      else canvas.focus({ preventScroll: true });
+    });
   }
 
   /**
@@ -1920,6 +1959,16 @@ export function startRenderer(options: RendererOptions): Renderer {
       open.idle = null;
       interrupt(open);
       actions.changed();
+    },
+    showOverlap() {
+      if (open === null) return false;
+      const { editor, overlap } = open;
+      const [node] = overlap.shown.peek()?.overlap.nodes ?? [];
+      if (node === undefined || !editor.reveal([node])) return false;
+      const card = editor.layerCard;
+      card.hidden = false;
+      card.querySelector("button")?.focus({ preventScroll: true });
+      return true;
     },
     pendingFields: () => [...pendingFields(documentArea), ...(open?.notes.pending() ?? [])],
     settle,
