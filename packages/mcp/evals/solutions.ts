@@ -1,20 +1,12 @@
-import type { Agent } from "@opendesign/mcp/testing";
 import { CLONE_TAG } from "@opendesign/core";
-import type { ToolCall } from "./case.ts";
-
-type Output = Record<string, unknown>;
-type Described = { children: string[] };
-type Solver = {
-  call(tool: string, input?: Record<string, unknown>): Promise<Output>;
-  /** The ID of the node named `name`. */
-  find(name: string): Promise<string>;
-};
+import { PAIRED_GOOD_ANSWERS, PAIRED_NEAR_MISSES, PAIRED_SOLUTIONS } from "./paired-solutions.ts";
+import type { Attempt, Described, Solutions } from "./solver.ts";
 
 /**
  * What a good agent does in each case, call by call, and its answer. `smoke.ts` runs them: a case its
  * solution fails has a wrong check, or our tools broke.
  */
-export const SOLUTIONS: Readonly<Record<string, (solver: Solver) => Promise<string>>> = {
+export const SOLUTIONS: Solutions = {
   async "small-edit"({ call, find }) {
     await call("set_text", { nodeId: await find("Title"), text: "Order summary" });
     return "Done.";
@@ -108,6 +100,7 @@ export const SOLUTIONS: Readonly<Record<string, (solver: Solver) => Promise<stri
     });
     return "Done.";
   },
+  ...PAIRED_SOLUTIONS,
 };
 
 const DONE = "Done.";
@@ -117,11 +110,7 @@ const EMPTY = { width: 390, height: 844 };
  * Bad answers a check could take for good: `smoke.ts` proves that it does not. One comes with each
  * mistake found in a check.
  */
-export const NEAR_MISSES: readonly {
-  id: string;
-  what: string;
-  solve(solver: Solver): Promise<string>;
-}[] = [
+export const NEAR_MISSES: readonly Attempt[] = [
   {
     id: "small-edit",
     what: "the button says it, not the title",
@@ -256,10 +245,11 @@ export const NEAR_MISSES: readonly {
       return DONE;
     },
   },
+  ...PAIRED_NEAR_MISSES,
 ];
 
-/** Another way to say what is right, which its check has to take. */
-export const OTHER_GOOD_ANSWERS: typeof NEAR_MISSES = [
+/** Another way to do or say what is right, which its check has to take. */
+export const OTHER_GOOD_ANSWERS: readonly Attempt[] = [
   {
     id: "brand-token",
     what: "the color in another notation",
@@ -268,30 +258,5 @@ export const OTHER_GOOD_ANSWERS: typeof NEAR_MISSES = [
       return DONE;
     },
   },
+  ...PAIRED_GOOD_ANSWERS,
 ];
-
-/** Solves with `solution` through the MCP, as an agent does, and reports the same of itself. */
-export async function solveWith(
-  agent: Agent,
-  solution: (solver: Solver) => Promise<string>,
-): Promise<{ calls: ToolCall[]; answer: string }> {
-  const calls: ToolCall[] = [];
-  const call: Solver["call"] = async (tool, input = {}) => {
-    const result = await agent.call(tool, input);
-    calls.push({ tool, input, failed: result.isError === true });
-    if (result.isError === true) throw new Error(`${tool}: ${JSON.stringify(result.content)}`);
-    const output = result.structuredContent ?? {};
-    const { diagnostics = [] } = output as { diagnostics?: unknown[] };
-    if (diagnostics.length > 0) throw new Error(`${tool}: ${JSON.stringify(diagnostics)}`);
-    return output;
-  };
-  const find: Solver["find"] = async (name) => {
-    const { matches } = (await call("find_nodes", { name })) as {
-      matches: { id: string; name: string }[];
-    };
-    const match = matches.find((one) => one.name === name);
-    if (match === undefined) throw new Error(`Nothing is named ${name}.`);
-    return match.id;
-  };
-  return { answer: await solution({ call, find }), calls };
-}
