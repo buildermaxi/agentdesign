@@ -562,7 +562,9 @@ test("a project taken back leaves what is on the page to be read", async () => {
   v.links[0]!.become({ state: "failed", reason: "access-ended", message: "It ended." });
   await settle();
   expect(v.gate()).toBeNull();
-  expect(v.container.querySelector(".od-status")?.textContent).toContain("access-ended");
+  expect(v.container.querySelector(".od-status")?.textContent).toContain(
+    "You no longer have access to card. The owner of the server can give it back.",
+  );
   // Given again, it goes on by itself.
   v.server.session = ANN;
   v.clock.advance(AGAIN_MS);
