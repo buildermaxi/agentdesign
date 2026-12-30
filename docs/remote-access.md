@@ -184,7 +184,7 @@ stays stopped, rather than run without them, and the message names the files. Wa
 [put the backup back](#put-a-backup-back). `agentdesign update <an older version>` looks first too, and changes nothing if that
 version could not read what is there.
 
-**An agent connected to a server of 0.1.0 has to be given the new address, once.** Each project had one then, and the server now has one for all of them. Until then
+**An agent connected to a server of 0.2.0 or before has to be given the new address, once.** Each project had one then, and the server now has one for all of them. Until then
 many clients only say that they could not connect. The token stays the same, and so does what it may reach:
 
 ```sh
