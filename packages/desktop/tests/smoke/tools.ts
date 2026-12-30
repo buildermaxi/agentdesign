@@ -25,7 +25,7 @@ import {
   writeDocument,
 } from "./harness.ts";
 import { click, key, sendEvents } from "./input.ts";
-import { copyClipboard } from "./mcp.ts";
+import { copyClipboard, wholeCopy } from "./mcp.ts";
 import { NEXT_FRAMES, NODE_RECTS } from "./scripts.ts";
 
 type Rect = [x: number, y: number, width: number, height: number];
@@ -407,6 +407,79 @@ export async function toolChecks(running: RunningApp, folder: string, photo: str
       else await clipboard.write(previous);
     }
   });
+
+  await check(
+    "layers are copied, cut and pasted with the keys, in a design and in another",
+    async () => {
+      const one = ids.One as string;
+      const mod = process.platform === "darwin" ? ("meta" as const) : ("control" as const);
+      const previous = await copyClipboard();
+      const other = join(folder, "tools-other.opendesign");
+      let board = "";
+      await writeDocument(other, (exec) => {
+        const { pageId } = exec("createPage", { name: "Other" });
+        const input = { pageId, name: "There", width: 240, height: 200 };
+        board = exec("createArtboard", input).nodeId as string;
+      });
+      try {
+        const stored = await running.inside.addImage(new Uint8Array(bytes));
+        assert(stored.ok, "the library refused the photo", stored);
+        const html =
+          '<div data-od-name="Kit" style="width: 80px; height: 60px; background-color: rgb(0, 0, 255)">' +
+          `<img data-od-name="Photo" alt="" src="${stored.src}" style="width: 20px; height: 20px"></div>`;
+        const [kit] = await addedIn(one, async () => {
+          await execute(running, "insertHtml", { parent: one, html });
+        });
+        const [x, y] = await rectOf(kit as string);
+        const select = () => click(contents, [x + 60, y + 50], [mod]);
+        await select();
+        await clipboard.write([new ClipboardItem({ "text/plain": "before" })]);
+        await key(contents, "C", [mod]);
+        const { images } = (await wholeCopy()).layers;
+        const [image] = images.values();
+        assert(image !== undefined && "data" in image, "the image is not in the copy", image);
+        assert(Buffer.from(image.data, "base64").equals(bytes), "they are not the file's bytes");
+
+        const [second] = await addedIn(one, () => key(contents, "V", [mod]));
+        assertEqual(await children(one), [kit, second], "the copy, beside what it is of");
+        assertEqual((await doc()).nodes[second as string]!.name, "Kit", "its name");
+        await undo();
+        assertEqual(await children(one), [kit], "the artboard after one Undo");
+
+        await select();
+        await clipboard.write([new ClipboardItem({ "text/plain": "before" })]);
+        await key(contents, "X", [mod]);
+        await waitFor("the layers to go", async () =>
+          (await children(one)).length === 0 ? true : undefined,
+        );
+        await wholeCopy();
+        await undo();
+        assertEqual(await children(one), [kit], "the artboard once the cut is undone");
+
+        // In another design, whose page is another one: the clipboard is all it has.
+        assert(await openFile(running, other), "open was refused");
+        await drawn(running);
+        const [bx, by] = await rectOf(board);
+        await click(contents, [bx + 100, by + 100], [mod]);
+        const [there] = await addedIn(board, () => key(contents, "V", [mod]));
+        await waitFor("the picture there", async () => {
+          const [photograph] = await children(there as string);
+          return (await contents.executeJavaScript(NATURAL(photograph as string))) ?? undefined;
+        });
+        assertEqual(await contents.executeJavaScript(MESSAGE), null, "what is said of the paste");
+
+        assert(await openFile(running, path), "open was refused");
+        await drawn(running);
+        const last = { nodeIds: [kit as string] };
+        await execute(running, "deleteNodes", last);
+        menuAction("zoom-to-fit");
+        await waitForCamera(running, "fitted again");
+      } finally {
+        if (previous.length === 0) clipboard.clear();
+        else await clipboard.write(previous);
+      }
+    },
+  );
 
   await check("the bar's menu aligns two artboards, and opens above the bar", async () => {
     menuAction("zoom-to-fit");

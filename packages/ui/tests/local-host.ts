@@ -63,7 +63,12 @@ export function localHost(
     timers,
     suffix = "r",
     link,
-  }: { now(): number; timers?: Timers; suffix?: string; link?: { away: boolean } | undefined },
+  }: {
+    now(): number;
+    timers?: Timers;
+    suffix?: string;
+    link?: { away: boolean; readOnly?: boolean } | undefined;
+  },
 ) {
   let session: ReturnType<typeof createSession> | null = null;
   let generation = 0;
@@ -126,7 +131,7 @@ export function localHost(
       get canRedo() {
         return own.canRedo;
       },
-      writable: true,
+      writable: link?.readOnly !== true,
       beginGesture: own.beginGesture,
       renewGesture: () => {},
       cancelGesture: own.cancelGesture,

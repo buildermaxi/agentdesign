@@ -391,7 +391,7 @@ describe("a paste on the canvas", () => {
     const e = editorOn();
     const saves = e.saves();
     await paste(e, { "text/plain": "hello" });
-    expect(message(e)?.title).toBe("The clipboard has no image, SVG or HTML");
+    expect(message(e)?.title).toBe("The clipboard has no layer, image, SVG or HTML");
     expect(e.saves()).toBe(saves);
   });
 

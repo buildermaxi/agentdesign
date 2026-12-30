@@ -63,17 +63,28 @@ export function missingFonts(
   return [...missing.values()].toSorted((a, b) => a.family.localeCompare(b.family));
 }
 
-/** The layers that show each of the images `hashes`, by hash, in the order of the document. */
-function usersOf(doc: Document, hashes: readonly string[]): Map<string, NodeId[]> {
-  const users = new Map<string, NodeId[]>(hashes.map((hash) => [hash, []]));
-  if (hashes.length === 0) return users;
+/** The layers that show each of the images `hashes`, by hash, as a person reads them; `""` for none. */
+export function imageUsers(doc: Document, hashes: readonly string[]): Map<string, string> {
+  if (hashes.length === 0) return new Map();
+  const users = new Map<string, Set<NodeId>>(hashes.map((hash) => [hash, new Set()]));
   for (const [id, node] of Object.entries(doc.nodes)) {
     const shown = [node.type === "Image" ? node.src : "", ...Object.values(node.styles)].join(" ");
-    if (!shown.includes("asset://")) continue;
-    for (const [hash, ids] of users) if (shown.includes(hash)) ids.push(id);
+    for (const [, hash = ""] of shown.matchAll(ASSET)) users.get(hash)?.add(id);
   }
-  return users;
+  return new Map([...users].map(([hash, ids]) => [hash, namesOf(doc, [...ids])]));
 }
+
+const ASSET = /asset:\/\/([0-9a-f]{64})/g;
+
+function namesOf(doc: Document, ids: readonly NodeId[]): string {
+  const names = [...new Set(ids.map((id) => `“${nodeNameIn(doc, id)}”`))];
+  const more = names.length - MAX_NAMED;
+  return names.slice(0, MAX_NAMED).join(", ") + (more > 0 ? ` and ${more} more` : "");
+}
+
+/** What the texts of a missing font look like. */
+export const shownInstead = ({ shownAs }: MissingFont) =>
+  `its text shows in ${shownAs === null ? "the browser's own font" : `“${shownAs}”`} and may wrap differently.`;
 
 /** What is missing as a message for the person, `null` when nothing is. */
 export function describeMissing(
@@ -82,18 +93,15 @@ export function describeMissing(
   images: readonly string[],
 ): CanvasMessage | null {
   const lines = fonts.map(
-    ({ family, shownAs, failed }) =>
-      (failed
-        ? `The file of the font “${family}” did not load from the server: `
-        : `The font “${family}” is not on this computer, nor downloaded on the server: `) +
-      `its text shows in ${shownAs === null ? "the browser's own font" : `“${shownAs}”`} and may wrap differently.`,
+    (font) =>
+      (font.failed
+        ? `The file of the font “${font.family}” did not load from the server: `
+        : `The font “${font.family}” is not on this computer, nor downloaded on the server: `) +
+      shownInstead(font),
   );
-  for (const [, ids] of usersOf(doc, images)) {
-    const names = [...new Set(ids.map((id) => `“${nodeNameIn(doc, id)}”`))];
+  for (const named of imageUsers(doc, images).values()) {
     // Named by a change that came since: the next look says it.
-    if (names.length === 0) continue;
-    const more = names.length - MAX_NAMED;
-    const named = names.slice(0, MAX_NAMED).join(", ") + (more > 0 ? ` and ${more} more` : "");
+    if (named === "") continue;
     lines.push(`An image of ${named} is not in the server's image library: its place is empty.`);
   }
   return lines.length === 0 ? null : { title: "Some of this design cannot show here", lines };

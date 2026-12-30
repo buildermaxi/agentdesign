@@ -11,7 +11,7 @@ import {
 import { expect, spyOn, test } from "bun:test";
 import { FILES_EVERY_MS } from "../src/browser.ts";
 import { QUIET_LINK_MS } from "../src/following.ts";
-import { AGAIN_MS, type Ask, startRemotePage } from "../src/remote-page.ts";
+import { addedImage, AGAIN_MS, type Ask, inTurn, startRemotePage } from "../src/remote-page.ts";
 import { manualTimers, page, settle } from "./helpers.ts";
 
 const CODE = "4HN80VC5RJ2D";
@@ -212,6 +212,48 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
 
 const PAGE = `/projects/${SHOP.id}`;
 const IN_FRONT = "Another sign-in page is in front of the server";
+
+const failed = (message: string) => ({ ok: false, reason: "failed", message }) as const;
+test("what the server says of an image it was sent is what the person reads", () => {
+  const src = `asset://${"a".repeat(64)}`;
+  const added = { src, type: "image/png", width: 20, height: 10 };
+  expect(addedImage({ status: 201, text: JSON.stringify(added) })).toEqual({
+    ok: true,
+    src,
+    width: 20,
+    height: 10,
+  });
+  const large = { error: { reason: "too-large", message: "The image is too large." } };
+  expect(addedImage({ status: 413, text: JSON.stringify(large) })).toEqual(
+    failed("The image is too large."),
+  );
+  expect(addedImage(NOBODY)).toEqual(failed("No valid credential."));
+  for (const none of [null, { status: 502, text: "<html>" }, { status: 201, text: "{}" }]) {
+    expect(addedImage(none)).toEqual(failed("the server did not take the image. Try again."));
+  }
+});
+
+test("images go to the server one after the other, which takes few at once", async () => {
+  const answers: (() => void)[] = [];
+  const send = inTurn(
+    () =>
+      new Promise((resolve, reject) => {
+        const { length } = answers;
+        answers.push(() =>
+          length === 0 ? reject(new Error("away")) : resolve({ status: 201, text: `${length}` }),
+        );
+      }),
+  );
+  const all = Promise.all([1, 2, 3].map((byte) => send("", new Uint8Array([byte]))));
+  for (let sent = 1; sent <= 3; sent++) {
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await settle();
+    expect(answers).toHaveLength(sent);
+    answers.at(-1)!();
+  }
+  // One that is lost does not hold the next ones.
+  expect(await all).toEqual([null, { status: 201, text: "1" }, { status: 201, text: "2" }]);
+});
 
 test("who opens a project signs in, then has its designs at its own addresses", async () => {
   const v = visit(PAGE);

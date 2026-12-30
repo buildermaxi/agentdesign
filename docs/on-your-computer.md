@@ -100,6 +100,12 @@ closes. Tools write to the files open in the window, one per tab: open or create
 
 The app answers an agent first and saves right after: `lastSave`, in `get_document_info`, says how that went.
 
+## Copy layers from one design to another
+
+Select layers, then **Edit → Copy** or **Cut**, open the other design and **Edit → Paste** (⌘C, ⌘X, ⌘V on a Mac, Ctrl elsewhere). It works in
+one design, between two of this computer, and with the projects of a server, both ways. Their images come with them, and the colors and
+sizes they take from tokens. What could not come is said over the canvas. Select a frame first to paste inside it.
+
 ## When the port is taken
 
 If another program has port 7431, such as another agentdesign window, the window says so and agents cannot reach it. Close the program
