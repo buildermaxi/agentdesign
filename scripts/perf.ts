@@ -1,8 +1,10 @@
-// `bun run perf [-- --files=1k-many,5k-few] [-- --write-budgets]`: builds the app and the perf entry,
+// `bun run perf [-- --files=1k-many,5k-few] [-- --opens=<n>] [-- --write-budgets]`: builds the app and the perf entry,
 // then measures each generated test file in a fresh app, in real Electron (see
 // `packages/desktop/tests/perf/main.ts`). Writes the report to `perf-report.json`, prints it as a
 // table, and fails when a measurement is above its budget (`scripts/perf-budgets.json`) or has none,
 // or when the budgets file is missing or unreadable.
+// `--opens` measures the opening alone, `n` times for each file, the files in turn: its medians are held to
+// the budgets, as one opening says little (#9).
 // `--write-budgets` sets the budgets from this run instead, with a margin (`BUDGET_MARGIN`).
 // `--write-missing-budgets` sets only those of a measurement or a file that has none yet, then
 // checks the run: the budgets set before never move.
@@ -19,6 +21,10 @@ import {
   type Budgets,
   budgetsFrom,
   type FileMeasurements,
+  medianOpenings,
+  type Opening,
+  openingFailures,
+  openingTable,
   overBudget,
   parseBudgets,
   type PerfRun,
@@ -60,8 +66,19 @@ async function readBudgets(): Promise<Budgets | undefined> {
   }
 }
 
+/** How many openings of each file are asked for; `undefined`: everything is measured, once. */
+function opensAsked(): number | undefined {
+  const asked = argument("opens");
+  if (asked === undefined) return undefined;
+  if (!/^[1-9]\d{0,2}$/.test(asked)) throw new Error("--opens is a number from 1 to 999.");
+  if (process.argv.some((arg) => arg.startsWith("--write-"))) {
+    throw new Error("--opens writes no budget: it measures the opening alone.");
+  }
+  return Number(asked);
+}
+
 /** Measures each file asked, in a fresh app, using `scratch` for what the apps write. */
-async function measure(scratch: string): Promise<PerfRun> {
+async function measure(scratch: string, opens: number | undefined): Promise<PerfRun> {
   const listPath = join(scratch, "files.json");
   if ((await runElectron("perf.mjs", ["--list", `--out=${listPath}`])) !== 0) {
     throw new Error("the perf entry could not list its files");
@@ -78,21 +95,35 @@ async function measure(scratch: string): Promise<PerfRun> {
   const names: readonly string[] = asked ?? all;
 
   const files: FileMeasurements[] = [];
+  const opened: { file: string; open: Opening }[] = [];
   const failures: PerfRun["failures"] = [];
-  for (const name of names) {
-    console.log(`Measuring ${name}…`);
+  // In turn: what slows the machine for a while slows every file.
+  const turns = Array.from({ length: opens ?? 1 }, () => names).flat();
+  for (const [turn, name] of turns.entries()) {
+    console.log(`Measuring ${name}…${opens === undefined ? "" : ` (${turn + 1}/${turns.length})`}`);
     const out = join(scratch, `${name}.json`);
     // One file at a time, each in a fresh app: runs in parallel would measure each other.
     // oxlint-disable-next-line no-await-in-loop -- one app at a time, see above
-    const code = await runElectron("perf.mjs", [`--file=${name}`, `--out=${out}`], SCREEN);
+    const code = await runElectron(
+      "perf.mjs",
+      [
+        `--file=${name}`,
+        `--out=${out}`,
+        `--folder=${scratch}`,
+        ...(opens === undefined ? [] : ["--open-only"]),
+      ],
+      SCREEN,
+    );
     if (code !== 0) {
       failures.push({ file: name, message: `exit code ${code}` });
       continue;
     }
     try {
-      // The entry wrote it, from the type `FileMeasurements`.
+      // The entry wrote it, from the type `FileMeasurements`, or `Opening` for an opening alone.
       // oxlint-disable-next-line no-await-in-loop -- one app at a time, see above
-      files.push((await readJson(out)) as FileMeasurements);
+      const measured = await readJson(out);
+      if (opens === undefined) files.push(measured as FileMeasurements);
+      else opened.push({ file: name, open: measured as Opening });
     } catch (error) {
       failures.push({ file: name, message: `no report (${messageOf(error)})` });
     }
@@ -111,6 +142,7 @@ async function measure(scratch: string): Promise<PerfRun> {
       memoryGB: Math.round(totalmem() / 1024 ** 3),
     },
     files,
+    ...(opens === undefined ? {} : { opens: opened }),
     failures,
   };
 }
@@ -118,6 +150,7 @@ async function measure(scratch: string): Promise<PerfRun> {
 /** The whole run; resolves to the exit code. */
 async function main(): Promise<number> {
   const writing = process.argv.includes("--write-budgets");
+  const opens = opensAsked();
   // Before minutes of measuring: a run against budgets that cannot be read checks nothing.
   const existing = await readBudgets();
   if (existing === undefined && !writing) {
@@ -128,7 +161,7 @@ async function main(): Promise<number> {
   const scratch = await mkdtemp(join(tmpdir(), "opendesign-perf-run-"));
   let run: PerfRun;
   try {
-    run = await measure(scratch);
+    run = await measure(scratch, opens);
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
@@ -153,12 +186,22 @@ async function main(): Promise<number> {
   }
 
   let budgets = existing ?? {};
+  if (run.opens !== undefined) {
+    const openings = medianOpenings(run.opens);
+    if (openings.length === 0) return 1;
+    console.log(openingTable(openings, budgets));
+    const problems = openingFailures(openings, budgets);
+    for (const problem of problems) console.error(`✗ ${problem}`);
+    return problems.length > 0 || run.failures.length > 0 ? 1 : 0;
+  }
   if (process.argv.includes("--write-missing-budgets")) {
     budgets = withMissing(budgets, budgetsFrom(run.files));
     await writeFile(BUDGETS, `${JSON.stringify(budgets, null, 2)}\n`);
     console.log(`Missing budgets written to ${BUDGETS}.`);
   }
   console.log(table(run.files, budgets));
+  const openings = medianOpenings(run.files);
+  if (openings.length > 0) console.log(`\n${openingTable(openings, budgets)}`);
   const overruns = overBudget(run.files, budgets);
   for (const { file, measurement, value, budget } of overruns) {
     console.error(`✗ ${file}: ${measurement} is ${value}, above its budget of ${budget}.`);

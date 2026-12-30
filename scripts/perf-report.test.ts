@@ -3,6 +3,10 @@ import {
   budgetsFrom,
   type FileMeasurements,
   flatten,
+  medianOpenings,
+  openingFailures,
+  openingOf,
+  openingTable,
   overBudget,
   parseBudgets,
   table,
@@ -16,7 +20,14 @@ function measurements(file: string, scale = 1): FileMeasurements {
     file,
     nodes: 1_000,
     fileBytes: 400_000,
-    open: { loadedMs: 100 * scale, paintedMs: 150 * scale },
+    open: openingOf({
+      loaded: 100 * scale,
+      firstFrame: 120 * scale,
+      watched: 125 * scale,
+      settled: 135 * scale,
+      resources: 136 * scale,
+      painted: 150 * scale,
+    }),
     memory: {
       rendererMB: 170 * scale,
       rendererHeapMB: 10 * scale,
@@ -35,6 +46,9 @@ function measurements(file: string, scale = 1): FileMeasurements {
   };
 }
 
+const sum = (phases: object) =>
+  Object.values(phases).reduce((total: number, ms: number) => total + ms, 0);
+
 describe("perf report", () => {
   test("flatten names each cost by its path, and leaves out sizes of the input and counts", () => {
     const flat = flatten(measurements("a"));
@@ -51,6 +65,7 @@ describe("perf report", () => {
       "drag.frames",
       "layoutChecked",
       "file",
+      "open.phases.loadMs",
     ]) {
       expect(name in flat).toBe(false);
     }
@@ -127,5 +142,109 @@ describe("perf report", () => {
     expect(lines[0]).toBe("| measurement | a | b |");
     expect(lines).toContain("| open.paintedMs | ✗ 300 (> 225) | 150 |");
     expect(lines.length).toBe(2 + Object.keys(flatten(measurements("a"))).length);
+  });
+
+  const OPENING = {
+    loaded: 171.64,
+    firstFrame: 205.31,
+    watched: 218.9,
+    settled: 249.44,
+    resources: 249.81,
+    painted: 282.86,
+  };
+  test("the phases of an opening add up to its settled paint, whatever the rounding", () => {
+    const open = openingOf(OPENING);
+    expect(open.loadedMs).toBe(171.6);
+    expect(open.paintedMs).toBe(282.9);
+    expect(open.phases).toEqual({
+      loadMs: 171.6,
+      firstFrameMs: 33.7,
+      watchMs: 13.6,
+      settleMs: 30.5,
+      resourcesMs: 0.4,
+      finalWaitMs: 33.1,
+    });
+    expect(sum(open.phases)).toBeCloseTo(open.paintedMs, 6);
+  });
+
+  test("a frame painted before the page said that it loaded, or after the canvas was looked at, takes no time from another phase", () => {
+    // The main process heard of the load late: the frame costs nothing more.
+    const early = openingOf({ ...OPENING, firstFrame: 160 });
+    expect(early.phases).toMatchObject({ loadMs: 171.6, firstFrameMs: 0, watchMs: 47.3 });
+    // A large file, whose canvas is still filling when it is looked at.
+    const late = openingOf({ ...OPENING, firstFrame: 230 });
+    expect(late.phases).toMatchObject({ firstFrameMs: 58.4, watchMs: 0, settleMs: 19.4 });
+    for (const open of [early, late]) {
+      expect(sum(open.phases)).toBeCloseTo(open.paintedMs, 6);
+      expect(Object.values(open.phases).every((ms) => ms >= 0)).toBe(true);
+    }
+  });
+
+  test("the openings of a file give their medians and their spread, by file", () => {
+    const opened = [300, 200, 240].map((painted) => ({
+      file: "a",
+      open: openingOf({ ...OPENING, painted: painted + 50 }),
+    }));
+    const other = { file: "b", open: openingOf(OPENING) };
+    const [a, b] = medianOpenings([...opened, other]);
+    expect(a).toMatchObject({ file: "a", runs: 3 });
+    expect(a?.values["open.paintedMs"]).toEqual({ median: 290, min: 250, max: 350 });
+    expect(a?.values["open.loadedMs"]).toEqual({ median: 171.6, min: 171.6, max: 171.6 });
+    expect(a?.values.finalWaitMs?.median).toBe(40.2);
+    expect(b?.runs).toBe(1);
+  });
+
+  test("an even number of openings has the mean of the two in the middle for median", () => {
+    const opened = [300, 260].map((painted) => ({
+      file: "a",
+      open: openingOf({ ...OPENING, painted }),
+    }));
+    expect(medianOpenings(opened)[0]?.values["open.paintedMs"]).toEqual({
+      median: 280,
+      min: 260,
+      max: 300,
+    });
+  });
+
+  test("the table of the openings has a row per phase, and marks a median above its budget", () => {
+    const openings = medianOpenings([{ file: "a", open: openingOf(OPENING) }]);
+    const lines = openingTable(openings, { a: { "open.paintedMs": 224, "open.loadedMs": 212 } });
+    expect(lines.split("\n")).toEqual([
+      "| opening | a |",
+      "|---|---:|",
+      "| file load | 171.6 |",
+      "| first useful frame | 33.7 |",
+      "| until the run watches | 13.6 |",
+      "| scene settling | 30.5 |",
+      "| fonts and images | 0.4 |",
+      "| final wait | 33.1 |",
+      "| open.loadedMs | 171.6 |",
+      "| open.paintedMs, all of it | ✗ 282.9 (> 224) |",
+    ]);
+  });
+
+  test("the table of several openings says how far they spread", () => {
+    const openings = medianOpenings(
+      [250, 350, 300].map((painted) => ({ file: "a", open: openingOf({ ...OPENING, painted }) })),
+    );
+    expect(openingTable(openings, {})).toContain("| open.paintedMs, all of it | 300 (250–350) |");
+  });
+
+  test("openings fail on a median above its budget, and on a cost that has none", () => {
+    const openings = medianOpenings([{ file: "a", open: openingOf(OPENING) }]);
+    const enough = { "open.loadedMs": 212, "open.paintedMs": 283 };
+    expect(openingFailures(openings, { a: enough })).toEqual([]);
+    expect(openingFailures(openings, { a: { ...enough, "open.paintedMs": 224 } })).toEqual([
+      "a: the median open.paintedMs is 282.9, above its budget of 224.",
+    ]);
+    const why = "has no budget (run without --opens, with --write-missing-budgets).";
+    // The phases have none, and need none.
+    expect(openingFailures(openings, { a: { "open.loadedMs": 212 } })).toEqual([
+      `a: open.paintedMs ${why}`,
+    ]);
+    expect(openingFailures(openings, {})).toEqual([
+      `a: open.loadedMs ${why}`,
+      `a: open.paintedMs ${why}`,
+    ]);
   });
 });

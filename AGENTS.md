@@ -86,7 +86,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   fails keeps its folder. `--pause` leaves the person's part to one, `--remote` is on a remote server, whose access ends.
 - `bun run rehearse <file>`: a copy of a design from the app's server to `agentdesign serve` and back, checked at each step.
 - `bun run perf`: measures generated test files in real Electron against `scripts/perf-budgets.json`. By hand
-  only, not in `check` or CI.
+  only, not in `check` or CI. `-- --opens=<n>`: the opening alone, `n` times, as one says little.
 - `bun run latency`: the page on a host 150 ms away, in real Electron (`docs/shared-editing.md`). By hand only.
 - `bun run cold-open`: a design of a remote server opened in a browser that has nothing of it (`docs/server.md`). By hand only. It
   needs `install-browser` once.

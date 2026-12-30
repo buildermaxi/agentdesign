@@ -249,8 +249,23 @@ app all give the same `host-trace.json`, and a new host must too.
    `packages/mcp/src/testing/profiles.ts` says. A new set of services is a new profile.
 
 ## Reading `bun run perf`
-Compare runs of one machine, never two at once. `open.paintedMs` of the 1k files is over its budget already (#9), and
-`drag` moves one artboard 40 times: it says nothing of long or multiple drags.
+Compare runs of one machine, never two at once. `drag` moves one artboard 40 times: it says nothing of long or multiple
+drags.
+
+The second table says where `open.paintedMs` goes, one phase after the other. A person waits for the first two:
+
+| Phase | Until |
+|---|---|
+| file load | the page says that it has the document (`open.loadedMs`) |
+| first useful frame | a frame is painted with an artboard where it stays |
+| until the run watches | the page, busy with that frame, answers the run |
+| scene settling | the canvas is quiet two frames in a row |
+| fonts and images | those of the scene are there |
+| final wait | two more frames went |
+
+The last four are mostly the run's own waits, four frames at least. One opening says little: `-- --opens=10` gives medians
+and how far they spread. The file is opened from Home at rest, where a page waits for it (`next-page.ts`): one opened
+from another document, or as the app starts, also waits for its page to start, as every file did before (#9).
 
 ## Reading `bun run cold-open`
 A browser with nothing kept opens a design of a remote server, on a connection of 20 Mbit/s and 40 ms given by Chromium.
