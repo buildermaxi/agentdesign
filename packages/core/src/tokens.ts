@@ -191,7 +191,8 @@ export function resolveToken(
   if (!tokens.modes.includes(mode)) {
     return { ok: false, reason: "unknown-mode", message: `There is no mode \`${mode}\`.` };
   }
-  const passed: string[] = [];
+  const passed = new Set<string>();
+  let last = name;
   let current = name;
   for (;;) {
     const token = Object.hasOwn(tokens.items, current) ? tokens.items[current] : undefined;
@@ -199,15 +200,16 @@ export function resolveToken(
       token !== undefined && Object.hasOwn(token.values, mode) ? token.values[mode] : undefined;
     if (value === undefined) {
       const message =
-        passed.length === 0
+        passed.size === 0
           ? `There is no token \`${name}\`.`
-          : `\`${passed.at(-1)}\` points to \`${current}\`, which does not exist.`;
+          : `\`${last}\` points to \`${current}\`, which does not exist.`;
       return { ok: false, reason: "unknown-token", message };
     }
-    passed.push(current);
+    passed.add(current);
+    last = current;
     const alias = tokenReference(value);
     if (alias === undefined) return { ok: true, value };
-    if (passed.includes(alias)) {
+    if (passed.has(alias)) {
       return {
         ok: false,
         reason: "alias-cycle",
@@ -230,7 +232,8 @@ export function aliasDependents(tokens: Readonly<Tokens>, name: TokenName): Set<
       const alias = tokenReference(value);
       if (alias === undefined) continue;
       const list = pointing.get(alias) ?? [];
-      if (!list.includes(other)) list.push(other);
+      // A token that points there in several modes is once in it: they follow each other.
+      if (list.at(-1) !== other) list.push(other);
       pointing.set(alias, list);
     }
   }

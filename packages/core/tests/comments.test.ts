@@ -14,7 +14,7 @@ import {
   serializeDocument,
   validateDocument,
 } from "../src/index.ts";
-import { workspace } from "./helpers.ts";
+import { growthRatio, workspace } from "./helpers.ts";
 
 /** A page, an artboard with a text, and a comment on the text. */
 function withComment() {
@@ -41,6 +41,10 @@ function commentAt(time: string) {
   };
 }
 
+/** One with `length` tabs inside. */
+const readSpaced = (length: number) =>
+  expect(readCommentText(`a${"\t".repeat(length)}b`).ok).toBe(false);
+
 describe("comment text", () => {
   test("is stored with `\\n` line breaks and nothing blank at either end", () => {
     expect(readCommentText("  one\r\ntwo\rthree\n\t")).toEqual({
@@ -51,7 +55,14 @@ describe("comment text", () => {
     expect(isCommentText("one\ntwo")).toBe(true);
     expect(isCommentText(" one")).toBe(false);
     expect(isCommentText("one\r\ntwo")).toBe(false);
+    // Any other space is part of what was written.
+    expect(readCommentText("\u00a0one\u00a0 ")).toEqual({ ok: true, text: "\u00a0one\u00a0" });
+    expect(readCommentText(" \r\n\t").ok).toBe(false);
   });
+
+  test("is read in linear time, one that is refused for its length too", () => {
+    expect(growthRatio(readSpaced, 6000, 48_000)).toBeLessThan(24);
+  }, 60_000);
 
   test("a detached comment's node ID is never handed out again: the comment stays detached", () => {
     const { w, title, commentId } = withComment();
