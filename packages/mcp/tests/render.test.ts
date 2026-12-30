@@ -454,9 +454,7 @@ describe("the size, the region and the format of a capture", () => {
   test("the guide says when to use `region`", async () => {
     const f = await fixture();
     const { guide } = output<{ guide: string }>(await f.call("get_guide", {}));
-    expect(guide).toMatch(
-      /pass `region` .* to read one section at full size whenever `scale` came/,
-    );
+    expect(guide).toMatch(/`scale` under 1 .* pass `region` .* to read one section at full size/);
   });
 });
 

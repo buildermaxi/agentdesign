@@ -89,6 +89,23 @@ export function testsEnded(junit: string): string[] {
 const attribute = (attributes: string, name: string) =>
   unescapeXml(new RegExp(`(?:^|\\s)${name}="([^"]*)"`).exec(attributes)?.[1] ?? "");
 
+/** What was killed, when it is not the process of one file. */
+export const OF_BUN_TEST = "the whole of bun test";
+
+/** What Bun prints of a file whose process the system killed: its report does not say which signal. */
+const KILLED = /^✗ (.+) \(worker crashed: SIGKILL\)$/gm;
+
+/** Gives what `stream` says, once it ended. Unless `quiet`, it is printed as it comes. */
+async function heard(stream: ReadableStream<Uint8Array>, quiet: boolean): Promise<string> {
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of stream) {
+    if (!quiet) process.stderr.write(chunk);
+    text += decoder.decode(chunk, { stream: true });
+  }
+  return text;
+}
+
 /** Runs the tests of `root`. For tests, `only` the files given, `quiet`, and variables of `env`. */
 export async function runTests({
   root,
@@ -100,30 +117,33 @@ export async function runTests({
   only?: readonly string[];
   quiet?: boolean;
   env?: Readonly<Record<string, string>>;
-}): Promise<{ exitCode: number; notRun: string[]; ended: string[] }> {
+}): Promise<{ exitCode: number; notRun: string[]; ended: string[]; killed: string[] }> {
   const folder = await mkdtemp(join(tmpdir(), "opendesign-junit-"));
   try {
     const report = join(folder, "report.xml");
     const reporter = ["--reporter=junit", `--reporter-outfile=${report}`];
-    const output = quiet ? "ignore" : "inherit";
+    // Bun writes in color to a terminal alone, and its errors are read here: it is told of ours.
+    const color = process.stderr.isTTY && process.env.NO_COLOR === undefined;
     const child = Bun.spawn([process.execPath, "test", ...FLAGS, ...reporter, ...only], {
       cwd: root,
-      env: { ...process.env, ...env },
-      stdio: ["ignore", output, output],
+      env: { ...process.env, ...(color ? { FORCE_COLOR: "1" } : {}), ...env },
+      stdio: ["ignore", quiet ? "ignore" : "inherit", "pipe"],
     });
-    const exitCode = await child.exited;
+    const [exitCode, said] = await Promise.all([child.exited, heard(child.stderr, quiet)]);
+    const killed = [...Bun.stripANSI(said).matchAll(KILLED)].map(([, name]) => name!);
+    if (child.signalCode === "SIGKILL") killed.push(OF_BUN_TEST);
     const file = Bun.file(report);
     const junit = (await file.exists()) ? await file.text() : "";
     const notRun = filesNotRun(testFiles(root), junit);
-    const failed = exitCode === 0 && notRun.length > 0 ? 1 : exitCode;
-    return { exitCode: failed, notRun, ended: testsEnded(junit) };
+    const failed = exitCode === 0 && notRun.length + killed.length > 0 ? 1 : exitCode;
+    return { exitCode: failed, notRun, ended: testsEnded(junit), killed };
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
 }
 
 if (import.meta.main) {
-  const { exitCode, notRun, ended } = await runTests({ root: join(import.meta.dir, "..") });
+  const { exitCode, notRun, ended, killed } = await runTests({ root: join(import.meta.dir, "..") });
   if (ended.length > 0) {
     // What such a test left undone fails later, in whichever test runs by then (#92).
     console.error(
@@ -132,9 +152,18 @@ if (import.meta.main) {
     );
     for (const test of ended) console.error(`  ${test}`);
   }
+  if (killed.length > 0) {
+    console.error(
+      "\nThe system killed a process of the tests (SIGKILL). Most likely the machine ran out of memory, and no " +
+        "test is wrong: run it again with less beside it. On Linux, `oom_kill` in /proc/vmstat went up if so. " +
+        "What it was running:",
+    );
+    for (const name of killed) console.error(`  ${name}`);
+  }
   if (notRun.length > 0) {
     console.error(`\nbun test did not run ${notRun.length} test files:`);
     for (const file of notRun) console.error(`  ${file}`);
   }
-  process.exit(exitCode);
+  // Not `process.exit`: a slow reader has not taken all that was printed yet.
+  process.exitCode = exitCode;
 }

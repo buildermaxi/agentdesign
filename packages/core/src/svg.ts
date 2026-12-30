@@ -790,7 +790,12 @@ function unsupportedAttributeMessage(name: string, isRoot: boolean): string {
   if (isRoot && name.startsWith("data-od-")) {
     return `The root's \`${name}\` belongs to the node, not to its markup: dropped.`;
   }
-  return `\`${name}\` is not supported in an svg: dropped.`;
+  // `strokeWidth`, as JSX writes it: the HTML parser read it in lower case.
+  const kebab = [...ATTRIBUTES].find((each) => each !== name && each.replaceAll("-", "") === name);
+  return (
+    `\`${name}\` is not supported in an svg: dropped.` +
+    (kebab === undefined ? "" : ` Did you mean \`${kebab}\`?`)
+  );
 }
 
 const TOKEN_MESSAGE =

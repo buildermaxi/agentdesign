@@ -19,11 +19,12 @@ import {
 import type { HumanSession, Renderer } from "../src/app.ts";
 import { HUMAN } from "./helpers.ts";
 
-const NO_OVERLAP = {
+/** One for each document: a signal that they shared would keep every editor that listens to it. */
+const noOverlap = () => ({
   shown: signal(null),
   keep: () => undefined,
   keepTheirs: () => undefined,
-};
+});
 
 /** What is asked of the document: the person's Undo goes through the page, the rest beside it. */
 export type Asked =
@@ -219,7 +220,7 @@ export function localHost(
       renderer().follow({
         generation: ++generation,
         session: handOf(session),
-        overlap: NO_OVERLAP,
+        overlap: noOverlap(),
       });
     },
     /** Asks, and gives what names the answer: an agent's change waits for the gesture going on. */

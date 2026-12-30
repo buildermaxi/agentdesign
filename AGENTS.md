@@ -93,7 +93,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run latency`: the page on a host 150 ms away, in real Electron (`docs/shared-editing.md`). By hand only.
 - `bun run cold-open`: a design of a remote server opened in a browser that has nothing of it (`docs/server.md`). By hand only. It
   needs `install-browser` once.
-- `bun run test` for all tests: unlike `bun test`, it fails and names the files when some did not run.
+- `bun run test` for all tests: unlike `bun test`, it fails and names the files when some did not run, and says when the
+  machine had no memory left. A process goes through many files, so a test leaves nothing in it: a page of `ui` is `page()`.
   `bun test packages/core` for one package, `bun run fmt` to format.
 
 ## Map

@@ -90,8 +90,8 @@ export function checkProperties(
     kind: "read",
     reason: "unsupported-property",
     message:
-      `Not in the supported CSS: ${names}. Ask for longhands of the supported list ` +
-      "(get_guide lists them), e.g. `padding-top` rather than `padding`.",
+      `Not in the supported CSS: ${names}. Ask for a supported longhand, e.g. \`padding-top\` ` +
+      "rather than `padding`.",
   };
 }
 

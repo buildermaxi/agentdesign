@@ -527,7 +527,14 @@ function checkDeclaration(property: string, value: string): DeclarationResult {
     return fail("unsupported-function", `\`${explained}()\` is not supported: ${why}`);
   }
   if (!matchesGrammar(property, ast)) {
-    return fail("invalid-value", `not a valid value for \`${property}\`.`);
+    return fail(
+      "invalid-value",
+      notValidMessage(
+        property,
+        ast,
+        (given) => checkDeclaration(property, generateValue(given)).ok,
+      ),
+    );
   }
 
   const canonical = canonicalValue(property, ast);
@@ -613,6 +620,39 @@ function checkDeclaration(property: string, value: string): DeclarationResult {
 export function matchesGrammar(property: string, ast: CssNode): boolean {
   const variants = mathVariants(ast);
   return variants !== null && variants.every((variant) => matchesPlain(property, variant));
+}
+
+/**
+ * Why `ast` is refused for `property`, with the unit it lacks when that is all, as in JSX
+ * (`padding: 16`): `accepts` says whether the value with it would be taken, past the grammar.
+ */
+export function notValidMessage(
+  property: string,
+  ast: CssNode,
+  accepts: (value: CssNode) => boolean,
+): string {
+  const message = `not a valid value for \`${property}\`.`;
+  if (ast.type !== "Value") return message;
+  const bare = ast.children
+    .toArray()
+    .flatMap((node) => (node.type === "Number" && Number(node.value) !== 0 ? [node.value] : []));
+  // No property takes more than four lengths side by side but a track list: past that, no guess.
+  if (bare.length > 4) return message;
+  // One alone, the last first (`flex: 1 1 8`), then all (`padding: 8 16`).
+  const lacking = [...bare.map((number) => [number]).toReversed(), bare].find((numbers) => {
+    if (numbers.length === 0) return false;
+    const left = [...numbers];
+    const given = clone(ast) as typeof ast;
+    given.children = given.children.map((node) => {
+      if (node.type !== "Number" || node.value !== left[0]) return node;
+      left.shift();
+      return { type: "Dimension", value: node.value, unit: "px" };
+    });
+    return matchesGrammar(property, given) && accepts(given);
+  });
+  return lacking === undefined
+    ? message
+    : `${message} A length needs a unit: \`${lacking.map((number) => `${number}px`).join(" ")}\`.`;
 }
 
 function matchesPlain(property: string, ast: CssNode): boolean {
@@ -1109,13 +1149,22 @@ function urlsOf(ast: CssNode): string[] {
 /** A `url()` of a value: its target, read as CSS reads it, and where the whole `url(…)` is written. */
 export type UrlLocation = { url: string; start: number; end: number };
 
+/** How deep the fallbacks of unknown tokens are followed: far past what anyone writes. */
+export const MAX_FALLBACK_DEPTH = 32;
+
 /**
  * Every `url()` of `value`, in order, with its offsets in `value`, but those in the fallback of a
- * token `isToken` knows: it is never used. Never throws.
+ * token `isToken` knows: it is never used. `depth`: how many fallbacks `value` is in, the deepest of
+ * which are not followed, as a style that has them is refused. Never throws.
  */
-export function locateUrls(value: string, isToken: (name: string) => boolean): UrlLocation[] {
-  const ast = parseCssValue(value, true);
+export function locateUrls(
+  value: string,
+  isToken: (name: string) => boolean,
+  depth = 0,
+): UrlLocation[] {
   const found: UrlLocation[] = [];
+  if (depth > MAX_FALLBACK_DEPTH) return found;
+  const ast = parseCssValue(value, true);
   if (ast === null) return found;
   walk(ast, (node) => {
     if (node.type === "Function" && asciiLowercase(node.name) === "var") {
@@ -1127,7 +1176,7 @@ export function locateUrls(value: string, isToken: (name: string) => boolean): U
     } else if (node.type === "Raw" && node.loc) {
       // A `var()`'s fallback, which css-tree leaves as text: stored when the token is unknown.
       const at = node.loc.start.offset;
-      for (const url of locateUrls(node.value, isToken)) {
+      for (const url of locateUrls(node.value, isToken, depth + 1)) {
         found.push({ url: url.url, start: at + url.start, end: at + url.end });
       }
     }

@@ -5,8 +5,7 @@ export function codeTopic({ writes }: Connection): string[] {
   return [
     "# Handing a design to a codebase",
     "get_jsx and get_tailwind write a node and what it holds as a React component with no props, named " +
-      "after the node. Both render what the canvas shows. Take the form the codebase uses, then " +
-      "split it into its components and write its own names, data and handlers in.",
+      "after the node. Take the form the codebase uses.",
     "",
     "## The result",
     "- **`code`**: a module that exports the component. Every style is on its element: an " +

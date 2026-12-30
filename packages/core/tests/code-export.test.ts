@@ -71,6 +71,11 @@ const body = ({ code }: Exported) =>
     .join("\n");
 
 const plainClasses = (styles: Styles) => tailwindClasses(styles, () => false);
+/** A width, an opacity and a border width with `size` digits, in a unit no scale of Tailwind has. */
+const longNumbers = (size: number) => {
+  const number = "1".repeat(size);
+  plainClasses({ width: `${number}vw`, opacity: `${number}e1`, "border-top-width": `${number}vw` });
+};
 
 /** The name the code has for an image. */
 const fileOf = (src: string) => `image-${src.slice("asset://".length).slice(0, 12)}`;
@@ -910,6 +915,10 @@ const sides = (property: string, ...values: string[]) =>
       values[i] as string,
     ]),
   );
+
+test("a long number is written in classes in linear time", () => {
+  expect(growthRatio(longNumbers, 2000, 16_000)).toBeLessThan(24);
+}, 60_000);
 
 describe("tailwindClasses: several properties in one class", () => {
   const border = (width: string, style: string, color: string) => ({

@@ -51,7 +51,6 @@ export {
   guideTopics,
   type GuideTopic,
 } from "./guide.ts";
-export { IMPORT_REWRITES, type ImportRewrite, rewriteHtml } from "./guide-import.ts";
 export {
   type CallObserver,
   type CallOutcome,

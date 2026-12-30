@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseDeclarationList, type CssDiagnostic } from "../src/index.ts";
+import { growthRatio } from "./helpers.ts";
 
 /** Deterministic PRNG (mulberry32), so the random-input test is reproducible. */
 function seededRandom(seed: number): () => number {
@@ -19,6 +20,22 @@ function syntaxErrorOf(text: string): CssDiagnostic {
   expect(diagnostic.reason).toBe("syntax-error");
   return diagnostic;
 }
+
+/** One with `length` tabs inside. */
+const readSpaced = (length: number) => {
+  const { declarations } = parseDeclarationList(`color: a${"\t".repeat(length)}b`);
+  expect(declarations).toHaveLength(1);
+};
+
+const twentyTimes = <T>(list: readonly T[]) => Array.from({ length: 20 }, () => list).flat();
+/** What css-tree reads in part, or not at all, `count` times. */
+const readUnreadable = (chunk: string) => (count: number) => {
+  const { diagnostics } = parseDeclarationList(chunk.repeat(count));
+  expect(diagnostics).toHaveLength(count);
+};
+
+const propertiesOf = (text: string) =>
+  parseDeclarationList(text).declarations.map(({ property }) => property);
 
 describe("parseDeclarationList", () => {
   test("keeps declarations in reading order", () => {
@@ -242,4 +259,67 @@ describe("parseDeclarationList", () => {
       for (const diagnostic of result.diagnostics) expect(diagnostic.reason).toBe("syntax-error");
     }
   });
+
+  test("only the whitespace of CSS is taken off a value", () => {
+    expect(
+      parseDeclarationList("--a:\f\r\n\t \u00a0b \u00a0\t \n\r\f; --c: d").declarations,
+    ).toEqual([
+      { property: "--a", value: "\u00a0b \u00a0", important: false },
+      { property: "--c", value: "d", important: false },
+    ]);
+  });
+
+  test("a value with a long run of whitespace inside is read in linear time", () => {
+    expect(growthRatio(readSpaced, 1000, 8000)).toBeLessThan(24);
+  }, 60_000);
+
+  test("a long list is read as a short one, rules and unreadable chunks among it", () => {
+    const parts = "a: b; & c { d: e } @f { g: h } i; /* ; */ j: (;); @k; ";
+    const once = parseDeclarationList(parts);
+    expect(once.declarations.map(({ property }) => property)).toEqual(["a", "j"]);
+    expect(once.diagnostics).toHaveLength(4);
+    const many = parseDeclarationList(parts.repeat(20));
+    expect(many.declarations).toEqual(twentyTimes(once.declarations));
+    expect(many.diagnostics).toEqual(twentyTimes(once.diagnostics));
+    // A lone `@` starts no at-rule: what it is in goes to the next `;`, wherever a reading stops.
+    const lone = parseDeclarationList(`${"a: b; ".repeat(15)}@ {} c: d; ${"e: f; ".repeat(5)}`);
+    expect(lone.declarations.map(({ property }) => property)).not.toContain("c");
+    // A `;` before the block of a rule is part of it, however far the block is.
+    const far = parseDeclarationList(`& a; ${"b: c; ".repeat(20)} d { e: f } g: h`);
+    expect(far.declarations.map(({ property }) => property)).toEqual(["g"]);
+  });
+
+  test.each(["& a;", "@k {x} "])(
+    "many `%s` are read in linear time",
+    (chunk) => {
+      expect(growthRatio(readUnreadable(chunk), 4000, 32_000)).toBeLessThan(24);
+    },
+    60_000,
+  );
+
+  test("a byte order mark is skipped at the start of a long list, and read further on", () => {
+    expect(propertiesOf(`\ufeff& a; ${"b: c; ".repeat(20)} d { e: f } g: h`)).toEqual(["g"]);
+    expect(propertiesOf(`${"a; ".repeat(16)}\ufeffb: c; d: e; f: g`)).toEqual(["d", "f"]);
+  });
+
+  test.each([
+    ["& a {", "x;\n", "}"],
+    ["& a {", "x;\n", ""],
+    ["\ufeff& a {", "x;\n", "}"],
+    ["@media ", "(;),\n", "{}"],
+    ["@supports ", "(!) and\n", "(a) {}"],
+  ])(
+    "a rule of `%s`, then many %j, then `%s`, is read in linear time",
+    (open, part, end) => {
+      const read = (size: number) => parseDeclarationList(open + part.repeat(size) + end);
+      expect(growthRatio(read, 500, 4000)).toBeLessThan(24);
+      // It is quoted as written.
+      const { declarations, diagnostics } = read(20);
+      expect(declarations).toEqual([]);
+      expect(diagnostics.map(({ value }) => value)).toEqual([
+        `${open}${part.repeat(20)}${end}`.trim(),
+      ]);
+    },
+    60_000,
+  );
 });

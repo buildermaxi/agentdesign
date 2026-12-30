@@ -10,7 +10,6 @@ export {
   ALLOWED_FUNCTIONS,
   ALLOWED_KEYWORDS,
   ALLOWED_UNITS,
-  CSS_WIDE_KEYWORDS,
   type DeclarationReason,
   type DeclarationResult,
   EXCLUDED_PROPERTIES,
@@ -119,7 +118,6 @@ export {
 } from "./tokens.ts";
 export {
   createDocument,
-  IMAGE_TAG,
   type ImageNode,
   isTag,
   isValidName,
@@ -130,7 +128,6 @@ export {
   type NodeTag,
   NODE_TYPES,
   normalizeText,
-  SVG_TAG,
   type SvgNode,
   type Page,
   type Position,
@@ -193,7 +190,6 @@ export {
   type SanitizeSvgMarkupResult,
   sanitizeSvgMarkup,
   scopeSvgIds,
-  SVG_ELEMENTS,
   SVG_NAMESPACE,
   type SvgDiagnostic,
   type SvgDiagnosticReason,

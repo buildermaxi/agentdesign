@@ -142,7 +142,7 @@ export async function missingFontDiagnostics(
   fonts: FontService,
 ): Promise<FontDiagnostic[]> {
   /** By family key: the name first written, and where it is used. */
-  const meant = new Map<string, { family: string; nodeIds: NodeId[]; tokens: string[] }>();
+  const meant = new Map<string, { family: string; nodeIds: Set<NodeId>; tokens: Set<string> }>();
   for (const use of uses) {
     for (const value of fontFamilyValues(doc, use.value)) {
       const family = firstNamedFamily(value);
@@ -150,15 +150,11 @@ export async function missingFontDiagnostics(
       const key = fontFamilyKey(family);
       let entry = meant.get(key);
       if (entry === undefined) {
-        entry = { family, nodeIds: [], tokens: [] };
+        entry = { family, nodeIds: new Set(), tokens: new Set() };
         meant.set(key, entry);
       }
-      if (use.nodeId !== undefined && !entry.nodeIds.includes(use.nodeId)) {
-        entry.nodeIds.push(use.nodeId);
-      }
-      if (use.token !== undefined && !entry.tokens.includes(use.token)) {
-        entry.tokens.push(use.token);
-      }
+      if (use.nodeId !== undefined) entry.nodeIds.add(use.nodeId);
+      if (use.token !== undefined) entry.tokens.add(use.token);
     }
   }
   if (meant.size === 0) return [];
@@ -188,7 +184,7 @@ export async function missingFontDiagnostics(
             `for it (up to ${FONT_WAIT_MS / 1000} s).`,
         }
       : missingFontDiagnostic(family);
-    if (nodeIds.length > 0) diagnostic.nodeIds = nodeIds;
+    if (nodeIds.size > 0) diagnostic.nodeIds = [...nodeIds];
     const [token] = tokens;
     if (token !== undefined) diagnostic.token = token;
     diagnostics.push(diagnostic);

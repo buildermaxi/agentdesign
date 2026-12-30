@@ -14,7 +14,6 @@ import {
   pickCommand,
   seededRandom,
 } from "@opendesign/core/testing";
-import { Window } from "happy-dom";
 import { createScene } from "../src/scene.ts";
 import { editor, HUMAN, page, sceneRoot } from "./helpers.ts";
 
@@ -51,7 +50,7 @@ function tokensOf(element: HTMLElement): string[] {
 function expectRenderPagesMatchScene(doc: Document, where: string): number {
   const { container } = page();
   const scene = createScene(container, doc);
-  const parser = new new Window().DOMParser();
+  const parser = new (page().window.DOMParser)();
   let compared = 0;
   try {
     for (const pageId of getPages(doc)) {

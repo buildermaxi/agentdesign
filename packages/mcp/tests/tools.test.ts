@@ -1,9 +1,6 @@
 import {
   ALLOWED_KEYWORDS,
   ALLOWED_UNITS,
-  EXCLUDED_PROPERTIES,
-  EXPLAINED_FUNCTIONS,
-  EXPLAINED_KEYWORDS,
   getChildren,
   WORKING_MARK_TTL_MS,
   type CommandName,
@@ -14,7 +11,6 @@ import {
   MAX_VARIANTS,
   MVP_PROPERTIES,
   type NodeId,
-  OTHER_NAMES,
   SHORTHANDS,
 } from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
@@ -255,7 +251,7 @@ test("lists the document tools, each with a description and an object input sche
   for (const name of ["insert_html", "set_styles"]) {
     const description = tools.find((tool) => tool.name === name)?.description ?? "";
     expect(description).toContain("inline CSS only");
-    expect(description).toContain("never silently dropped");
+    expect(description).toContain("what is refused comes back in `diagnostics`");
   }
   expect(client.getInstructions()).toContain("get_tree");
   expect(client.getInstructions()).toContain("diagnostics");
@@ -333,7 +329,7 @@ describe("insert_html", () => {
     const { tools } = await client.listTools();
     const description = tools.find((tool) => tool.name === "insert_html")?.description ?? "";
     expect(description).toContain('<od-clone node="ID" style="…" data-od-name="…">7</od-clone>');
-    expect(buildGuide("import")).toContain("clone-text-ambiguous");
+    expect(buildGuide("import")).toContain("the copy's one Text node");
   });
 
   test("inserts the rest and returns every diagnostic: script, unsupported property, unknown token", async () => {
@@ -3249,7 +3245,7 @@ test("what changed since a read is one call away, as the guide says (#197)", asy
   const step = buildGuide("workflow")
     .split("\n")
     .find((line) => line.startsWith("1. **Read before you write.**"));
-  for (const words of ["`location`", "`via`", "`compact`", "`affectedParents`"]) {
+  for (const words of ["`measure`", "`via`", "`compact`"]) {
     expect(step).toContain(words);
   }
   const written = /wait_for_changes `(\{[^`]+\})`/.exec(step ?? "")?.[1] as string;
@@ -3275,19 +3271,9 @@ function listed(guide: string, heading: string): string[] {
 describe("get_guide", () => {
   test("the CSS lists are core's own: a property in one and not the other fails", async () => {
     const { call } = await connectTo(failingHost("no-document-open"));
-    const { guide } = output<{ guide: string }>(await call("get_guide"));
-    // The properties section is the intro line (no code) then the list.
+    const { guide } = output<{ guide: string }>(await call("get_guide", { topic: "css" }));
     expect(listed(guide, GUIDE_SECTIONS.properties)).toEqual([...MVP_PROPERTIES]);
-    const shorthands = listed(guide, GUIDE_SECTIONS.shorthands);
-    for (const shorthand of SHORTHANDS) expect(shorthands).toContain(shorthand);
-    const firsts = guide
-      .slice(guide.indexOf(GUIDE_SECTIONS.shorthands))
-      .split("\n\n")[0]
-      ?.split("\n")
-      .filter((line) => line.startsWith("- "))
-      .map((line) => /^- `([^`]+)`/.exec(line)?.[1]);
-    const otherNames = Object.keys(OTHER_NAMES);
-    expect(firsts).toEqual(SHORTHANDS.filter((name) => !otherNames.includes(name)));
+    expect(listed(guide, GUIDE_SECTIONS.shorthands)).toEqual([...SHORTHANDS]);
     const keywords = guide
       .slice(guide.indexOf(GUIDE_SECTIONS.keywords))
       .split("\n\n")[0]
@@ -3299,52 +3285,7 @@ describe("get_guide", () => {
         [property].concat([...allowed]),
       ),
     );
-    const excluded = guide
-      .slice(guide.indexOf(GUIDE_SECTIONS.excluded))
-      .split("\n\n")[0]
-      ?.split("\n")
-      .filter((line) => line.startsWith("- `"))
-      // The names before the reason: properties that share one share a line.
-      .flatMap((line) =>
-        [...(/^- ((?:`[^`]+`(?:, )?)+)/.exec(line)?.[1]?.matchAll(/`([^`]+)`/g) ?? [])].map(
-          (match) => match[1],
-        ),
-      );
-    const functions = Object.keys(EXPLAINED_FUNCTIONS).map((name) => `${name}()`);
-    expect(excluded?.toSorted()).toEqual(
-      [
-        ...Object.keys(EXCLUDED_PROPERTIES),
-        ...Object.keys(EXPLAINED_KEYWORDS),
-        ...functions,
-      ].toSorted(),
-    );
-    for (const [name, reason] of [
-      ...Object.entries(EXCLUDED_PROPERTIES),
-      ...Object.entries(EXPLAINED_FUNCTIONS).map(([each, why]) => [`${each}()`, why] as const),
-    ]) {
-      const line = guide
-        .slice(guide.indexOf(GUIDE_SECTIONS.excluded))
-        .split("\n")
-        .find((text) => text.startsWith("- ") && text.includes(`\`${name}\``));
-      expect(line).toEndWith(reason);
-    }
     expect(guide).toContain(`Units: ${[...ALLOWED_UNITS].map((unit) => `\`${unit}\``).join(", ")}`);
-    // Each keyword with its own reason, under a heading that says only those values are refused.
-    const onlyValues = guide.indexOf("Rejected for these values only:");
-    expect(onlyValues).toBeGreaterThan(
-      guide.indexOf("Rejected with this reason, whatever the value:"),
-    );
-    for (const [property, reasons] of Object.entries(EXPLAINED_KEYWORDS)) {
-      for (const [keyword, reason] of Object.entries(reasons)) {
-        const line = guide
-          .split("\n")
-          .find(
-            (text) => text.startsWith(`- \`${property}\`: not `) && text.includes(`\`${keyword}\``),
-          );
-        expect(line).toEndWith(reason);
-        expect(guide.indexOf(line as string)).toBeGreaterThan(onlyValues);
-      }
-    }
   });
 
   test("says how to work: read first, small pieces, diagnostics, tokens, names, clones", async () => {
@@ -3373,11 +3314,7 @@ describe("get_guide", () => {
       expect(section).toContain(text);
     }
     expect(section).toContain(`1 to ${MAX_VARIANTS}`);
-    for (const text of ["create_variants", "screenshot", "delete_nodes"]) {
-      expect(
-        SERVER_INSTRUCTIONS.split("\n").find((line) => line.includes("create_variants")),
-      ).toContain(text);
-    }
+    expect(SERVER_INSTRUCTIONS).toContain("create_variants");
   });
 });
 

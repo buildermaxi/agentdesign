@@ -203,6 +203,7 @@ const CLONE_ATTRIBUTE = "node";
 /** The other attributes `CLONE_TAG` reads: overrides of the copy's root. */
 const CLONE_OVERRIDES: ReadonlySet<string> = new Set(["style", "data-od-name"]);
 
+const FORM_CONTROLS: ReadonlySet<string> = new Set(["input", "textarea", "select"]);
 /**
  * Dropped with all their content: scripts, embedded content, form controls and void elements. An
  * `svg` is not an HTML element: it is read as an Svg node, its content sanitized.
@@ -221,10 +222,7 @@ const DROPPED: ReadonlySet<string> = new Set([
   "audio",
   "canvas",
   "picture",
-  // Form controls.
-  "input",
-  "textarea",
-  "select",
+  ...FORM_CONTROLS,
   // Void elements: they have no content to keep. An `hr` is drawn (`RULE_STYLES`).
   "br",
   "wbr",
@@ -747,7 +745,11 @@ function readElement(
 
   const tag = acceptedTag(element);
   if (tag === null) {
-    report("unsupported-element", `\`<${written}>\` is not supported: dropped with its content.`);
+    const instead = FORM_CONTROLS.has(written) ? " Draw the control with a `div`." : "";
+    report(
+      "unsupported-element",
+      `\`<${written}>\` is not supported: dropped with its content.${instead}`,
+    );
     return null;
   }
   const src = tag === IMAGE_TAG ? imageSource(element) : undefined;
@@ -809,7 +811,9 @@ function readElement(
   const rich =
     leaf || (hasElements && laysOutItems(own, tokens) && attributes["data-od-type"] !== "Text")
       ? null
-      : readRich(items, tag as Tag, preserve, tokens);
+      : !preserve && NO_TEXT_IN.has(element)
+        ? NO_TEXT
+        : readRich(items, tag as Tag, preserve, tokens);
   const inferred =
     tag === IMAGE_TAG
       ? "Image"
@@ -1259,6 +1263,12 @@ const FONT_LENGTHS: readonly string[] = [
 /** A text read from HTML: normalized, its ranges canonical, with what was dropped on the way. */
 type RichRead = RichText & { diagnostics: ImportDiagnostic[] };
 
+const NO_TEXT: RichRead = { text: "", ranges: [], diagnostics: [] };
+/** Formatting elements read with nothing in them but others: no text either on their own. */
+const NO_TEXT_IN = new WeakSet<Element>();
+/** Elements that make no part of a text, for what they are or hold: known, so they are read once. */
+const NOT_IN_TEXT = new WeakSet<Element>();
+
 /**
  * Reads `items` as one text: text runs, `<br>` as `\n` and inline formatting elements
  * (`formattingStyles`), nested ones flattened into ranges (the inner value wins). Returns `null`
@@ -1283,9 +1293,15 @@ function readRich(
     length += text.length;
   };
   // Iterative, so deeply nested formatting cannot overflow the call stack.
-  const stack: { items: readonly Item[]; index: number; styles: Styles }[] = [
-    { items, index: 0, styles: {} },
-  ];
+  type Frame = {
+    items: readonly Item[];
+    index: number;
+    styles: Styles;
+    of?: Element;
+    own?: Styles;
+  };
+  const stack: Frame[] = [{ items, index: 0, styles: {} }];
+  const read: Element[] = [];
   for (let frame = stack.at(-1); frame !== undefined; frame = stack.at(-1)) {
     const item = frame.items[frame.index++];
     if (item === undefined) {
@@ -1309,16 +1325,33 @@ function readRich(
       add("\n", frame.styles);
       continue;
     }
+    if (NOT_IN_TEXT.has(item.element)) return null;
     const own = formattingStyles(item.element, tokens, diagnostics);
-    if (own === null || compounds(frame.styles, own)) return null;
+    if (own === null) {
+      for (const { of } of [...stack, { of: item.element }]) if (of) NOT_IN_TEXT.add(of);
+      return null;
+    }
+    if (compounds(frame.styles, own)) {
+      // What is outside the innermost element it compounds with holds both.
+      let inner: Styles = {};
+      let at = stack.length - 1;
+      for (; at > 0 && !compounds(inner, own); at--)
+        inner = Object.assign({}, stack[at]?.own, inner);
+      for (const { of } of stack.slice(0, at + 2)) if (of) NOT_IN_TEXT.add(of);
+      return null;
+    }
+    read.push(item.element);
     stack.push({
+      of: item.element,
+      own,
       items: childItems(item.element.childNodes),
       index: 0,
       styles: { ...frame.styles, ...own },
     });
   }
-  const read = normalizeRichText({ text: chunks.join(""), ranges }, tag, preserve);
-  return { ...read, diagnostics };
+  if (length === 0) for (const element of read) NO_TEXT_IN.add(element);
+  const text = normalizeRichText({ text: chunks.join(""), ranges }, tag, preserve);
+  return { ...text, diagnostics };
 }
 
 /** The result of `readInlineHtml`. */

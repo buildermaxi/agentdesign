@@ -26,14 +26,12 @@ const AGENT: Author = { kind: "agent", id: "claude" };
  */
 const PLATFORMS: Platform[] = ["mac", "other"];
 
-/** The pages opened by the tests of this file, closed after each. */
-const opened: Window[] = [];
+/** What the tests of this file started, left after each. */
+const started: Renderer[] = [];
 
-afterEach(async () => {
-  for (const window of opened.splice(0)) {
-    // oxlint-disable-next-line no-await-in-loop -- one page per test
-    await window.happyDOM.abort();
-  }
+afterEach(() => {
+  // Ends the text being edited: ProseMirror looks at its page 20 ms after a focus, and it closes now.
+  for (const renderer of started.splice(0)) renderer.leave();
   // ProseMirror reads `window` and `document` as globals: they are the test's page, for the test.
   Reflect.deleteProperty(globalThis, "window");
   Reflect.deleteProperty(globalThis, "document");
@@ -47,7 +45,6 @@ afterEach(async () => {
  */
 function textOn(platform: Platform = "other") {
   const { window, container } = page();
-  opened.push(window);
   Object.assign(globalThis, { window, document: window.document });
   const sent: RendererMessage[] = [];
   let listener: ((message: unknown) => void) | undefined;
@@ -91,6 +88,7 @@ function textOn(platform: Platform = "other") {
         ),
     },
   });
+  started.push(renderer);
   const deliver = (message: MainMessage) => listener?.(message);
   host.load();
   const ask = (asked: Asked) => host.ask(asked);
@@ -827,7 +825,6 @@ describe("the editor says where each change was made (#241)", () => {
 
   test("the part of the document's text replaced, past the spaces the layer holds", () => {
     const { window, container } = page();
-    opened.push(window);
     Object.assign(globalThis, { window, document: window.document });
     const inputs: [string, unknown][] = [];
     const editor = createTextEditor({

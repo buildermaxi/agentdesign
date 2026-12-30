@@ -95,7 +95,7 @@ function splitArgs(body: string): Args | null {
 
 /** A number or a percentage of `full`; `none` is 0. */
 /** A CSS number: a sign, digits with one decimal point at most, an exponent. */
-const NUMBER = "[+-]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[+-]?\\d+)?";
+const NUMBER = "[+-]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:e[+-]?\\d+)?";
 const AMOUNT = new RegExp(`^(${NUMBER})(%?)$`, "i");
 const HUE = new RegExp(`^(${NUMBER})(deg|rad|grad|turn)?$`, "i");
 
@@ -281,10 +281,10 @@ function inSpace(point: Point, space: SpaceName): Point {
 }
 
 /** A color as a mix takes it: in the space it is written in. */
-function readPoint(value: string): Point | null {
+function readPoint(value: string, depth: number): Point | null {
   const [, name = "", body = ""] = /^([a-z-]+)\((.*)\)$/.exec(value) ?? [];
   // Before `parseWide`, which would read it too: twice at each level of nested mixes.
-  if (name === "color-mix") return readMix(body);
+  if (name === "color-mix") return readMix(body, depth);
   const color = parseWide(value);
   if (color === null) return null;
   const space = Object.hasOwn(WRITTEN_IN, name) ? (WRITTEN_IN[name] as SpaceName) : "srgb";
@@ -308,25 +308,29 @@ function coordinates(space: SpaceName, args: Args | null, color: Rgba): Channels
   return [amount(x, 1) ?? 0, amount(y, 0.4) ?? 0, amount(z, 0.4) ?? 0];
 }
 
+/** How deep a mix may be in others, each of which reads it again: past it, no style is kept. */
+const MAX_MIX_DEPTH = 256;
+
 /** A color of a mix and its share, 0 to 1, when it is written: before or after the color. */
-function readShare(text: string): { color: Point; share: number | null } | null {
+function readShare(text: string, depth: number): { color: Point; share: number | null } | null {
   const parts = splitTop(text, /\s/);
   const at = parts.findIndex((part) => part.endsWith("%"));
   const share = at === -1 ? null : amount(parts.splice(at, 1)[0] as string, 1);
   if (at !== -1 && (share === null || share < 0 || share > 1)) return null;
-  const color = parts.length === 1 ? readPoint(parts[0] as string) : null;
+  const color = parts.length === 1 ? readPoint(parts[0] as string, depth) : null;
   return color === null ? null : { color, share };
 }
 
 /**
  * `in <space> [<method> hue]?, <color> <share>?, <color> <share>?`, as CSS Color 5 mixes: alpha
- * premultiplied, but for a hue, which goes the way its method says.
+ * premultiplied, but for a hue, which goes the way its method says. `depth`: how many mixes it is in.
  */
-function readMix(body: string): Point | null {
+function readMix(body: string, depth = 0): Point | null {
+  if (depth >= MAX_MIX_DEPTH) return null;
   const [method = "", ...sides] = splitTop(body, /,/);
   const [, name = "", way] =
     /^in\s+([a-z-]+)(?:\s+(shorter|longer|increasing|decreasing)\s+hue)?$/.exec(method) ?? [];
-  const [first, second] = sides.map(readShare);
+  const [first, second] = sides.map((side) => readShare(side, depth + 1));
   if (!Object.hasOwn(SPACES, name) || sides.length !== 2 || !first || !second) return null;
   const space = name as SpaceName;
   const means: readonly string[] = SPACES[space].means;
