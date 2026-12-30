@@ -57,6 +57,9 @@ const keyNames = () =>
   [];
 const programOf = (app: string) => join(app, "Contents/MacOS/AgentDesign");
 const isRunning = () => output("pgrep", "-f", programOf(APP)).ok;
+/** What the Dock says of each thing in it. */
+const DOCK =
+  'tell application "System Events" to tell process "Dock" to get name of every UI element of list 1';
 
 /** Opens the app as the Finder does, and closes it once `work` is done. */
 async function opened(name: string, args: string[], work: () => Promise<void>): Promise<void> {
@@ -143,9 +146,15 @@ try {
       return said.ok ? said.identity : undefined;
     });
     equal(identity.version, version, "the version of its server");
-    // Which the Dock shows. A runner's own Dock shows no app that runs, not even Apple's.
     const known = must("lsappinfo", "info", "-only", "name", about("CFBundleIdentifier"));
     equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name for the Dock");
+    // The Dock of the runner with an Intel processor cannot be read, and shows no app that runs, not even Apple's.
+    if (output("osascript", "-e", DOCK).ok) {
+      await until("Its name in the Dock", () =>
+        output("osascript", "-e", DOCK).text.split(", ").includes("AgentDesign") ? true : undefined,
+      );
+      console.log("  ok  the Dock shows it as AgentDesign");
+    } else console.log("  --  the Dock could not be read");
     await design(version);
   });
 
