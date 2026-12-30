@@ -102,9 +102,9 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
   // css-tree ends the list early after some unreadable chunks (`& a;`, `@media(`): read on from there.
   const endOf = readingEnds(readable);
   for (
-    let start = skipCssBlank(readable, 0);
+    let start = skipCssSpace(readable, 0);
     start < readable.length;
-    start = skipCssBlank(readable, start)
+    start = skipCssSpace(readable, start)
   ) {
     const rest = readable.slice(start, endOf(start));
     const ast = parseList(rest);
@@ -152,11 +152,9 @@ const CHUNKS_AT_ONCE = 16;
  * further, as css-tree reads all it is given again after some chunks (`& a;`), and for each error.
  */
 function readingEnds(text: string): (start: number) => number {
-  let last = -1;
   let count = 0;
-  do last = text.indexOf(";", last + 1);
-  while (last !== -1 && ++count <= CHUNKS_AT_ONCE);
-  if (last === -1) return () => text.length;
+  for (const _ of text.matchAll(/[;}]/g)) if (++count > CHUNKS_AT_ONCE) break;
+  if (count <= CHUNKS_AT_ONCE) return () => text.length;
   const ends = chunkEnds(text);
   let next = 0;
   return (start) => {
@@ -172,10 +170,13 @@ function readingEnds(text: string): (start: number) => number {
 function chunkEnds(text: string): number[] {
   const semicolons: number[] = [];
   const blocks: { open: number; end: number }[] = [];
+  /** Where an at-rule may start: a lone `@` is none. */
+  const names = new Set<number>();
   const closers: number[] = [];
   tokenize(text, (type, start, end) => {
     if (closers.length === 0) {
       if (type === tokenTypes.Semicolon) semicolons.push(end);
+      if (type === tokenTypes.AtKeyword) names.add(start);
       // Left open, it holds the rest.
       if (type === tokenTypes.LeftCurlyBracket) blocks.push({ open: start, end: text.length });
     }
@@ -196,8 +197,7 @@ function chunkEnds(text: string): number[] {
     const line = semicolons[semicolon] ?? text.length;
     const next = blocks[block];
     // What comes before the block of a rule may hold a `;`, not what comes before an at-rule's.
-    const holds =
-      next !== undefined && (text[at] === "&" || (text[at] === "@" && next.open < line));
+    const holds = next !== undefined && (text[at] === "&" || (names.has(at) && next.open < line));
     at = holds ? next.end : line;
     ends.push(at);
   }

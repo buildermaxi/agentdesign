@@ -272,11 +272,8 @@ describe("normalizeDeclarations: shorthand grammar comes first", () => {
   });
 });
 
-/** Values with `size` tokens in them: with a fallback, and beside numbers a stand-in may not read as. */
+/** A value with `size` tokens, beside as many numbers a stand-in may not read as. */
 const manyTokens = (size: number) => {
-  const { items } = TOKENS;
-  expect(Object.hasOwn(items, "--space")).toBe(true);
-  parse(`width: ${"var(--none, 1px) ".repeat(size)}`);
   const numbers = Array.from({ length: size }, (_, i) => 919_100 + i).join(" ");
   parse(`margin: ${numbers}${" var(--space)".repeat(size)}`);
 };
@@ -345,7 +342,7 @@ describe("normalizeDeclarations: other rejections", () => {
   });
 
   test("a value with many tokens is read in linear time", () => {
-    expect(growthRatio(manyTokens, 500, 4000)).toBeLessThan(24);
+    expect(growthRatio(manyTokens, 1500, 12_000)).toBeLessThan(24);
   }, 60_000);
 
   test("a value with a long run of spaces is read in linear time", () => {

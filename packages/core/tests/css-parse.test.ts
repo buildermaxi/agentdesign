@@ -278,15 +278,18 @@ describe("parseDeclarationList", () => {
     const many = parseDeclarationList(parts.repeat(20));
     expect(many.declarations).toEqual(twentyTimes(once.declarations));
     expect(many.diagnostics).toEqual(twentyTimes(once.diagnostics));
+    // A lone `@` starts no at-rule: what it is in goes to the next `;`, wherever a reading stops.
+    const lone = parseDeclarationList(`${"a: b; ".repeat(15)}@ {} c: d; ${"e: f; ".repeat(5)}`);
+    expect(lone.declarations.map(({ property }) => property)).not.toContain("c");
     // A `;` before the block of a rule is part of it, however far the block is.
     const far = parseDeclarationList(`& a; ${"b: c; ".repeat(20)} d { e: f } g: h`);
     expect(far.declarations.map(({ property }) => property)).toEqual(["g"]);
   });
 
-  test.each(["& a;", "a;"])(
+  test.each(["& a;", "@k {x} "])(
     "many `%s` are read in linear time",
     (chunk) => {
-      expect(growthRatio(readUnreadable(chunk), 1000, 8000)).toBeLessThan(24);
+      expect(growthRatio(readUnreadable(chunk), 4000, 32_000)).toBeLessThan(24);
     },
     60_000,
   );
