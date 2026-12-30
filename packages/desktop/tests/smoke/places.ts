@@ -26,8 +26,9 @@ export type Shop = {
   signIn(page: WebContents): Promise<void>;
   origin: string;
   project: string;
-  /** A design there. */
+  /** A design there, and its file. */
   path: string;
+  file: string;
   /** Renames the page of the design shown, with the keys. */
   rename(page: WebContents, name: string): Promise<void>;
   /** Waits until the design on the server has a page of this name. */
@@ -110,6 +111,26 @@ async function showTab(page: WebContents, name: string): Promise<void> {
       ? true
       : undefined,
   );
+}
+
+/** Names a layer of the design shown, in its row. */
+async function nameLayer(page: WebContents, id: string, name: string): Promise<void> {
+  const field = `document.querySelector(".od-layers-tree input")`;
+  await waitFor("the name of the layer in a field", async () =>
+    (await page.executeJavaScript(`(() => {
+      const row = document.querySelector('[data-layer-id="${id}"] .od-layer-name');
+      row?.dispatchEvent(new MouseEvent("dblclick", { bubbles: true }));
+      return ${field} !== null;
+    })()`)) === true
+      ? true
+      : undefined,
+  );
+  await page.executeJavaScript(`(() => {
+    const field = ${field};
+    field.value = ${JSON.stringify(name)};
+    field.dispatchEvent(new Event("input", { bubbles: true }));
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  })()`);
 }
 
 const designIn = async (file: string) => {
@@ -354,11 +375,80 @@ export async function placesTogether(
       running.link.now !== null && running.page !== page ? true : undefined,
     );
     // The server read the file again since: the person says whether the change still stands.
-    await press(running.page, "Make it again");
+    await press(running.page, "Keep mine");
     await shop.saved("Never sent");
     await shop.rename(running.page, "Signed in once");
     await shop.saved("Signed in once");
   });
+
+  await check(
+    "what the person and an agent both changed is chosen in its own tab, and written there alone",
+    async () => {
+      // One layer of one ID in both projects, changed in each while their server is away.
+      const { nodes } = await designIn(bank.file);
+      const [board] = Object.entries(nodes).find(([, { name }]) => name === "Board") ?? [];
+      assert(board !== undefined, "no board");
+      const sent = await designIn(file);
+      await showTab(page, tabNamed("Bank"));
+      await running.agree();
+      await showTab(page, tabNamed("Shop"));
+      await shop.stop();
+      const change = async (project: string) => {
+        await showTab(page, tabNamed(project));
+        await waitFor("the design in front to say so", async () =>
+          ((await running.page.executeJavaScript(STATUS)) as string | null)?.includes(host) === true
+            ? true
+            : undefined,
+        );
+        await nameLayer(running.page, board, `Mine in the ${project}`);
+      };
+      await change("Shop");
+      await change("Bank");
+      shop.endAccess();
+      await shop.start();
+      await says(page, ".od-gate", `Sign in to ${host}`);
+      const work = async (name: string, project: string, at: string) => {
+        const there = await shop.agent(name, project);
+        // The server started anew, and nobody it lets in has the design open.
+        await there.call("open_file", { path: at });
+        const made = await there.call("set_node_props", { file: at, nodeIds: [board], name });
+        await there.close();
+        assert(made.isError !== true, `what ${name} did`, made);
+      };
+      await work("claude", shop.project, path);
+      await work("codex", bank.project, bankPath);
+      await shop.signIn(page);
+
+      const nameIn = async (at: string) => (await designIn(at)).nodes[board]?.name;
+      const asks = async (project: string, theirs: string) => {
+        await showTab(page, tabNamed(project));
+        const said = await says(running.page, ".od-layer-card", `Mine in the ${project}`);
+        const other = project === "Shop" ? "Bank" : "Shop";
+        assert(said.includes(theirs) && !said.includes(`in the ${other}`), "both versions", said);
+      };
+      await asks("Shop", "claude");
+      await asks("Bank", "codex");
+      await showTab(page, mine);
+      assertEqual(await textOf(running.page, ".od-layer-card"), "", "the local design");
+      assertEqual(await textOf(running.page, ".od-sharing"), "", "its bar");
+      // It waited in its tab.
+      await asks("Shop", "claude");
+      await press(running.page, "Keep mine");
+      await waitFor("the Shop's layer", async () =>
+        (await nameIn(shop.file)) === "Mine in the Shop" ? true : undefined,
+      );
+      assertEqual(await nameIn(bank.file), "codex", "the Bank's, after a choice in the Shop's");
+      await asks("Bank", "codex");
+      await press(running.page, "Keep what is there");
+      await waitFor("the choice to go", async () =>
+        (await textOf(running.page, ".od-layer-card")) === "" ? true : undefined,
+      );
+      await running.agree();
+      assertEqual(await nameIn(bank.file), "codex", "the Bank's, kept as it was");
+      assertEqual(await nameIn(shop.file), "Mine in the Shop", "the Shop's");
+      assertEqual(await designIn(file), sent, "the local design");
+    },
+  );
 
   await check(
     "a local design that cannot be written keeps the app open, and is named",

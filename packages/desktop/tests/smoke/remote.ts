@@ -562,6 +562,7 @@ function shopFor(place: RemotePlace, { project, path }: Pick<Left, "project" | "
     origin: place.origin,
     project,
     path,
+    file: join(shopOf(place.folder), "card.opendesign"),
     rename: renamePage,
     saved: (name) => savedPage(place.folder, name),
     pages: async (file) =>
