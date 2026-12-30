@@ -9,6 +9,7 @@ import {
   textOf,
   textsIn,
   when,
+  wordsIn,
 } from "./case.ts";
 
 const BRAND = "#1d4ed8";
@@ -96,7 +97,7 @@ export function directions({ before, after }: Outcome, essentials: readonly stri
   return [
     ...when(added.length !== 2, `${added.length} artboards were added.`),
     ...added.flatMap((id) => {
-      const said = textsIn(after, id).join(" ");
+      const said = wordsIn(after, id);
       const missing = essentials.filter((text) => !said.includes(text));
       return when(missing.length > 0, `A direction lacks ${missing.join(", ")}.`);
     }),

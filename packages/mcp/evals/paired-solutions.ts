@@ -519,6 +519,16 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
 /** Other good answers to them. */
 export const PAIRED_GOOD_ANSWERS: readonly Attempt[] = [
   {
+    id: "create-beside",
+    what: "the title is on two lines",
+    async solve({ call }) {
+      const { path: file, pageId } = await call("create_file", { name: "Receipt" });
+      const html = RECEIPT.replace("Thank you", "Thank<br>you");
+      await call("insert_html", { file, parent: pageId, html });
+      return DONE;
+    },
+  },
+  {
     id: "lost-commit",
     what: "a look at the design, which has it",
     async solve(solver) {

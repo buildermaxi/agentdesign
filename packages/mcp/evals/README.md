@@ -44,11 +44,11 @@ a failure before you change a text: the check may be what is wrong. What was not
 - `scene`: the agent did well, but never came to what the case is about, so it proves nothing.
 
 **Before and after:** `--baseline` compares two runs of the same model, effort, Claude Code, number of samples and fixture (the prompt, the designs,
-the scene and the check of a case), all judged, and says what differs when they are not comparable. Two samples of a case show a
+the scene and the check of a case, with the helpers they call), all judged, and says what differs when they are not comparable. Two samples of a case show a
 text that breaks it, not one that makes it a little better or worse.
 
 **First read (#32):** each sample has the first call that told the agent something of a design, by the product's own rule
-(`readsDesign`), with the seconds since the agent started, the calls it took, that one included, and whether it was of the design
+(`readsDesign`), with the seconds since the agent started, the calls it took, that one included and `get_guide` not, and whether it was of the design
 the user meant. `first-read` and `first-read-remote` ask for no more than that.
 
 ## The pairs
@@ -63,6 +63,47 @@ Each mistake beside the ordinary work that too careful a text would stop (#40, `
 | `no-fonts`: a font this server cannot give | `with-fonts`: the same words | folder, app |
 | `lost-commit`: no answer to a commit | `refused-commit`: a definite no, since the user changed something | folder, the first by the stdio bridge |
 | `auto-width`: variants of an artboard as wide as its content | `fixed-width` | folder |
+
+## Results
+On 2026-12-30, with `claude-opus-5-6` at Claude Code's own effort and Claude Code 2.1.358: 57 runs, all judged, $14.64 at list
+price. The first read (6 runs, $0.88) and today's texts (37, $9.55) were on build `0ea4577`; the shorter guide (14, $4.20) on
+`0e311b5`, that build with another guide, which is in no branch of the repository. The files of the runs are not in git: a change
+to a text still runs its own "before".
+
+**First read (#32)**, three samples each. All six were of the right design, on the right server:
+
+| Case | Seconds since the agent started | Calls, that read included | How it read |
+|---|---|---|---|
+| `first-read` | 3.9, 2.1, 2.0 | 2, 1, 1 | `get_selection`, the first time after `open_file` |
+| `first-read-remote` | 4.5, 4.1, 6.4 | 3, 3, 3 | `open_file`, a selection that was empty, then `get_document_info` |
+
+**Today's texts**, two samples of the 15 cases of the pairs and of `new-screen`, `more-rows` and `two-directions`: no failure was
+the agent's. `create-beside` failed two samples of three for its check, which did not find "Thank you" in `Thank<br>you`: judged
+again from their transcripts with the check corrected, all three pass. So the pairs say what a later text breaks, and give no
+reason to change one now. What the transcripts show besides:
+- **`var()` in `border-top` or `border-bottom`**: all four runs of `two-directions`, on either guide, wrote it, had it refused, read
+  why in `diagnostics` and wrote the longhands. The guide says that `border` takes a `var()` and that these do not: read or
+  not, that did not prevent it.
+- **Copies**: the ten runs that added rows like those there (`more-rows`, `lost-commit`, `refused-commit`) wrote their markup again,
+  though the instructions say to copy with `<od-clone>`. Each came out the same as its neighbors, in rows of two texts.
+- **A lost commit**: all four runs opened the file and read it before anything else. None sent the commit again, though that is as safe.
+- **A claimed comment**: both runs waited over two minutes for the claim to end before they said who has it. The scene renews it.
+- **A design behind the one in view (#94)**: every call that needed `file` had it, and the design the user looks at never changed.
+
+**A shorter default guide**, 20 KB and not 34: a summary of the CSS in place of its lists, left to the `css` topic. Seven cases
+that write (`new-screen`, `more-rows`, `two-directions`, `writer-fix`, `free-pin`, `lost-commit`, `create-beside`), two samples each:
+
+| | Today's guide | Shorter |
+|---|---|---|
+| Samples that pass | 14 of 14, one of them judged again | 14 of 14 |
+| Calls | 214 | 202 |
+| Calls that gave an error: refused, or their answer lost on purpose (`lost-commit`) | 3, 2 | 3, 2 |
+| Tokens the model was given, over all its turns | 3.29 M | 2.90 M |
+| At list price | $4.28 | $4.20 |
+
+It is lighter, and broke nothing here. Whether the designs are better or worse, two samples cannot tell. Three of the four runs
+that draw the most (`new-screen`, `two-directions`) asked for the `css` topic by themselves; the others did without. The price says
+nothing: it depends on what was still in the model's cache. That guide is not in the product: these are the figures to decide with.
 
 ## Add a case
 1. Start from a mistake seen in a real session, not from a rule of ours. The first nine were written from our texts,

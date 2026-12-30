@@ -378,8 +378,9 @@ const workflow = (connection: Connection) => [
   "    **Saves with no window** (a server started on a folder): a write answers once it is on disk. " +
     "`save-failed`: it was not made, and once what the message names is fixed you can make it " +
     "again. `save-unknown`, or `outcome-unknown` after a lost connection: it may have been made: " +
-    "read the file with open_file before you make it again. get_document_info has `drafts`, the " +
-    "paths of the versions that could not be saved, newest first, which open_file opens; and " +
+    "open the file with open_file, then read the design before you make it again. " +
+    "get_document_info has `drafts`, the paths of the versions that could not be saved, newest " +
+    "first, which open_file opens; and " +
     "`session`, with `canUndo` and your `checkpoints`: a new `id` means that the file was opened " +
     "again and that the undo steps and checkpoints from before are gone.",
   '13. **With the user**: when they say "this" or "the selection", call get_selection. Before a ' +
