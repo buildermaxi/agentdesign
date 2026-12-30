@@ -361,7 +361,8 @@ test("a project taken back is looked for again, with the same token", async () =
   const one = link("od_ann");
   void one.start();
   await until(() => one.told.asks.length > 0);
-  expect(one.told.asks[0]?.message).toContain("The owner of the server can give it back.");
+  // The question says who can give it back.
+  expect(one.told.asks[0]).toEqual({ message: null, busy: false, why: "removed" });
   expect(one.told.kept).toBe("od_ann");
   state.granted = true;
   await until(() => one.now !== null);
@@ -378,7 +379,8 @@ test("once it asks, only the person's own access ends the question, whatever the
   state.down = 502;
   await until(() => last()?.message?.includes("asked again") === true);
   state.down = null;
-  await until(() => last()?.message?.includes("can give it back") === true);
+  await until(() => last()?.message === null);
+  expect(last()).toMatchObject({ why: "removed" });
   state.guarded = true;
   await until(() => last()?.message?.includes("Ask the server's owner to remove it") === true);
   expect(one.told.away).toEqual([]);
@@ -746,4 +748,35 @@ test("a token is on the disk encrypted, for its server, or not at all", async ()
   } finally {
     await fs.rm(folder, { recursive: true, force: true });
   }
+});
+
+test("with the access taken back, why a sign-in failed is said, and stays as the server is looked at", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  state.granted = false;
+  streams.at(-1)!.destroy();
+  await until(() => one.told.asks.length > 0);
+  // The question says it by itself: there is nothing to add.
+  expect(one.told.asks.at(-1)).toEqual({ message: null, busy: false, why: "removed" });
+  await one.signIn("4HN8");
+  const refused = one.told.asks.at(-1);
+  expect(refused).toMatchObject({ busy: false, why: "removed" });
+  expect(refused?.message).toContain("code");
+  const told = one.told.asks.length;
+  const before = asked.length;
+  await until(() => asked.length > before + 4);
+  // Nor is it said again, over what is being typed since.
+  expect(one.told.asks).toHaveLength(told);
+});
+
+test("resumed while its link still lives, a server is waited for again once that link goes", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  one.pause();
+  one.tryNow();
+  streams.at(-1)!.destroy();
+  await until(() => one.told.reached.length === 2);
+  expect(one.now).not.toBeNull();
 });

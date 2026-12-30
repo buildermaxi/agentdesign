@@ -458,6 +458,7 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     wake() {
       for (const { remote } of all) remote?.wake();
+      servers.wake();
     },
     signIn(id, typed) {
       const asks = all.find(({ place }) => place.id === id);

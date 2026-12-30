@@ -37,6 +37,8 @@ export type Servers = {
   watch(on: boolean): void;
   /** Looks at one now, because the person asks. Ends a `pause`. */
   tryNow(origin: string): Promise<void>;
+  /** Looks at once at each that has a problem: the machine woke, or has a network again. */
+  wake(): void;
   /** Looks at one no more until `tryNow` or a sign-in: a look on its way says nothing. */
   pause(origin: string): void;
   /** It let this app in until now. */
@@ -167,6 +169,13 @@ export function createServers(options: ServersOptions): Servers {
     },
     async tryNow(origin) {
       if (isKept(origin)) await lookBusy(origin);
+    },
+    wake() {
+      if (!watching) return;
+      for (const { origin } of store.servers) {
+        const { problem, paused } = of(origin);
+        if (problem !== null && paused === null) void lookAt(origin);
+      }
     },
     signedIn(origin, account) {
       const one = of(origin);

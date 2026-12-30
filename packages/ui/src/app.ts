@@ -816,15 +816,13 @@ export function startRenderer(options: RendererOptions): Renderer {
     actions.close();
     const { id, place, busy } = ask;
     const { answer } = codeTried.peek();
-    // The title says it when the access was removed.
-    const said = ask.why === "removed" ? null : ask.message;
     gate.show(
       h(SignIn, {
         // What was typed for one place is not kept for another.
         key: id,
         place,
         busy,
-        message: answer?.is === "refused" ? answer.message : said,
+        message: answer?.is === "refused" ? answer.message : ask.message,
         why: ask.why,
         project: ask.project,
         invitation: answer?.is === "good" ? answer.invitation : null,

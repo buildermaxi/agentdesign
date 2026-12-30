@@ -258,6 +258,16 @@ describe("renderer", () => {
     r.deliver({ type: "sign-in", ask: { ...ask, message: "It is not one." } });
     await settle();
     expect(gate()?.textContent).toContain("It is not one.");
+    // Whatever became of the access before: why the last try failed is said.
+    for (const why of ["ended", "removed"] as const) {
+      r.deliver({
+        type: "sign-in",
+        ask: { ...ask, why, project: "Shop", message: "It is whole." },
+      });
+      // oxlint-disable-next-line no-await-in-loop -- one question after the other
+      await settle();
+      expect(gate()?.querySelector('[role="alert"]')?.textContent).toBe("It is whole.");
+    }
     r.deliver({ type: "sign-in", ask: null });
     r.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: true } });
     r.deliver({

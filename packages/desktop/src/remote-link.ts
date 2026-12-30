@@ -153,6 +153,10 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
    * the server does next is said in the question, never as an outage, which would show the designs.
    */
   let lost: AccessLost | undefined;
+  /** Why the last sign-in typed failed: it stays said until there is another, whatever a look finds. */
+  let refusal: string | null = null;
+  /** The question as it was last asked: the same is not asked again over what is being typed. */
+  let asked: string | null = null;
   let stopListening = noop;
   let retry: unknown = null;
   let nextTry: number | null = null;
@@ -191,7 +195,11 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     // One word about it at a time.
     sayNothing();
     asking = true;
-    options.ask({ message, busy, ...(lost === undefined ? {} : { why: lost }) });
+    const question = { message, busy, ...(lost === undefined ? {} : { why: lost }) };
+    const text = JSON.stringify(question);
+    if (text === asked) return;
+    asked = text;
+    options.ask(question);
   }
 
   function up(server: RemoteClient, { identity, account }: Extract<Found, { is: "there" }>): void {
@@ -203,6 +211,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     sayNothing();
     if (asking) options.ask(null);
     asking = false;
+    asked = refusal = null;
     const own = typeof address === "string" ? null : address.project;
     const writes = account.projects.find(({ id }) => id === own)?.writes === true;
     options.onAccount({ account, project: identity.folder, writes });
@@ -279,7 +288,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     } else if (found.reason === "no-access") {
       // It may be given back: it is looked at again, and another token may be typed.
       lost = "removed";
-      ask(NO_ACCESS);
+      ask(refusal);
     } else say(awayOf(found));
     again(Math.min(retryMs * 2 ** failures, MAX_RETRY_MS));
     failures = Math.min(failures + 1, 10);
@@ -288,7 +297,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   /** Signs in with a code, then goes on as at a start: it is used, whatever the server says next. */
   async function enter(typed: string): Promise<void> {
     const read = readCodeFor(origin, typed);
-    if (!read.ok) return ask(read.message);
+    if (!read.ok) return ask((refusal = read.message));
     codes++;
     stopTrying();
     ask(null, true);
@@ -301,7 +310,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       failures = 0;
       return again(0);
     }
-    if (answer.is === "refused") ask(answer.message);
+    if (answer.is === "refused") ask((refusal = answer.message));
     if (token !== null) again(retryMs);
   }
 
@@ -339,6 +348,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     async signIn(typed) {
       const server = client;
       if (server === null || now !== null || ending) return;
+      refusal = null;
       if (!TOKEN.test(typed)) return enter(typed);
       stopTrying();
       const former = token;
@@ -350,7 +360,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       if (ending || token !== typed) return;
       const refuse = (message: string) => {
         token = former;
-        ask(message);
+        ask((refusal = message));
         if (former !== null) again(retryMs);
       };
       if (found.is === "nobody") {
@@ -368,8 +378,9 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       up(server, found);
     },
     tryNow() {
-      if (client === null || now !== null || ending) return;
+      // One that still lives is waited for again too, once it goes.
       paused = false;
+      if (client === null || now !== null || ending) return;
       token = tokens.read() ?? token;
       failures = 0;
       if (token !== null) again(0);

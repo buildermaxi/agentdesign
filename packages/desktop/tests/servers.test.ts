@@ -232,8 +232,7 @@ test("one that is paused is asked nothing until the person asks, and no other is
   h.all.watch(false);
   h.all.watch(true);
   await h.pass(120_000);
-  expect(h.asked.map(({ origin }) => origin).includes(HOME)).toBe(false);
-  expect(h.asked.length).toBeGreaterThan(1);
+  expect([...new Set(h.asked.map(({ origin }) => origin))]).toEqual([LAB]);
   const of = (origin: string) => h.list().find((one) => one.origin === origin)!.link;
   expect(of(HOME)).toMatchObject({ paused: h.iso(0), nextTry: null });
   expect(of(LAB).paused).toBeNull();
@@ -264,4 +263,18 @@ test("an access the server ended is told from one the person gave up", async () 
   other.credentials.of(HOME).forget();
   await other.all.tryNow(HOME);
   expect(other.state()).toEqual({ is: "signed-out" });
+});
+
+test("as the machine wakes or has a network again, each server with a problem is looked at, but one paused", async () => {
+  const h = onClock([HOME, LAB]);
+  h.answer = async () => not("nothing");
+  h.all.wake();
+  expect(h.asked).toEqual([]);
+  h.all.watch(true);
+  await h.pass(0);
+  h.all.pause(HOME);
+  h.asked.length = 0;
+  h.all.wake();
+  await h.pass(0);
+  expect(h.asked.map(({ origin }) => origin)).toEqual([LAB]);
 });
