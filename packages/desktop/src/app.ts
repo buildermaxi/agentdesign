@@ -375,10 +375,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   type Receive = (message: RendererMessage) => void;
 
   /**
-   * Starts listening to the page `contents`, loaded again after a crash if `again` says so. `own`: what of
-   * its messages is not every page's.
+   * Starts listening to the page `contents`. `reload` loads it again after a crash, if it is to be. `own`:
+   * what of its messages is not every page's.
    */
-  function addPage(contents: WebContents, url: string, again: () => boolean, own: Receive): Page {
+  function addPage(contents: WebContents, reload: () => void, own: Receive): Page {
     const channel = createPageChannel(
       (message) => {
         if (contents.isDestroyed() || contents.isCrashed()) return false;
@@ -401,7 +401,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     channel.tell({ type: "notice", message: told.notice });
     channel.tell({ type: "fonts", faces: told.fonts });
     channel.tell({ type: "unavailable", actions: told.unavailable });
-    guardPage(contents, url, again, () => {
+    guardPage(contents, reload, () => {
       channel.gone();
       links.close();
     });
@@ -488,9 +488,20 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     layOut(view);
     let at = "";
     let onState: ((state: TabState) => void) | null = null;
-    // One that waits for its tab is replaced: loaded again, it would take the keys from what shows.
-    const hasTab = () => at !== "";
-    const page = addPage(contents, DOCUMENT_URL, hasTab, (message) => {
+    const load = () => void contents.loadURL(DOCUMENT_URL).catch(() => undefined);
+    /**
+     * After a crash. Chromium gives the keys to a page as it starts to load again, hidden or not, and what the
+     * person was typing elsewhere would end there: only one out of the window cannot take them (#104).
+     */
+    const reload = () => {
+      // One that waits for its tab is replaced instead.
+      if (at === "" || window.isDestroyed()) return;
+      if (page === keysPage()) return load();
+      window.contentView.removeChildView(view);
+      load();
+      window.contentView.addChildView(view);
+    };
+    const page: Page = addPage(contents, reload, (message) => {
       switch (message.type) {
         case "ready":
           // A page loaded again shows no panel.
@@ -527,7 +538,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         default:
       }
     });
-    void contents.loadURL(DOCUMENT_URL).catch(() => undefined);
+    load();
     return {
       page: Object.assign(page, { view }),
       shows(path, listener) {
@@ -536,8 +547,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         // The window may have another size, or be dark, since this page began to load.
         layOut(view);
         view.setBackgroundColor(windowColor());
-        // In the window from here only, not while it waits: the system answers one more view there with a
-        // move of the mouse to the page in front. Out of the window it draws nothing either.
+        // In the window from here only, not while it waits: out of it, it draws nothing. Chromium answers one
+        // more view there with a move of the mouse to the page in front, which ends the drag of a test's own
+        // events. On Linux it sends none while a button is really held: a person's drag goes on (#103).
         window.contentView.addChildView(view);
         // Chromium takes a page for visible until it was shown once and hidden: it would paint for nobody, tell
         // the server that the person looks at it, and place its camera on what an agent has not drawn yet.
@@ -583,11 +595,14 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     return { page, settle, release, report, withdraw, destroy };
   }
 
-  const windowPage = addPage(windowContents, RENDERER_URL, always, (message) => {
+  const reloadWindow = () => void windowContents.loadURL(RENDERER_URL).catch(() => undefined);
+  const windowPage = addPage(windowContents, reloadWindow, (message) => {
     switch (message.type) {
       case "ready":
-        // A page loaded again has no field left.
-        if (editedTab !== null) endTabEdit();
+        // A page loaded again has no field left. It took the keys as it loaded, and cannot be out of the window
+        // meanwhile as a design's is: they go back to the design in front.
+        if (editedTab === null) focusShown();
+        else endTabEdit();
         tabsSent = "";
         reportTabs();
         sendAgentsStatus();
@@ -1417,9 +1432,6 @@ function titleOf(tab: Tab | null): string {
   return tab === null ? "agentdesign" : `${basename(tab.path)} — agentdesign`;
 }
 
-/** The window's own page is loaded again after a crash, whatever it shows. */
-const always = () => true;
-
 /** The window's color in the system's appearance now. */
 function windowColor(): string {
   return nativeTheme.shouldUseDarkColors ? WINDOW_COLORS.dark : WINDOW_COLORS.light;
@@ -1427,14 +1439,9 @@ function windowColor(): string {
 
 /**
  * Keeps a page of the renderer on its own files: it never navigates, opens no window, and is
- * loaded again after a crash, if `again` says so.
+ * loaded again after a crash, by `reload`, a few times at most.
  */
-function guardPage(
-  contents: WebContents,
-  url: string,
-  again: () => boolean,
-  onGone: () => void,
-): void {
+function guardPage(contents: WebContents, reload: () => void, onGone: () => void): void {
   contents.on("will-navigate", (event) => event.preventDefault());
   contents.on("will-frame-navigate", (event) => event.preventDefault());
   contents.on("will-attach-webview", (event) => event.preventDefault());
@@ -1452,9 +1459,9 @@ function guardPage(
   });
   contents.on("render-process-gone", () => {
     onGone();
-    if (again() && crashReloads < MAX_CRASH_RELOADS && !contents.isDestroyed()) {
+    if (crashReloads < MAX_CRASH_RELOADS && !contents.isDestroyed()) {
       crashReloads++;
-      void contents.loadURL(url).catch(() => undefined);
+      reload();
     }
   });
 }
