@@ -2,7 +2,7 @@
   <img src="packages/desktop/assets/icon.svg" alt="" width="96" height="96">
 </p>
 
-<h1 align="center">agentdesign</h1>
+<h1 align="center">AgentDesign</h1>
 
 <p align="center">Agents first design tool</p>
 
