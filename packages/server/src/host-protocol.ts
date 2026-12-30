@@ -150,7 +150,8 @@ export type HostActions = {
 
   // Home's.
   duplicate(input: { path: string }): Said;
-  "rename-file"(input: { path: string; name: string }): Said;
+  /** `path`: where the file is now, once it was renamed. */
+  "rename-file"(input: { path: string; name: string }): Said & { path?: string };
   trash(input: { paths: string[] }): Said;
   forget(input: { paths: string[] }): Said;
   /** Another folder for new files. */

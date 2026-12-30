@@ -364,7 +364,7 @@ export async function startAppHost(
       return said(await projects.duplicate(path));
     },
     "rename-file": ({ path, name }) =>
-      whenClosed([path], async () => said(await projects.rename(path, name))),
+      whenClosed([path], async () => renamed(await projects.rename(path, name))),
     trash: ({ paths }) => whenClosed(paths, async () => said(await projects.trash(paths))),
     forget: async ({ paths }) => said(await projects.forget(paths)),
     async folder({ path }) {
@@ -404,8 +404,11 @@ export async function startAppHost(
   };
 
   /** Runs `body` while no file opens, unless one of `paths` is open or another server's: Home leaves those alone. */
-  async function whenClosed(paths: readonly string[], body: () => Promise<Said>): Promise<Said> {
-    const done = await workspace.exclusive(async (): Promise<Said> => {
+  async function whenClosed(
+    paths: readonly string[],
+    body: () => Promise<Renamed>,
+  ): Promise<Renamed> {
+    const done = await workspace.exclusive(async (): Promise<Renamed> => {
       // Compared by real path: a link to an open file is the open file.
       const real = await Promise.all(paths.map((path) => resolvePath(path)));
       const away = real.find(workspace.isAway);
@@ -415,7 +418,7 @@ export async function startAppHost(
         return { message: `${basename(open)} is open in a tab: close it first.` };
       return body();
     });
-    return { message: done.message };
+    return renamed(done);
   }
 
   const identity: HostIdentity = {
@@ -529,6 +532,9 @@ export async function startAppHost(
 }
 
 const said = ({ message }: { message: string }): Said => ({ message });
+type Renamed = Said & { path?: string };
+const renamed = ({ message, path }: Renamed): Renamed =>
+  path === undefined ? { message } : { message, path };
 
 /**
  * Serves on `port`, or on any free one when that fails: the window still needs its documents, and

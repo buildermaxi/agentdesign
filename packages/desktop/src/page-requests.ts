@@ -124,11 +124,21 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   let libraryQueue: Promise<unknown> = Promise.resolve();
   /** The last list Home was given: only its files are shown in the file manager. */
   let listed: ProjectsReport | null = null;
+  /**
+   * Where each file asked to be renamed is once that is done: Home shows the former name until its next
+   * list, and what the person opens there is that file.
+   */
+  const renaming = new Map<string, Promise<string>>();
 
   async function act<A extends HostAction>(
     action: A,
     input: ActionInput<A>,
   ): Promise<ActionOutput<A> | ActionFailure> {
+    if (action === "open") {
+      const { path } = input as ActionInput<"open">;
+      const renamed = renaming.get(path);
+      if (renamed !== undefined) input = { path: await renamed } as ActionInput<A>;
+    }
     const reached = await link.reach();
     if (reached === null) return failure(NO_ANSWER);
     const names = action === "open" ? (input as ActionInput<"open">).path : null;
@@ -188,7 +198,9 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     home({ type: "projects", report: listed, message });
   }
 
-  async function answerProjects(message: Projects): Promise<void> {
+  async function answerProjects(
+    message: Exclude<Projects, { type: "projects-rename" }>,
+  ): Promise<void> {
     switch (message.type) {
       case "projects-read":
         // Always answered: a document opening may fail, and Home must not wait for a list.
@@ -211,13 +223,23 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         return sendProjects((await act("duplicate", { path: message.path })).message);
       case "projects-forget":
         return sendProjects((await act("forget", { paths: message.paths })).message);
-      case "projects-rename": {
-        const { path, name } = message;
-        return sendProjects((await act("rename-file", { path, name })).message);
-      }
       case "projects-trash":
         return sendProjects((await act("trash", { paths: message.paths })).message);
     }
+  }
+
+  function rename({ path, name }: Extract<Projects, { type: "projects-rename" }>): void {
+    const done = Promise.withResolvers<string>();
+    renaming.set(path, done.promise);
+    homeQueue = after(homeQueue, async () => {
+      const renamed = await act("rename-file", { path, name });
+      done.resolve(("path" in renamed ? renamed.path : undefined) ?? path);
+      await sendProjects(renamed.message);
+    }).finally(() => {
+      // It may never have been asked.
+      done.resolve(path);
+      if (renaming.get(path) === done.promise) renaming.delete(path);
+    });
   }
 
   // --- The Library screen -------------------------------------------------------------------------
@@ -320,8 +342,10 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
           if (isOpenablePath(message.path)) options.openPath(message.path);
           else homeQueue = after(homeQueue, () => answerProjects(message));
           return true;
-        case "projects-read":
         case "projects-rename":
+          rename(message);
+          return true;
+        case "projects-read":
         case "projects-duplicate":
         case "projects-reveal":
         case "projects-trash":
