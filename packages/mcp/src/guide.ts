@@ -244,19 +244,27 @@ function files({ references, place }: Connection): string {
       ? "create_file without `path` makes a new file in the folder this server serves, and a path " +
         "outside it is refused. "
       : "create_file without `path` makes a new file in the user's projects folder. ";
+  // Only the app gives a file its tab: a browser's page has those the person opened there.
+  const seen =
+    place?.kind === "folder"
+      ? "To see one, the user opens it in their browser: opening it here shows them nothing. "
+      : "Each has a tab, and yours open in the background: the user goes on with what they look at, " +
+        "and goes to your tab when they want to. ";
   const known =
     place?.kind === "folder"
       ? "list_files lists the designs of that folder, the "
       : "list_files lists the user's design " +
         "files, as their Home shows them (the projects folder and every file the app knows), the ";
   return (
-    "12. **Files**: several may be open at once, each in a tab. Pass `file`, the path open_file or " +
-    "create_file returned, to every call about a document: it reaches that file whatever the user " +
-    "looks at, and still does once they rename or move it. " +
+    "12. **Files**: several may be open at once. " +
+    seen +
+    "Pass `file`, the path open_file or create_file returned, to every call about a document: it " +
+    "reaches that file whatever the user looks at, and still does once they rename or move it. " +
     made +
     "Without `file`, a call with IDs reaches the only open file holding them, and one that " +
     "could mean several files is refused (`file-required`). get_document_info lists the open " +
-    "files and the one the user looks at. " +
+    "files and the one the user looks at, which it reads without `file` when several are open: it " +
+    "may not be yours. " +
     known +
     "latest changed first, with `query` to find the one the user names by part of its name; " +
     "open_file its `path` to work in it. A `missing` file is no longer on disk."

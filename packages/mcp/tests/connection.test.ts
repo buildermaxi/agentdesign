@@ -118,6 +118,21 @@ describe.each(NAMES)("the guidance of `%s`", (name) => {
   });
 });
 
+test("a tab behind what the user looks at is told of the app alone: no other has one (#94)", async () => {
+  for (const name of NAMES) {
+    // oxlint-disable-next-line no-await-in-loop -- one connection after the other
+    const guidance = await guidanceOf(await connectAs(name));
+    const named = guidance.filter(([, text]) =>
+      /background tab|open in the background|open behind|your tab/.test(text),
+    );
+    expect({ name, where: named.map(([where]) => where) }).toEqual({
+      name,
+      where:
+        name === "app" ? expect.arrayContaining(["get_guide", "open_file", "create_file"]) : [],
+    });
+  }
+});
+
 describe("a caller who may only read", () => {
   test("is told to inspect and to report, and never how to write", async () => {
     const { client, call } = await connectAs("remoteReader");

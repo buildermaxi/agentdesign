@@ -80,8 +80,11 @@ export type NativeSide = {
   /** A card's thumbnail, from a captured artboard. `null` for bytes that are no image. */
   shrink(png: Uint8Array): Promise<Uint8Array | null>;
   trash(path: string): Promise<void>;
-  /** An agent opened the document: its tab shows. Resolves once it does. */
-  show(document: HostDocument): Promise<void>;
+  /**
+   * An agent opened the document: it gets a tab, behind what the window shows. Resolves once it has
+   * it.
+   */
+  agentOpened(document: HostDocument): Promise<void>;
   /**
    * The document is about to close here: ends what the person is doing in its page, which is held
    * until `resume` or `closed`. Gives why something of it would be lost, or `null`.
@@ -131,6 +134,9 @@ export type AppHost = {
 export type AppHostTests = Partial<
   Pick<WorkspaceOptions, "readFile" | "writeFile" | "clock" | "timers" | "transactions">
 >;
+
+/** How long the documents are left alone before Home's list says what became of them. */
+const WORK_PAUSE_MS = 2000;
 
 const describe = ({ documentId: id, path }: ServedDocument): HostDocument => ({ id, path });
 
@@ -198,10 +204,23 @@ export async function startAppHost(
     keepsPaths: "told",
     ignoresCase: process.platform === "darwin" || process.platform === "win32",
     whenFull: "close one first",
-    onWork: () => routes.changed("work"),
+    onWork() {
+      routes.changed("work");
+      listAfterWork();
+    },
     ...tests,
   });
   const { service, transactions } = workspace;
+  /**
+   * An agent works in files that Home, in front, has cards of: they are listed again once the work
+   * pauses. Not at each save: a card is without its thumbnail while the next one renders.
+   */
+  let workTimer: ReturnType<typeof setTimeout> | undefined;
+  function listAfterWork(): void {
+    clearTimeout(workTimer);
+    workTimer = setTimeout(() => routes.changed("files"), WORK_PAUSE_MS);
+    workTimer.unref();
+  }
   let shown: string | null = null;
   /** Home was listed while a document was shown: its thumbnails were not asked for. */
   let listedUnseen = false;
@@ -254,14 +273,16 @@ export async function startAppHost(
     },
   });
 
-  /** What an agent opened or created: it has its path, and the person sees it. */
+  /** What an agent opened or created: it has its path, and the person sees its tab. */
   async function toldAgent<R extends FileResult>(result: Promise<R>): Promise<R> {
     const answer = await result;
     const document = answer.ok ? service.at(answer.path) : undefined;
     if (document === undefined) return answer;
     document.tellPath();
     projects.opened(document.path);
-    await native.show(describe(document));
+    // Home may be in front, and stays there: it lists the file.
+    routes.changed("files");
+    await native.agentOpened(describe(document));
     return answer;
   }
   /** An agent lists the files: those open among them. */

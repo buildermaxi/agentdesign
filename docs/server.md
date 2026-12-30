@@ -90,7 +90,8 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   written as it.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.
 - **The app's server cannot draw or reach the desktop**: it asks the window's process over a private channel
-  (`app-channel.ts`) for captures, thumbnails, the Trash, a tab to show. A joined server asks nothing of the window.
+  (`app-channel.ts`) for captures, thumbnails, the Trash, a tab for what an agent opened, which stays behind: only the
+  person changes what the window shows. A joined server asks nothing of the window.
 - **The app's pages have the preload, so they are only ever the app's own files.** A server's answers reach them as JSON,
   pictures and fonts, any other type refused (`renderer-protocol.ts`), and its sockets over the IPC. Never load a page
   from a server, nor let the CSP reach one. A page asks for its own document alone, but nothing enforces that: the CSP

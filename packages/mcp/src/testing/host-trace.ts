@@ -51,8 +51,10 @@ export type TraceHost = {
    * follows then happens during the request. `requestReached` does it for a `DocumentHost`.
    */
   requestReached(file: string, request: OutstandingRequest): Promise<void>;
-  /** What the human does in the window. */
+  /** What the human does in the window: what it shows is theirs to change, never an agent's. */
   human: {
+    /** Goes to the tab of the file. */
+    goTo(file: string): Promise<void>;
     run(
       file: string,
       command: CommandName,
@@ -489,6 +491,8 @@ async function playSession(
 
   await trace.call(builder, "start_working_on_nodes", { nodeIds: [card] });
   await trace.call(builder, "finish_working_on_nodes");
+  // The window is where the human left it, on no document, until they go to one: nothing to record.
+  await host.human.goTo(wallet);
   await trace.call(observer, "get_selection");
   await trace.changes(observer, wallet);
 
@@ -815,7 +819,7 @@ async function playSession(
     name: "Trace, by name",
   });
   await trace.opened(untitled);
-  await trace.call(builder, "get_document_info");
+  await trace.call(builder, "get_document_info", { file: untitled });
 }
 
 /**

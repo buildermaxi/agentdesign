@@ -63,7 +63,7 @@ export type FileFailureReason =
 export type FileFailure = { ok: false; reason: FileFailureReason; message: string };
 
 /**
- * The outcome of opening or creating a file: once it answers, the window has the document open
+ * The outcome of opening or creating a file: once it answers, the app has the document open
  * (a tool call sent next reaches it), or the call failed. A host failure here is only
  * `renderer-unavailable`: the window did not confirm the load in time.
  */
@@ -96,8 +96,8 @@ export type AppService = {
   /** The app's version. */
   readonly version: string;
   /**
-   * Opens the file at `path` in a tab of its own and shows it, or shows its tab when it is open
-   * already: the other documents stay open. `path` passed `checkFilePath`.
+   * Opens the file at `path` in a tab of its own, unless it is open already: the other documents stay
+   * open, and what the person looks at stays in front. `path` passed `checkFilePath`.
    */
   open(path: string): Promise<FileResult>;
   /**

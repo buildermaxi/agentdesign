@@ -7,7 +7,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { nodeNameIn } from "@opendesign/core";
 import type { RunningApp } from "../driver.ts";
-import { assert, assertEqual, check, closeOthers, openedDocument } from "./harness.ts";
+import { assert, assertEqual, check, closeOthers, goTo, openedDocument } from "./harness.ts";
 import { connect, output } from "./mcp.ts";
 
 type Finding = { rule: string; severity: string; nodeIds: string[]; data: Record<string, unknown> };
@@ -147,7 +147,9 @@ export async function lintChecks(
   };
 
   try {
-    output(await call("create_file", { path: join(folder, "checks.opendesign") }));
+    const path = join(folder, "checks.opendesign");
+    output(await call("create_file", { path }));
+    await goTo(running, path);
     assert(await closeOthers(running), "close was refused");
 
     await check(

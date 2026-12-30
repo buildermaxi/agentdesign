@@ -67,6 +67,7 @@ export async function createMemoryWorkspace({
   const transactions = createTransactions({ clock: () => now });
   let now = 0;
   let open: Open[] = [];
+  /** What the human looks at: a file an agent opens stays behind it. */
   let active: Open | null = null;
   let openings = 0;
 
@@ -77,7 +78,7 @@ export async function createMemoryWorkspace({
     return file;
   }
 
-  function show(path: string, text: string): FileResult {
+  function load(path: string, text: string): FileResult {
     const read = openDocument(text);
     if (!read.ok) return fileFailure("invalid-file", read.message);
     const session = createSession({ document: read.document, sessionSuffix: newSuffix() });
@@ -112,19 +113,14 @@ export async function createMemoryWorkspace({
       warned: false,
     };
     open = [...open, file];
-    active = file;
     return { ok: true, path };
   }
 
   function openFile(path: string): FileResult {
-    const there = at(path);
-    if (there !== undefined) {
-      active = there;
-      return { ok: true, path };
-    }
+    if (at(path) !== undefined) return { ok: true, path };
     const text = disk.get(path);
     if (typeof text !== "string") return fileFailure("read-failed", `\`${path}\` is not there.`);
-    return show(path, text);
+    return load(path, text);
   }
 
   function create(path: string): CreatedFileResult {
@@ -135,8 +131,8 @@ export async function createMemoryWorkspace({
     const page = session.execute("createPage", { name: "Page 1" }, { author: HUMAN, time: 0 });
     if (!page.ok) throw new Error(page.message);
     disk.set(path, session.serialize());
-    const shown = openFile(path);
-    return shown.ok ? { ...shown, pageId: page.output.pageId } : shown;
+    const made = openFile(path);
+    return made.ok ? { ...made, pageId: page.output.pageId } : made;
   }
 
   function save(file: Open): boolean {
@@ -202,6 +198,9 @@ export async function createMemoryWorkspace({
     save: async (path) => save(opened(path)),
     requestReached: (path, request) => requestReached(opened(path).document.host, request),
     human: {
+      async goTo(path) {
+        active = opened(path);
+      },
       run: async (path, command: CommandName, input) =>
         opened(path).document.host.execute(command, input, HUMAN),
       undo: async (path) => history(opened(path), "undo"),
@@ -247,8 +246,9 @@ export async function createMemoryWorkspace({
         const design = path.replace(/\.zip$/, "");
         if (disk.has(design)) throw new Error(`${design} is taken.`);
         disk.set(design, bundle.design);
-        const shown = openFile(design);
-        if (!shown.ok) throw new Error(shown.message);
+        const extracted = openFile(design);
+        if (!extracted.ok) throw new Error(extracted.message);
+        active = opened(design);
         return design;
       },
     },

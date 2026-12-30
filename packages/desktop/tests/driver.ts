@@ -279,7 +279,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     },
     tabs: {
       create: tabs.create,
-      show: tabs.show,
+      agentOpened: tabs.agentOpened,
       closed: tabs.closed,
       reopen: tabs.reopen,
       close: tabs.close,
