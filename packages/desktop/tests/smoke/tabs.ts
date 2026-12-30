@@ -5,7 +5,7 @@
 import { type Document, getPages, serializeDocument, TAB_BAR_HEIGHT } from "@opendesign/core";
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { Menu, webContents, type WebContents } from "electron";
+import { Menu, webContents, WebContentsView, type WebContents } from "electron";
 import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
 import type { RunningApp } from "../driver.ts";
 import {
@@ -336,6 +336,16 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
     },
   );
 
+  /** The pages of no tab. */
+  const waiting = () => {
+    const shown = new Set(tabs.list().map(({ page }) => page.contents));
+    return webContents
+      .getAllWebContents()
+      .filter((page) => page.getURL() === DOCUMENT_URL && !shown.has(page));
+  };
+  const ready = () =>
+    waitFor("a page that waits", async () => waiting().find((page) => !page.isLoading()));
+
   await check("clicks on the bar: another tab, Home, a drag, the middle button, ×", async () => {
     const start = await barShows("beta active", isActive("beta"));
     await click(bar, tabOf(start, "gamma").center);
@@ -358,6 +368,8 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
     ]);
     const held = { y, button: "left" as const, modifiers: ["leftbuttondown" as const] };
     await sendEvents(bar, [{ type: "mouseMove", x: fromX - 10, ...held }]);
+    // Home just showed: the page of the next tab loads meanwhile, and the hand still holds this one (#9).
+    await ready();
     await sendEvents(bar, [{ type: "mouseMove", x: toX, ...held }]);
     await barShows("gamma first while it is dragged", isOrder(["gamma", "alpha", "beta"]));
     assertEqual(tabs.list()[0], tab(0), "the order before the drop");
@@ -474,14 +486,6 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
   await check(
     "Home at rest has the page of the next tab ready: the design opened there shows in it, and it goes with Home (#9)",
     async () => {
-      const waiting = () => {
-        const shown = new Set(tabs.list().map(({ page }) => page.contents));
-        return webContents
-          .getAllWebContents()
-          .filter((page) => page.getURL() === DOCUMENT_URL && !shown.has(page));
-      };
-      const ready = () =>
-        waitFor("a page that waits", async () => waiting().find((page) => !page.isLoading()));
       const page = await ready();
       /** The keys go to the page the window shows, and stay there. */
       const hasKeys = async (what: string) => {
@@ -490,8 +494,12 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
         assertEqual(webContents.getFocusedWebContents()?.id, running.page.id, `the keys ${what}`);
       };
       await hasKeys("on Home, once a page waits");
-      const state = await page.executeJavaScript("document.visibilityState");
-      assertEqual(state, "hidden", "the state of the page that waits");
+      // One more view there would send Home a move of the mouse, which ends a drag of the bar.
+      const views = running.window.contentView.children;
+      assert(
+        !views.some((view) => view instanceof WebContentsView && view.webContents === page),
+        "the page that waits is in the window",
+      );
       // An agent's file has a page of its own, behind Home: the one that waits is for the person.
       const theirs = join(inside, "from-an-agent.opendesign");
       const agent = await connect(url, "opening-agent");

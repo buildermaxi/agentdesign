@@ -486,12 +486,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     view.setBackgroundColor(windowColor());
     view.setVisible(false);
     layOut(view);
-    window.contentView.addChildView(view);
-    // Chromium takes a page for visible until it was shown once and hidden: it would paint for nobody, tell
-    // the server that the person looks at it, and place its camera on what an agent has not drawn yet.
-    // Nothing is painted between the two.
-    view.setVisible(true);
-    view.setVisible(false);
     let at = "";
     let onState: ((state: TabState) => void) | null = null;
     // One that waits for its tab is replaced: loaded again, it would take the keys from what shows.
@@ -542,6 +536,14 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         // The window may have another size, or be dark, since this page began to load.
         layOut(view);
         view.setBackgroundColor(windowColor());
+        // In the window from here only, not while it waits: the system answers one more view there with a
+        // move of the mouse to the page in front. Out of the window it draws nothing either.
+        window.contentView.addChildView(view);
+        // Chromium takes a page for visible until it was shown once and hidden: it would paint for nobody, tell
+        // the server that the person looks at it, and place its camera on what an agent has not drawn yet.
+        // Nothing is painted between the two.
+        view.setVisible(true);
+        view.setVisible(false);
         page.channel.tell({ type: "document", path });
       },
       isCrashed: () => contents.isDestroyed() || contents.isCrashed(),
