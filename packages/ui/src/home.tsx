@@ -25,7 +25,7 @@ import {
   Search,
   Trash2,
 } from "lucide-preact";
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { AgentMark } from "./agent-mark.tsx";
 import { Button, Select, TextInput } from "./controls.tsx";
 import { FloatingBarLine } from "./floating-bar.tsx";
@@ -225,6 +225,20 @@ export function HomeView(props: HomeViewProps) {
     const focused = root.current?.ownerDocument.activeElement ?? null;
     if (focused === null || focused.localName === "body") root.current?.focus();
   }, [floating.bar, floating.confirm]);
+
+  // The first file takes away how to start, which may have the keys: an agent creates one while Home
+  // shows (#94). They go to the button of the header that does the same, or else to Home. Read before
+  // the section goes.
+  const isFirst = projects.length === 0;
+  const focusedNow = root.current?.ownerDocument.activeElement ?? null;
+  const starting =
+    (focusedNow?.closest(".od-home-first") ?? null) === null ? null : focusedNow?.textContent;
+  useLayoutEffect(() => {
+    if (isFirst || starting === null) return;
+    const buttons = root.current?.querySelectorAll<HTMLElement>(".od-home-header button") ?? [];
+    const same = [...buttons].find((button) => button.textContent === starting);
+    (same ?? root.current)?.focus();
+  }, [isFirst]);
 
   function clearSelection(): void {
     setConfirming(null);

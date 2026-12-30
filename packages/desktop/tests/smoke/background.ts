@@ -6,6 +6,7 @@ import { type Document, getChildren, getPages } from "@opendesign/core";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import type { WebContents } from "electron";
+import { TO_RENDERER } from "../../src/channels.ts";
 import type { DrivenTab, RunningApp } from "../driver.ts";
 import {
   assert,
@@ -275,6 +276,24 @@ export async function backgroundChecks(running: RunningApp, folder: string): Pro
         );
       });
       await key(bar, "Backspace", [], 7);
+    });
+
+    await check("the first file of an empty Home leaves the keys on New file", async () => {
+      assert(await closeAll(running), "close was refused");
+      // Home as at a first launch: this app has files, which its next list brings back.
+      const report = { folder: inside, home: folder, projects: [] };
+      bar.send(TO_RENDERER, { type: "projects", report, message: null });
+      const pressed = `document.activeElement?.textContent`;
+      await waitFor("the empty Home", async () => {
+        await bar.executeJavaScript(`document.querySelector(".od-home-first button")?.focus()`);
+        return (await bar.executeJavaScript(pressed)) === "New file" ? true : undefined;
+      });
+      output(await agent.call("create_file", { path: at("first") }));
+      await waitFor("the files", async () =>
+        ((await bar.executeJavaScript(HOME_CARDS)) as string[]).length > 0 ? true : undefined,
+      );
+      assertEqual(await bar.executeJavaScript(pressed), "New file", "what has the keys");
+      assert(bar.isFocused() || focusRefused(), "the window's page lost the keys");
     });
 
     await check("Settings stay, over Home and over a design, and give it back", async () => {

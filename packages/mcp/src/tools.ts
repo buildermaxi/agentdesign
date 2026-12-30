@@ -2357,8 +2357,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     needs: ["app"],
     // The Google Fonts families the file uses are downloaded.
     annotations: writes(false, true, true),
-    description:
-      "Opens a design file in a background tab: the user goes on seeing theirs. " +
+    description: ({ place }) =>
+      (place?.kind === "folder"
+        ? "Opens a design file for your calls: the user sees it once they open it too. "
+        : "Opens a design file in a background tab: the user goes on seeing theirs. ") +
       `Returns \`path\`: pass it as \`file\` to every call about it. At most ${MAX_TABS} files ` +
       `may be open: then ask the user to close some. ${FONTS}`,
     inputSchema: z.strictObject({
@@ -2387,7 +2389,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     needs: ["app"],
     annotations: writes(false, false),
     description: ({ place }) =>
-      "Creates a design file with one page, in a background tab: at `path`, its missing folders " +
+      `Creates a design file with one page, ${place?.kind === "folder" ? "and opens it" : "in a background tab"}: ` +
+      "at `path`, its missing folders " +
       `created, or in the ${place?.kind === "folder" ? "folder served" : "user's projects folder"}. ` +
       "Never replaces a file (`already-exists`). " +
       "Returns `path`, to pass as `file` to every call about it, and `pageId`.",
