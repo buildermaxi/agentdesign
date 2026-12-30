@@ -1,7 +1,16 @@
 import type { CommandFailure, CommandOutput, ExecuteResult } from "./commands/registry.ts";
 import { computeCommand, executeCommand } from "./commands/registry.ts";
 import type { CommentId } from "./comments.ts";
-import type { Document } from "./document.ts";
+import type { Document, NodeId } from "./document.ts";
+import {
+  copyableText,
+  deletedBy,
+  namedIn,
+  type Overlap,
+  type Removed,
+  removedFrom,
+  withIds,
+} from "./draft-overlap.ts";
 import {
   type Edit,
   type EditCommand,
@@ -18,6 +27,7 @@ import {
   type JsonObject,
   type JsonValue,
   type Patch,
+  patchesOverlap,
   type PathSegment,
 } from "./patch.ts";
 import { type Author, type GestureEnd, type HistoryResult, MERGE_WINDOW_MS } from "./session.ts";
@@ -88,9 +98,18 @@ export type SharedDocument = {
   undoComment(id: CommentId): Promise<SyncOutcome>;
   /**
    * Makes what draft `n` holds again, over the document as it is now: the person saw what changed
-   * and wants it all the same. The draft is gone once it is asked for. A failure changes nothing.
+   * and wants it all the same. What it is on and someone deleted is brought back with it. With `both`,
+   * what is there stays, and the person's goes in a copy beside it (`Overlap.both`). One edit, whatever
+   * it takes, that an undo takes back. What the design has already is not made twice. The draft is gone
+   * once it is asked for. A failure changes nothing.
    */
-  again(n: number, meta: { time: number }): { ok: true } | { ok: false; message: string };
+  again(
+    n: number,
+    meta: { time: number },
+    how?: "mine" | "both",
+  ): { ok: true } | { ok: false; message: string };
+  /** How draft `n` stands against the document as it is now: `null` if there is no such edit. */
+  overlap(n: number): Overlap | null;
 };
 
 /** What a `SyncClient` needs of who has the document, all but its network. */
@@ -127,7 +146,27 @@ type Operation = {
   redo: Patch[];
   /** Not shown until its answer: the document was read again since it was made. */
   hidden: boolean;
+  /** What it wrote when it last fitted, once it does not, and who changed that. */
+  beaten: Told | null;
 };
+
+/** What is known of a draft that it does not say itself. */
+type Told = { wrote: readonly Patch[]; by: Author | null };
+
+/** Operation `n`, before its first command. */
+const blank = (n: number, ids: string): Operation => ({
+  n,
+  step: null,
+  time: 0,
+  ids,
+  next: editIdsAfter(ids, []),
+  commands: [],
+  unseen: [],
+  undo: [],
+  redo: [],
+  hidden: false,
+  beaten: null,
+});
 
 export function createSharedDocument(options: SharedDocumentOptions): SharedDocument {
   const { connect, idSuffix, onShown, onStopped, onAnswered, onStepRefused, ...rest } = options;
@@ -139,6 +178,12 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
   let renewed = 0;
   /** When the last edit made was a command, not a gesture or a step: when it was. */
   let lastCommand: number | null = null;
+  /** What is known of each draft. */
+  const drafted = new Map<number, Told>();
+  /** What someone else deleted while a draft, or what may be one, was about it: by each of its nodes. */
+  const removed = new Map<NodeId, Removed>();
+  /** What was brought back, by the ID it had. */
+  const restored = new Map<string, string>();
 
   const client = connect({
     ...rest,
@@ -176,7 +221,15 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
   function reset(document: Document): void {
     // Made over another document, or one with changes nobody can tell: it is not made here.
     const taken = takeGesture();
+    if (shown !== null) {
+      for (const { undo } of [...pending, ...(taken === null ? [] : [taken])].toReversed()) {
+        apply(shown, undo);
+      }
+      const gone = Object.keys(shown.nodes).filter((id) => !Object.hasOwn(document.nodes, id));
+      keepRemoved(shown, new Set(gone), null, taken);
+    }
     for (const operation of pending) {
+      operation.beaten ??= { wrote: operation.redo, by: null };
       Object.assign(operation, { undo: [], redo: [], unseen: [], hidden: true });
     }
     lastCommand = null;
@@ -195,19 +248,7 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
 
   function begin(time: number, ask: Operation["step"] = null, ids?: string): Operation {
     const n = client.begin();
-    const suffix = ids ?? editIds(idSuffix, n);
-    return {
-      n,
-      step: ask,
-      time,
-      ids: suffix,
-      next: editIdsAfter(suffix, []),
-      commands: [],
-      unseen: [],
-      undo: [],
-      redo: [],
-      hidden: false,
-    };
+    return { ...blank(n, ids ?? editIds(idSuffix, n)), step: ask, time };
   }
 
   /** Runs a command in the document shown, as part of `operation`. */
@@ -309,8 +350,12 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     onStopped?.();
   }
 
-  function setAside({ n, ids, commands }: Operation, refusal: SyncOutcomeFailure): void {
+  function setAside(
+    { n, ids, commands, redo, beaten }: Operation,
+    refusal: SyncOutcomeFailure,
+  ): void {
     if (commands.length === 0) return;
+    drafted.set(n, beaten ?? { wrote: redo, by: null });
     client.setAside(n, { kind: "edit", ids, entry: "gesture", commands }, refusal);
   }
 
@@ -352,6 +397,12 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
   function changed(change: SyncChange): void {
     const doc = opened();
     const { patches, n } = change;
+    forgetDrafts();
+    for (const [draft, { wrote }] of drafted) {
+      // Of the person's own later change, there is nobody else to name.
+      const by = n === null ? change.author : null;
+      if (patchesOverlap(patches, wrote)) drafted.set(draft, { wrote, by });
+    }
     const operation = n === null ? undefined : pending.find((each) => each.n === n);
     const isEdit = operation?.step === null;
     if (isEdit && operation === pending[0] && sameJson(operation.redo, patches)) {
@@ -360,13 +411,42 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       return;
     }
     if (operation === undefined && pending.length === 0 && (gesture?.commands.length ?? 0) === 0) {
+      if (n === null) keepRemoved(doc, deletedBy(patches), change.author);
       apply(doc, patches);
       onShown?.(patches);
       return;
     }
     // An edit of its own comes here when the answer to one before it was lost in a cut. The person
     // knew it when they made what follows; not what an undo did.
-    project(patches, operation ?? null, isEdit ? [] : patches);
+    project(patches, operation ?? null, isEdit ? [] : patches, n === null ? change.author : null);
+  }
+
+  /** What was told of drafts that are no longer kept. */
+  function forgetDrafts(): void {
+    const kept = new Set(client.drafts.map(({ n }) => n));
+    for (const n of drafted.keys()) if (!kept.has(n)) drafted.delete(n);
+    if (drafted.size === 0 && pending.length === 0 && gesture === null) removed.clear();
+  }
+
+  /** Keeps what `gone` takes away from `doc`, where nothing of the person's shows, if they changed it. */
+  function keepRemoved(
+    doc: Document,
+    gone: ReadonlySet<NodeId>,
+    by: Author | null,
+    taken: Operation | null = gesture,
+  ): void {
+    if (gone.size === 0) return;
+    const own = [...pending, ...(taken === null ? [] : [taken])].flatMap(
+      ({ commands }) => commands,
+    );
+    const kept = client.drafts.flatMap(({ operation }) =>
+      operation.kind === "edit" ? operation.commands : [],
+    );
+    const wanted = namedIn([...kept, ...own]);
+    for (const [was, id] of restored) if (wanted.has(was)) wanted.add(id);
+    for (const subtree of removedFrom(doc, gone, wanted, by)) {
+      for (const id of subtree.ids) removed.set(id, subtree);
+    }
   }
 
   /** An operation that still waits here made no change to tell of, or none that will come. */
@@ -374,6 +454,10 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     const operation = pending.find((each) => each.n === n);
     if (operation === undefined) return;
     const { step: kind } = operation;
+    // Before it is taken out of what is shown: it is a draft next.
+    if (!outcome.ok && kind === null) {
+      drafted.set(n, operation.beaten ?? { wrote: operation.redo, by: null });
+    }
     if (operation.redo.length === 0) pending = pending.filter((each) => each !== operation);
     else project([], operation, []);
     if (outcome.ok || kind === null || kind === "undo-comment") return;
@@ -390,6 +474,7 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     patches: readonly Patch[],
     done: Operation | null,
     theirs: readonly Patch[],
+    by: Author | null = null,
   ): void {
     const doc = opened();
     const touched = new Touched(doc);
@@ -399,6 +484,7 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       apply(doc, undo);
     }
     touched.add(patches);
+    if (theirs.length > 0) keepRemoved(doc, deletedBy(theirs), by);
     apply(doc, patches);
     pending = pending.filter((each) => each !== done);
     for (const operation of pending) {
@@ -408,6 +494,7 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       // shows nothing from now on: the change that beats it is seen at once, and what the person
       // does next is over it.
       if (!runAgain(operation, operation.unseen, touched).ok) {
+        operation.beaten ??= { wrote: operation.redo, by };
         operation.undo = [];
         operation.redo = [];
       }
@@ -419,6 +506,7 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
         // The person is doing something the change does not allow: it stops here.
         const taken = takeGesture() as Operation;
         client.release(taken.n);
+        taken.beaten = { wrote: taken.redo, by };
         setAside(taken, ran);
         stopped = true;
       }
@@ -426,6 +514,153 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     const told = touched.changes();
     if (told.length > 0) onShown?.(told);
     if (stopped) onStopped?.();
+  }
+
+  // The drafts, against what is there now.
+
+  type DraftEdit = Extract<SyncDraft["operation"], { kind: "edit" }>;
+
+  function editOf(n: number): DraftEdit | null {
+    const operation = client.drafts.find((each) => each.n === n)?.operation;
+    return operation?.kind === "edit" ? operation : null;
+  }
+
+  /** The node a draft calls `id`: another once it was brought back. */
+  function idNow(id: string): string {
+    const { nodes } = opened();
+    const back = restored.get(id);
+    return back !== undefined && !Object.hasOwn(nodes, id) && Object.hasOwn(nodes, back)
+      ? back
+      : id;
+  }
+
+  /** What `commands` are on that someone deleted, and that is not there again. */
+  function lostBy(commands: readonly EditCommand[]): Map<Removed, NodeId> {
+    const lost = new Map<Removed, NodeId>();
+    for (const named of namedIn(commands)) {
+      const id = idNow(named);
+      const subtree = removed.get(id) ?? removed.get(restored.get(named) ?? "");
+      if (subtree === undefined || Object.hasOwn(opened().nodes, id)) continue;
+      if (!lost.has(subtree)) lost.set(subtree, id);
+    }
+    return lost;
+  }
+
+  /**
+   * The document has what `edit` creates, whose IDs are its own, or nothing left of what it deletes:
+   * it was made, whatever was said of it.
+   */
+  function hasLanded({ commands }: DraftEdit): boolean {
+    const { nodes, pages, comments } = opened();
+    const isThere = (id: string) =>
+      Object.hasOwn(nodes, id) ||
+      Object.hasOwn(pages, id) ||
+      Object.hasOwn(comments, id) ||
+      Object.values(comments).some(({ replies }) => Object.hasOwn(replies, id));
+    if (commands.some(({ created }) => created.some(isThere))) return true;
+    return commands.every(
+      (command) =>
+        command.name === "deleteNodes" &&
+        [...namedIn([command])].every((id) => !isThere(idNow(id))),
+    );
+  }
+
+  /**
+   * Makes `edit` in the document shown, as `operation`, with a copy of `both` for what it writes there.
+   * All or nothing. `renamed`: the nodes it names that have another ID there.
+   */
+  function make(
+    edit: DraftEdit,
+    both: NodeId | null,
+    operation: Operation,
+  ): { ok: true; operation: Operation; renamed: Map<string, string> } | CommandFailure {
+    const renamed = new Map<string, string>();
+    const lost = both === null ? [...lostBy(edit.commands).keys()] : [];
+    const isSame = both === null && lost.length === 0 && [...namedIn(edit.commands)].every(isNow);
+    if (isSame) {
+      // Under the IDs it had: a draft made after it may name what it creates.
+      operation.commands = [...edit.commands];
+      const ran = runAgain(operation, [], null);
+      if (ran.ok) return { ok: true, operation, renamed };
+      return { ok: false, reason: "rejected", message: ran.message };
+    }
+    operation.ids = editIds(idSuffix, operation.n);
+    operation.next = editIdsAfter(operation.ids, []);
+    const fail = (message: string): CommandFailure => {
+      apply(opened(), operation.undo);
+      return { ok: false, reason: "rejected", message };
+    };
+    /** Runs a command, whose new nodes are those `was` were. */
+    const go = (name: string, input: unknown, was: readonly string[]): string | null => {
+      const { length } = operation.commands;
+      const ran = run(operation, name, input);
+      if (!ran.ok) return ran.message;
+      const created = operation.commands[length]?.created ?? [];
+      if (created.length !== was.length) return "It would not be the same as it was.";
+      was.forEach((id, i) => renamed.set(id, created[i]!));
+      return null;
+    };
+    for (const { ids, html, parent, index, position } of lost) {
+      const back = go("insertHtml", { parent: idNow(parent), index, html }, ids);
+      if (back !== null) return fail(`What was deleted cannot be brought back: ${back}`);
+      if (position === undefined) continue;
+      const positions = [{ nodeId: renamed.get(ids[0]!), ...position }];
+      const placed = go("setArtboardPositions", { positions }, []);
+      if (placed !== null) return fail(placed);
+    }
+    if (both !== null) {
+      const copied = go("duplicateNodes", { nodeIds: [both] }, [both]);
+      if (copied !== null) return fail(copied);
+    }
+    for (const { name, input, created } of edit.commands) {
+      const now = withIds(input, (id) => renamed.get(idNow(id)) ?? idNow(id));
+      const problem = go(name, now, created);
+      if (problem !== null) return fail(`${name}: ${problem}`);
+    }
+    return { ok: true, operation, renamed };
+  }
+  const isNow = (id: string) => idNow(id) === id;
+
+  function overlapOf(n: number, edit: DraftEdit): Overlap {
+    const doc = opened();
+    const { wrote, by } = drafted.get(n) ?? { wrote: [], by: null };
+    const reason = client.drafts.find((each) => each.n === n)?.refusal.reason;
+    const [subtree, id] = [...lostBy(edit.commands)][0] ?? [];
+    const lost =
+      subtree === undefined || id === undefined
+        ? null
+        : {
+            name: subtree.names.get(id) ?? id,
+            within: subtree.ids[0] === id ? null : (subtree.names.get(subtree.ids[0]!) ?? null),
+          };
+    const clashes = lost !== null || by !== null || (reason !== undefined && UNSEEN.has(reason));
+    const about = { by: subtree?.by ?? by, clashes, lost };
+    const nothing = { changes: [], nodes: [], both: null } as const;
+    if (hasLanded(edit)) return { ...about, ...nothing, state: "landed", lost: null };
+    // Made, looked at and taken back: no edit has the number 0.
+    const trial: Operation = { ...blank(0, edit.ids), time: 0 };
+    const made = make(edit, null, trial);
+    if (!made.ok) {
+      const nodes = new Set(wrote.flatMap(({ path }) => (path[0] === "nodes" ? [path[1]!] : [])));
+      return {
+        ...about,
+        ...nothing,
+        state: "refused",
+        nodes: [...nodes].map(String).filter((each) => Object.hasOwn(doc.nodes, each)),
+      };
+    }
+    const { redo } = made.operation;
+    apply(doc, made.operation.undo);
+    if (redo.length === 0) return { ...about, ...nothing, state: "landed" };
+    if (lost !== null) return { ...about, ...nothing, state: "differs" };
+    const nodes = new Set(redo.flatMap(({ path }) => (isNodes(path) ? [String(path[1])] : [])));
+    return {
+      ...about,
+      state: "differs",
+      changes: redo,
+      nodes: [...nodes].filter((each) => Object.hasOwn(doc.nodes, each)),
+      both: clashes ? copyableText(doc, redo) : null,
+    };
   }
 
   return {
@@ -501,15 +736,21 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       }
       return askStep("undo-comment", (n) => client.undoComment(id, n));
     },
-    again(n, { time }) {
-      const draft: SyncDraft | undefined = client.drafts.find((each) => each.n === n);
-      if (draft?.operation.kind !== "edit") return { ok: false, message: "It is not kept here." };
+    again(n, { time }, how = "mine") {
+      const edit = editOf(n);
+      if (edit === null) return { ok: false, message: "It is not kept here." };
       if (gesture !== null || !editable()) return notEditable();
-      const { ids, commands } = draft.operation;
-      // Under the IDs it had: a draft made after it may name what it creates.
-      const operation: Operation = { ...begin(time, null, ids), commands: [...commands] };
-      const ran = runAgain(operation, [], null);
-      if (!ran.ok) return { ok: false, message: ran.message };
+      const isMine = how === "mine";
+      if (isMine && hasLanded(edit)) {
+        client.discard(n);
+        return { ok: true };
+      }
+      const both = isMine ? null : (overlapOf(n, edit).both ?? undefined);
+      if (both === undefined) return { ok: false, message: "Only a text can be kept twice." };
+      const made = make(edit, both, begin(time, null, isMine ? edit.ids : undefined));
+      if (!made.ok) return { ok: false, message: made.message };
+      const { operation, renamed } = made;
+      for (const [was, id] of renamed) if (isMine) restored.set(was, id);
       client.discard(n);
       if (operation.redo.length === 0) return { ok: true };
       lastCommand = null;
@@ -518,8 +759,21 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       onShown?.(redo);
       return { ok: true };
     },
+    overlap(n) {
+      const edit = editOf(n);
+      return edit === null || shown === null ? null : overlapOf(n, edit);
+    },
   };
 }
+
+const isNodes = (path: readonly PathSegment[]) => path[0] === "nodes" || path[0] === "relations";
+
+/** The refusals after which the person may not have seen what changed under their edit. */
+const UNSEEN: ReadonlySet<SyncOutcomeFailure["reason"]> = new Set([
+  "conflict",
+  "uncertain",
+  "expired-generation",
+]);
 
 const notEditable = (): CommandFailure => ({
   ok: false,
