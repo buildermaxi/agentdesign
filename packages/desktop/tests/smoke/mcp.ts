@@ -5,7 +5,6 @@ import {
   BUILD_VERSION,
   createDocument,
   getPages,
-  MERGE_WINDOW_MS,
   serializeDocument,
   validateDocument,
 } from "@opendesign/core";
@@ -402,13 +401,13 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
       const alice = await connect(url, "alice");
       const bob = await connect(url, "bob");
       try {
-        const started = Date.now();
+        // At once: a server that is not slowed has both within the merge window, where one author's two
+        // writes would be one entry, one Undo, both gone. `session.test.ts` of `core` has the window itself,
+        // on a clock of its own.
         await Promise.all([
           alice.call("create_page", { name: "Alice" }).then(output),
           bob.call("create_page", { name: "Bob" }).then(output),
         ]);
-        // Within the merge window, one author's two writes would be one entry: one Undo, both gone.
-        assert(Date.now() - started < MERGE_WINDOW_MS, "the writes were not close together");
       } finally {
         await Promise.all([alice.close(), bob.close()]);
       }
@@ -651,6 +650,7 @@ export async function mcpChecks(running: RunningApp, folder: string): Promise<vo
         const started = Date.now();
         output(await agent.call("create_page", { name: "While it hung" }));
         output(await agent.call("get_tree"));
+        // clock: 12 ms alone, while the page never answers: two processes, whose CPU time says nothing of a wait.
         assert(Date.now() - started < HUNG_ANSWER_MS, "the agent waited for the page");
         await recover(running);
         const { pages } = await snapshot(running);
