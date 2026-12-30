@@ -58,7 +58,7 @@ useradd --system --create-home --home-dir /var/lib/agentdesign --shell /usr/sbin
 ```
 
 `build:serve` writes `dist/`: `serve.mjs`, its page in `renderer/`, `access.mjs` and `mcp.mjs`, which run on Node alone. All of them say the
-same version, `0.1.0+source.<commit>`: a build of a clone is never taken for a published one.
+same version, `<last release>+source.<commit>`: a build of a clone is never taken for a published one.
 
 Then the browser of the visual checks (`screenshot`, `lint`, `get_computed_styles`, `get_accessibility_tree`, `render_modes`,
 `render_breakpoints`), and with `apt` the system libraries it needs. The server runs without them, and designs open and save: only those six
