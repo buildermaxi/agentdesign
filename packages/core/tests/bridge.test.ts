@@ -419,6 +419,8 @@ describe("parseRendererMessage", () => {
     { type: "server-code", ask: 2, use: true, ...GIVEN, clientId: "id", clientSecret: "s" },
     { type: "open-palette" },
     { type: "settings-close" },
+    { type: "swipe", to: "back" },
+    { type: "swipe", to: "forward" },
     { type: "appearance", appearance: "system" },
     { type: "appearance", appearance: "dark" },
   ])("accepts %j", (message) => {
@@ -515,6 +517,9 @@ describe("parseRendererMessage", () => {
     { type: "run-action", action: "new", extra: 1 },
     { type: "open-palette", query: "x" },
     { type: "settings-close", to: 1 },
+    { type: "swipe" },
+    { type: "swipe", to: "left" },
+    { type: "swipe", to: "back", by: 1 },
     { type: "appearance" },
     { type: "appearance", appearance: "sepia" },
     { type: "appearance", appearance: "dark", design: true },

@@ -56,6 +56,7 @@ import {
   safeStorage,
   session,
   shell,
+  systemPreferences,
   type UtilityProcess,
   utilityProcess,
   type WebContents,
@@ -101,6 +102,7 @@ import { createRemoteLink } from "./remote-link.ts";
 import { createServerLink, isLocalAddress, type Reached, type ServerLink } from "./server-link.ts";
 import { createTabs, type Tab, type TabPage, type Tabs, type TabState } from "./tabs.ts";
 import { createSettingsStore } from "./settings-store.ts";
+import { createShownHistory } from "./shown-history.ts";
 import type { Vault } from "./token-store.ts";
 
 /** The one permission granted, to the renderer's page alone: listing the installed fonts. */
@@ -691,6 +693,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return focusShown();
       case "settings-close":
         return closeSettings();
+      case "swipe":
+        // Asked each time: the person may change it while the app runs.
+        if (platform !== "mac" || !systemPreferences.isSwipeTrackingFromScrollEventsEnabled())
+          return;
+        return swiped(message.to);
       case "appearance":
         settings.change({ appearance: message.appearance });
         nativeTheme.themeSource = message.appearance;
@@ -754,6 +761,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** The Settings screen, while it shows: the window's own page has it, over the tab to go back to. */
   let settingsOver: { tab: number | null } | null = null;
   function tellSettings(): void {
+    noteShown();
     windowPage.channel.tell({
       type: "settings",
       settings: settingsOver === null ? null : settings.now,
@@ -789,6 +797,48 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     leaveSettings();
     if (back !== null) tabs.activate(back);
   }
+
+  // --- Back and Forward (#111) --------------------------------------------------------------------
+
+  const shownHistory = createShownHistory<number | "home" | "settings">(
+    (step) => typeof step === "string" || tabs.list().some(({ id }) => id === step),
+  );
+  /**
+   * Adds what the window shows. Home is one step whatever it lists: that is chosen in it, and Back changes
+   * no choice. A design behind the question of its server is one too, as its tab is still in front.
+   */
+  function addShown(): void {
+    if (window.isDestroyed()) return;
+    shownHistory.shows(settingsOver === null ? (tabs.active?.id ?? "home") : "settings");
+    sendUnavailable();
+  }
+  /** The same once all of a change is done: Settings are shown over Home, and leave it for a tab. */
+  function noteShown(): void {
+    queueMicrotask(addShown);
+  }
+
+  /** Shows what Back or Forward goes to, as a click on its tab does. */
+  function goThrough(by: -1 | 1): void {
+    addShown();
+    const step = shownHistory.go(by);
+    if (step === null) return;
+    // The click leaves the field over a tab's name, which renames.
+    if (editedTab !== null) endTabEdit();
+    if (step === "settings") return toggleSettings();
+    leaveSettings();
+    tabs.activate(step === "home" ? null : step);
+    focusShown();
+  }
+
+  /** A swipe runs what its menu item would, when it would. */
+  function swiped(to: "back" | "forward"): void {
+    if (keysPage().available.has(to) && !unavailable.includes(to)) menu?.run(to);
+  }
+  // Three fingers, anywhere in the window. Left is Back, as Chromium has it for its own windows.
+  window.on("swipe", (_event, direction) => {
+    if (direction === "left") swiped("back");
+    if (direction === "right") swiped("forward");
+  });
 
   // --- The server ---------------------------------------------------------------------------------
 
@@ -1148,6 +1198,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   type OpenTab = Tab<DocumentPage, Place>;
   function showTab(shown: OpenTab | null, left: OpenTab | null): void {
     if (window.isDestroyed()) return;
+    noteShown();
     tellShown();
     nextPage.homeShows(shown === null ? places.home : null);
     if (shown !== null) leaveSettings();
@@ -1271,6 +1322,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     const off: MainActionId[] =
       place.link.now === null || place.link.now.agents.on ? [] : ["copy-mcp-url"];
     if (count === 0) off.push("next-tab", "previous-tab");
+    if (shownHistory.next(-1) === null) off.push("back");
+    if (shownHistory.next(1) === null) off.push("forward");
     // Home is the first.
     off.push(...TAB_ACTIONS.slice(count + 1));
     if (place.link.remote) off.push(...FILE_ACTIONS);
@@ -1465,6 +1518,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       },
       agents: toggleAgents,
       settings: toggleSettings,
+      goThrough,
       leaveSettings,
       moveTo: () => void fileActions.moveTo(),
       saveCopy: () => void fileActions.saveCopy(),
@@ -1479,6 +1533,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   }
   buildMenu();
   placesChanged();
+  // Home, before anything is opened.
+  noteShown();
   closeWhenSaved(window, tabs, renderer);
 
   if (options.file !== null) void openPath(options.file);
@@ -1670,6 +1726,8 @@ function setUpMenu(
     settings(): void;
     /** Takes Settings away, for a tab. */
     leaveSettings(): void;
+    /** Back (`-1`) or Forward (`1`). */
+    goThrough(by: -1 | 1): void;
     moveTo(): void;
     saveCopy(): void;
     /** The document Undo and Redo are for, or `null` for a field of the window's own page. */
@@ -1714,6 +1772,8 @@ function setUpMenu(
       if (page === null) window.webContents.redo();
       else page.channel.send({ type: "history", kind: "redo" });
     },
+    back: () => files.goThrough(-1),
+    forward: () => files.goThrough(1),
     "next-tab": () => showTab(() => tabs.step(1)),
     "previous-tab": () => showTab(() => tabs.step(-1)),
     "tab-1": () => showTab(() => void tabs.activateAt(1)),

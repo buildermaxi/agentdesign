@@ -247,6 +247,9 @@ describe("availability", () => {
       "new",
       "open",
       "settings",
+      // The main process says when there is nowhere to go (#111).
+      "back",
+      "forward",
       // The tabs, from Home too (#167).
       "next-tab",
       "previous-tab",

@@ -94,6 +94,20 @@ test("Settings take the place of Home, with the focus, and give both back", asyn
   expect(s.q(".od-tab-home")?.getAttribute("data-active")).toBe("true");
 });
 
+test("the image library opened over Settings goes with them (#111)", async () => {
+  const s = await open();
+  const library = () => s.q(".od-library-area")!;
+  await s.deliver({ type: "menu", action: "image-library" });
+  expect(library().hidden).toBe(false);
+  await s.deliver({ type: "settings", settings: null });
+  expect(library().hidden).toBe(true);
+  expect(s.q(".od-empty")!.hidden).toBe(false);
+  // Home's own stays, whatever the main process tells of Settings.
+  await s.deliver({ type: "menu", action: "image-library" });
+  await s.deliver({ type: "settings", settings: null });
+  expect(library().hidden).toBe(false);
+});
+
 test("the gear and Escape ask the main process, which knows what was shown", async () => {
   const s = await open();
   s.button("Settings").click();

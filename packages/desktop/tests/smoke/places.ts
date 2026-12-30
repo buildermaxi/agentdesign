@@ -254,6 +254,15 @@ export async function placesTogether(
     await waitFor("no question", async () =>
       (await textOf(page, ".od-gate")) === "" ? true : undefined,
     );
+    // Back goes to a design behind the question as to any other, and Forward leaves it (#111).
+    menuAction("back");
+    await says(page, ".od-gate", `Sign in to ${host}`);
+    menuAction("forward");
+    await waitFor("the local design, gone forward to", async () =>
+      running.tabs.active?.path === file && (await textOf(page, ".od-gate")) === ""
+        ? true
+        : undefined,
+    );
     await shop.rename(running.page, "Never asked");
     await pageNamed(file, "Never asked");
     await showTab(page, tabNamed("Bank"));
