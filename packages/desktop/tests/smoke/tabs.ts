@@ -5,7 +5,8 @@
 import { type Document, getPages, serializeDocument, TAB_BAR_HEIGHT } from "@opendesign/core";
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { Menu, type WebContents } from "electron";
+import { Menu, webContents, WebContentsView, type WebContents } from "electron";
+import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
 import type { RunningApp } from "../driver.ts";
 import {
   assert,
@@ -25,6 +26,7 @@ import {
   restoringSize,
 } from "./harness.ts";
 import { click, key, type Modifier, pressMacMenu, sendEvents } from "./input.ts";
+import { killRenderer } from "./kill-renderer.ts";
 import { connect, failure, output } from "./mcp.ts";
 import { NODE_RECTS, STATUS, TAB_BAR } from "./scripts.ts";
 
@@ -334,6 +336,18 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
     },
   );
 
+  /** The pages of no tab. */
+  const waiting = () => {
+    const shown = new Set(tabs.list().map(({ page }) => page.contents));
+    return webContents
+      .getAllWebContents()
+      .filter((page) => page.getURL() === DOCUMENT_URL && !shown.has(page));
+  };
+  const ready = () =>
+    waitFor("a page that waits", async () =>
+      waiting().find((page) => !page.isLoading() && !page.isCrashed()),
+    );
+
   await check("clicks on the bar: another tab, Home, a drag, the middle button, ×", async () => {
     const start = await barShows("beta active", isActive("beta"));
     await click(bar, tabOf(start, "gamma").center);
@@ -356,6 +370,8 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
     ]);
     const held = { y, button: "left" as const, modifiers: ["leftbuttondown" as const] };
     await sendEvents(bar, [{ type: "mouseMove", x: fromX - 10, ...held }]);
+    // Home just showed: the page of the next tab loads meanwhile, and the hand still holds this one (#9).
+    await ready();
     await sendEvents(bar, [{ type: "mouseMove", x: toX, ...held }]);
     await barShows("gamma first while it is dragged", isOrder(["gamma", "alpha", "beta"]));
     assertEqual(tabs.list()[0], tab(0), "the order before the drop");
@@ -466,6 +482,69 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
         "beta on disk",
       );
       await barShows("beta saved", (shown) => shown.tabs.every(({ unsaved }) => !unsaved));
+      assert(await closeAll(running), "close was refused");
+    },
+  );
+  await check(
+    "Home at rest has the page of the next tab ready: the design opened there shows in it, and it goes with Home (#9)",
+    async () => {
+      const page = await ready();
+      /** The keys go to the page the window shows, and stay there. */
+      const hasKeys = async (what: string) => {
+        const focused = () => running.page.executeJavaScript("document.hasFocus()");
+        await waitFor(`the keys ${what}`, async () => ((await focused()) ? true : undefined));
+        assertEqual(webContents.getFocusedWebContents()?.id, running.page.id, `the keys ${what}`);
+      };
+      await hasKeys("on Home, once a page waits");
+      // One more view there would send Home a move of the mouse, which ends a drag of the bar.
+      const views = running.window.contentView.children;
+      assert(
+        !views.some((view) => view instanceof WebContentsView && view.webContents === page),
+        "the page that waits is in the window",
+      );
+      // An agent's file has a page of its own, behind Home: the one that waits is for the person.
+      const theirs = join(inside, "from-an-agent.opendesign");
+      const agent = await connect(url, "opening-agent");
+      try {
+        output(await agent.call("create_file", { path: theirs }));
+        await waitFor("a tab for the agent's file", async () => tabs.at(theirs));
+      } finally {
+        await agent.close();
+      }
+      assertEqual(tabs.active, null, "the tab shown after the agent's opening");
+      assertEqual(
+        waiting().map(({ id }) => id),
+        [page.id],
+        "the pages that wait after the agent's opening",
+      );
+      await restoringSize(running, async () => {
+        // It began to load in a window of another size.
+        await resizeContent(running, 1000, 600);
+        assert(await tabs.open(paths[0] as string), "open failed");
+        assertEqual(tabs.active?.page.contents.id, page.id, "the page of the tab");
+        const size = { x: 0, y: TAB_BAR_HEIGHT, width: 1000, height: 600 - TAB_BAR_HEIGHT };
+        assertEqual(tabs.active?.page.view.getBounds(), size, "where the page is");
+        await waitForCamera(running, "at rest");
+      });
+      assertEqual(waiting().length, 0, "pages that wait behind a document");
+      tabs.activate(null);
+      await ready();
+      assertEqual(waiting().length, 1, "pages that wait on Home");
+      tabs.activate(tab(0).id);
+      await waitFor("the page to go", async () => (waiting().length === 0 ? true : undefined));
+      // No page waits behind a document: this one starts to load as its file is opened.
+      assert(await tabs.open(paths[1] as string), "open failed");
+      await hasKeys("in a design opened from another");
+      assert(await closeAll(running), "close was refused");
+      const crashed = await ready();
+      killRenderer(crashed);
+      await waitFor("the page to crash", async () => (crashed.isCrashed() ? true : undefined));
+      await hasKeys("on Home, once that page crashed");
+      assert(await tabs.open(paths[0] as string), "open failed");
+      assert(tabs.active?.page.contents.id !== crashed.id, "the tab has the page that crashed");
+      await waitForCamera(running, "at rest");
+      await hasKeys("in the page that replaced it");
+      assertEqual(waiting().length, 0, "pages left by the crash");
       assert(await closeAll(running), "close was refused");
     },
   );

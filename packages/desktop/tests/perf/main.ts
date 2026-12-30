@@ -1,6 +1,7 @@
 // The perf measurements, in real Electron: `bun run perf` runs this entry once per test file, each in
 // a fresh app, with `--file=<name>` (one of `PERF_FILES`) and `--out=<path>`, where it writes what it
-// measured as JSON (`FileMeasurements`). It starts the app through `startApp`, as the smoke test
+// measured as JSON (`FileMeasurements`, or only its `Opening` with `--open-only`). All it writes goes in
+// `--folder`, deleted by who gave it: Electron still writes in its data as it ends. It starts the app through `startApp`, as the smoke test
 // does, opens the generated file as an agent would, and drives the window and the MCP server.
 //
 // Times are milliseconds. A time measured from the main process to the renderer reads both clocks
@@ -14,15 +15,20 @@ import {
   serializeDocument,
 } from "@opendesign/core";
 import { PERF_FILES, perfDocument } from "@opendesign/core/testing";
-import { app, ipcMain, Menu } from "electron";
-import { mkdtempSync, realpathSync } from "node:fs";
-import { readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { app, ipcMain, Menu, session, webContents } from "electron";
+import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { crc32, deflateSync } from "node:zlib";
-import type { FileMeasurements, FrameStats } from "../../../../scripts/perf-report.ts";
+import {
+  type FileMeasurements,
+  type FrameStats,
+  type Opening,
+  openingOf,
+} from "../../../../scripts/perf-report.ts";
 import { TO_MAIN } from "../../src/channels.ts";
+import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
 import { type RunningApp, startApp } from "../driver.ts";
 import { runEntry } from "../entry.ts";
 import { checkLayout, LOD_SHOWN_PX, SETTLED } from "../culling-check.ts";
@@ -100,19 +106,70 @@ function png(width: number, height: number, seed: number): Uint8Array {
 }
 
 /**
+ * A preload of the documents' pages, there before their first frame: it notes when each frame was painted
+ * since one showed an artboard, and where the camera was. `FIRST_FRAME` ends it.
+ */
+const FRAMES_PRELOAD = `
+const { contextBridge } = require("electron");
+const frames = [];
+let ended = false;
+const showsArtboard = () => {
+  const root = document.querySelector(".od-camera > div");
+  if (root === null) return false;
+  const view = document.querySelector(".od-viewport").getBoundingClientRect();
+  return [...root.children].some((slot) => {
+    const box = slot.querySelector("[data-od-id]")?.getBoundingClientRect();
+    return box !== undefined && box.width > 0 && box.height > 0 && box.right > view.left &&
+      box.bottom > view.top && box.left < view.right && box.top < view.bottom;
+  });
+};
+// Its message comes once the frame that sent it had its style, its layout and its paint.
+const frame = new MessageChannel();
+frame.port1.onmessage = () => {
+  const at = performance.timeOrigin + performance.now();
+  if (frames.length === 0 && !showsArtboard()) return;
+  frames.push({ at, camera: getComputedStyle(document.querySelector(".od-camera")).transform });
+};
+const tick = () => {
+  if (ended) return;
+  frame.port2.postMessage(null);
+  requestAnimationFrame(tick);
+};
+if (location.search === "?document") requestAnimationFrame(tick);
+contextBridge.exposeInMainWorld("__odPerfFramesOfOpening", () => {
+  ended = true;
+  return frames;
+});
+`;
+
+/**
+ * When the first useful frame was painted: it showed an artboard, and the camera has not moved since (a
+ * large file is framed again once it is measured). `null` when no frame was.
+ */
+const FIRST_FRAME = `(() => {
+  const frames = window.__odPerfFramesOfOpening();
+  const moved = frames.findLastIndex(({ camera }) => camera !== frames.at(-1).camera);
+  return frames[moved + 1]?.at ?? null;
+})()`;
+
+/**
  * Resolves once the canvas settled, fonts are ready, every image of the scene loaded or failed, and
- * two frames went.
+ * two frames went, with when each of these waits ended.
  */
 const PAINTED = `(async () => {
+  const now = () => performance.timeOrigin + performance.now();
+  const watched = now();
   await ${SETTLED};
+  const settled = now();
   await document.fonts.ready;
   const images = Array.from(document.querySelectorAll("img[data-od-id]"));
   await Promise.all(images.map((image) => image.complete ? null : new Promise((resolve) => {
     image.addEventListener("load", resolve, { once: true });
     image.addEventListener("error", resolve, { once: true });
   })));
+  const resources = now();
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  return { at: performance.timeOrigin + performance.now(), images: images.length,
+  return { watched, settled, resources, painted: now(), images: images.length,
     broken: images.filter((image) => image.naturalWidth === 0).length,
     elements: document.querySelectorAll("[data-od-id]").length };
 })()`;
@@ -501,11 +558,18 @@ async function measureDrag(running: RunningApp): Promise<FileMeasurements["drag"
   return { ...frameStats(frames), savedMs };
 }
 
-async function measure(
+/** The page of the next tab waits, loaded: Home was at rest, as when a person picks a design there. */
+const nextPageWaits = async () =>
+  webContents
+    .getAllWebContents()
+    .some((contents) => contents.getURL() === DOCUMENT_URL && !contents.isLoading());
+
+/** Writes the file `name` in `folder` and opens it from Home. */
+async function openFile(
   running: RunningApp,
   folder: string,
   name: string,
-): Promise<FileMeasurements> {
+): Promise<{ open: Opening; nodes: number; doc: Document; text: string; path: string }> {
   const spec = PERF_FILES.find((file) => file.name === name);
   if (spec === undefined) throw new Error(`No perf file named ${name}.`);
   const images: string[] = [];
@@ -522,6 +586,7 @@ async function measure(
   const path = join(folder, `${name}.opendesign`);
   await writeFile(path, text);
   await running.page.executeJavaScript(PAINTED);
+  await poll("the page of the next tab", nextPageWaits);
 
   // Loaded: the page has the document, and says that what needs one may run.
   const loaded = new Promise<number>((resolve) => {
@@ -538,7 +603,10 @@ async function measure(
   // The page of its tab.
   const contents = running.page;
   const painted = (await contents.executeJavaScript(PAINTED)) as {
-    at: number;
+    watched: number;
+    settled: number;
+    resources: number;
+    painted: number;
     images: number;
     broken: number;
     elements: number;
@@ -546,7 +614,26 @@ async function measure(
   if (painted.broken > 0)
     throw new Error(`${painted.broken} of ${painted.images} images did not load.`);
   if (painted.elements === 0) throw new Error("The scene shows no node.");
+  const firstFrame = (await contents.executeJavaScript(FIRST_FRAME)) as number | null;
+  if (firstFrame === null) throw new Error("No frame showed an artboard.");
+  const open = openingOf({
+    loaded: loadedAt - openStart,
+    firstFrame: firstFrame - openStart,
+    watched: painted.watched - openStart,
+    settled: painted.settled - openStart,
+    resources: painted.resources - openStart,
+    painted: painted.painted - openStart,
+  });
+  return { open, nodes: spec.nodes, doc, text, path };
+}
 
+async function measure(
+  running: RunningApp,
+  folder: string,
+  name: string,
+): Promise<FileMeasurements> {
+  const { open, nodes, doc, text, path } = await openFile(running, folder, name);
+  const contents = running.page;
   const metrics = app.getAppMetrics().find((entry) => entry.pid === contents.getOSProcessId());
   const { heap } = (await contents.executeJavaScript(MEMORY)) as { heap: number };
   // With the renderer's: once the file is open, before the measurements below add their own.
@@ -649,9 +736,9 @@ async function measure(
 
   return {
     file: name,
-    nodes: spec.nodes,
+    nodes,
     fileBytes: Buffer.byteLength(text),
-    open: { loadedMs: round(loadedAt - openStart), paintedMs: round(painted.at - openStart) },
+    open,
     memory: {
       rendererMB: round((metrics?.memory.workingSetSize ?? 0) / 1024),
       rendererHeapMB: round(heap / 1024 / 1024),
@@ -683,11 +770,21 @@ async function run(): Promise<boolean> {
   }
   const name = argument("file");
   if (name === undefined) throw new Error("No --file.");
+  const within = argument("folder");
+  if (within === undefined) throw new Error("No --folder.");
   // Synchronous until `startApp`: it must run before the app is ready.
-  const folder = realpathSync(mkdtempSync(join(tmpdir(), "opendesign-perf-")));
+  const folder = realpathSync(mkdtempSync(join(within, "app-")));
+  const preload = join(folder, "frames.cjs");
+  writeFileSync(preload, FRAMES_PRELOAD);
+  // Before the app makes its first page.
+  app.once("ready", () => {
+    session.defaultSession.registerPreloadScript({ type: "frame", filePath: preload });
+  });
   const running = await startApp({
     distDir: DIST,
     file: null,
+    // Never the user's own: their settings, and the server the window was last on.
+    dataDir: join(folder, "data"),
     assetsDir: join(folder, "assets"),
     fontsDir: join(folder, "fonts"),
     googleFonts: { cssUrl: "http://127.0.0.1:1/css2", fileOrigins: [] },
@@ -698,10 +795,12 @@ async function run(): Promise<boolean> {
     thumbnailsDir: join(folder, "thumbnails"),
   });
   try {
-    await writeFile(out, `${JSON.stringify(await measure(running, folder, name), null, 2)}\n`);
+    const measured = process.argv.includes("--open-only")
+      ? (await openFile(running, folder, name)).open
+      : await measure(running, folder, name);
+    await writeFile(out, `${JSON.stringify(measured, null, 2)}\n`);
   } finally {
     await running.tabs.prepareToQuit();
-    await rm(folder, { recursive: true, force: true });
   }
   return true;
 }
