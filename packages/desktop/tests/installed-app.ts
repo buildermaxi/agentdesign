@@ -1,5 +1,5 @@
 // `bun packages/desktop/tests/installed-app.ts <image.dmg> <version>`: the app of a disk image, installed as a
-// person does, at work (#121). Its signature is whole, the Dock has its name, an agent makes a design and looks at it,
+// person does, at work (#121). Its signature is whole, macOS has its name for the Dock, an agent makes a design and looks at it,
 // and its secrets are where those of an app run from its source are. For a Mac to throw away: it writes in
 // Applications and in the app's own data folder, and refuses to start where one of them has it.
 
@@ -57,9 +57,6 @@ const keyNames = () =>
   [];
 const programOf = (app: string) => join(app, "Contents/MacOS/AgentDesign");
 const isRunning = () => output("pgrep", "-f", programOf(APP)).ok;
-/** What the Dock says of each thing in it. */
-const DOCK =
-  'tell application "System Events" to tell process "Dock" to get name of every UI element of list 1';
 
 /** Opens the app as the Finder does, and closes it once `work` is done. */
 async function opened(name: string, args: string[], work: () => Promise<void>): Promise<void> {
@@ -146,19 +143,9 @@ try {
       return said.ok ? said.identity : undefined;
     });
     equal(identity.version, version, "the version of its server");
+    // Which the Dock shows. A runner's own Dock shows no app that runs, not even Apple's.
     const known = must("lsappinfo", "info", "-only", "name", about("CFBundleIdentifier"));
-    equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name to macOS");
-    // To find out: whether the Dock of a runner shows any app that runs, Apple's own as well.
-    const look = async (name: string) => {
-      await Bun.sleep(4000);
-      console.log(`  --  ${name}: ${output("osascript", "-e", DOCK).text}`);
-      output("screencapture", "-x", join(process.env.SCREENSHOTS ?? tmpdir(), `${name}.png`));
-    };
-    await mkdir(process.env.SCREENSHOTS ?? tmpdir(), { recursive: true });
-    output("open", "-a", "Calculator");
-    await look("dock-with-calculator");
-    output("killall", "Dock");
-    await look("dock-restarted");
+    equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name for the Dock");
     await design(version);
   });
 
