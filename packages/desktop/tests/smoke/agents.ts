@@ -362,6 +362,9 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
         await clickItem(running);
         await panelGone(running);
         output(await http.call("create_artboard", { pageId, name: "Meanwhile", ...size }));
+        // A save that ends once the panel is open is news, and is said (#91).
+        const flushed = await tabs.at(first)?.controller.flush();
+        assert(flushed?.ok === true, "the save failed", flushed);
         await clickItem(running);
         await panelShows(running, "what was done meanwhile", ({ review }) =>
           review.some(({ label }) => label === "smoke-http, Meanwhile"),
