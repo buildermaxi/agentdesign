@@ -1,3 +1,4 @@
+import { signal } from "@preact/signals";
 import {
   type Author,
   type ChangeSummary,
@@ -23,6 +24,12 @@ import { HUMAN } from "./helpers.ts";
 export const LOCAL_DOCUMENT = "local";
 
 /** The person never leaves the design: `away-work.test.ts` has what they missed. */
+const NO_OVERLAP = {
+  shown: signal(null),
+  keep: () => undefined,
+  keepTheirs: () => undefined,
+};
+
 const nobodyAway = () =>
   createAway({
     client: () => {
@@ -224,7 +231,12 @@ export function localHost(
         onChange: () => renderer().stateChanged(),
       });
       queue.length = 0;
-      renderer().follow({ generation: ++generation, session: handOf(session), away: nobodyAway() });
+      renderer().follow({
+        generation: ++generation,
+        session: handOf(session),
+        away: nobodyAway(),
+        overlap: NO_OVERLAP,
+      });
     },
     /** Asks, and gives what names the answer: an agent's change waits for the gesture going on. */
     request(asked: Asked): number {

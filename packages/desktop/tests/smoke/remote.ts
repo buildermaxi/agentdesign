@@ -513,7 +513,7 @@ export async function returnToRemote(
         Date.now() + 40_000,
       );
       // The server read the file again since: the person says whether the change still stands.
-      await press(running.page, "Make it again");
+      await press(running.page, "Keep mine");
       await savedPage(folder, "Typed while it was away");
       const status = await running.page.executeJavaScript(STATUS);
       assertEqual(status, null, "what is still said of the server");

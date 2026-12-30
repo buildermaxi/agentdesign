@@ -8,6 +8,7 @@ import {
   createSession,
   createSharedDocument,
   type Document,
+  getChildren,
   openDocument,
   type Patch,
   RESERVATION_MS,
@@ -678,6 +679,330 @@ describe("a change of someone else", () => {
   });
 });
 
+const first = (view: View) => view.doc.client.drafts[0]!.n;
+const keep = (view: View, how: "mine" | "both" = "mine", n = first(view)) =>
+  view.doc.again(n, { time: clock.now }, how);
+/** The person types in `nodeId` while `theirs`, made just before, is on its way. */
+async function overlapped(view: View, theirs: () => Promise<unknown>, own: () => void) {
+  await theirs();
+  view.begin();
+  own();
+  await clock.pass(500);
+  expect(view.doc.client.drafts).toHaveLength(1);
+}
+const onHost = async () => JSON.parse((await there().snapshot())!.text) as Document;
+const textsIn = (document: Document, parent: string) =>
+  getChildren(document, parent).map((id) => textIn(document, id));
+
+describe("a draft over what someone else did", () => {
+  const AGENT_TOO = { by: AGENT, clashes: true } as const;
+
+  test("says what keeping it would change, by whom it was beaten, and writes nothing", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => view.run(...setText(title, "Mine")),
+    );
+    const before = bytes(view.doc.document);
+    expect(view.doc.overlap(first(view))).toMatchObject({
+      ...AGENT_TOO,
+      state: "differs",
+      nodes: [title],
+      changes: [{ op: "update", path: ["nodes", title, "text"], value: "Mine" }],
+      lost: null,
+      both: title,
+    });
+    expect(bytes(view.doc.document)).toBe(before);
+    expect(view.doc.client.pending).toBe(0);
+  });
+
+  test("kept, is one step that an undo takes back to the agent's", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => view.run(...setText(title, "Mine")),
+    );
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(textIn(await onHost(), title)).toBe("Mine");
+    view.undo();
+    await clock.pass(1_000);
+    expect(textIn(await onHost(), title)).toBe("Agent");
+    await expectConverged(view);
+  });
+
+  test("of a text, both are kept: the person's in a copy right after, in one step", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => view.run(...setText(title, "Mine")),
+    );
+    expect(keep(view, "both")).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(textsIn(await onHost(), card)).toEqual(["Agent", "Mine"]);
+    await expectConverged(view);
+    view.undo();
+    await clock.pass(1_000);
+    expect(textsIn(await onHost(), card)).toEqual(["Agent"]);
+    await expectConverged(view);
+  });
+
+  test("offers no copy of what would lie over the first, or is more than a text", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => {
+        view.run(...setText(title, "Mine"));
+        view.run(...setLeft(title, 4));
+      },
+    );
+    expect(view.doc.overlap(first(view))?.both).toBe(null);
+    expect(keep(view, "both").ok).toBe(false);
+    view.doc.client.discard(first(view));
+    view.run("setStyles", {
+      nodeIds: [note],
+      declarations: [{ property: "position", value: "absolute" }],
+    });
+    await clock.pass(1_000);
+    await overlapped(
+      view,
+      () => agentWrites(note, "Agent"),
+      () => view.run(...setText(note, "Mine")),
+    );
+    expect(view.doc.overlap(first(view))).toMatchObject({ state: "differs", both: null });
+  });
+
+  test("of what the agent deleted brings it back, with all it had, where it was", async () => {
+    const view = await joined();
+    view.run("setNodeProps", { nodeIds: [card], name: "Hero" });
+    view.run(...setLeft(card, 7));
+    await clock.pass(1_000);
+    await overlapped(
+      view,
+      () => there().host.execute("deleteNodes", { nodeIds: [card] }, AGENT),
+      () => view.run(...setText(title, "Mine")),
+    );
+    expect(view.doc.overlap(first(view))).toMatchObject({
+      ...AGENT_TOO,
+      state: "differs",
+      nodes: [],
+      lost: { name: "Title", within: "Hero" },
+      both: null,
+    });
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    const now = await onHost();
+    const [hero, after] = getChildren(now, board) as [string, string];
+    expect(now.nodes[hero]).toMatchObject({ name: "Hero", styles: { left: "7px" } });
+    expect(textsIn(now, hero)).toEqual(["Mine"]);
+    expect(after).toBe(note);
+    await expectConverged(view);
+    view.undo();
+    await clock.pass(1_000);
+    expect(getChildren(await onHost(), board)).toEqual([note]);
+  });
+
+  test("on the same deleted thing as another is made on what the first brought back", async () => {
+    const view = await joined();
+    await there().host.execute("deleteNodes", { nodeIds: [card] }, AGENT);
+    view.run(...setText(title, "Mine"));
+    view.run(...setLeft(card, 9));
+    await clock.pass(500);
+    expect(view.doc.client.drafts).toHaveLength(2);
+    expect(keep(view)).toEqual({ ok: true });
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    const now = await onHost();
+    const [back, ...others] = getChildren(now, board) as [string, string];
+    expect(others).toEqual([note]);
+    expect(styleIn(now, back, "left")).toBe("9px");
+    expect(textsIn(now, back)).toEqual(["Mine"]);
+    await expectConverged(view);
+  });
+
+  test("of an artboard that the agent deleted puts it back at its place", async () => {
+    const view = await joined();
+    view.run("setArtboardPositions", { positions: [{ nodeId: board, x: 340, y: 120 }] });
+    await clock.pass(1_000);
+    await overlapped(
+      view,
+      () => there().host.execute("deleteNodes", { nodeIds: [board] }, AGENT),
+      () => view.run(...setText(note, "Mine")),
+    );
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    const now = await onHost();
+    const [back] = getChildren(now, PAGE) as [string];
+    expect(now.relations[back]).toMatchObject({ position: { x: 340, y: 120 } });
+    await expectConverged(view);
+  });
+
+  test("of a place, when both moved it: the person's is where they put it", async () => {
+    const view = await joined();
+    const move = (parent: string, index: number) =>
+      ["moveNodes", { nodeIds: [title], parent, index }] as const;
+    await overlapped(
+      view,
+      () => there().host.execute(...move(board, 0), AGENT),
+      () => view.run(...move(board, 2)),
+    );
+    const told = view.doc.overlap(first(view));
+    expect(told).toMatchObject({ ...AGENT_TOO, state: "differs", nodes: [title], both: null });
+    expect(told!.changes.every(({ path }) => path[0] === "relations" && path[1] === title)).toBe(
+      true,
+    );
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(getChildren(await onHost(), board)).toEqual([card, note, title]);
+    await expectConverged(view);
+  });
+
+  test("that someone changes later on is told of them, not only at the time", async () => {
+    const view = await joined();
+    view.begin();
+    view.run(...setText(title, "Mine"));
+    const other = await joined();
+    other.doc.client.takeOver();
+    await clock.pass(500);
+    expect(reasons(view)).toEqual(["not-editing"]);
+    expect(view.doc.overlap(first(view))).toMatchObject({ clashes: false, by: null });
+    await agentWrites(title, "Agent");
+    await clock.pass(500);
+    expect(view.doc.overlap(first(view))).toMatchObject(AGENT_TOO);
+  });
+
+  test("typed key by key tells what is left in the end, not each value on the way", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => {
+        for (const typed of ["P", "Pe", "Per", "Pers", "Perso", "Person"]) {
+          view.run(...setText(title, typed));
+        }
+      },
+    );
+    expect(view.doc.overlap(first(view))?.changes).toEqual([
+      { op: "update", path: ["nodes", title, "text"], value: "Person" },
+    ]);
+  });
+
+  test("of what was deleted, then what it was in, brings both back", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => there().host.execute("deleteNodes", { nodeIds: [title] }, AGENT),
+      () => view.run(...setText(title, "Mine")),
+    );
+    await there().host.execute("deleteNodes", { nodeIds: [card] }, AGENT);
+    await clock.pass(500);
+    await there().host.execute("deleteNodes", { nodeIds: [board] }, AGENT);
+    await clock.pass(500);
+    expect(view.doc.overlap(first(view))).toMatchObject({
+      state: "differs",
+      lost: { name: "Title", within: "B" },
+    });
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    const now = await onHost();
+    const [back] = getChildren(now, PAGE) as [string];
+    const [hero] = getChildren(now, back) as [string];
+    expect(textsIn(now, hero)).toEqual(["Mine"]);
+    await expectConverged(view);
+    view.undo();
+    await clock.pass(1_000);
+    expect(getChildren(await onHost(), PAGE)).toEqual([]);
+  });
+
+  test("whose words are the ID of a layer has nothing to do with that layer", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => view.run(...setText(title, note)),
+    );
+    await there().host.execute("deleteNodes", { nodeIds: [note] }, AGENT);
+    await clock.pass(500);
+    expect(view.doc.overlap(first(view))).toMatchObject({ state: "differs", lost: null });
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(getChildren(await onHost(), board)).toEqual([card]);
+  });
+
+  test("beaten since by the person's own change blames nobody", async () => {
+    const view = await joined();
+    network.up = false;
+    network.cut();
+    await clock.pass(10);
+    view.run(...setText(title, "One"));
+    view.run(...setText(title, "Two"));
+    await agentWrites(title, "Agent");
+    network.up = true;
+    await clock.pass(5_000);
+    expect(reasons(view)).toEqual(["conflict", "conflict"]);
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(view.doc.overlap(first(view))).toMatchObject({ by: "self", clashes: true });
+  });
+
+  test.each([
+    ["page", "deletePage", { pageId: PAGE }, []],
+    [
+      "token",
+      "deleteToken",
+      { name: "--ink" },
+      [["setToken", { name: "--ink", type: "color", value: "#000000" }]],
+    ],
+    ["mode", "deleteMode", { name: "dark" }, [["addMode", { name: "dark" }]]],
+  ] as const)(
+    "that deletes a %s that is gone has nothing left to do",
+    async (_, name, input, made) => {
+      const view = await joined();
+      for (const [before, given] of made) view.run(before, given);
+      await clock.pass(500);
+      view.begin();
+      view.run(name, input);
+      const other = await joined();
+      other.doc.client.takeOver();
+      await clock.pass(500);
+      const n = first(view);
+      expect(view.doc.overlap(n)).not.toMatchObject({ state: "landed" });
+      await there().host.execute(name, input, AGENT);
+      await clock.pass(500);
+      expect(view.doc.overlap(n)).toMatchObject({ state: "landed" });
+    },
+  );
+
+  test("that the design has already says so, and asked for again is not made twice", async () => {
+    const view = await joined();
+    // The page is told nothing of its own changes, then the host forgets who asked for them.
+    network.meddle = (direction, text) =>
+      direction === "toView" && /"(change|result)"/.test(text) ? [] : [{ text }];
+    view.run("duplicateNodes", { nodeIds: [title] });
+    view.run(...setLeft(card, 3));
+    await clock.pass(500);
+    await service.end();
+    startHost();
+    network.hub = hub;
+    network.meddle = (_direction, text) => [{ text }];
+    network.cut();
+    await clock.pass(30_000);
+    expect(reasons(view)).toEqual(["uncertain", "uncertain"]);
+    for (const { n } of view.doc.client.drafts) {
+      expect(view.doc.overlap(n)).toMatchObject({ state: "landed" });
+      expect(keep(view, "mine", n)).toEqual({ ok: true });
+    }
+    await clock.pass(1_000);
+    expect(view.doc.client.drafts).toEqual([]);
+    expect(textsIn(await onHost(), card)).toEqual(["Title", "Title"]);
+    await expectConverged(view);
+  });
+});
+
 describe("ordinary commands", () => {
   test("close in time are one step, unless a gesture or someone else comes between", async () => {
     const view = await joined();
@@ -924,7 +1249,7 @@ describe("one editor", () => {
 });
 
 test("whatever people, agents and the network do, everyone ends with the same document", async () => {
-  const totals = { made: 0, drafts: 0, stopped: 0, steps: 0, again: 0 };
+  const totals = { made: 0, drafts: 0, stopped: 0, steps: 0, again: 0, back: 0 };
   for (let seed = 1; seed <= 40; seed++) {
     let state = seed * 7919;
     const random = () => (state = (state * 48_271) % 2_147_483_647) / 2_147_483_647;
@@ -987,7 +1312,20 @@ test("whatever people, agents and the network do, everyone ends with the same do
           else doc.redo();
         } else if (roll < 0.55 && doc.client.drafts.length > 0) {
           const { n } = pick(doc.client.drafts);
-          if (doc.again(n, { time: clock.now }).ok) totals.again++;
+          // Looked at, nothing moves; whatever is chosen, it is one edit.
+          const before = bytes(doc.document);
+          const told = doc.overlap(n)!;
+          expect(bytes(doc.document)).toBe(before);
+          const how = told.both !== null && random() < 0.5 ? "both" : "mine";
+          const asked = doc.client.pending;
+          const made = doc.again(n, { time: clock.now }, how);
+          expect(made.ok).toBe(told.state !== "refused");
+          // While the file is read again, it is a draft again at once.
+          if (doc.client.current) {
+            expect(doc.client.pending - asked).toBe(told.state === "differs" ? 1 : 0);
+          }
+          if (told.lost !== null) totals.back++;
+          if (made.ok) totals.again++;
           else doc.client.discard(n);
         }
       }
@@ -1023,6 +1361,8 @@ test("whatever people, agents and the network do, everyone ends with the same do
     await clock.pass(1_000);
   }
   // It went through all of it, and most of what was made was taken.
-  for (const count of Object.values(totals)) expect(count).toBeGreaterThan(10);
+  const { back, ...often } = totals;
+  expect(back).toBeGreaterThan(0);
+  for (const count of Object.values(often)) expect(count).toBeGreaterThan(10);
   expect(totals.made).toBeGreaterThan(totals.drafts * 2);
 }, 60_000);
