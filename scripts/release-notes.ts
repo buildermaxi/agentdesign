@@ -106,15 +106,18 @@ export async function changesBetween(git: Run, from: string, to: string): Promis
 }
 
 /**
- * What comes after `last`, or `null` when no change reaches who uses agentdesign. Under 1.0 what is new or
- * breaks something is a minor version. A title that does not say its kind counts as new: too much said, not too little.
+ * What comes after `last`, or `null` when no change reaches who uses agentdesign. Under 1.0 only what breaks
+ * something is a minor version, and what is new is a patch: small versions, as the owner wants them. From 1.0 on, what
+ * is new is a minor one. A title that does not say its kind counts as new.
  */
 export function versionAfter(last: string, changes: readonly Title[]): string | null {
   const [major = 0, minor = 0, patch = 0] = last.split(".").map(Number);
   const told = changes.filter(({ type, breaking }) => breaking || type === null || TYPES[type]);
   if (told.length === 0) return null;
-  if (major > 0 && told.some(({ breaking }) => breaking)) return `${major + 1}.0.0`;
-  const more = told.some(({ type, breaking }) => breaking || type === null || type === "feat");
+  const breaks = told.some(({ breaking }) => breaking);
+  if (major > 0 && breaks) return `${major + 1}.0.0`;
+  const isNew = told.some(({ type }) => type === null || type === "feat");
+  const more = major > 0 ? isNew : breaks;
   return more ? `${major}.${minor + 1}.0` : `${major}.${minor}.${patch + 1}`;
 }
 
