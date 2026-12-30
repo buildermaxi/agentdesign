@@ -761,6 +761,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** The tab that showed before the person was asked to sign in. */
   let beforeSignIn: number | null = null;
   let signingIn = false;
+  /** The window no longer asks: what it shows now, which may be another thing than before, is a step. */
+  function endSignIn(): void {
+    signingIn = false;
+    noteShown();
+  }
   function askSignIn(place: string, asked: { message: string | null; busy: boolean } | null): void {
     if (window.isDestroyed()) return;
     if (asked !== null && !signingIn) {
@@ -772,7 +777,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     }
     windowPage.channel.tell({ type: "sign-in", ask: asked && { place, ...asked } });
     if (asked !== null || !signingIn) return;
-    signingIn = false;
+    endSignIn();
     sendUnavailable();
     if (beforeSignIn !== null) tabs.activate(beforeSignIn);
   }
@@ -910,7 +915,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     agentsReports.forget();
     tellEveryPage({ type: "notice", message: null });
     tellEveryPage({ type: "fonts", faces: [] });
-    signingIn = false;
+    endSignIn();
     beforeSignIn = null;
     windowPage.channel.tell({ type: "sign-in", ask: null });
     windowPage.channel.tell({ type: "account", account: null });

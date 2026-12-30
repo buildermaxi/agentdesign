@@ -108,6 +108,9 @@ export function Shell({ layout, host, canvas, toolbar, isMac = false, start }: S
   );
 }
 
+/** With one of these held, an arrow is a shortcut of the app or of the browser: Back, Forward. */
+const isShortcut = (event: KeyboardEvent) => event.altKey || event.ctrlKey || event.metaKey;
+
 const RIGHT_PANEL_ID = "od-right-panel";
 const RIGHT_TABS: readonly { tab: RightTab; title: string }[] = [
   { tab: "design", title: "Design" },
@@ -118,6 +121,7 @@ const RIGHT_TABS: readonly { tab: RightTab; title: string }[] = [
 function RightTabs({ tab, toggle }: { tab: Signal<RightTab>; toggle: ComponentChildren }) {
   const pick = (event: TargetedKeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    if (isShortcut(event)) return;
     event.preventDefault();
     event.stopPropagation();
     // There are two: either arrow goes to the other.
@@ -247,6 +251,7 @@ function Splitter(props: SideProps) {
       onPointerUp={() => (drag.current = null)}
       onPointerCancel={() => (drag.current = null)}
       onKeyDown={(event) => {
+        if (isShortcut(event)) return;
         const step = event.shiftKey ? 64 : 16;
         const delta = event.key === "ArrowRight" ? step : event.key === "ArrowLeft" ? -step : null;
         if (delta === null) return;

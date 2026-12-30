@@ -85,7 +85,13 @@ const refuse = () => {
 const silence = () => new Promise<never>(() => undefined);
 
 function visit(
-  options: { hash?: string; tabs?: string[]; make?: () => FontFace; writes?: boolean } = {},
+  options: {
+    hash?: string;
+    tabs?: string[];
+    make?: () => FontFace;
+    writes?: boolean;
+    isMac?: boolean;
+  } = {},
 ) {
   const { window, container } = page();
   window.happyDOM.setURL(`${ORIGIN}/${options.hash ?? ""}`);
@@ -237,7 +243,7 @@ function visit(
     connect,
     get,
     timers: clock.timers,
-    editor: { isMac: false, timers: clock.timers, measure },
+    editor: { isMac: options.isMac ?? false, timers: clock.timers, measure },
     fonts: { set: { add: () => undefined }, make: options.make ?? (() => ({}) as FontFace) },
     installed: (family) => family === "Arial",
   });
@@ -393,22 +399,25 @@ describe("the tabs of a page", () => {
     expect(v.links.at(-1)?.path).toBe(path("ticket"));
   });
 
-  test("the browser's own Back and Forward keys are left to it, on a design and on Home (#111)", async () => {
-    const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
-    v.link("card").read();
-    await settle();
-    const left = () => [
-      v.key("[", { metaKey: true }),
-      v.key("]", { metaKey: true }),
-      v.key("ArrowLeft", { altKey: true }),
-      v.key("ArrowRight", { altKey: true }),
-    ];
-    expect(left()).toEqual([true, true, true, true]);
-    // The page takes others.
-    expect(v.key("a", { ctrlKey: true })).toBe(false);
-    await v.click(HOME_TAB);
-    expect(left()).toEqual([true, true, true, true]);
-  });
+  test.each([true, false])(
+    "the browser's own Back and Forward keys are left to it, on a design and on Home, on a Mac: %p (#111)",
+    async (isMac) => {
+      const v = visit({ hash: `#${encodeURIComponent(path("card"))}`, isMac });
+      v.link("card").read();
+      await settle();
+      const left = () => [
+        v.key("[", { metaKey: true }),
+        v.key("]", { metaKey: true }),
+        v.key("ArrowLeft", { altKey: true }),
+        v.key("ArrowRight", { altKey: true }),
+      ];
+      expect(left()).toEqual([true, true, true, true]);
+      // The page takes others.
+      expect(v.key("a", isMac ? { metaKey: true } : { ctrlKey: true })).toBe(false);
+      await v.click(HOME_TAB);
+      expect(left()).toEqual([true, true, true, true]);
+    },
+  );
 
   test("Back to the address of a design renamed since finds its tab", async () => {
     const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });

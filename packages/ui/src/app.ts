@@ -848,8 +848,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (shown === (shows !== null)) return;
     settingsArea.hidden = shows === null;
     if (shows === null) {
-      // Its dialogs go with it.
+      // Its dialogs go with it, and the library opened over it: it would hide what shows next.
       dialogs.hide();
+      closeLibrary();
       const focused = settingsArea.contains(dom.activeElement) || dom.activeElement === dom.body;
       view?.removeEventListener("keydown", settingsKeys);
       render(null, settingsArea);
