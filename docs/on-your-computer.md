@@ -3,7 +3,11 @@
 The app, what it keeps and where, and the same designs with no window. To connect an agent to either:
 [connect-an-agent.md](connect-an-agent.md). For your other devices and other people: [remote-access.md](remote-access.md).
 
-- [Run the app](#run-the-app)
+- [Install the app on a Mac](#install-the-app-on-a-mac)
+- [The first time on a Mac](#the-first-time-on-a-mac)
+- [Update it, or remove it](#update-it-or-remove-it)
+- [Run the app from its source](#run-the-app-from-its-source)
+- [What it keeps, and where](#what-it-keeps-and-where)
 - [When the window does not open](#when-the-window-does-not-open)
 - [The address agents use](#the-address-agents-use)
 - [When the port is taken](#when-the-port-is-taken)
@@ -11,14 +15,62 @@ The app, what it keeps and where, and the same designs with no window. To connec
 - [For agents on other machines, from a clone](#for-agents-on-other-machines-from-a-clone)
 - [Beside opendesign, its former version](#beside-opendesign-its-former-version)
 
-## Run the app
+## Install the app on a Mac
 
-From a clone, after `bun install`:
+From version 0.3.0 on, each [release](https://github.com/buildermaxi/agentdesign/releases/latest) has the app as a disk image:
+
+| The Mac has | File |
+|---|---|
+| an Apple chip (M1 or later) | [AgentDesign-macos-arm64.dmg](https://github.com/buildermaxi/agentdesign/releases/latest/download/AgentDesign-macos-arm64.dmg) |
+| an Intel processor | [AgentDesign-macos-x64.dmg](https://github.com/buildermaxi/agentdesign/releases/latest/download/AgentDesign-macos-x64.dmg) |
+
+Apple menu → About This Mac says which it is. Open the file, drag **AgentDesign** to **Applications**, then eject the image and open the
+app from Applications.
+
+## The first time on a Mac
+
+macOS refuses to open it the first time. Apple checks the apps of who pays for its developer program, and this one is not in it: macOS
+says that it could not verify that AgentDesign is free of malware, or that its developer is unknown. The words change from one version of
+macOS to another. [Apple's page](https://support.apple.com/en-us/102445) says the same as this:
+
+1. Click **Done**, and not "Move to Trash".
+2. Open **System Settings → Privacy & Security**, and scroll down to **Security**.
+3. Next to the line about AgentDesign, click **Open Anyway**. It is there for about an hour after you tried to open the app: open the app
+   again if it is gone.
+4. Confirm with **Open Anyway** or **Open**, and your password.
+
+From then on, it opens as any other app. On a Mac that an organization manages, this may not be allowed.
+
+Only do this for a file that comes from the releases of this repository. To check that it does, compare what this prints with the line of
+that file in `SHA256SUMS`, on the page of the release:
+
+```sh
+shasum -a 256 ~/Downloads/AgentDesign-macos-*.dmg
+```
+
+If macOS says instead that the app is damaged, the download is not whole: download it again.
+
+## Update it, or remove it
+
+It does not update itself yet. Close it, download the new version, and drag it to Applications in place of the old one. macOS asks about it
+[as the first time](#the-first-time-on-a-mac). If you signed in to a server from the app, it may also ask for your password to read
+"agentdesign Safe Storage", where the key of your sign-ins is: click **Always Allow**. If you refuse, you sign in to the server again.
+
+Your designs, settings and sign-ins stay, as they are [not in the app](#what-it-keeps-and-where). They are the same for the app and for a
+clone run with `bun run dev`: use one at a time. To remove the app, put it in the Trash.
+
+## Run the app from its source
+
+On a Mac or on Linux, with [git](https://git-scm.com) and [Bun](https://bun.com/docs/installation). From a clone, after `bun install`:
 
 ```sh
 bun run dev                                  # opens with no document: File → New or File → Open
 bun run dev -- path/to/file.opendesign       # opens that file
 ```
+
+On a Mac, the Dock then says "Electron": only the installed app has its own name there.
+
+## What it keeps, and where
 
 | What it keeps | Where |
 |---|---|

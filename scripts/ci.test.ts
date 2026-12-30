@@ -54,8 +54,22 @@ test("a release starts after CI on `main`, and what builds it cannot publish", a
   );
   expect(writes.map(([name]) => name)).toEqual(["publish", "next"]);
   expect(all.publish!.permissions).toEqual({ contents: "write" });
+  expect(all.publish).toMatchObject({ needs: ["find", "build", "dmg"] });
+  for (const name of ["build", "dmg"]) {
+    expect(all[name]!.permissions).toEqual({ contents: "read" });
+    // Neither what it runs nor what it makes comes from a cache another run may write to.
+    expect(all[name]!.steps!.flatMap(({ uses }) => uses ?? []).join()).not.toMatch(
+      /cache@|\.github/,
+    );
+  }
   // Nothing of a dependency runs where the token may write.
   expect(all.publish!.steps!.map(({ run }) => run).join()).not.toMatch(/install|bun run release/);
+  // It is public with the last one: a step that failed after it would leave it with no check (`verify`).
+  expect(all.publish!.steps!.slice(-3).map(({ run, uses }) => run ?? uses)).toEqual([
+    expect.stringMatching(/ --sums$/),
+    expect.stringContaining("actions/upload-artifact@"),
+    expect.stringMatching(/ --publish$/),
+  ]);
   expect(text).not.toContain("secrets.");
 });
 

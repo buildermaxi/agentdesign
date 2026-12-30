@@ -1,7 +1,8 @@
-// The job `publish` of `release.yml`: `bun scripts/publish-release.ts <version> <commit> <folder> [--publish]`.
+// The job `publish` of `release.yml`: `bun scripts/publish-release.ts <version> <commit> <folder> [--sums | --publish]`.
 // It uploads the files to a draft, which only who writes to the repository sees, looks at what GitHub has of them,
 // and makes it public last. Public is one step, that makes the tag too: what fails before it leaves `latest` as it was.
-// Run again, it starts over. Without `--publish` it looks at the files and says the notes, and changes nothing.
+// Run again, it starts over. `--sums` only completes `SHA256SUMS`, with no network. With
+// neither, it looks at the files and says the notes, and changes nothing.
 
 import { appendFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,23 +14,43 @@ import {
   lastPublished,
   notesOf,
   readReleases,
+  REPOSITORY,
   ROOT,
   type Run,
   runIn,
 } from "./release-notes.ts";
-import { FILES, readSums, sha256 } from "./verify-release.ts";
+import { FILES, IMAGES, readSums, sha256 } from "./verify-release.ts";
 
 const SUMS = "SHA256SUMS";
 /** Who a draft is of when this made it: the token of a workflow. Any other is someone's work. */
 const WORKFLOW = "github-actions[bot]";
+/** At the end of the notes: what a person needs once the app is downloaded. */
+const ON_A_MAC = `### The app, on a Mac
+
+\`AgentDesign-macos-arm64.dmg\` is for an Apple chip, \`AgentDesign-macos-x64.dmg\` for an Intel one. Apple has not checked this app, \
+so the first time macOS says it was not opened: [what to click](${REPOSITORY}/blob/main/docs/on-your-computer.md#the-first-time-on-a-mac).
+`;
+
 export type Release = { version: string; commit: string; folder: string };
 
+/** Adds the app's images to `SHA256SUMS`, which `release.ts` writes on another machine than theirs. */
+async function addImages(folder: string): Promise<void> {
+  const sums = await Bun.file(join(folder, SUMS)).text();
+  for (const name of IMAGES.filter((each) => !sums.includes(`  ${each}\n`))) {
+    // oxlint-disable-next-line no-await-in-loop -- one image in memory at a time
+    const hash = sha256(await Bun.file(join(folder, name)).bytes());
+    // oxlint-disable-next-line no-await-in-loop -- lines of one file
+    await appendFile(join(folder, SUMS), `${hash}  ${name}\n`);
+  }
+}
+
 /** The hash of each file of `folder`, which are those of a release and what `SHA256SUMS` says. */
-export async function hashesOf(folder: string): Promise<Map<string, string>> {
+async function hashesOf({ folder }: Release): Promise<Map<string, string>> {
   const names = (await readdir(folder)).toSorted();
   if (names.join() !== FILES.toSorted().join()) {
     throw new Error(`A release has ${FILES.join(", ")}; this has ${names.join(", ")}.`);
   }
+  await addImages(folder);
   const hashes = new Map<string, string>();
   for (const name of names) {
     // oxlint-disable-next-line no-await-in-loop -- one archive in memory at a time
@@ -68,7 +89,7 @@ async function taggedAt(run: Run, version: string): Promise<string | null> {
   return run(["gh", "api", `repos/{owner}/{repo}/commits/v${version}`, "--jq", ".sha"]);
 }
 
-/** Whether the version is public could not be asked, after a last step that did not answer. */
+/** The last step gave no answer, and nothing shows that it was done. */
 class MaybePublic extends Error {}
 
 const isPublic = (releases: readonly GitHubRelease[], tag: string) =>
@@ -76,11 +97,12 @@ const isPublic = (releases: readonly GitHubRelease[], tag: string) =>
 
 export async function publish(
   run: Run,
-  { version, commit, folder }: Release,
+  release: Release,
   { dry, waitMs = 3000 }: { dry: boolean; waitMs?: number },
 ): Promise<string> {
+  const { version, commit, folder } = release;
   const tag = `v${version}`;
-  const hashes = await hashesOf(folder);
+  const hashes = await hashesOf(release);
   const releases = await readReleases(run);
   const tagged = await taggedAt(run, version);
   const isOut = isPublic(releases, tag);
@@ -93,7 +115,8 @@ export async function publish(
     throw new Error(`${newest} is public, and newer: ${version} would take \`latest\` from it.`);
   }
   const last = lastPublished(releases, version);
-  const notes = notesOf(await changesBetween(run, `v${last}`, commit), last, version);
+  const changes = await changesBetween(run, `v${last}`, commit);
+  const notes = `${notesOf(changes, last, version)}\n${ON_A_MAC}`;
   if (dry) return `${tag} would have ${FILES.join(", ")} and these notes:\n\n${notes}`;
 
   const drafts = (all: readonly GitHubRelease[]) =>
@@ -112,9 +135,15 @@ export async function publish(
   try {
     const file = join(work, "notes.md");
     await Bun.write(file, notes);
-    const files = FILES.map((name) => join(folder, name));
     const from = ["--draft", "--target", commit, "--title", tag, "--notes-file", file];
-    await run(["gh", "release", "create", tag, ...files, ...from]);
+    await run([
+      "gh",
+      "release",
+      "create",
+      tag,
+      ...FILES.map((name) => join(folder, name)),
+      ...from,
+    ]);
   } finally {
     await rm(work, { recursive: true, force: true });
   }
@@ -134,11 +163,17 @@ export async function publish(
   try {
     await run(["gh", "api", "--method", "PATCH", it, ...shown]);
   } catch (error) {
-    // It may have been done, and only the answer lost.
-    const now = await readReleases(run).catch(() => {
-      throw new MaybePublic(`${String(error)}\nThen GitHub did not say what is public.`);
-    });
-    if (!isPublic(now, tag)) throw error;
+    // GitHub refused it: it was not done.
+    if (/\bHTTP 4\d\d\b/.test(String(error))) throw error;
+    // It may have been done, and only the answer lost. A list may still have the draft a moment later.
+    for (let left = 5; left > 0; left--) {
+      // oxlint-disable-next-line no-await-in-loop -- one look after the other
+      const now = await readReleases(run).catch(() => []);
+      if (isPublic(now, tag)) break;
+      if (left === 1) throw new MaybePublic(`${String(error)}\nGitHub does not show it as public.`);
+      // oxlint-disable-next-line no-await-in-loop -- the wait between two looks
+      await Bun.sleep(waitMs);
+    }
   }
   return `${tag} is public.`;
 }
@@ -171,16 +206,19 @@ async function say(text: string): Promise<void> {
 
 if (import.meta.main) {
   const [version = "", commit = "", folder = "", ...options] = process.argv.slice(2);
-  const known = options.every((each) => each === "--publish");
+  const known = options.length === 0 || /^--(?:publish|sums)$/.test(options.join(" "));
   if (!/^\d+\.\d+\.\d+$/.test(version) || !/^[0-9a-f]{40}$/.test(commit) || !folder || !known) {
     console.error(
-      "Usage: bun scripts/publish-release.ts <version> <full commit> <folder> [--publish]",
+      "Usage: bun scripts/publish-release.ts <version> <full commit> <folder> [--sums | --publish]",
     );
     process.exit(2);
   }
   const release = { version, commit, folder };
   try {
-    await say(await publish(runIn(ROOT), release, { dry: !options.includes("--publish") }));
+    if (options.includes("--sums")) {
+      await hashesOf(release);
+      console.log(`${SUMS} has every file, and each is what it says.`);
+    } else await say(await publish(runIn(ROOT), release, { dry: !options.includes("--publish") }));
   } catch (error) {
     await say(repair(release, error instanceof Error ? error : new Error(String(error))));
     process.exitCode = 1;

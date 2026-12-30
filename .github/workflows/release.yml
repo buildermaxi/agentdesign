@@ -1,4 +1,4 @@
-# Publishes a version: what `scripts/install.sh` installs. Merging the release pull request starts it
+# Publishes a version: what `scripts/install.sh` installs, and the app for a Mac. Merging the release pull request starts it
 # (`release-pr.yml`), once CI passed on that commit of `main`, and nothing else does. By hand, it starts again one
 # that failed, with the workflow of now, or rehearses: it then builds the branch it is run on and publishes nothing.
 # `docs/releasing.md` is the guide.
@@ -60,7 +60,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - &commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.find.outputs.commit }}
           persist-credentials: false
@@ -75,9 +76,38 @@ jobs:
           path: out/release
           if-no-files-found: error
 
+  # The app, on a Mac of each processor, and opened there from its image. Electron comes from GitHub, not from the cache.
+  dmg:
+    needs: find
+    if: needs.find.outputs.version != ''
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-latest }
+          - { arch: x64, runner: macos-26-intel }
+    env:
+      VERSION: ${{ needs.find.outputs.version }}
+      IMAGE: AgentDesign-macos-${{ matrix.arch }}.dmg
+    steps:
+      - *commit
+      - *bun
+      - run: bun install --frozen-lockfile
+      - run: bun run install-electron
+      - run: bun run dmg "$VERSION"
+      - run: bun packages/desktop/tests/installed-app.ts "out/dmg/$IMAGE" "$VERSION"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: release-macos-${{ matrix.arch }}
+          path: out/dmg/${{ env.IMAGE }}
+          if-no-files-found: error
+
   # What `publish` would do, with no right to.
   rehearse:
-    needs: [find, build]
+    needs: [find, build, dmg]
     if: github.event_name == 'workflow_dispatch' && !inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -89,7 +119,8 @@ jobs:
       - &files
         uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
-          name: release
+          pattern: release*
+          merge-multiple: true
           path: out/release
       - env:
           GH_TOKEN: ${{ github.token }}
@@ -99,7 +130,7 @@ jobs:
 
   # It installs nothing: `scripts/publish-release.ts` has no dependency.
   publish:
-    needs: [find, build]
+    needs: [find, build, dmg]
     if: github.event_name == 'workflow_run' || inputs.publish
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -112,6 +143,17 @@ jobs:
       - *history
       - *bun
       - *files
+      # With the app's images in it, for who repairs a release that lost a file (`verify-release.ts`). Before the last
+      # step, which makes it public: what fails after that would skip `verify`.
+      - env:
+          COMMIT: ${{ needs.find.outputs.commit }}
+          VERSION: ${{ needs.find.outputs.version }}
+        run: bun scripts/publish-release.ts "$VERSION" "$COMMIT" out/release --sums
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: sums
+          path: out/release/SHA256SUMS
+          overwrite: true
       - env:
           GH_TOKEN: ${{ github.token }}
           COMMIT: ${{ needs.find.outputs.commit }}

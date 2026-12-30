@@ -68,6 +68,8 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   release pull request publishes it, and nothing else does (`docs/releasing.md`): it is the owner's to merge, and alone changes
   the version. `bun run release-pr` says what it would be. `docs/remote-access.md` is the guide of what is installed,
   `packages/server/src/installed-command.ts` its `agentdesign` command. `scripts/smoke-install.sh out/release` runs it all, on a machine to throw away: CI does.
+- `bun run dmg <version>`: the app for a Mac in `out/dmg`, on a Mac only. `packages/desktop/tests/installed-app.ts` opens it as a person
+  does, on a machine to throw away: CI does both, on an Apple chip and on Intel.
 - `bun run verify-release <version> [--install]`: a published version as anyone gets it, read only. `verify-release.yml` runs it
   after a release, on x64 and arm64, or by hand: never a check of a pull request.
 - `bun run smoke:serve [<file>] [-t <test>]`: that server end to end, with a real MCP client and that Chromium, the page
@@ -130,6 +132,7 @@ for what is new, then run the gates of "Commands". `dev:fixture` shows the chang
 | joining, signing in, access | `docs/server.md`, "The app and its server", "Signing in a device" | `packages/server/tests/invitation.test.ts`, `packages/server/tests/access-store.test.ts`, `packages/desktop/tests/places.test.ts`, `packages/desktop/tests/place-lists.test.ts`; `smoke -- --only=joined,remote` |
 | rendering | `docs/server.md`, "Rendering" | `packages/server/tests/capture.test.ts`; `parity` |
 | the installed command | `docs/remote-access.md` | `packages/server/tests/installed-command.test.ts`; `scripts/smoke-install.sh`, which CI runs |
+| the app as a Mac installs it | `docs/on-your-computer.md`, `docs/releasing.md` | `packages/desktop/tests/installed-app.ts`, which CI runs |
 | how a release is made | `docs/releasing.md` | `scripts/release.test.ts`, `scripts/ci.test.ts` |
 
 One change often has several clients: a person in the app or a browser, an agent here or elsewhere, one who only reads. Say

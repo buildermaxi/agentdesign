@@ -46,8 +46,22 @@ same time.
 
 ### On your computer
 
-On a Mac or on Linux. There is no app to download yet: you run it from its source, with [git](https://git-scm.com) and
-[Bun](https://bun.com/docs/installation).
+**On a Mac**, download the app, from version 0.3.0 on: for an
+[Apple chip](https://github.com/buildermaxi/agentdesign/releases/latest/download/AgentDesign-macos-arm64.dmg) (M1 or later) or an
+[Intel one](https://github.com/buildermaxi/agentdesign/releases/latest/download/AgentDesign-macos-x64.dmg). Apple menu → About This Mac
+says which you have. Open the file, drag **AgentDesign** to **Applications**, then open it from there.
+
+**The first time, macOS refuses to open it**, because Apple has not checked this app. It says that it could not verify that
+AgentDesign is free of malware. To open it all the same:
+
+1. Click **Done**, and not "Move to Trash".
+2. Open **System Settings → Privacy & Security**, and scroll down to **Security**.
+3. Next to the line about AgentDesign, click **Open Anyway**. Confirm, with your password.
+
+From then on, it opens as any other app. [More about this](docs/on-your-computer.md#the-first-time-on-a-mac), and how to update it.
+
+**On Linux**, or to change its code, run it from its source, with [git](https://git-scm.com) and
+[Bun](https://bun.com/docs/installation):
 
 ```bash
 git clone https://github.com/buildermaxi/agentdesign.git
