@@ -1,4 +1,4 @@
-import { hostListPath, imagePath } from "@opendesign/core";
+import { hostListPath, imagePath, listedThumbnailPath } from "@opendesign/core";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,9 +32,15 @@ beforeEach(async () => {
       return given;
     },
   };
-  handle = rendererHandler(join(folder, "renderer"), () => (reached ? server : null));
+  handle = rendererHandler(join(folder, "renderer"), {
+    server: () => (reached ? server : null),
+    listed: NONE,
+  });
 });
 afterEach(() => fs.rm(folder, { recursive: true, force: true }));
+
+/** No other place has a thumbnail. */
+const NONE = async () => null;
 
 const get = (target: string, init?: RequestInit) =>
   handle(new Request(`${RENDERER_ORIGIN}${target}`, init));
@@ -91,7 +97,10 @@ test("a server gives no script, style or page, whatever it says", async () => {
 test("with no server, or one that fails, the page is told so", async () => {
   reached = false;
   expect((await get(IMAGE)).status).toBe(503);
-  handle = rendererHandler(folder, () => ({ get: () => Promise.reject(new Error("cut")) }));
+  handle = rendererHandler(folder, {
+    server: () => ({ get: () => Promise.reject(new Error("cut")) }),
+    listed: NONE,
+  });
   expect((await get(IMAGE)).status).toBe(503);
 });
 
@@ -107,9 +116,10 @@ test("what a page asks for goes to the server of its place, the window's own to 
     [1, from("local")],
     [2, from("shop")],
   ]);
-  handle = rendererHandler(join(folder, "renderer"), (place) =>
-    place === null ? from("home") : (places.get(place) ?? null),
-  );
+  handle = rendererHandler(join(folder, "renderer"), {
+    server: (place) => (place === null ? from("home") : (places.get(place) ?? null)),
+    listed: NONE,
+  });
   const of = (origin: string) => handle(new Request(origin + IMAGE)).then(({ status }) => status);
   expect(await of(placeOrigin(1))).toBe(200);
   expect(await of(placeOrigin(2))).toBe(200);
@@ -125,4 +135,36 @@ test("what a page asks for goes to the server of its place, the window's own to 
   expect((await handle(new Request(documentUrl(2)))).status).toBe(200);
   // The policy names no other origin than the page's own.
   expect(CONTENT_SECURITY_POLICY).not.toContain("app:");
+});
+
+// Home shows those of several places at once, so the address says whose; a page of a document has one place.
+test("the thumbnails of every place are for the window's own page alone", async () => {
+  const hash = "ab".repeat(32);
+  const place = { origin: "https://design.example.com:8443", project: "5a0b" };
+  const wanted: unknown[] = [];
+  handle = rendererHandler(join(folder, "renderer"), {
+    server: () => null,
+    async listed(at, of) {
+      wanted.push([at, of]);
+      return at === null ? null : { type: given.type, bytes: given.bytes };
+    },
+  });
+  const path = listedThumbnailPath(place, hash);
+  const shown = await get(path);
+  expect(shown.headers.get("content-type")).toBe("image/png");
+  // It is in the memory of the app alone, which forgets it.
+  expect(shown.headers.get("cache-control")).toBe("no-store");
+  expect((await get(listedThumbnailPath(null, hash))).status).toBe(404);
+  expect(wanted).toEqual([
+    [place, hash],
+    [null, hash],
+  ]);
+  expect((await handle(new Request(placeOrigin(2) + path))).status).toBe(404);
+  for (const other of [`/listed/this/x`, `/listed/${hash}`, `/listed/file%3A%2F%2F/5a0b/${hash}`]) {
+    // oxlint-disable-next-line no-await-in-loop -- a few requests
+    expect((await get(other)).status).toBe(404);
+  }
+  expect(wanted).toHaveLength(2);
+  given = { ...given, type: "text/html" };
+  expect((await get(path)).status).toBe(404);
 });

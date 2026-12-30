@@ -97,7 +97,8 @@ export function readProjectsReport(value: unknown): ProjectsReport | undefined {
   return { folder, home, projects: read };
 }
 
-function readProjectEntry(value: unknown): ProjectEntry | undefined {
+/** Validates one design of a report. */
+export function readProjectEntry(value: unknown): ProjectEntry | undefined {
   const keys = ["path", "name", "modified", "opened", "pages", "missing", "empty", "thumbnail"];
   if (!isRecord(value) || !hasExactly(value, keys)) return undefined;
   const { path, name, modified, opened, pages, missing, empty, thumbnail } = value;

@@ -1,14 +1,14 @@
-import type { Account, RemotePlace } from "@opendesign/core";
+import type { Account, RemotePlace, RendererMessage } from "@opendesign/core";
 import { readRemoteAddress, type RemoteAddress } from "@opendesign/server";
 import { expect, test } from "bun:test";
-import type { PageRequests } from "../src/page-requests.ts";
+import { NO_ANSWER, type PageRequests, PAUSED } from "../src/page-requests.ts";
 import type { PlaceAgents } from "../src/place-agents.ts";
-import type { PlacesStore } from "../src/places-store.ts";
 import { createPlaces, type LinkEvents, type Place } from "../src/places.ts";
 import type { RemoteLink, RemoteLinkOptions } from "../src/remote-link.ts";
 import type { Reached } from "../src/server-link.ts";
 import type { PlaceTabs } from "../src/tabs.ts";
 import { fakeCredentials } from "./fake-credentials.ts";
+import { fakeStore } from "./fake-store.ts";
 
 const HOME = "https://design.example.com";
 const OTHER = "https://studio.example.net";
@@ -52,6 +52,7 @@ type Link = {
 /** What a server answers once it is reached, enough for its place. */
 const reached = (serves: string) => ({ owned: false, serves }) as unknown as Reached;
 
+type Harness = ReturnType<typeof harness>;
 const hostOf = (origin: string) => new URL(origin).host;
 const nameOf = (place: Place) => place.at?.project ?? "local";
 
@@ -59,25 +60,10 @@ function harness(first: RemoteAddress | string | null = null) {
   const fake = fakeCredentials({ [HOME]: "od_1", [OTHER]: "od_o" });
   const said: string[] = [];
   const links: Link[] = [];
-  let kept = [
+  const store = fakeStore([
     { origin: HOME, projects: ann.projects },
     { origin: OTHER, projects: [{ ...ann.projects[0]!, name: "Depot" }] },
-  ];
-  let last: RemotePlace | null = null;
-  const store: PlacesStore = {
-    get servers() {
-      return kept;
-    },
-    get last() {
-      return last;
-    },
-    keep(server) {
-      const at = kept.findIndex(({ origin }) => origin === server.origin);
-      kept = at < 0 ? [...kept, server] : kept.with(at, server);
-    },
-    remove: (origin) => void (kept = kept.filter((one) => one.origin !== origin)),
-    open: (place) => void (last = place),
-  };
+  ]);
   const make = (what: Pick<Link, "at" | "events" | "remote">) => {
     const made: Link = {
       ...what,
@@ -122,6 +108,7 @@ function harness(first: RemoteAddress | string | null = null) {
     inUse,
     leaves: true,
     look: 0,
+    lists: 0,
     left: [] as string[][],
     accept: async () => ({ ok: true as const, token: "od_2", account: ann }),
   });
@@ -146,7 +133,14 @@ function harness(first: RemoteAddress | string | null = null) {
     equip() {
       const index = links.length - 1;
       return {
-        requests: {} as PageRequests,
+        requests: {
+          receive(message: RendererMessage) {
+            const path = "path" in message ? message.path : "";
+            said.push(`${message.type} ${path} at ${links[index]!.at}`);
+            inUse.add(index);
+            return true;
+          },
+        } as unknown as PageRequests,
         agents: { close: () => undefined } as PlaceAgents,
         tabs: {
           get inUse() {
@@ -176,6 +170,7 @@ function harness(first: RemoteAddress | string | null = null) {
     say: (message) => void said.push(message),
     onHome: (place) => void said.push(`home ${nameOf(place)}`),
     onChange: () => undefined,
+    onLists: () => void h.lists++,
   });
   return Object.assign(h, { places });
 }
@@ -470,6 +465,134 @@ test("a server whose secrets stay on the disk is told of, and stays", async () =
   await h.places.signOut(HOME);
   expect(h.said.filter((said) => said.includes("still on"))).toHaveLength(1);
   expect(h.places.report().here).toBeNull();
+});
+
+test("a design of another place opens with Home where it is", () => {
+  const h = harness();
+  h.places.openDesign(SHOP, "card");
+  expect(h.said).toEqual([`projects-open card at ${SHOP_AT}`]);
+  expect([h.places.home, h.links[1]!.started]).toEqual([h.places.local, true]);
+  h.links[1]!.events.onReached(reached("Shop"), false);
+  // What its server does later is said by its tab.
+  h.links[1]!.remote!.onAway(AWAY);
+  expect(h.places.home).toBe(h.places.local);
+  expect(h.store.last).toBeNull();
+  // The next one is of the same place.
+  h.links[1]!.remote!.onAway(null);
+  h.places.openDesign(SHOP, "page");
+  h.places.openDesign(null, "mine");
+  expect(h.said.slice(-2)).toEqual([
+    `projects-open page at ${SHOP_AT}`,
+    "projects-open mine at null",
+  ]);
+  expect(h.links).toHaveLength(2);
+});
+
+test("what stands before a design of another place shows in Home, which goes there", () => {
+  for (const [stand, is] of [
+    [(link: Link) => link.remote!.onAway(AWAY), "away"],
+    [(link: Link) => link.remote!.ask({ message: null, busy: false }), "asks"],
+  ] as const) {
+    const h = harness();
+    h.places.openDesign(SHOP, "card");
+    stand(h.links[1]!);
+    expect(h.places.home.at).toEqual(SHOP);
+    expect(h.places.home.state.is).toBe(is);
+    // Once: the person may go elsewhere since.
+    h.places.goTo(null);
+    stand(h.links[1]!);
+    expect(h.places.home).toBe(h.places.local);
+    // Asked for again as it is, it shows at once; away, nothing is left to open later.
+    h.said.length = 0;
+    h.places.openDesign(SHOP, "card");
+    expect(h.places.home.at).toEqual(SHOP);
+    expect(h.said.some((one) => one.startsWith("projects-open"))).toBe(is === "asks");
+  }
+});
+
+test("a design of a paused server shows it in Home, which has it asked again, and opens nothing later", async () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.inUse.add(1);
+  h.links[1]!.remote!.onAway(AWAY);
+  h.places.goTo(null);
+  h.places.pause(HOME);
+  h.said.length = 0;
+  for (const place of [SHOP, BANK]) {
+    h.places.openDesign(place, "card");
+    expect(h.places.home.at).toEqual(place);
+    expect(h.places.report().servers[0]!.link.paused).toBeNull();
+    h.places.goTo(null);
+    h.places.pause(HOME);
+  }
+  expect(h.said.filter((one) => one.startsWith("projects-open"))).toEqual([]);
+  // What is said of one that cannot be opened is what is taken back once the server is there.
+  const shop = h.places.all().find(({ at }) => at?.project === SHOP.project)!;
+  expect(await shop.open("card")).toMatchObject({ ok: false, message: PAUSED });
+  await h.places.tryNow(HOME);
+  expect(await shop.open("card")).toMatchObject({ ok: false, message: NO_ANSWER });
+  // One asked for before its server answered is let go as it is paused.
+  await h.places.tryNow(HOME);
+  h.places.openDesign(BANK, "card");
+  const opened = h.places
+    .all()
+    .find(({ at }) => at?.project === BANK.project)!
+    .open("card");
+  h.places.pause(HOME);
+  expect(await opened).toMatchObject({ ok: false, message: PAUSED });
+});
+
+test("what an access showed goes in each way it ends", async () => {
+  for (const end of [
+    (h: Harness) => h.links[1]!.remote!.ask({ message: null, busy: false, why: "removed" }),
+    (h: Harness) => {
+      delete h.tokens[HOME];
+      h.links[1]!.remote!.ask({ message: null, busy: false, why: "ended" });
+    },
+    (h: Harness) => h.places.servers.ended(HOME),
+    (h: Harness) => h.places.signOut(HOME),
+    (h: Harness) => h.places.remove(HOME),
+  ]) {
+    const h = harness();
+    h.places.goTo(SHOP);
+    h.links[1]!.now = reached("Shop");
+    h.links[1]!.events.onReached(reached("Shop"), false);
+    h.places.lists.heard(SHOP, { folder: "x", home: "/", projects: [] });
+    h.links[1]!.now = null;
+    h.links[1]!.remote!.onAway(AWAY);
+    expect(h.places.lists.report()).toMatchObject([{ place: SHOP, state: "away" }]);
+    // oxlint-disable-next-line no-await-in-loop -- one after the other
+    await end(h);
+    expect(h.places.lists.report()).toEqual([]);
+  }
+});
+
+test("a server being left opens no design meanwhile", async () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.places.goTo(null);
+  const leaving = h.places.signOut(HOME);
+  h.places.openDesign(DEPOT, "theirs");
+  await leaving;
+  expect(h.said.at(-1)).toBe(`projects-open theirs at ${OTHER}/projects/5a0b`);
+});
+
+test("a name and a pin are of this device, and go with their server", async () => {
+  const h = harness();
+  h.places.mark(HOME, { label: "Studio", pinned: true });
+  h.places.mark(null, { label: "Laptop", pinned: false });
+  expect(h.places.report().machine).toEqual({
+    label: "Laptop",
+    pinned: false,
+    state: "connecting",
+  });
+  expect(h.places.report().servers[0]).toMatchObject({ label: "Studio", pinned: true });
+  h.places.goTo(SHOP);
+  expect(h.places.home.connection.server).toBe("Studio");
+  await h.places.signOut(HOME);
+  expect(h.places.report().servers[0]).toMatchObject({ label: "Studio", pinned: true });
+  await h.places.remove(HOME);
+  expect(h.places.report().servers.map(({ origin }) => origin)).toEqual([OTHER]);
 });
 
 for (const act of ["signOut", "remove"] as const) {

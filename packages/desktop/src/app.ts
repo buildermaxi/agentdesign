@@ -1,4 +1,5 @@
 import {
+  environmentName,
   BUILD_VERSION,
   type AgentClient,
   type AgentServerStatus,
@@ -71,7 +72,7 @@ import { menuActions, menuTemplate } from "./menu.ts";
 import { createNextPage } from "./next-page.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
-import { createPageRequests, NO_ANSWER } from "./page-requests.ts";
+import { createPageRequests, NO_ANSWER, PAUSED } from "./page-requests.ts";
 import { createPlaceAgents } from "./place-agents.ts";
 import { createPlacesStore } from "./places-store.ts";
 import {
@@ -109,6 +110,8 @@ export const GRANTED_PERMISSION = "local-fonts";
 /** How long the tab bar waits to show that a save or a working mark began or ended. */
 const TABS_REPORT_MS = 100;
 
+/** How long Home waits for what the other places have, as several answer. */
+const LISTS_MS = 50;
 /** How long Home waits to list its files again: one list for a burst of thumbnails. */
 const HOME_LIST_MS = 250;
 
@@ -249,7 +252,7 @@ export type RunningApp = {
   /** The open documents. */
   tabs: Tabs<DocumentPage, Place>;
   /** Where designs are: this machine, and the projects elsewhere the window has now. */
-  places: Pick<Places, "local" | "home" | "all">;
+  places: Pick<Places, "local" | "home" | "all" | "lists" | "mark">;
   /** The page the window shows: the active tab's, or the window's own on Home. */
   readonly page: WebContents;
   /** The server of what the window shows. */
@@ -309,9 +312,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   protocol.handle(
     SCHEME,
-    rendererHandler(join(options.distDir, "renderer"), (id) => {
-      const place = id === null ? places.home : places.byId(id);
-      return place?.link.now?.client ?? null;
+    rendererHandler(join(options.distDir, "renderer"), {
+      server(id) {
+        const place = id === null ? places.home : places.byId(id);
+        return place?.link.now?.client ?? null;
+      },
+      listed: (place, hash) => places.lists.thumbnail(place, hash),
     }),
   );
   const defaultSession = session.defaultSession;
@@ -668,6 +674,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         else endTabEdit();
         tabsSent = "";
         reportTabs();
+        // Its search field is empty, and it was told nothing.
+        [searches, listsSent] = [false, ""];
+        watchPlaces();
         sendAgentsStatus();
         return sendAgents(windowPage);
       case "installed-fonts":
@@ -683,6 +692,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         // Home lists it already: it shows all the same.
         places.goTo(message.place);
         return void tabs.activate(null);
+      case "places-search":
+        searches = message.on;
+        return watchPlaces();
+      case "place-design":
+        return places.openDesign(message.place, message.path);
+      case "environment-mark": {
+        const { origin, label, pinned } = message;
+        return places.mark(origin, { label, pinned });
+      }
       case "place-copy":
         return void copyPlace(message.what);
       case "server-guide":
@@ -764,12 +782,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     }
   }
 
+  /** A project of a server, by what the person calls it. */
+  const sourceText = ({ name, origin }: Pick<TabSource, "name" | "origin">): string =>
+    `${name}, on ${environmentName(places.servers.list(), origin)}`;
+
   /** The same of what the person did there: with no page of it left, on what shows, with where it was. */
   function tellOf(place: Place, message: string): void {
     const hasPage = windowPage.place === place || tabs.list().some((tab) => tab.place === place);
     if (hasPage) return reportOf(place, message);
     const source = sourceOf(place);
-    const machine = platform === "mac" ? "This Mac" : "This computer";
+    const machine =
+      places.report().machine.label ?? (platform === "mac" ? "This Mac" : "This computer");
     status(`${source === null ? machine : sourceText(source)}: ${message}`);
   }
 
@@ -805,7 +828,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     tabs.activate(null);
     tellSettings(server);
     showAsked();
-    places.servers.watch(true);
+    // Asked afresh for who looks at them.
+    places.servers.watch(false);
+    watchPlaces();
     focusShown();
   }
 
@@ -815,7 +840,34 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     settingsOver = null;
     tellSettings();
     showAsked();
-    places.servers.watch(false);
+    watchPlaces();
+  }
+
+  /** What Home searches in: every place, `true` while something is typed in its field. */
+  let searches = false;
+  /** The servers are looked at while Home or the Settings say how they are, and searched in from Home alone. */
+  function watchPlaces(): void {
+    const isHome = tabs.active === null && settingsOver === null;
+    places.servers.watch(isHome || settingsOver !== null);
+    places.lists.search(isHome && searches);
+    sendLists();
+  }
+
+  let listsSent = "";
+  let listsTimer: ReturnType<typeof setTimeout> | undefined;
+  /** Sends Home what the other places have: once for a burst of answers. */
+  function sendLists(): void {
+    listsTimer ??= setTimeout(tellLists, LISTS_MS);
+  }
+  function tellLists(): void {
+    clearTimeout(listsTimer);
+    listsTimer = undefined;
+    if (window.isDestroyed()) return;
+    const lists = places.lists.report();
+    const text = JSON.stringify(lists);
+    if (text === listsSent) return;
+    listsSent = text;
+    windowPage.channel.send({ type: "place-lists", lists });
   }
 
   /** The same, back to what the window showed. */
@@ -1048,6 +1100,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     say: status,
     onHome,
     onChange: placesChanged,
+    onLists: sendLists,
   });
   if (places.home === places.local || options.file !== null) wanted.resolve();
 
@@ -1065,6 +1118,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if (!window.isDestroyed() && places.home === place) windowPage.channel.send(message);
       },
       report: place.report,
+      onListed: (report) => places.lists.heard(place.at, report),
     });
     const itsTabs = () => tabs.list().filter((tab) => tab.place === place);
     const agents = createPlaceAgents({
@@ -1077,7 +1131,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
           const { remote, now } = place.link;
           const serves = now?.serves ?? null;
           if (serves === null) return { project: "This computer", remote };
-          const project = remote ? `${serves}, on ${new URL(now!.client.address).host}` : serves;
+          const project = remote
+            ? sourceText({ name: serves, origin: new URL(now!.client.address).origin })
+            : serves;
           return { project, remote };
         },
         now: () => Date.now(),
@@ -1091,6 +1147,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Something of the places changed: their servers, how one is, or who is signed in there. */
   function placesChanged(): void {
     if (window.isDestroyed()) return;
+    // One that is away shows what it had, from the first moment it does.
+    if (places.home.state.is === "away") tellLists();
+    else sendLists();
     windowPage.channel.tell({ type: "places", report: places.report() });
     for (const { page } of openPages.values()) tellConnection(page);
     tellAccount();
@@ -1179,8 +1238,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         "window closes.";
     }
     for (const page of pagesOf(place)) tellPlace(page);
+    // A design may have been asked for before it was ever there.
+    for (const message of [NO_ANSWER, PAUSED]) takeAway(place, message);
     if (again) {
-      takeAway(place, NO_ANSWER);
       void openAgain(place);
       listShownHome(place);
     }
@@ -1230,7 +1290,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       left.page.view.setVisible(false);
       left.page.channel.send({ type: "background" });
     }
-    window.setTitle(titleOf(shown));
+    window.setTitle(titleOf(shown, sourceText));
     if (agentsOpen) {
       // One panel, whatever the window shows: it follows to the page in front, and is of its place.
       hideAgents(left === null ? windowPage : left.page);
@@ -1241,6 +1301,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     focusShown();
     // Home shows, listed afresh.
     if (shown === null) places.home.requests.listHome();
+    watchPlaces();
     menu?.setAvailable(keysPage().available);
   }
 
@@ -1320,7 +1381,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   let barSent = "";
   function tabsChanged(): void {
     if (editedTab !== null && !tabs.list().some((tab) => tab.id === editedTab)) endTabEdit();
-    if (!window.isDestroyed()) window.setTitle(titleOf(tabs.active));
+    if (!window.isDestroyed()) window.setTitle(titleOf(tabs.active, sourceText));
     // One that closed may have been the last of its place.
     places.sweep();
     const bar = JSON.stringify([tabs.active?.id, tabs.list().map(({ id, path }) => [id, path])]);
@@ -1617,7 +1678,10 @@ async function askToJoin(
 }
 
 /** The window's title, the tab shown being `tab` (`null`: Home). */
-function titleOf(tab: Tab<unknown, Place> | null): string {
+function titleOf(
+  tab: Tab<unknown, Place> | null,
+  sourceText: (source: TabSource) => string,
+): string {
   if (tab === null) return "agentdesign";
   const source = sourceOf(tab.place);
   const of = source === null ? "" : ` — ${sourceText(source)}`;
@@ -1627,8 +1691,6 @@ function titleOf(tab: Tab<unknown, Place> | null): string {
 /** Where the designs of a place are, as its tabs say it; `null`: on this machine. */
 const sourceOf = ({ at, name }: Place): TabSource | null =>
   at === null ? null : { ...at, name: name ?? "A project" };
-
-const sourceText = ({ name, origin }: TabSource) => `${name}, on ${new URL(origin).host}`;
 
 /** Whether New makes a file there. */
 const makesIn = ({ link, at, account }: Place): boolean =>
@@ -1642,7 +1704,7 @@ function serverStatus({ link, state, notice }: Place): AgentServerStatus {
       state.is === "away" || state.is === "failed"
         ? state.message
         : state.is === "paused"
-          ? "Reconnecting to its server is paused: resume it in Settings."
+          ? PAUSED
           : null;
     const message =
       notice ??

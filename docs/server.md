@@ -85,12 +85,24 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them,
   and an access that ended or was taken back never becomes one again. Signing out or forgetting a server closes its tabs alone, voids the
   codes still on their way there, and touches nothing on the server; one tab that cannot be saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
+- **Home has the environments beside what it lists**, once there is a server: this machine and each server, how it is, its
+  projects. What the person calls one, and whether it is pinned, is of this device (`places.json`), is told to no server and goes with
+  it: forgetting a server forgets them, signing out of it does not. How each is has the words of Settings, from the same report. A search asks every place what it has (`place-lists.ts`) only while something is typed: through its link if the window has the place,
+  else by a request with no socket, a few at a time for each server, and never of one the person paused. What was not searched is named with why: "no result" is never said of it. A
+  design found opens in its own place, and Home goes on listing what it did, unless its server asks who the person is or does not answer:
+  one that is away or paused opens nothing later.
+- **What a place listed is kept in memory alone, never on the disk**, with the thumbnails Home drew: these are designs of other
+  people's servers. While a server is away, Home shows them, each picture with when it was last seen; at a start with no network it has
+  none, and says so. At most 64 MB of thumbnails (2 MB each) and 20,000 designs, all places together. All of it goes at sign-out, with the server, when a
+  credential or a project is refused or taken away, when the access ends by its date, and when somebody else signs in; an answer on its way then is dropped. None is
+  given behind the question of a server. Only the window's own page may ask for a thumbnail by its place (`/listed/…`).
 - **What is said of a server that cannot be used is the first step that fails**, in the order they are looked at: the
   network, what is in front of the server, the server itself (`AwayStep`), the access of the person, their project
   (`SignInAsked`), then the text of each design, which its view says (`SyncStatus`). With it, since when, and one thing to
   do; never a credential, a path or what a design holds.
 - **Each link is made again by one owner**, later and later up to a limit: a view its socket (`sync-client.ts`), each place the
-  server it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
+  server it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Home and Settings the servers they show
+  (`servers.ts`). A
   credential refused ends that until somebody signs in: nothing is asked with it again. A machine that wakes, or a network that is back,
   starts again at once on new connections, as the old ones may be dead and not say so.
 - **A server's token goes to its own origin only, and to agentdesign alone.** Each link, sign-in, code and look of Settings first asks

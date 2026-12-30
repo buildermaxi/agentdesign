@@ -119,7 +119,8 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
   return (
     <PlaceCard
       icon={Server}
-      title={host}
+      // By its address, which is what Settings are about, with the name it has everywhere else.
+      title={server.label === null ? host : `${server.label} · ${host}`}
       asked={props.asked.value === origin}
       problem={
         state.is === "signed-out" ||

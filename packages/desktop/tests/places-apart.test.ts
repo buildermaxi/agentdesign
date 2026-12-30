@@ -5,15 +5,18 @@
 import {
   type Account,
   type CachedFontFace,
+  type ProjectEntry,
   HOST_EVENTS_PATH,
   HOST_PATH,
   hostActionPath,
   hostListPath,
+  listedThumbnailPath,
   type MainMessage,
   SCHEMA_VERSION,
   SESSION_PATH,
   snapshotPath,
   SYNC_PROTOCOLS,
+  thumbnailPath,
 } from "@opendesign/core";
 import { remoteAddress } from "@opendesign/server";
 import { afterEach, beforeEach, expect, test } from "bun:test";
@@ -21,13 +24,13 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { createPageRequests } from "../src/page-requests.ts";
 import type { PlaceAgents } from "../src/place-agents.ts";
-import type { PlacesStore } from "../src/places-store.ts";
 import { createPlaces, type Place, type Places } from "../src/places.ts";
 import { createRemoteLink } from "../src/remote-link.ts";
 import { placeOrigin, RENDERER_ORIGIN, rendererHandler } from "../src/renderer-protocol.ts";
 import type { ServerLink } from "../src/server-link.ts";
 import { createTabs } from "../src/tabs.ts";
 import { fakeCredentials } from "./fake-credentials.ts";
+import { fakeStore } from "./fake-store.ts";
 
 const SHOP = "5a0b";
 const BANK = "7c1d";
@@ -39,6 +42,7 @@ const SNAPSHOT = snapshotPath({
   generation: 1,
   view: "v",
 });
+const THUMBNAIL = "ab".repeat(32);
 const ann: Account = {
   id: "a1",
   name: "Ann",
@@ -54,11 +58,16 @@ let origin: string;
 /** Answers of the Shop, kept until they are let go: what each was asked. */
 let held: { target: string; answer(): void }[];
 let holds: boolean;
+/** What both projects list. */
+let files: ProjectEntry[];
+/** Nothing answers any more. */
+let refuses: boolean;
 let asked: string[];
 
 function answer(req: IncomingMessage, res: ServerResponse): void {
   const url = req.url ?? "";
   asked.push(url);
+  if (refuses) return void req.socket.destroy();
   const project = url.startsWith(`/projects/${BANK}`) ? "Bank" : "Shop";
   const target = url.replace(/^\/projects\/[0-9a-f]+/, "");
   const give = (value: unknown) => {
@@ -87,7 +96,11 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
       folder: project,
     });
   }
-  if (target === hostListPath("files")) return give({ folder: project, home: "/", projects: [] });
+  if (target === hostListPath("files"))
+    return give({ folder: project, home: "/", projects: files });
+  if (target === thumbnailPath(THUMBNAIL)) {
+    return void res.writeHead(200, { "content-type": "image/png" }).end(project);
+  }
   if (target === hostListPath("fonts")) return give([{ family: project }]);
   if (target === hostListPath("agents")) return give({ agents: [], calls: [] });
   const id = project === "Shop" ? SHOP : BANK;
@@ -98,7 +111,7 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
 }
 
 beforeEach(async () => {
-  [held, asked, holds] = [[], [], false];
+  [held, asked, holds, files, refuses] = [[], [], false, [], false];
   server = createServer(answer);
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -120,13 +133,7 @@ function startWindow() {
   const fake = fakeCredentials({ [origin]: "od_ann", "https://other.example": "od_other" });
   const said: string[] = [];
   const home: MainMessage[] = [];
-  const store: PlacesStore = {
-    servers: [{ origin, projects: ann.projects }],
-    last: null,
-    keep: () => undefined,
-    remove: () => undefined,
-    open: () => undefined,
-  };
+  const store = fakeStore([{ origin, projects: ann.projects }]);
   const nameOf = (place: Place) => (place.at?.project === SHOP ? "Shop" : "Bank");
   /** Each page, by its tab, with what it was told. */
   const pages = new Map<number, string[]>();
@@ -173,9 +180,10 @@ function startWindow() {
         pickImageFile: async () => null,
         chooseFolder: async () => null,
         reveal: () => undefined,
-        openPath: () => undefined,
+        openPath: (path) => void place.tabs.open(path),
         home: (message) => places.home === place && void home.push(message),
         report: place.report,
+        onListed: (report) => places.lists.heard(place.at, report),
       }),
       tabs: tabs.of(place),
       agents: { close: () => undefined } as PlaceAgents,
@@ -193,18 +201,19 @@ function startWindow() {
     say: (message) => void said.push(message),
     onHome: () => undefined,
     onChange: () => undefined,
+    onLists: () => undefined,
   });
-  const read = rendererHandler(
-    "/none",
-    (id) => (id === null ? places.home : places.byId(id))?.link.now?.client ?? null,
-  );
+  const read = rendererHandler("/none", {
+    server: (id) => (id === null ? places.home : places.byId(id))?.link.now?.client ?? null,
+    listed: (place, hash) => places.lists.thumbnail(place, hash),
+  });
   /** What a page of `place` reads, or the window's own with `null`. */
   const get = async (place: Place | null, target: string) => {
     const from = place === null ? RENDERER_ORIGIN : placeOrigin(place.id);
     const answered = await read(new Request(from + target));
     return answered.status === 200 ? ((await answered.json()) as unknown) : answered.status;
   };
-  return { ...fake, places, tabs, pages, said, home, get, shop: places.home };
+  return { ...fake, places, tabs, pages, said, home, read, get, shop: places.home };
 }
 
 test("what the first project still answers changes nothing of the second, both being open", async () => {
@@ -284,4 +293,64 @@ test("a look at the first project still on its way signs nobody in, nor out, of 
   expect(w.places.home.account).toMatchObject({ project: "Bank", writes: false });
   expect(w.tokens[origin]).toBe("od_ann");
   void w.places.home.link.quit([]);
+});
+
+test("what Home saw of a server shows while it is away, and is forgotten with the access", async () => {
+  files = [
+    {
+      path: `opendesign://${SHOP}/${DOCUMENT}/card.opendesign`,
+      name: "card",
+      modified: null,
+      opened: null,
+      pages: 1,
+      missing: false,
+      empty: false,
+      thumbnail: THUMBNAIL,
+    },
+  ];
+  const w = startWindow();
+  await w.places.start();
+  await until(() => w.shop.link.now !== null);
+  w.shop.requests.listHome();
+  await until(() => w.home.length > 0);
+  const path = listedThumbnailPath({ origin, project: SHOP }, THUMBNAIL);
+  const picture = async () => {
+    const answered = await w.read(new Request(RENDERER_ORIGIN + path));
+    return answered.status === 200 ? answered.text() : answered.status;
+  };
+  expect(await picture()).toBe("Shop");
+  // The page of a document has one place, and asks for none by name.
+  expect(await w.get(w.shop, path)).toBe(404);
+  expect(w.places.lists.report()).toEqual([]);
+
+  refuses = true;
+  server.closeAllConnections();
+  await until(() => w.shop.state.is === "away");
+  const [kept] = w.places.lists.report();
+  expect(kept).toMatchObject({ state: "away", designs: [{ name: "card", thumbnail: THUMBNAIL }] });
+  expect(await picture()).toBe("Shop");
+  await w.places.signOut(origin);
+  expect(w.places.lists.report()).toEqual([]);
+  expect(await picture()).toBe(404);
+});
+
+test("a design asked for on a server that is away does not open once it is back", async () => {
+  const w = startWindow();
+  await w.places.start();
+  await until(() => w.shop.link.now !== null);
+  refuses = true;
+  server.closeAllConnections();
+  const path = `opendesign://${BANK}/${DOCUMENT}/card.opendesign`;
+  w.places.openDesign({ origin, project: BANK }, path);
+  await until(() => w.places.home.at?.project === BANK && w.places.home.state.is === "away");
+  await Bun.sleep(20);
+  refuses = false;
+  await until(() => w.places.home.link.now !== null);
+  await Bun.sleep(50);
+  expect(w.tabs.list()).toEqual([]);
+  expect(asked.filter((url) => url.endsWith(hostActionPath("open")))).toEqual([]);
+  // Asked for now, it opens.
+  w.places.openDesign({ origin, project: BANK }, path);
+  await until(() => w.tabs.list().length === 1);
+  for (const place of w.places.all()) void place.link.quit([]);
 });

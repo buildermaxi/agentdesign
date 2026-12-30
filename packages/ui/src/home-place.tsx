@@ -1,5 +1,12 @@
 /** @jsxImportSource preact */
-import type { PlacesReport, Platform, ProjectsReport, RemotePlace } from "@opendesign/core";
+import {
+  type EnvironmentMark,
+  environmentName,
+  type PlacesReport,
+  type Platform,
+  type ProjectsReport,
+  type RemotePlace,
+} from "@opendesign/core";
 import {
   ChevronDown,
   CirclePause,
@@ -13,9 +20,7 @@ import {
 import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
 import { MenuButton } from "./menu-button.tsx";
-import { folderLabel, hostOf, thisMachine, ThisMachine } from "./place-names.ts";
-import type { Option } from "./popup.tsx";
-import { isOnThisMachine } from "./servers.tsx";
+import { folderLabel, thisMachine, ThisMachine } from "./place-names.ts";
 import { timeAt } from "./time-ago.ts";
 
 /** The places Home may list, in the app: a page in a browser is one place. */
@@ -25,93 +30,68 @@ export type HomePlaces = {
   settings(): void;
   /** Asks a server again, now. */
   look(origin: string): void;
+  /** Asks for what lets the person in there again. */
+  signIn(origin: string): void;
+  /** Names an environment and pins it, `null` being this machine. */
+  mark(origin: string | null, mark: EnvironmentMark): void;
 };
 
-const valueOf = (place: RemotePlace) => `${place.origin}/projects/${place.project}`;
-
-/** The place Home lists, under its title: it opens the menu of the others. */
+/**
+ * The folder Home lists, under its title, while this machine is all there is: once there is a server, the
+ * environments are beside it (`home-nav.tsx`).
+ */
 export function PlaceMenu(props: {
-  places: PlacesReport;
   /** Its designs, once listed. */
   report: ProjectsReport | null;
   platform: Platform;
   go: HomePlaces;
   chooseFolder(): void;
 }) {
-  const { places, report, platform, go } = props;
-  const { here } = places;
-  const local = isOnThisMachine(places);
-  const others = new Map<string, RemotePlace>();
-  const options: Option[] = [{ value: "this", label: ThisMachine(platform), icon: Laptop }];
-  if (local) {
-    options.push({ value: "folder", label: "Change the projects folder…", icon: FolderOpen });
-  }
-  let starts = true;
-  for (const { origin, projects } of places.servers) {
-    for (const [index, { id, name, writes }] of projects.entries()) {
-      const place = { origin, project: id };
-      others.set(valueOf(place), place);
-      options.push({
-        value: valueOf(place),
-        label: name,
-        icon: Folder,
-        ...(writes ? {} : { hint: "View only" }),
-        ...(index === 0 ? { group: hostOf(origin), starts } : {}),
-      });
-      starts = false;
-    }
-  }
-  options.push({ value: "settings", label: "Server settings", icon: Settings, starts: true });
-  const at =
-    here === null
-      ? local && report !== null
-        ? folderLabel(report.folder, report.home)
-        : local
-          ? ThisMachine(platform)
-          : "No server"
-      : hostOf(here.origin);
+  const { report, platform, go } = props;
+  const at = report === null ? ThisMachine(platform) : folderLabel(report.folder, report.home);
   return (
     <MenuButton
       label={`Place: ${at}`}
-      title={local ? (report?.folder ?? at) : at}
+      title={report?.folder ?? at}
       class="od-home-place"
       menu="od-place-menu"
-      options={options}
-      selected={local ? "this" : here === null ? null : valueOf(here)}
+      options={[
+        { value: "this", label: ThisMachine(platform), icon: Laptop },
+        { value: "folder", label: "Change the projects folder…", icon: FolderOpen },
+        { value: "settings", label: "Server settings", icon: Settings, starts: true },
+      ]}
+      selected="this"
       onPick={(value) => {
         if (value === "folder") props.chooseFolder();
         else if (value === "settings") go.settings();
-        else if (value === "this") {
-          if (!local) go.open(null);
-        } else {
-          const place = others.get(value);
-          if (place !== undefined && (here === null || value !== valueOf(here))) go.open(place);
-        }
       }}
     >
-      <Icon of={local ? Folder : Server} size={16} />
+      <Icon of={Folder} size={16} />
       <span class="od-home-path">{at}</span>
       <Icon of={ChevronDown} size={14} />
     </MenuButton>
   );
 }
 
-/** In the place of Home's cards while its server cannot be used. */
+/** In the place of Home's cards while its server cannot be used, or above those it had. */
 export function ServerAway(props: {
   places: PlacesReport;
+  /** When the designs below were listed, ISO 8601; `null`: none are known. */
+  listed: string | null;
   /** There are designs of it open. */
   open: boolean;
   platform: Platform;
   go: HomePlaces;
 }) {
-  const { places, go } = props;
+  const { places, listed, go } = props;
   const { away, here } = places;
   if (away === null) return null;
   const { step, message } = away;
-  const isPaused =
-    here !== null &&
-    places.servers.some(({ origin, link }) => origin === here.origin && link.paused !== null);
+  const server = places.servers.find(({ origin }) => origin === here?.origin);
+  const isPaused = server !== undefined && server.link.paused !== null;
+  const lastSeen = server?.link.lastSeen ?? null;
   const waits = (step === "network" || away.outage === true) && here !== null;
+  const name = here === null ? "" : environmentName(places.servers, here.origin);
   const machine = thisMachine(props.platform);
   // The one that may help is first; an address that is no server's has none, but to leave it.
   const repair =
@@ -119,7 +99,12 @@ export function ServerAway(props: {
       ? null
       : { label: isPaused ? "Resume" : "Try now", run: () => go.look(here.origin) };
   return (
-    <section class="od-home-away" role="status" aria-label="The server cannot be used">
+    <section
+      class="od-home-away"
+      data-above={listed === null ? undefined : ""}
+      role="status"
+      aria-label="The server cannot be used"
+    >
       <span class="od-place-icon">
         <Icon of={isPaused ? CirclePause : waits ? RefreshCw : Server} size={20} />
       </span>
@@ -134,12 +119,27 @@ export function ServerAway(props: {
       </h2>
       <p>
         {isPaused
-          ? `${hostOf(here.origin)} is asked nothing until you resume, or agentdesign starts again.`
+          ? `${name} is asked nothing until you resume, or agentdesign starts again.`
           : waits
-            ? `${hostOf(here.origin)} is tried again automatically. If it has another address now, add it in the server settings.${props.open ? " Your open designs come back by themselves." : ""}`
+            ? `${name} is tried again automatically. If it has another address now, add it in the server settings.${props.open ? " Your open designs come back by themselves." : ""}`
             : message}
       </p>
-      <p class="od-home-away-since">Since {timeAt(Date.parse(away.since))}</p>
+      {here === null ? null : (
+        <p>
+          {listed === null
+            ? "Its designs show here once it is back."
+            : `Below are its designs as last seen, on ${timeAt(Date.parse(listed))}. They open once it is back.`}
+        </p>
+      )}
+      <p class="od-home-away-since">
+        {[
+          `Since ${timeAt(Date.parse(away.since))}`,
+          // With designs below, theirs is the date that counts.
+          ...(listed === null && lastSeen !== null
+            ? [`Last connected ${timeAt(Date.parse(lastSeen))}`]
+            : []),
+        ].join(" · ")}
+      </p>
       <div class="od-home-buttons">
         <Button variant={repair === null ? "primary" : "normal"} onClick={() => go.open(null)}>
           Work on {machine}

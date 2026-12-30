@@ -2,6 +2,8 @@ import {
   type AccessLost,
   type CachedFontFace,
   type CodeAnswer,
+  type EnvironmentMark,
+  environmentName,
   type GivenCode,
   MAX_SERVERS,
   type PlaceAway,
@@ -13,17 +15,19 @@ import {
 } from "@opendesign/core";
 import {
   type createInvitationClient,
+  createRemoteClient,
   type lookAtServer,
   remoteAddress,
   type RemoteAddress,
 } from "@opendesign/server";
 import type { Credentials } from "./credentials.ts";
 import { createInvitations } from "./invitations.ts";
-import type { PageRequests } from "./page-requests.ts";
+import { NO_ANSWER, type PageRequests, PAUSED } from "./page-requests.ts";
 import type { PlaceAgents } from "./place-agents.ts";
 import type { PlacesStore } from "./places-store.ts";
 import type { RemoteLink, RemoteLinkOptions } from "./remote-link.ts";
 import type { ServerLink, ServerLinkOptions } from "./server-link.ts";
+import { createPlaceLists, type PlaceLists } from "./place-lists.ts";
 import { CANNOT_WRITE, createServers, type Servers } from "./servers.ts";
 import type { PlaceTabs, TabPlace } from "./tabs.ts";
 
@@ -93,6 +97,8 @@ export type PlacesOptions = {
   credentials: Credentials;
   look: typeof lookAtServer;
   invitation: typeof createInvitationClient;
+  /** Tests give another. */
+  connect?: typeof createRemoteClient;
   /**
    * What Home lists first: a project of a server elsewhere, or why the one asked for is none; `null`
    * for this machine.
@@ -113,6 +119,8 @@ export type PlacesOptions = {
   onHome(place: Place): void;
   /** `report` gives another one, or the state of a place is another. */
   onChange(): void;
+  /** `lists` have something else for Home. */
+  onLists(): void;
 };
 
 /** The places the window has, the one Home lists, and the servers the person may go to. */
@@ -126,11 +134,20 @@ export type Places = {
   /** `undefined`: it was left. */
   byId(id: number): Place | undefined;
   readonly servers: Servers;
+  /** What each of the places of the person last listed. */
+  readonly lists: PlaceLists;
   report(): PlacesReport;
   /** Starts this machine's server, and looks for that of Home. */
   start(): Promise<void>;
   /** Home lists `at`, `null` for this machine. Nothing closes. False: it does already, or cannot. */
   goTo(at: RemotePlace | null): boolean;
+  /**
+   * Opens a design of `at`, which Home need not list. What stands in the way, a server that does not answer
+   * or asks who they are, shows in Home, which then lists it.
+   */
+  openDesign(at: RemotePlace | null, path: string): void;
+  /** Names an environment and pins it, on this device: a server, or this machine with `null`. */
+  mark(origin: string | null, mark: EnvironmentMark): void;
   /** Lets go of the places with no tab that Home does not list: each costs its connections. */
   sweep(): void;
   /** Looks at a server now, for its places too. Ends a `pause`. */
@@ -159,6 +176,8 @@ export type Places = {
 type Kept = {
   place: Place;
   remote: RemoteLink | null;
+  /** Its server is asked no more: a design still on its way from there is not opened later either. */
+  pause(): void;
   /** Nothing of it is heard any more, and nothing runs on for it. */
   letGo(): void;
 };
@@ -174,15 +193,40 @@ export function createPlaces(options: PlacesOptions): Places {
   const tryPlaces = (origin: string) => {
     for (const { remote } of keptOn(origin)) remote?.tryNow();
   };
+  const placeAt = (at: RemotePlace | null) =>
+    at === null ? local : keptOn(at.origin).find(({ place }) => place.at?.project === at.project);
+  const { connect = createRemoteClient } = options;
+  const lists = createPlaceLists({
+    servers: () => store.servers,
+    token: (origin) => credentials.of(origin).read,
+    placeAt: (at) => placeAt(at)?.place,
+    isPaused: (origin) => pausedSince(origin) !== null,
+    connect: ({ origin, project }, token) => connect(remoteAddress(origin, project), token),
+    onRefused: (origin) => void servers.tryNow(origin),
+    onChange: options.onLists,
+  });
   const servers = createServers({
     store,
     credentials,
     look: options.look,
-    onChange,
+    onAccount(origin, account) {
+      if (account === null) lists.forget(origin);
+      else lists.signedIn(origin, account);
+    },
+    onChange() {
+      lists.again();
+      onChange();
+    },
     onBack: tryPlaces,
   });
   const pausedSince = (origin: string | undefined) =>
     servers.list().find((server) => server.origin === origin)?.link.paused ?? null;
+  /** Those made to open a design that Home does not list, until they are reached. */
+  const opening = new Set<Kept>();
+  /** The person waits for it: what it has to say needs a page. */
+  function showInHome(place: Place): void {
+    for (const kept of opening) if (kept.place === place && opening.delete(kept)) goTo(place.at);
+  }
   const invitations = createInvitations({
     credentials,
     client: options.invitation,
@@ -211,6 +255,28 @@ export function createPlaces(options: PlacesOptions): Places {
     let serves: string | null = null;
     let isLeft = false;
     let gear: Equipment;
+    /** The designs asked for before its server answered. */
+    let waiting: ((message: string | null) => void)[] = [];
+    /** Lets them go on, or says why not. */
+    const answered = (message: string | null) => {
+      for (const go of waiting) go(message);
+      waiting = [];
+    };
+    /**
+     * A design asked for opens as its server answers, or not at all: after an outage, it would come over
+     * what the person does then.
+     */
+    async function open(path: string) {
+      const { is } = place.state;
+      let message = isLeft ? LEFT : null;
+      if (is === "paused") message = PAUSED;
+      else if (state.is === "away") message = NO_ANSWER;
+      else if (message === null && (is === "connecting" || is === "asks")) {
+        message = await new Promise<string | null>((resolve) => void waiting.push(resolve));
+      }
+      if (message !== null) return { ok: false as const, reason: "failed" as const, message };
+      return gear.requests.act("open", { path });
+    }
     /** Its link says it for as long as the window has the place. */
     const heard =
       <A extends unknown[]>(hear: (...args: A) => void) =>
@@ -220,12 +286,15 @@ export function createPlaces(options: PlacesOptions): Places {
     const told: LinkEvents = {
       onReached: heard((reached, again) => {
         state = { is: "there" };
+        answered(null);
         serves = reached.serves;
+        for (const kept of opening) if (kept.place === place) opening.delete(kept);
         events.onReached(place, reached, again);
       }),
       onChanged: heard((list) => events.onChanged(place, list)),
       onFailed: heard((message) => {
         state = { is: "failed", message };
+        answered(null);
         events.onFailed(place, message);
       }),
       report: heard((message) => events.report(place, message)),
@@ -250,7 +319,7 @@ export function createPlaces(options: PlacesOptions): Places {
       get connection() {
         const { is } = place.state;
         return {
-          server: at === null ? null : hostOf(at.origin),
+          server: at === null ? null : environmentName(store.servers, at.origin),
           is: is === "connecting" ? "away" : is,
           away: awayFrom(state),
           trying: remote?.trying ?? is === "connecting",
@@ -273,7 +342,7 @@ export function createPlaces(options: PlacesOptions): Places {
       get agents() {
         return gear.agents;
       },
-      open: (path) => gear.requests.act("open", { path }),
+      open,
       create: () => gear.requests.act("new", {}),
       leave: (document, discard) => gear.requests.leave(document, discard),
       quit: (discard) => link.quit(discard),
@@ -285,8 +354,13 @@ export function createPlaces(options: PlacesOptions): Places {
     const kept: Kept = {
       place,
       remote,
+      pause() {
+        remote?.pause();
+        if (link.now === null) answered(PAUSED);
+      },
       letGo() {
         isLeft = true;
+        answered(LEFT);
         gear.agents.close();
         void link.quit([]);
         link.drop();
@@ -302,8 +376,13 @@ export function createPlaces(options: PlacesOptions): Places {
         tokens: credentials.of(origin),
         enter: (code) => invitations.use({ origin, code }),
         ask: heard((asked) => {
-          if (asked !== null) state = { is: "asks", ...asked };
-          else if (state.is === "asks") state = { is: "connecting" };
+          if (asked !== null) {
+            state = { is: "asks", ...asked };
+            // What was seen of it is behind the question too, for good: it may be another who answers.
+            if (credentials.of(origin).read() === null) lists.forget(origin);
+            else if (place.at !== null) lists.forget(origin, place.at.project);
+            showInHome(place);
+          } else if (state.is === "asks") state = { is: "connecting" };
           // Settings have it as the server said it, unless another access was given there since.
           if (asked?.why === "ended" && credentials.of(origin).read() === null)
             servers.ended(origin);
@@ -322,6 +401,10 @@ export function createPlaces(options: PlacesOptions): Places {
           // Its pages say it themselves, once it lasts (`connection`).
           if (away !== null) state = { is: "away", ...away };
           else if (state.is === "away") state = { is: "connecting" };
+          if (away !== null) {
+            showInHome(place);
+            answered(NO_ANSWER);
+          }
           onChange();
         }),
         onLost: heard(() => servers.seen(origin)),
@@ -347,6 +430,7 @@ export function createPlaces(options: PlacesOptions): Places {
 
   function retire(places: readonly Kept[]): void {
     const gone = all.filter((kept) => places.includes(kept));
+    for (const kept of gone) opening.delete(kept);
     all = all.filter((kept) => !gone.includes(kept));
     for (const kept of gone) kept.letGo();
   }
@@ -376,8 +460,7 @@ export function createPlaces(options: PlacesOptions): Places {
     if (at !== null && (!URL.canParse(at.origin) || leaving.has(at.origin))) return false;
     // Whoever opens a project of it wants it.
     if (at !== null && pausedSince(at.origin) !== null) void tryServer(at.origin);
-    const there =
-      at === null ? local : keptOn(at.origin).find(({ place }) => place.at?.project === at.project);
+    const there = placeAt(at);
     home = there ?? make(remoteAddress(at!.origin, at!.project));
     store.open(at);
     sweep();
@@ -386,6 +469,11 @@ export function createPlaces(options: PlacesOptions): Places {
     // Its own words say how it went.
     if (there === undefined) void home.place.link.start();
     return true;
+  }
+
+  function stateOfMachine(): PlacesReport["machine"]["state"] {
+    const { is } = local.place.state;
+    return is === "there" || is === "failed" ? is : "connecting";
   }
 
   /** Leaves every place of a server, or none. */
@@ -420,6 +508,7 @@ export function createPlaces(options: PlacesOptions): Places {
     all: () => all.map(({ place }) => place),
     byId: (id) => all.find(({ place }) => place.id === id)?.place,
     servers,
+    lists,
     report() {
       const { at, name, state } = home.place;
       const list = listed();
@@ -435,6 +524,7 @@ export function createPlaces(options: PlacesOptions): Places {
             : awayFrom(state),
         // Asking the system may ask the person: not before there is something to keep.
         keeps: list.length === 0 && !keeping ? null : credentials.kept,
+        machine: { ...store.machine, state: stateOfMachine() },
         servers: list,
       };
     },
@@ -444,11 +534,33 @@ export function createPlaces(options: PlacesOptions): Places {
       await local.place.link.start();
     },
     goTo,
+    openDesign(at, path) {
+      if (at !== null && (!URL.canParse(at.origin) || leaving.has(at.origin))) return;
+      const there = placeAt(at);
+      // As one that is away: Home shows it, and asks it again.
+      if (there === undefined && pausedSince(at?.origin) !== null) return void goTo(at);
+      const kept = there ?? make(remoteAddress(at!.origin, at!.project));
+      if (there === undefined) {
+        opening.add(kept);
+        void kept.place.link.start();
+      }
+      const { is } = kept.place.state;
+      if (is === "asks" || is === "away" || is === "paused") goTo(at);
+      // It would open whenever the server is back, over what the person does then.
+      if (is === "away" || is === "paused") return;
+      kept.place.requests.receive({ type: "projects-open", path }, () => undefined);
+      // It was no design.
+      sweep();
+    },
+    mark(origin, mark) {
+      store.mark(origin, mark);
+      onChange();
+    },
     sweep,
     tryNow: tryServer,
     pause(origin) {
       if (problemOf(origin) === null) return;
-      for (const { remote } of keptOn(origin)) remote?.pause();
+      for (const kept of keptOn(origin)) kept.pause();
       servers.pause(origin);
     },
     sleep() {
@@ -473,6 +585,7 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     async signOut(origin) {
       if (!(await leaveServer(origin))) return;
+      lists.forget(origin);
       invitations.leave(origin);
       if (!credentials.of(origin).forget()) {
         options.say(`Your access to ${hostOf(origin)} is still on the disk. ${CANNOT_WRITE}`);
@@ -481,6 +594,7 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     async remove(origin) {
       if (!(await leaveServer(origin))) return;
+      lists.forget(origin);
       invitations.leave(origin);
       if (servers.remove(origin)) return;
       options.say(
@@ -490,6 +604,9 @@ export function createPlaces(options: PlacesOptions): Places {
     },
   };
 }
+
+/** Nobody is told: the place was left. */
+const LEFT = "Its server was left.";
 
 const hostOf = (origin: string) => new URL(origin).host;
 

@@ -67,6 +67,7 @@ function harness(
     reveal: (path) => void revealed.push(path),
     openPath: (path) => void opened.push(path),
     home: (message) => void home.push(message),
+    onListed: () => undefined,
     report: (message) => void reports.push(message),
   });
   return {
@@ -119,6 +120,37 @@ describe("Home", () => {
     }
     expect(h.opened).toEqual(["/d/a.opendesign", "/d/a.opendesign.zip"]);
     expect(said(h.home).at(-1)).toBe("a.opendesign is not an agentdesign file or bundle.");
+  });
+
+  test("opens a design renamed just before by its new name, once it has it", async () => {
+    const renamed = { message: "Renamed.", path: "/d/b.opendesign" };
+    const document = { id: "d", path: renamed.path };
+    const h = harness({ "rename-file": renamed, open: { ok: true, document } });
+    const list = Promise.withResolvers<unknown>();
+    h.server.files = list.promise;
+    // The list Home waits for is slow, and it still shows the former name.
+    h.requests.listHome();
+    void h.ask({ type: "projects-rename", path: "/d/a.opendesign", name: "b" });
+    void h.ask({ type: "projects-open", path: "/d/a.opendesign" });
+    expect(h.opened).toEqual(["/d/a.opendesign"]);
+    const opening = h.requests.act("open", { path: h.opened[0]! });
+    // Any other file waits for nothing.
+    await h.requests.act("open", { path: "/d/c.opendesign" });
+    expect(h.asked).toEqual([["open", { path: "/d/c.opendesign" }]]);
+    list.resolve(FILES);
+    expect(await opening).toEqual({ ok: true, document });
+    expect(h.asked.slice(1)).toEqual([
+      ["rename-file", { path: "/d/a.opendesign", name: "b" }],
+      ["open", { path: "/d/b.opendesign" }],
+    ]);
+  });
+
+  test("opens a design whose rename was refused by the name it kept", async () => {
+    const h = harness({ "rename-file": { message: "Could not rename." }, open: { ok: true } });
+    void h.ask({ type: "projects-rename", path: "/d/a.opendesign", name: "b" });
+    await h.requests.act("open", { path: "/d/a.opendesign" });
+    expect(h.asked.map(([action]) => action)).toEqual(["rename-file", "open"]);
+    expect(h.asked[1]).toEqual(["open", { path: "/d/a.opendesign" }]);
   });
 
   test("opens a design at once, while its list is still read", () => {
@@ -325,6 +357,7 @@ function places(first: Partial<HostClient>, reaches: Promise<unknown> | null = n
       reveal: () => undefined,
       openPath: () => undefined,
       home: (message) => void home.push(message),
+      onListed: () => undefined,
       report: (message) => void reports.push(message),
     });
     const ask = (message: RendererMessage) =>
