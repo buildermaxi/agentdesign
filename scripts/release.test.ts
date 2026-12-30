@@ -184,11 +184,14 @@ test.each([
 test.each([
   ["0.2.0", ["fix: a"], "0.2.1"],
   ["0.2.3", ["perf: a", "docs: b"], "0.2.4"],
-  ["0.2.3", ["fix: a", "feat: b"], "0.3.0"],
+  ["0.2.3", ["fix: a", "feat: b"], "0.2.4"],
   ["0.2.3", ["fix!: a"], "0.3.0"],
   ["0.2.3", ["chore!: a"], "0.3.0"],
-  ["0.2.3", ["Before titles had a type"], "0.3.0"],
-  ["0.9.0", ["feat: a"], "0.10.0"],
+  ["0.2.3", ["Before titles had a type"], "0.2.4"],
+  ["0.2.9", ["feat: a"], "0.2.10"],
+  ["0.9.0", ["feat!: a"], "0.10.0"],
+  ["1.2.3", ["fix: a"], "1.2.4"],
+  ["1.2.3", ["fix: a", "feat: b"], "1.3.0"],
   ["1.2.3", ["feat!: a"], "2.0.0"],
   ["0.2.0", ["docs: a", "ci: b", "test: c", "chore: d"], null],
   ["0.2.0", [], null],
@@ -263,9 +266,14 @@ test("what was merged since the last public version makes the next", async () =>
   await commit("fix: Save twice (#2)");
   expect((await proposed("0.2.0")).version).toBe("0.2.1");
   await commit("Without a type (#3)");
+  await commit("feat: Export (#4)");
+  expect((await proposed("0.2.0")).version).toBe("0.2.1");
+  await commit("feat!: Take one path (#5)");
   const { version, notes } = await proposed("0.2.0");
   expect(version).toBe("0.3.0");
-  for (const text of ["Say more", "Save twice", "Without a type"]) expect(notes).toContain(text);
+  for (const text of ["Say more", "Save twice", "Without a type", "Export", "Take one path"]) {
+    expect(notes).toContain(text);
+  }
   expect(notes).not.toContain("Before titles had a type");
 });
 
@@ -310,7 +318,7 @@ test("the pull request is opened, then updated, and asks for its checks once it 
     git("diff", "--name-only", "main~0", "origin/release/next"),
   ]);
   expect(parent).toBe(main);
-  expect(title).toBe("github-actions[bot] chore: release 0.3.0");
+  expect(title).toBe("github-actions[bot] chore: release 0.2.1");
   expect(files).toBe("");
   const changed = await git("diff", "--name-only", main, "origin/release/next");
   expect(changed.split("\n")).toEqual(["CHANGELOG.md", ...Object.keys(VERSION_FILES)].toSorted());
@@ -322,7 +330,7 @@ test("the pull request is opened, then updated, and asks for its checks once it 
   expect(github.changes.slice(2)).toEqual(["PATCH pulls/7", "workflow run ci.yml"]);
   // Made again from `main`, not added to.
   expect(await git("log", "--format=%s", "v0.2.0..origin/release/next")).toBe(
-    "chore: release 0.3.0\nfix: Save twice (#2)\nfeat: Export (#1)",
+    "chore: release 0.2.1\nfix: Save twice (#2)\nfeat: Export (#1)",
   );
 });
 

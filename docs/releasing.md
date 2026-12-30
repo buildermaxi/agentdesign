@@ -30,11 +30,14 @@ it is out.
 
 | Title | Under | Next version, under 1.0 |
 |---|---|---|
-| `feat: …` | New | minor |
+| `feat: …` | New | patch |
 | `fix: …`, `perf: …`, `revert: …` | Fixed, Faster, Taken back | patch |
 | any type with `!`, as `feat!: …` | Breaking changes | minor |
 | `docs`, `refactor`, `test`, `ci`, `build`, `chore` | Behind the scenes | none of their own |
-| no type: from before this rule | Changes | minor |
+| no type: from before this rule | Changes | patch |
+
+So 0.3.0 is followed by 0.3.1, 0.3.2…, and 0.4.0 comes only when something breaks for who uses agentdesign. From 1.0 on, what is new
+is a minor version, and what breaks something a major one.
 
 `feat(mcp): …` says the part it is about. CI refuses a pull request with no type, and `edited title` shows in red
 when a later edit takes it away; Dependabot's `Bump …` counts as `build`. The rule
