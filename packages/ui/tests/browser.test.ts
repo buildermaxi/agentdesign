@@ -254,7 +254,7 @@ function visit(
     const value = await answers[target.includes("/missing-images") ? "missing" : target];
     return { status: value === undefined ? 503 : 200, text: JSON.stringify(value) };
   };
-  startBrowserView({
+  const view = startBrowserView({
     base: ORIGIN,
     container,
     connect,
@@ -272,6 +272,7 @@ function visit(
     return element === null || element.hidden ? null : element.textContent;
   };
   return {
+    view,
     window,
     container,
     clock,
@@ -680,6 +681,20 @@ describe("what comes late or not at all", () => {
     expect(v.link("other").focused).toBe(false);
     await v.click(HOME_TAB);
     expect(v.link("card").focused).toBe(false);
+    expect(v.link("other").focused).toBe(false);
+  });
+
+  test("let in again, each design is looked at as it was before", async () => {
+    const v = visit({ hash: card, tabs: [path("other")] });
+    v.link("card").read();
+    await settle();
+    for (const name of ["card", "other"]) {
+      v.link(name).become({ state: "failed", reason: "access-ended", message: "It ended." });
+    }
+    const before = v.link("card");
+    v.view.renew();
+    expect(v.link("card")).not.toBe(before);
+    expect(v.link("card").focused).toBe(true);
     expect(v.link("other").focused).toBe(false);
   });
 

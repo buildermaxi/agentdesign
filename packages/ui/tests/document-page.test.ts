@@ -661,6 +661,24 @@ describe("what the server is told of who looks at the design", () => {
     expect(focused(p)).toBe("hidden");
   });
 
+  test("let in again, a design is looked at as it was before", async () => {
+    const p = await opened();
+    const letInAgain = async () => {
+      const { link } = p.of("link-open").at(-1)!;
+      const text = JSON.stringify({ type: "refused", reason: "access-ended", message: "Ended." });
+      p.deliver({ type: "link-text", link, text });
+      p.deliver({ type: "document", path: PATH });
+      await p.pass();
+      expect(p.of("link-open").at(-1)!.link).toBe(link + 1);
+      return focused(p);
+    };
+    expect(await letInAgain()).toBe(true);
+    becomes(p, "hidden");
+    expect(await letInAgain()).toBe("hidden");
+    p.deliver({ type: "in-front", is: false });
+    expect(await letInAgain()).toBe(false);
+  });
+
   test("a page behind is not looked at, though Chromium has it for visible as it loads", async () => {
     const p = await opened({ open: false });
     p.deliver({ type: "document", path: PATH });

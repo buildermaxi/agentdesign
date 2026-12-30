@@ -162,9 +162,7 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
    * had in front, for an agent asked about "this": not one behind another tab, or Home.
    */
   function look(): void {
-    const focus = inFront && (dom.visibilityState === "hidden" ? "hidden" : true);
-    following?.shared.client.focus(focus);
-    following?.looked(focus === true);
+    following?.looked(inFront && (dom.visibilityState === "hidden" ? "hidden" : true));
   }
   view.addEventListener("focus", look);
   dom.addEventListener("visibilitychange", look);

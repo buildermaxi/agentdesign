@@ -4,6 +4,7 @@ import {
   type SharedClientOptions,
   type SharedDocument,
   type SyncClient,
+  type SyncFocus,
   type SyncState,
   type Timers,
 } from "@opendesign/core";
@@ -34,8 +35,11 @@ export type Following = {
   readonly sharing: Sharing;
   /** What agents did in it since the person last saw it. */
   readonly away: Away;
-  /** The page is in front with it, or no longer: what the person sees of it, and may have missed. */
-  looked(front: boolean): void;
+  /**
+   * Who looks at it now, as the server is told, by each link it has: `hidden` is in front, out of sight. Only
+   * what is in sight is seen, and may have been missed before.
+   */
+  looked(focus: SyncFocus): void;
   readonly actions: Pick<
     SharingActions,
     "edit" | "again" | "discard" | "discardField" | "keep" | "keepTheirs" | "showOverlap"
@@ -117,10 +121,10 @@ export function followDocument(options: FollowingOptions): Following {
   let lasts = false;
   let lastsTimer: unknown = null;
 
-  let front = false;
+  let focus: SyncFocus = false;
   const away = createAway({
     client: () => shared.client,
-    inFront: () => front,
+    inFront: () => focus === true,
     read: options.readWork,
     timers,
   });
@@ -372,8 +376,9 @@ export function followDocument(options: FollowingOptions): Following {
       discard,
     },
     away,
-    looked(isInFront) {
-      front = isInFront;
+    looked(next) {
+      focus = next;
+      shared.client.focus(focus);
       away.look();
     },
     get ready() {
@@ -406,6 +411,7 @@ export function followDocument(options: FollowingOptions): Following {
       const kept = shared.handOver();
       shared = follow();
       shared.takeOn(kept);
+      shared.client.focus(focus);
     },
     close() {
       linkIsKnown();
