@@ -123,7 +123,7 @@ export function createInserter(host: InserterHost): Inserter {
     const title = lost.every((one) => one.title === first.title)
       ? first.title
       : PASTED_WITH_CHANGES;
-    host.say({ title, lines: capped([...new Set(lost.flatMap(({ lines }) => lines))]) });
+    host.say({ title, lines: capped(lost.flatMap(({ lines }) => lines)) });
   }
 
   /** The outcome of `work`, the canvas saying that images are being added if it takes a while. */

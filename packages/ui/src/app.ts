@@ -1292,6 +1292,9 @@ export function startRenderer(options: RendererOptions): Renderer {
       return { ok: true, output: run.output };
     },
     say: (message) => (canvasMessage.value = message),
+    unsay(message) {
+      if (canvasMessage.peek() === message) canvasMessage.value = null;
+    },
     timers,
   });
 

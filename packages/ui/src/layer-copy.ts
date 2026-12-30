@@ -1,8 +1,11 @@
 import {
+  childrenIndex,
   type CopiedImage,
   type CopiedLayers,
   copyLayers,
   type CopyOutcome,
+  type Document,
+  getDescendants,
   type ImageLack,
   isReadable,
   layersText,
@@ -38,6 +41,8 @@ export type CopierHost = {
   /** Deletes `nodes` in a document that no longer shows, as the person's one history entry. */
   deleteAway(session: HumanSession, nodes: readonly NodeId[]): CommandRun;
   say(message: CanvasMessage | null): void;
+  /** Takes `message` away, if it is still what is said. */
+  unsay(message: CanvasMessage): void;
   timers: Timers;
   newId?: () => string;
 };
@@ -54,6 +59,10 @@ export type Copier = {
 
 /** How long a cut waits for its images before the canvas says so. */
 export const CUT_WAIT_MS = 400;
+/** How long a copy waits for the server to have the person's last changes. */
+export const ANSWER_WAIT_MS = 20_000;
+/** Between two looks at whether it has them. */
+const ANSWER_LOOK_MS = 250;
 /** How many images are read at once. */
 const READ_AT_ONCE = 4;
 const MB = 1024 * 1024;
@@ -75,10 +84,35 @@ export function createCopier(host: CopierHost): Copier {
   let last: Copied | null = null;
   const newId = host.newId ?? randomId;
 
+  /**
+   * Waits for the server of `session` to have what the person changed, for a while. Until then it may
+   * say that it has no image which the design uses since. False when it does not have it all.
+   */
+  async function answered(session: HumanSession): Promise<boolean> {
+    for (let waited = 0; isUnanswered(session); waited += ANSWER_LOOK_MS) {
+      if (waited >= ANSWER_WAIT_MS) return false;
+      // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
+      await new Promise<void>((resolve) => host.timers.setTimeout(resolve, ANSWER_LOOK_MS));
+    }
+    return true;
+  }
+
+  /** What `read` gives, asked again when it is not certain that the image is nowhere. */
+  async function readOne(
+    read: () => Promise<ReadImage>,
+    session: HumanSession,
+  ): Promise<ReadImage> {
+    const early = isUnanswered(session);
+    const given = await read().catch(() => null);
+    if (given !== "absent" || !early) return given;
+    return (await answered(session)) ? read().catch(() => null) : null;
+  }
+
   /** The bytes of the images of `copied`, as many as a copy holds beside `length` characters. */
   async function readImages(
     copied: CopiedLayers,
     length: number,
+    session: HumanSession,
   ): Promise<{ whole: CopiedLayers; lacking: [hash: string, why: ImageLack][] }> {
     // Each knows where to read before anything waits: another design may show by then.
     const waiting = [...copied.images.keys()].map((hash) => ({
@@ -93,7 +127,7 @@ export function createCopier(host: CopierHost): Copier {
       for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
         const { hash, read } = next;
         // oxlint-disable-next-line no-await-in-loop -- a few at a time
-        const bytes = await read().catch(() => null);
+        const bytes = await readOne(read, session);
         const lacks = (why: ImageLack) => {
           images.set(hash, { lacks: why });
           lacking.push([hash, why]);
@@ -120,9 +154,9 @@ export function createCopier(host: CopierHost): Copier {
 
   /**
    * Takes what was copied out of the design, which may no longer be the one that shows: `null`, or why
-   * it was not. `copied`: what it was then, when time passed since.
+   * it was not. `before`: what `contentOf` gave then, when time passed since.
    */
-  function takeOut(target: CopyTarget, nodes: readonly NodeId[], copied?: CopiedLayers) {
+  function takeOut(target: CopyTarget, nodes: readonly NodeId[], before?: string) {
     const now = host.target();
     // Shown again since, it has another editor.
     const shown = now?.generation === target.generation ? now : null;
@@ -130,10 +164,7 @@ export function createCopier(host: CopierHost): Copier {
     if (!session.writable) {
       return "Their design was closed, or can no longer be changed, before their images were read.";
     }
-    if (
-      copied !== undefined &&
-      copyLayers(session.document, nodes, copied.mode, copied.id).html !== copied.html
-    ) {
+    if (before !== undefined && contentOf(session.document, nodes) !== before) {
       return "They changed while their images were read: the copy has them as they were. Cut them again.";
     }
     const deleted = shown?.editor.deleteNodes(nodes) ?? host.deleteAway(session, nodes);
@@ -149,17 +180,17 @@ export function createCopier(host: CopierHost): Copier {
   ): Promise<void> {
     // Named now: what is cut has no name later.
     const users = imageUsers(target.session.document, [...copied.images.keys()]);
-    let said = false;
+    const before = of.cut ? contentOf(target.session.document, of.nodes) : undefined;
+    const progress: CanvasMessage = { title: "Reading the images of what you cut…", lines: [] };
     const timer = of.cut
       ? host.timers.setTimeout(() => {
-          said = true;
-          host.say({ title: "Reading the images of what you cut…", lines: [] });
+          if (last === of) host.say(progress);
         }, CUT_WAIT_MS)
       : null;
-    const { whole, lacking } = await readImages(copied, length);
+    const { whole, lacking } = await readImages(copied, length, target.session);
     const outcome = await host.whole(copied.id, writeCopiedLayers(whole, text), text);
     if (timer !== null) host.timers.clearTimeout(timer);
-    if (said && last === of) host.say(null);
+    host.unsay(progress);
     const lines = lacking.map(
       ([hash, why]) => `The image of ${users.get(hash)}: ${LACK_WORDS[why]}.`,
     );
@@ -182,7 +213,7 @@ export function createCopier(host: CopierHost): Copier {
     if (of.cut) {
       // An image that is nowhere is not lost with its layer. Any other would be.
       const loses = outcome === "failed" || lacking.some(([, why]) => why !== "absent");
-      const why = loses ? null : takeOut(target, of.nodes, copied);
+      const why = loses ? null : takeOut(target, of.nodes, before);
       if (loses || why !== null) {
         host.say({ title: NOT_CUT, lines: why === null ? lines : [why, ...lines] });
         return;
@@ -233,6 +264,18 @@ export function createCopier(host: CopierHost): Copier {
     copiedAs: (id) =>
       last?.id === id && last.generation === host.target()?.generation ? last.nodes : [],
   };
+}
+
+const isUnanswered = (session: HumanSession) => session.opening()?.unanswered !== false;
+
+/** All of `nodes`, with where they are and what they hold: another one once any of it changed. */
+function contentOf(doc: Document, nodes: readonly NodeId[]): string {
+  const children = childrenIndex(doc);
+  return JSON.stringify(
+    nodes
+      .flatMap((root) => [root, ...getDescendants(doc, root, children)])
+      .map((id) => [doc.nodes[id], doc.relations[id]]),
+  );
 }
 
 const sameLayers = (a: Copied, b: Copied) =>

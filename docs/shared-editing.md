@@ -139,7 +139,8 @@ menu all do the same.
   target's library as an image that is dropped is.
 - **A cut deletes last**: once the clipboard has the whole copy, wherever the person is by then, as a server gives only the images its
   design still uses. The layers stay, and the canvas says why, when an image that is there could not be copied, when something else was
-  copied since, or when they are no longer what was copied: someone else changed them.
+  copied since, or when they are no longer what was copied, or where: someone else changed them. A server gives an image once it
+  knows that the design uses it, so while the person's last changes are on their way, its "not found" is asked again.
 - **A token is kept by name when the target has one of that name and type**, with the target's value: the layers follow the design they are
   in, and the canvas says when the value is another. Any other is written in place, as the value of the mode that was shown; when it
   had others in other modes, that is said too.

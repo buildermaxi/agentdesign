@@ -7,7 +7,7 @@ import {
   readCopiedLayers,
 } from "@opendesign/core";
 import { FONT_WAIT_MS, INSERT_WAIT_MS } from "../src/insert.ts";
-import { CUT_WAIT_MS, fromBase64, toBase64 } from "../src/layer-copy.ts";
+import { ANSWER_WAIT_MS, CUT_WAIT_MS, fromBase64, toBase64 } from "../src/layer-copy.ts";
 import { settle } from "./helpers.ts";
 import { editorOn } from "./renderer.ts";
 
@@ -490,6 +490,97 @@ describe("the images of copied layers", () => {
     // Over, it goes with the next paste.
     await n.paste(to);
     expect(message(to)).toBeNull();
+  });
+
+  test("the server does not know to be used yet are asked for again once it does", async () => {
+    // As it answers: not there, for an image its library has and no design it knows of uses.
+    for (const comes of [true, false]) {
+      const link = { away: true };
+      const e = editorOn({}, { link, readImage: async () => (link.away ? "absent" : PNG_BYTES) });
+      const m = machine(e);
+      photo(e);
+      selectCard(e);
+      // oxlint-disable-next-line no-await-in-loop -- one case after the other
+      await m.cut(e);
+      expect(e.childNames("A")).toEqual(["Card"]);
+      link.away = !comes;
+      for (let waited = 0; waited <= ANSWER_WAIT_MS; waited += 250) {
+        e.advance(250);
+        // oxlint-disable-next-line no-await-in-loop -- one look after the other
+        await settle();
+      }
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      await m.run();
+      expect(e.childNames("A")).toEqual(comes ? [] : ["Card"]);
+      expect(message(e)?.title).toBe(comes ? undefined : "The layers were copied, not cut");
+    }
+  });
+
+  test("of a cut whose layers were moved meanwhile keep them where they are now", async () => {
+    const reading = Promise.withResolvers<Uint8Array | null>();
+    const e = editorOn({}, { readImage: () => reading.promise });
+    const m = machine(e);
+    photo(e);
+    selectCard(e);
+    await m.cut(e);
+    e.run("moveNodes", { nodeIds: [e.ids.Card], parent: e.ids.D, index: 0 });
+    reading.resolve(PNG_BYTES);
+    await m.run();
+    expect(e.childNames("D")).toEqual(["Card"]);
+    expect(message(e)?.title).toBe("The layers were copied, not cut");
+  });
+
+  test("that did not come are said one by one, though their layers have one name", async () => {
+    const from = editorOn();
+    const to = editorOn();
+    const m = machine(from, to);
+    photo(from);
+    from.run("insertHtml", {
+      parent: from.ids.Card,
+      html: `<img data-od-name="Photo" alt="" src="asset://${"b".repeat(64)}">`,
+    });
+    selectCard(from);
+    await m.copy(from);
+    await m.paste(to);
+    expect(message(to)?.lines).toHaveLength(2);
+  });
+
+  test("of a cut take away the word of their being read, and no other", async () => {
+    const reading: PromiseWithResolvers<Uint8Array | null>[] = [];
+    const e = editorOn(
+      {},
+      {
+        readImage() {
+          reading.push(Promise.withResolvers());
+          return reading.at(-1)!.promise;
+        },
+      },
+    );
+    const m = machine(e);
+    photo(e);
+    selectCard(e);
+    await m.cut(e);
+    e.advance(CUT_WAIT_MS);
+    dispatch(e, "paste", {});
+    await settle();
+    const said = message(e);
+    expect(said?.title).toContain("The clipboard has no layer");
+    reading[0]!.resolve(PNG_BYTES);
+    await m.run();
+    expect(message(e)).toEqual(said);
+
+    // Pressed twice, the second read done first.
+    e.ask({ kind: "undo" });
+    selectCard(e);
+    await m.cut(e);
+    await m.cut(e);
+    reading[2]!.resolve(PNG_BYTES);
+    await m.run();
+    expect(e.childNames("A")).toEqual([]);
+    e.advance(CUT_WAIT_MS);
+    reading[1]!.resolve(PNG_BYTES);
+    await m.run();
+    expect(message(e)).toBeNull();
   });
 
   test("of a cut whose copy was replaced meanwhile keep the layers, pressed twice it is one cut", async () => {
