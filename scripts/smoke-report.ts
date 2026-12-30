@@ -18,7 +18,14 @@ export type RunReport = {
   groups: { name: string; wanted: boolean }[];
   /** The check that runs. */
   current: { group: string; check: string } | null;
-  checks: { group: string; check: string; error?: string; front?: FrontState }[];
+  checks: {
+    group: string;
+    check: string;
+    error?: string;
+    front?: FrontState;
+    /** What each process of the app did in the seconds before it failed. */
+    processes?: string[];
+  }[];
   /** What was thrown out of any check. */
   thrown?: string;
   versions: Record<string, string>;
@@ -44,6 +51,7 @@ export type Failure = {
   /** What was found, the assertion of a check included. */
   problem: string;
   front?: FrontState;
+  processes?: string[];
   reproduce: string;
 };
 
@@ -67,10 +75,14 @@ export function failuresOf(runs: readonly Run[]): Failure[] {
       return [...around, failure("report", `It left no report, and exited ${exitCode}.`)];
     }
     const failures: Failure[] = [];
-    for (const { group, check, error: problem, front } of report.checks) {
+    for (const { group, check, error: problem, front, processes } of report.checks) {
       if (problem === undefined) continue;
       const found = failure("check", problem, group, check);
-      failures.push(front === undefined ? found : { ...found, front });
+      failures.push({
+        ...found,
+        ...(front === undefined ? {} : { front }),
+        ...(processes === undefined ? {} : { processes }),
+      });
     }
     failures.push(...around);
     if (report.phase !== "ended") {
@@ -199,13 +211,15 @@ async function versions(): Promise<Record<string, string>> {
 /** Where `conclude` writes the report of a failure, which CI keeps: `out/smoke/<name>.json`. */
 export const reportPath = (name: string, root = ROOT) => join(root, "out/smoke", `${name}.json`);
 
-function redacted({ scenario, phase, problem, front, reproduce: again }: Failure): Failure {
+function redacted(failure: Failure): Failure {
+  const { scenario, phase, problem, front, processes, reproduce: again } = failure;
   const told = redact(problem);
   return {
     scenario: redact(scenario),
     phase,
     problem: told.length > MAX_PROBLEM ? `${told.slice(0, MAX_PROBLEM)}…` : told,
     ...(front === undefined ? {} : { front }),
+    ...(processes === undefined ? {} : { processes: processes.map(redact) }),
     reproduce: redact(again),
   };
 }
@@ -235,7 +249,7 @@ export async function conclude(
   };
   await mkdir(dirname(path), { recursive: true });
   await Bun.write(path, `${JSON.stringify(report, null, 2)}\n`);
-  const { scenario, phase, problem, front } = report.first;
+  const { scenario, phase, problem, front, processes = [] } = report.first;
   const more = failures.length - 1;
   console.error(
     [
@@ -243,6 +257,7 @@ export async function conclude(
       `  phase: ${phase}`,
       ...problem.split("\n").map((line) => `  ${line}`),
       ...(front === undefined ? [] : [`  window: ${shown(front)}`]),
+      ...processes.map((line) => `  process: ${line}`),
       ...told.slice(1).map((one) => `Also: ${one.scenario} (${one.phase})`),
       `Revision: ${JSON.stringify(report.revision)}`,
       `Versions: ${JSON.stringify(report.versions)}`,

@@ -2,13 +2,35 @@ import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { chosenBy, runServe, unregistered } from "./smoke-serve.ts";
+import { chosenBy, runServe } from "./smoke-serve.ts";
 import { conclude } from "./smoke-report.ts";
 
 const PASSES = 'import { test } from "bun:test";\ntest("passes", () => {});\n';
 
-test("every file of the repository with tests is run by `bun run test` or `bun run smoke:serve`", async () => {
-  expect(await unregistered(join(import.meta.dir, ".."))).toEqual({ missing: [], gone: [] });
+/**
+ * What `unregistered` tells of the repository, asked in a process of its own while this one waits. Bun
+ * ends the processes of a test that passes its limit: the thousands of questions still queued for
+ * TypeScript's then failed one by one, each in the test that ran by then (#92).
+ */
+function unregisteredHere(): unknown {
+  const asked = `import { unregistered } from ${JSON.stringify(join(import.meta.dir, "smoke-serve.ts"))};
+    console.log(JSON.stringify(await unregistered(${JSON.stringify(join(import.meta.dir, ".."))})));`;
+  const { pid, exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, "-e", asked], {
+    stderr: "pipe",
+    // A group of its own, to end TypeScript's process with it: left alone, that one stays.
+    detached: true,
+  });
+  if (exitCode === 0) return JSON.parse(stdout.toString());
+  try {
+    process.kill(-pid, "SIGKILL");
+  } catch {
+    // Nothing of it is left.
+  }
+  throw new Error(`The search for tests did not end by itself (${exitCode}). ${stderr.toString()}`);
+}
+
+test("every file of the repository with tests is run by `bun run test` or `bun run smoke:serve`", () => {
+  expect(unregisteredHere()).toEqual({ missing: [], gone: [] });
 }, 60_000);
 
 describe("the command line", () => {

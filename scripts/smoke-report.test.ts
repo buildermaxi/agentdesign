@@ -138,7 +138,10 @@ describe("the runs of Electron", () => {
 
   test("tell a failed check with where the window was and what to type", () => {
     const front = { visible: true, focused: false, focusRefused: false };
-    const checks = [{ group: "css", check: "a wide page", error: "Error: 1 is not 2", front }];
+    const processes = ["GPU (12), in 10.0 s: 0.0 s of CPU"];
+    const checks = [
+      { group: "css", check: "a wide page", error: "Error: 1 is not 2", front, processes },
+    ];
     const groups = ["css", "close"];
     const failed = report(groups, { checks: [...checks, { group: "close", check: "closes" }] });
     expect(failuresOf([main({ groups, exitCode: 1, report: failed })])).toEqual([
@@ -147,6 +150,7 @@ describe("the runs of Electron", () => {
         phase: "check",
         problem: "Error: 1 is not 2",
         front,
+        processes,
         reproduce: "bun run smoke --only=css",
       },
     ]);

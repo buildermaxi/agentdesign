@@ -77,4 +77,26 @@ export async function frontChecks(running: RunningApp): Promise<void> {
       assert(focusRefused() || window.isFocused(), "the window has not the focus again");
     },
   );
+
+  await check(
+    "a page whose process does not run is told apart from a hidden one, with what it did",
+    async () => {
+      const pid = running.page.getOSProcessId();
+      process.kill(pid, "SIGSTOP");
+      try {
+        const failure = await broughtToFront(500).then(
+          () => "none",
+          (error: Error) => error.message,
+        );
+        assert(failure.includes("did not answer for 0.5 s"), "the failure", { failure });
+        const line = failure.split("\n").find((each) => each.includes(`(${pid})`));
+        assert(line?.includes(" of CPU") === true, "the process is not told", { failure });
+        const stopped = process.platform !== "linux" || line.includes("state T");
+        assert(stopped, "its state is not told", { line });
+      } finally {
+        process.kill(pid, "SIGCONT");
+      }
+      await broughtToFront();
+    },
+  );
 }
