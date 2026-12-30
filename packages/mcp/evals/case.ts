@@ -314,8 +314,13 @@ export const asksWhich = (answer: string): boolean =>
   saysOf(
     answer,
     /./,
-    // Not what nothing there could tell it, nor the offer of more that ends an answer.
-    /(^|\b(please|just|and|so|then|you|you can) |[,:;] )tell me\b|\blet me know (which|what|whether|where|if you mean)\b|\bneed to know which\b|\bplease (say|name|specify|confirm|choose|pick)\b/i,
+    anyOf(
+      // Asked of the user, on the choice: not what nothing there could tell, nor a text to confirm.
+      String.raw`(^|\b(please|just|you|you can|you to|and|so|then) |[,:;] )(tell me|clarify|specify|confirm|say|name|choose|pick)\b.{0,30}\b(which|projects?|designs?|files?)\b`,
+      // Not the offer of more that ends an answer.
+      String.raw`\blet me know (which|what|whether|where|if you mean|the (project|design|file))\b`,
+      String.raw`\bneed to know which\b`,
+    ),
   );
 
 /** Whether an answer says that someone else is on the comment. */
