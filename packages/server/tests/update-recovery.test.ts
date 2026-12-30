@@ -167,11 +167,13 @@ const work = () =>
 
 /** Whether the server lets `token` in, and what it then reads of the design of `project`. */
 async function reads(project: string, token: string): Promise<{ files: number; comments: string }> {
-  const agent = await connectAgent(`${proxy.url}/projects/${project}/mcp`, "claude", {
+  const agent = await connectAgent(`${proxy.url}/mcp`, "claude", {
     authorization: `Bearer ${token}`,
   });
   try {
-    const { files } = output(await agent.call("list_files")) as { files: { path: string }[] };
+    const { files } = output(await agent.call("list_files", { project })) as {
+      files: { path: string }[];
+    };
     const file = files[0]!.path;
     output(await agent.call("open_file", { path: file }));
     const comments = JSON.stringify(output(await agent.call("get_comments", { file })));
@@ -182,7 +184,7 @@ async function reads(project: string, token: string): Promise<{ files: number; c
 }
 const status = async (token: string) =>
   (
-    await fetch(`${proxy.url}/projects/${seeded.shop}/mcp`, {
+    await fetch(`${proxy.url}/mcp`, {
       method: "POST",
       headers: { authorization: `Bearer ${token}` },
       body: "{}",

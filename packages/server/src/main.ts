@@ -28,8 +28,8 @@ transactions.
 
 Serves the projects of <data folder> to agents and people of other machines, through Tailscale
 Serve or Cloudflare Tunnel on this one, which has the TLS. People open the same address in a browser and sign in with a code; those who may
-write edit there, and take over the same way. Agents have a token, and their project's own MCP
-address. \`agentdesign access <data folder>\` says which projects, and who may reach them.
+write edit there, and take over the same way. Agents have a token, and one address
+for all their projects, with /mcp. \`agentdesign access <data folder>\` says which projects, and who may reach them.
   --url <https URL>
                  The address it is reached at. Every other is refused, and so is every other site.`;
 

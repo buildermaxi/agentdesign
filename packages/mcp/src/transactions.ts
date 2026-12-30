@@ -115,6 +115,8 @@ export type Transactions = {
   >;
   /** The document the open transaction `id` of `author` is bound to; `null` when there is none. */
   begunOn(id: string, author: Author): OpenDocument | null;
+  /** The path of the document transaction `id` of `author` was committed to; `null` when it was not. */
+  committedTo(id: string, author: Author): string | null;
   /**
    * Drops transaction `id`, or with `undefined` the one open under `author`'s name (its ID lost):
    * on `document` if given, else the only one. The document, the file and the history are
@@ -571,6 +573,10 @@ export function createTransactions(options: TransactionOptions = {}): Transactio
       const transaction = open.get(id);
       if (transaction === undefined || nameOf(transaction.author) !== nameOf(author)) return null;
       return transaction.on;
+    },
+    committedTo(id, author) {
+      const known = ended.get(id);
+      return known?.ending === "committed" && known.author === nameOf(author) ? known.path : null;
     },
     async rollback(id, author, on) {
       if (id === undefined) {

@@ -98,6 +98,17 @@ describe.each(NAMES)("the guidance of `%s`", (name) => {
     }
   });
 
+  // Where designs are named by reference, a call that names none is refused (#123).
+  test("offers a call without `file` only where one is taken", async () => {
+    const connected = await connectAs(name);
+    const offers = /without `file`|only open file|every open file|else the one the user looks at/i;
+    const offering = (await guidanceOf(connected)).flatMap(([where, text]) =>
+      offers.test(text) ? [where] : [],
+    );
+    if (connection.references) expect(offering).toEqual([]);
+    else expect(offering).toEqual(expect.arrayContaining(["get_document_info", "get_selection"]));
+  });
+
   test("stays within the budget of the tools' texts", async () => {
     const { tools } = await connectAs(name);
     expect(sizeOf(tools)).toBeLessThanOrEqual(TEXT_BUDGET);
@@ -137,7 +148,7 @@ describe("a caller who may only read", () => {
   test("is told to inspect and to report, and never how to write", async () => {
     const { client, call } = await connectAs("remoteReader");
     const instructions = client.getInstructions() ?? "";
-    expect(instructions).toContain("You may read this project, not change it");
+    expect(instructions).toContain("You may read, not change");
     expect(instructions).toContain("Report what you find");
     const { guide } = output<{ guide: string }>(await call("get_guide"));
     expect(guide).toContain("## How to inspect");

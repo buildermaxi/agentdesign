@@ -62,7 +62,6 @@ import {
   type AppFile,
   type AppService,
   DEFAULT_FILES_LIMIT,
-  type KnownFile,
   MAX_FILES_LIMIT,
   checkAbsolute,
   checkFileName,
@@ -122,7 +121,7 @@ import {
   missingFontDiagnostics,
   withCompactFaces,
 } from "./fonts.ts";
-import type { CallSubject, WatcherOf } from "./calls.ts";
+import type { CallSubject, CallWatcher, WatcherOf } from "./calls.ts";
 import { type ChangeEntry, DEFAULT_WAIT_MS, MAX_WAIT_MS } from "./changes.ts";
 import { cutAccessibilityTree } from "./accessibility.ts";
 import { type ExportFiles, exportToFile } from "./export-file.ts";
@@ -176,6 +175,8 @@ import {
   listTokens,
   TREE_TEXT_LIMIT,
 } from "./read.ts";
+import { isFilesCursor, pageOfDesigns, pageOfFiles } from "./files-list.ts";
+import type { Projects } from "./projects.ts";
 import { findElsewhere, recoveryHint } from "./unknown-ids.ts";
 
 /** The author of writes from a client that did not declare a name for the request. */
@@ -188,7 +189,7 @@ export const FALLBACK_AGENT_ID = "unnamed-agent";
  * image could not be added to the library (`reason` is an `ImageFailureReason`), `render` a
  * capture or a measurement failed (`reason` is a `CaptureFailureReason`), `file` a file could not
  * be opened or created (`reason` is a `FileFailureReason`) or the call reaches no open document
- * (`file-required`, `file-not-open`, `file-mismatch`), `undo` an undo of the agent's own
+ * (`file-required`, `file-not-open`, `file-mismatch`) or no project (`project-required`, `unknown-project`), `undo` an undo of the agent's own
  * changes conflicts with a later change (`reason` is `conflict`), cannot go back to the checkpoint
  * asked for (`reason` is a `CheckpointFailureReason`) or names no comment (`unknown-comment`), `font` a Google
  * Fonts family could not be added (`reason` is a `FontFailureReason`), `claim` a comment could not
@@ -220,6 +221,8 @@ export type ToolError = {
   changes?: ReturnType<typeof describeDiff>;
   /** `claim`, reason `already-claimed`: the agent that has the comment. */
   claimedBy?: string;
+  /** `file`, reasons `project-required` and `unknown-project`: those the call could be for. */
+  projects?: { id: string; name: string }[];
 };
 
 /**
@@ -304,14 +307,21 @@ export type TransactionMode = "staged" | "live" | "refused";
  * the call's IDs, else the call is refused; `active`: the tab the human looks at; `any`: the only
  * one open, else the active tab, else none (a read that says which file it is about: what an agent
  * opens is behind, so it may be another's); `every`: all
- * of them; `named`: none.
+ * of them; `named`: that of its `transactionId`, else none.
  */
 export type Routing = "document" | "active" | "any" | "every" | "named" | "none";
+
+/**
+ * Which argument says the project of a call, on a server of several (`Projects`): it is required there, and
+ * a tool whose `routing` is `none` takes it nowhere else. `file` and `path`: that of the design it names. `projects`: its `project`, or all of them without.
+ * `none`: it is about none, and reaches nothing of any.
+ */
+export type NamedBy = "file" | "path" | "project" | "projects" | "none";
 
 /** An image a tool returns next to its structured output, as an MCP image content block. */
 type ToolImage = { bytes: Uint8Array; type: string };
 
-type Outcome =
+export type Outcome =
   | { ok: true; output: Record<string, unknown>; images?: ToolImage[] }
   | {
       ok: false;
@@ -333,6 +343,10 @@ type ToolContext = {
   transactions: Transactions | undefined;
   files: ExportFiles | undefined;
   references: FileReferences | undefined;
+  /** For a call about no single project: those of the server. */
+  projects: Projects | undefined;
+  /** The `project` a call gives, on a server of several. */
+  project: string | undefined;
   connection: Connection;
   author: Author;
   /** `VerifiedCaller.allowed`, for what does not go through `host`. */
@@ -387,22 +401,28 @@ export type ToolDefinition = {
   annotations: ToolAnnotations;
   transaction: TransactionMode;
   routing: Routing;
+  namedBy: NamedBy;
   /** Whether a caller who may only read is served it. */
   forReaders: boolean;
   /** Whether `connection` is served it: only then does `register` register it. */
   servedTo(connection: Connection): boolean;
+  /** `callOf`: what the call of request `id` reaches. */
   register(
     server: McpServer,
-    services: ToolServices,
     connection: Connection,
-    options?: RegisterOptions,
+    callOf: (id: string | number) => ToolCall,
   ): void;
 };
 
-export type RegisterOptions = {
-  /** Who is told which document a call is routed to, and what it does there. */
-  watcherOf?: WatcherOf | undefined;
+/** What one call reaches the app through, and nothing else. */
+export type ToolCall = {
+  services: ToolServices;
+  /** What its caller may do there: less, maybe, than what the tools are registered for. */
+  connection: Connection;
   caller?: VerifiedCaller | undefined;
+  /** Who is told which document it is routed to, and what it does there. */
+  watcher?: CallWatcher | undefined;
+  projects?: Projects | undefined;
 };
 
 /** Words that depend on what the connection is served: they name no tool it is not (#20). */
@@ -420,6 +440,8 @@ function defineTool<S extends z.ZodObject>(definition: {
   transaction?: TransactionMode;
   /** Default: `document` for a tool that needs the document, else `none`. */
   routing?: Routing;
+  /** Default: `file` for a tool that takes one, else `none`. */
+  namedBy?: NamedBy;
   /**
    * False for a write that only talks in a comment's thread: not work to undo for it, so it takes no
    * `forComment`. Tagged, an undo would delete the agent's reply from under the user's answer, and
@@ -450,6 +472,11 @@ function defineTool<S extends z.ZodObject>(definition: {
   const needs = definition.needs ?? ["document"];
   const transaction = definition.transaction ?? (needs.includes("document") ? "staged" : "live");
   const routing = definition.routing ?? (needs.includes("document") ? "document" : "none");
+  const namedBy = definition.namedBy ?? (routing === "none" ? "none" : "file");
+  const takesFile = (references: boolean) =>
+    routing !== "none" || (references && namedBy === "file");
+  /** It finds its document by its `transactionId`. */
+  const ofTransaction = routing === "named" || (routing === "none" && namedBy === "file");
   const { annotations } = definition;
   const forReaders = definition.forReaders ?? annotations.readOnlyHint;
   const servedTo = (connection: Connection) =>
@@ -460,32 +487,38 @@ function defineTool<S extends z.ZodObject>(definition: {
     annotations,
     transaction,
     routing,
+    namedBy,
     forReaders,
     servedTo,
-    register(server, services, connection, { watcherOf, caller } = {}) {
-      if (!servedTo(connection)) return;
-      const { documents, assets, renderer, app, fonts, transactions, files, references } = services;
+    register(server, registered, callOf) {
+      if (!servedTo(registered)) return;
       const form: ToolForm =
-        (references === undefined ? undefined : definition.byReference) ?? definition;
-      const images = assets ?? services.images;
+        (registered.references ? definition.byReference : undefined) ?? definition;
       // A caller who may only read has no transaction to name.
-      const staged = transaction === "staged" && transactions !== undefined && connection.writes;
+      const staged =
+        transaction === "staged" && registered.services.has("transactions") && registered.writes;
       // Every write that does work may say which comment it is for (#206); a block's is its commit's.
       const tagged =
         transaction === "staged" && !annotations.readOnlyHint && definition.work !== false;
       // Typed as any schema here: a generic `S` would defer the SDK's conditional argument type.
-      const own = definition.narrowed?.(connection) ?? form.inputSchema;
+      const own = definition.narrowed?.(registered) ?? form.inputSchema;
       const inputSchema: StandardSchemaWithJSON = own.safeExtend({
-        ...(routing === "none"
-          ? {}
-          : { file: references === undefined ? FILE_ARG : REFERENCE_ARG }),
+        ...(takesFile(registered.references)
+          ? { file: registered.references ? REFERENCE_ARG : FILE_ARG }
+          : {}),
+        ...(registered.references && namedBy === "project" ? { project: PROJECT_ARG } : {}),
+        ...(registered.references && namedBy === "projects" ? { project: PROJECT_FILTER } : {}),
         ...(staged ? { transactionId: TRANSACTION_ID_ARG } : {}),
         ...(tagged ? { forComment: FOR_COMMENT_ARG } : {}),
       });
       server.registerTool<StandardSchemaWithJSON, StandardSchemaWithJSON>(
         definition.name,
-        { description: worded(form.description, connection), inputSchema, annotations },
+        { description: worded(form.description, registered), inputSchema, annotations },
         async (args, ctx) => {
+          const { services, connection, caller, watcher, projects } = callOf(ctx.mcpReq.id);
+          const { documents, assets, renderer, app, fonts, transactions, files, references } =
+            services;
+          const images = assets ?? services.images;
           const accessEnded = () =>
             caller?.allowed() === false ? toResult(hostError(ACCESS_ENDED)) : undefined;
           // Since it was let in: the rest of its request may have been long to come.
@@ -495,14 +528,20 @@ function defineTool<S extends z.ZodObject>(definition: {
             kind: "agent",
             id: caller?.id ?? callerName(ctx.mcpReq.envelope),
           };
-          // The SDK only calls back with arguments that `inputSchema` has parsed. `file`, a staged
+          // The SDK only calls back with arguments that `inputSchema` has parsed. `file`, `project`, a staged
           // tool's `transactionId` and a write's `forComment` are the wrapper's, not the tool's: its
           // command never sees them.
           let parsed = args as z.infer<S>;
           let file: string | undefined;
           let transactionId: string | undefined;
           let forComment: string | undefined;
-          if (routing !== "none") {
+          let project: string | undefined;
+          if (references !== undefined && (namedBy === "project" || namedBy === "projects")) {
+            const { project: given, ...rest } = parsed as z.infer<S> & { project?: string };
+            project = given;
+            parsed = rest as z.infer<S>;
+          }
+          if (takesFile(references !== undefined)) {
             const { file: given, ...rest } = parsed as z.infer<S> & { file?: string };
             file = given;
             parsed = rest as z.infer<S>;
@@ -523,14 +562,28 @@ function defineTool<S extends z.ZodObject>(definition: {
             return toResult(commentOnCommit(definition.name));
           }
           const signal: AbortSignal | undefined = ctx.mcpReq.signal;
-          const watcher = watcherOf?.(ctx.mcpReq.id);
           const reach = (on: CallSubject | null) => {
             if (on !== null) watcher?.reached(on);
           };
           let host: DocumentHost;
           let document: OpenDocument | null;
           let view: TransactionView | undefined;
-          if (staged && transactionId !== undefined) {
+          const begun = ofTransaction ? (parsed as { transactionId?: string }) : {};
+          if (transactions !== undefined && begun.transactionId !== undefined) {
+            // Dropped or applied, it needs no file open: one given is only checked to be its own.
+            document = transactions.begunOn(begun.transactionId, author);
+            host = document?.host ?? NO_DOCUMENT_HOST;
+            const refused =
+              file === undefined
+                ? undefined
+                : await mismatch(
+                    documents,
+                    file,
+                    document ?? transactions.committedTo(begun.transactionId, author),
+                    references,
+                  );
+            if (refused !== undefined) return toResult(refused);
+          } else if (staged && transactions !== undefined && transactionId !== undefined) {
             // The transaction knows its document: it is never looked for again.
             const found = await transactions.view(transactionId, author);
             if (!found.ok) return toResult(transactionOutcome(found));
@@ -565,6 +618,8 @@ function defineTool<S extends z.ZodObject>(definition: {
             transactions,
             files,
             references,
+            projects,
+            project,
             connection,
             author,
             allowed: caller?.allowed,
@@ -606,7 +661,7 @@ const ASK_ACCESS =
 const ACCESS_ENDED: HostFailure = {
   ...hostFailure("access-ended"),
   message:
-    "Your access to this project ended or changed while this call ran, so its answer is withheld. " +
+    "Your access ended or changed while this call ran, so its answer is withheld. " +
     `What it wrote before that stays. ${ASK_ACCESS}`,
 };
 
@@ -678,21 +733,28 @@ const checkFile = (file: string, references: FileReferences | undefined) =>
 async function mismatch(
   documents: OpenDocuments,
   file: string,
-  begunOn: OpenDocument,
+  begunOn: OpenDocument | string | null,
   references: FileReferences | undefined,
 ): Promise<Outcome | undefined> {
   const refused = checkFile(file, references);
   if (refused !== undefined) return fileError(refused);
+  // It ended with nothing done, or never was: the tool says it.
+  if (begunOn === null) return undefined;
   const target = await documents.resolvePath(file);
+  if (typeof begunOn === "string") {
+    // Committed: the design may be closed, or renamed, since.
+    const same = target === (await documents.resolvePath(begunOn));
+    return same ? undefined : begunElsewhere(file, begunOn);
+  }
   if (target === begunOn.path || openAt(documents, target).includes(begunOn)) return undefined;
-  return begunElsewhere(file, begunOn);
+  return begunElsewhere(file, begunOn.path);
 }
 
-function begunElsewhere(file: string, begunOn: OpenDocument): Outcome {
+function begunElsewhere(file: string, begunOn: string | null): Outcome {
   return fileError({
     reason: "file-mismatch",
     message:
-      `The transaction was begun on \`${begunOn.path ?? "another document"}\`, not on ` +
+      `The transaction was begun on \`${begunOn ?? "another document"}\`, not on ` +
       `\`${file}\`: nothing was done. A transaction is bound to the file it began on.`,
   });
 }
@@ -749,10 +811,11 @@ const FILE_ARG = z
   .optional()
   .describe(`File path (${see("workflow")}).`);
 
-const REFERENCE_ARG = z
-  .string()
-  .optional()
-  .describe(`The design's \`opendesign://…\` (${see("workflow")}).`);
+/** Required: such a host has no file to fall back to (`Projects`). */
+const REFERENCE_ARG = z.string().describe(`The design's \`opendesign://…\` (${see("workflow")}).`);
+
+const PROJECT_ARG = z.string().describe("The ID of its project, from list_files.");
+const PROJECT_FILTER = z.string().optional().describe("The ID of one: only its designs.");
 
 const TRANSACTION_ID_ARG = z
   .string()
@@ -846,7 +909,7 @@ function clientName(envelope: unknown): string | undefined {
  * A success is its output as JSON text and as structured content, then its images if it has any;
  * a failure is `{ error }` the same two ways, with `isError`.
  */
-function toResult(outcome: Outcome): CallToolResult {
+export function toResult(outcome: Outcome): CallToolResult {
   if (outcome.ok) {
     const content: CallToolResult["content"] = [
       { type: "text", text: JSON.stringify(outcome.output) },
@@ -1107,6 +1170,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
   defineTool({
     name: "add_image",
+    namedBy: "project",
     annotations: writes(false, true, true),
     needs: ["assets"],
     description:
@@ -1119,7 +1183,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     }),
     byReference: {
       description:
-        "Adds an image to the project's library. Returns `src` (`asset://<sha256>`, for an " +
+        "Adds an image to the library of `project`, for its designs alone. Returns `src` (`asset://<sha256>`, for an " +
         "`<img>` or a background `url()`), `width` and `height` in pixels, and `type`. PNG, " +
         "JPEG, WebP, AVIF or GIF; an SVG goes inline in insert_html instead. The server reads no " +
         `file: ${see("access")} says where to upload one of your machine.`,
@@ -2253,7 +2317,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       "With `topic`, that topic alone." +
       (connection.caller === undefined
         ? ""
-        : " `access`: your project and what you may do now, at any time."),
+        : " `access`: your projects and what you may do now, at any time."),
     inputSchema: z.strictObject({
       topic: z
         .enum(GUIDE_TOPIC_NAMES)
@@ -2281,10 +2345,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "staged",
     routing: "any",
     annotations: READ_ONLY,
-    description:
+    description: ({ references }) =>
       "Returns `appVersion`, `tabs`, the open files (`path`, `name`, `active`: shown), " +
-      "and `document`: `file`, else the only open file, else the one the user looks at " +
-      "(or null): `name`, `path`, `schema`, `notesExcerpt` (get_notes), " +
+      `and \`document\`: \`file\`${references ? "" : ", else the only open file, else the one the user looks at (or null)"}: ` +
+      "`name`, `path`, `schema`, `notesExcerpt` (get_notes), " +
       "`pages` with their `artboards` (place, size), " +
       "`fonts` (`installed`, `cached` or `missing`), `tokens` (types, modes), counts and " +
       "`lastSave` (`ok: false`: last changes not on disk). Long lists are cut and flagged. " +
@@ -2354,6 +2418,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
   defineTool({
     name: "open_file",
+    namedBy: "path",
     needs: ["app"],
     // The Google Fonts families the file uses are downloaded.
     annotations: writes(false, true, true),
@@ -2368,8 +2433,8 @@ export const TOOLS: readonly ToolDefinition[] = [
     }),
     byReference: {
       description:
-        "Opens a design of this project; the others stay open. Returns `path`: pass it as `file` " +
-        `to the calls about it. At most ${MAX_TABS} may be open.`,
+        "Opens a design; the others stay open. Returns `path`: pass it as `file` " +
+        `to the calls about it. At most ${MAX_TABS} of a project may be open.`,
       inputSchema: z.strictObject({
         path: z.string().describe("The `path` list_files gives: `opendesign://…`."),
       }),
@@ -2386,6 +2451,7 @@ export const TOOLS: readonly ToolDefinition[] = [
   }),
   defineTool({
     name: "create_file",
+    namedBy: "project",
     needs: ["app"],
     annotations: writes(false, false),
     description: ({ place }) =>
@@ -2404,7 +2470,7 @@ export const TOOLS: readonly ToolDefinition[] = [
       }),
     byReference: {
       description:
-        "Creates a design with one page in this project, and opens it. Never replaces one " +
+        "Creates a design with one page in `project`, and opens it. Never replaces one " +
         "(`already-exists`). Returns `path`, to pass as `file` to the calls about it, and `pageId`.",
       inputSchema: z.strictObject({
         name: z.string().optional().describe("Its name, without extension. Default: a free one."),
@@ -2428,18 +2494,23 @@ export const TOOLS: readonly ToolDefinition[] = [
   defineTool({
     name: "list_files",
     needs: ["app"],
+    namedBy: "projects",
     annotations: READ_ONLY,
     description: ({ references, place }) =>
-      (references
-        ? "Lists the designs of this project"
-        : place?.kind === "folder"
-          ? "Lists the design files of the folder served"
-          : "Lists the user's design files, as their Home shows them") +
-      ", the latest changed first: " +
-      "`path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` " +
-      "(no longer on disk). Find the one the user names with `query`, " +
-      "then open_file its `path`. `total` counts every match; `nextCursor` is " +
-      "there when more follow.",
+      references
+        ? "Lists `projects`, all those you may reach (`id`, `name`, `writes`: whether you may change it, " +
+          "`unavailable`: its designs cannot be listed now), and `files`, their designs, the latest " +
+          "changed first: `project` (its ID), `path`, `name`, `modified`, `pages` (how many; null if " +
+          "unreadable), `missing` (no longer on disk), `open`, and `active`: what the person looks at, " +
+          'their "this". It opens none. `total` counts every match; `nextCursor` is there when more follow.'
+        : (place?.kind === "folder"
+            ? "Lists the design files of the folder served"
+            : "Lists the user's design files, as their Home shows them") +
+          ", the latest changed first: " +
+          "`path`, `name`, `modified`, `pages` (how many; null if unreadable) and `missing` " +
+          "(no longer on disk). Find the one the user names with `query`, " +
+          "then open_file its `path`. `total` counts every match; `nextCursor` is " +
+          "there when more follow.",
     inputSchema: z.strictObject({
       query: z.string().optional().describe("Part of the file name, case ignored."),
       limit: z
@@ -2450,30 +2521,19 @@ export const TOOLS: readonly ToolDefinition[] = [
         .describe(`Most files returned. Default ${DEFAULT_FILES_LIMIT}.`),
       cursor: z.string().optional().describe("The `nextCursor` of the previous call."),
     }),
-    run: async ({ query, limit = DEFAULT_FILES_LIMIT, cursor }, { app }) => {
-      if (app === undefined) return fileError({ reason: "read-failed", message: NO_APP });
-      let after: FileKey | undefined;
-      if (cursor !== undefined) {
-        after = readFilesCursor(cursor);
-        if (after === undefined) {
-          return readError({
-            reason: "invalid-cursor",
-            message: "`cursor` is not a `nextCursor` list_files returned.",
-          });
-        }
+    run: async (args, { app, projects, project }) => {
+      if (args.cursor !== undefined && !isFilesCursor(args.cursor)) {
+        return readError({
+          reason: "invalid-cursor",
+          message: "`cursor` is not a `nextCursor` list_files returned.",
+        });
       }
-      const needle = query?.toLowerCase();
-      const matching = (await app.files())
-        .filter((file) => needle === undefined || file.name.toLowerCase().includes(needle))
-        .toSorted(compareFiles);
-      const from =
-        after === undefined
-          ? 0
-          : (() => {
-              const next = matching.findIndex((file) => compareFiles(file, after) > 0);
-              return next === -1 ? matching.length : next;
-            })();
-      const page = matching.slice(from, from + limit);
+      if (projects !== undefined) {
+        const found = await pageOfDesigns(projects, project, args);
+        return found === null ? hostError(ACCESS_ENDED) : { ok: true, output: found };
+      }
+      if (app === undefined) return fileError({ reason: "read-failed", message: NO_APP });
+      const { page, counts } = pageOfFiles(await app.files(), args);
       const files = page.map(({ path, name, modified, pages, missing }) => ({
         path,
         name,
@@ -2481,14 +2541,7 @@ export const TOOLS: readonly ToolDefinition[] = [
         pages,
         missing,
       }));
-      const last = page.at(-1);
-      const more = last !== undefined && from + limit < matching.length;
-      return {
-        ok: true,
-        output: more
-          ? { files, total: matching.length, nextCursor: filesCursor(last) }
-          : { files, total: matching.length },
-      };
+      return { ok: true, output: { files, ...counts } };
     },
   }),
   defineTool({
@@ -2496,11 +2549,13 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     routing: "active",
     annotations: READ_ONLY,
-    description:
+    description: ({ references }) =>
       "Returns `nodes`, what the user has selected, in order, as get_tree " +
-      'entries, and its `file`: what they call "this". Without ' +
-      "`file`, reads the tab they look at (none: `no-document-open`). `viewed: false`: nobody " +
-      "views it.",
+      'entries, and its `file`: what they call "this". ' +
+      (references
+        ? "The design they look at is `active` in list_files. "
+        : "Without `file`, reads the tab they look at (none: `no-document-open`). ") +
+      "`viewed: false`: nobody views it.",
     inputSchema: z.strictObject({}),
     run: async (_, { host, document, documents }) => {
       if (document === null && documents.list().length > 0) return hostError(ON_HOME);
@@ -2538,9 +2593,9 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     routing: "every",
     annotations: writes(false, true),
-    description:
-      "Removes the marks start_working_on_nodes set for you, in `file` or in every open " +
-      "file: call it when you are done.",
+    description: ({ references }) =>
+      "Removes the marks start_working_on_nodes set for you, in `file`" +
+      `${references ? "" : " or in every open file"}: call it when you are done.`,
     inputSchema: z.strictObject({}),
     run: async (_, { host, document, documents, author }) => {
       const hosts =
@@ -2676,6 +2731,7 @@ export const TOOLS: readonly ToolDefinition[] = [
     transaction: "live",
     // The transaction knows its document.
     routing: "none",
+    namedBy: "file",
     annotations: READ_ONLY,
     // Only one who writes begins one.
     forReaders: false,
@@ -2684,9 +2740,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       "`moved` (`from`, `to`) and `changed` (each property's value `before` and `after`), " +
       "`pages`, `tokens` and `comments` the same way, `modes` and `notes`, null when unchanged.",
     inputSchema: z.strictObject({ transactionId: id("The transaction's ID.") }),
-    run: async ({ transactionId }, { transactions, author, reached }) => {
+    run: async ({ transactionId }, { transactions, author }) => {
       if (transactions === undefined) return noTransactions();
-      reached(transactions.begunOn(transactionId, author));
       const found = await transactions.diff(transactionId, author);
       if (!found.ok) return transactionOutcome(found);
       return { ok: true, output: { diff: describeDiff(found.diff) } };
@@ -2696,7 +2751,9 @@ export const TOOLS: readonly ToolDefinition[] = [
     name: "commit_transaction",
     needs: ["document", "transactions"],
     transaction: "live",
+    // The transaction knows its document.
     routing: "none",
+    namedBy: "file",
     // It applies whatever the block holds, deletions included.
     annotations: writes(true, true),
     description:
@@ -2709,9 +2766,8 @@ export const TOOLS: readonly ToolDefinition[] = [
       forComment: FOR_COMMENT_ARG,
     }),
     run: async ({ transactionId, forComment }, context) => {
-      const { transactions, author, allowed, witness, reached } = context;
+      const { transactions, author, allowed, witness } = context;
       if (transactions === undefined) return noTransactions();
-      reached(transactions.begunOn(transactionId, author));
       const committed = await transactions.commit(
         transactionId,
         author,
@@ -2743,13 +2799,10 @@ export const TOOLS: readonly ToolDefinition[] = [
     }),
     run: async ({ transactionId }, { document, transactions, author, reached }) => {
       if (transactions === undefined) return noTransactions();
-      const on = transactionId === undefined ? null : transactions.begunOn(transactionId, author);
-      if (document !== null && on !== null && on.host !== document.host) {
-        return begunElsewhere(document.path ?? "another document", on);
-      }
       const rolled = await transactions.rollback(transactionId, author, document ?? undefined);
       if (!rolled.ok) return transactionOutcome(rolled);
-      reached(rolled.on);
+      // One named by its ID was reached already.
+      if (document === null) reached(rolled.on);
       return { ok: true, output: { transactionId: rolled.transactionId } };
     },
   }),
@@ -2937,44 +2990,7 @@ function fileOutcome(result: FileResult): Outcome {
   return isHostFailureReason(result.reason) ? hostError(result) : fileError(result);
 }
 
-/** Where a file sorts in list_files: by `modified` (newest first, missing last), then by path. */
-type FileKey = Pick<KnownFile, "modified" | "path">;
-
-function compareFiles(a: FileKey, b: FileKey): number {
-  if (a.modified !== b.modified) {
-    if (a.modified === null) return 1;
-    if (b.modified === null) return -1;
-    const order = Date.parse(b.modified) - Date.parse(a.modified);
-    if (order !== 0) return order;
-  }
-  return a.path < b.path ? -1 : a.path > b.path ? 1 : 0;
-}
-
-/**
- * The cursor after `file`: its sort key, so the next page starts after it even when files were
- * added or removed between the calls.
- */
-function filesCursor(file: FileKey): string {
-  return Buffer.from(JSON.stringify([file.modified, file.path]), "utf8").toString("base64url");
-}
-
-function readFilesCursor(cursor: string): FileKey | undefined {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
-  } catch {
-    return undefined;
-  }
-  if (!Array.isArray(parsed) || parsed.length !== 2) return undefined;
-  const [modified, path] = parsed as unknown[];
-  if (typeof path !== "string") return undefined;
-  if (modified !== null && (typeof modified !== "string" || Number.isNaN(Date.parse(modified)))) {
-    return undefined;
-  }
-  return { modified, path };
-}
-
-function fileError(failure: { reason: string; message: string }): Outcome {
+export function fileError(failure: { reason: string; message: string }): Outcome & { ok: false } {
   return { ok: false, error: { kind: "file", reason: failure.reason, message: failure.message } };
 }
 
@@ -3321,7 +3337,7 @@ export type ImageDiagnostic = (
   | { reason: "unknown-asset" }
 ) & { message: string; value: string; update?: number } & ImagePlace;
 
-function hostError(failure: { reason: string; message: string }): Outcome {
+export function hostError(failure: { reason: string; message: string }): Outcome & { ok: false } {
   return { ok: false, error: { kind: "host", reason: failure.reason, message: failure.message } };
 }
 
@@ -3580,7 +3596,7 @@ function readError(failure: { reason: string; message: string; unknownIds?: stri
 }
 
 /** `error`, with the IDs it is about when they are unknown. */
-function refusal(error: ToolError, unknownIds: string[] | undefined): Outcome {
+function refusal(error: ToolError, unknownIds: string[] | undefined): Outcome & { ok: false } {
   return unknownIds === undefined ? { ok: false, error } : { ok: false, error, unknownIds };
 }
 
@@ -3588,7 +3604,11 @@ function refusal(error: ToolError, unknownIds: string[] | undefined): Outcome {
  * The refusal of a call that a caller who may now only read could make when it could write: with a
  * `transactionId`, or for a topic of the guide on writing. The schema would refuse it as a mistake.
  */
-function formerCall(name: unknown, args: unknown, connection: Connection): Outcome | undefined {
+export function formerCall(
+  name: unknown,
+  args: unknown,
+  connection: Connection,
+): (Outcome & { ok: false }) | undefined {
   const tool = TOOLS.find((each) => each.name === name);
   if (tool === undefined || connection.writes || typeof args !== "object" || args === null) {
     return undefined;
@@ -3614,7 +3634,10 @@ function formerCall(name: unknown, args: unknown, connection: Connection): Outco
  * same: from the list of when it could, or of another host. `undefined` for a tool it has, and for a
  * name that is no tool.
  */
-function notServed(name: unknown, connection: Connection): Outcome | undefined {
+export function notServed(
+  name: unknown,
+  connection: Connection,
+): (Outcome & { ok: false }) | undefined {
   const tool = TOOLS.find((each) => each.name === name);
   if (tool === undefined || tool.servedTo(connection)) return undefined;
   const forbidden = !connection.writes && !tool.forReaders;
@@ -3637,12 +3660,26 @@ export function registerTools(
   server: McpServer,
   services: ToolServices,
   connection: Connection,
-  options: RegisterOptions = {},
+  { watcherOf, caller }: { watcherOf?: WatcherOf | undefined; caller?: VerifiedCaller | undefined },
 ): void {
-  for (const tool of TOOLS) tool.register(server, services, connection, options);
+  registerEach(server, connection, (request) => ({
+    services,
+    connection,
+    caller,
+    watcher: watcherOf?.(request),
+  }));
   server.server.use("tools/call", async (request, ctx, next) => {
     const { name, arguments: args } = request.params ?? {};
     const refused = notServed(name, connection) ?? formerCall(name, args, connection);
     return refused === undefined ? await next(request, ctx) : toResult(refused);
   });
+}
+
+/** Registers those that `connection` is served. `callOf`: what each call of them reaches. */
+export function registerEach(
+  server: McpServer,
+  connection: Connection,
+  callOf: (id: string | number) => ToolCall,
+): void {
+  for (const tool of TOOLS) tool.register(server, connection, callOf);
 }

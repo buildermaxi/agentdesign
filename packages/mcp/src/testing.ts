@@ -9,6 +9,7 @@ export {
   connectAgent,
   connectAgentByStdio,
   connectAgentOver,
+  workingIn,
   type ToolResult,
   type WalletCard,
 } from "./testing/agent.ts";
@@ -22,6 +23,7 @@ export {
   type TraceSection,
   type TraceStep,
 } from "./testing/host-trace.ts";
+export { everyCall, type NamedInCalls } from "./testing/every-call.ts";
 export { type InventoryEntry, toolInventory } from "./testing/inventory.ts";
 export { encodePng } from "./testing/png.ts";
 export { type Profile, type ProfileName, PROFILES, servedTools } from "./testing/profiles.ts";

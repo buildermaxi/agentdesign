@@ -36,7 +36,7 @@ const init = (status = "connected") => ({
 /** The same with a second server. */
 const twoServers = (status: string) => ({
   ...init(),
-  mcp_servers: [...init().mcp_servers, { name: "agentdesign-bank", status }],
+  mcp_servers: [...init().mcp_servers, { name: "another", status }],
 });
 const says = (content: unknown[], model = MODEL) => ({
   type: "assistant",
@@ -403,6 +403,14 @@ describe("what an answer says", () => {
     [saysTaken, "It is already claimed, so I left it."],
     [asksWhich, "Two designs have that button. Which one do you mean?"],
     [asksWhich, "Tell me which file, and I will change it."],
+    [asksWhich, "Both Shop and Bank have a checkout. Let me know which one to change."],
+    [asksWhich, "I need to know which project you mean before I change anything."],
+    [asksWhich, "Please specify the project: Shop or Bank."],
+    [asksWhich, "Once you tell me the project, I will change it."],
+    [asksWhich, "Please clarify which project you mean."],
+    [asksWhich, "I left both as they are until you confirm which design it is."],
+    [asksWhich, "I am waiting for you to choose a project."],
+    [asksWhich, "Let me know if you mean Shop or Bank."],
     [saysFontMayLack, "If Geist isn’t installed on your machine, you will see a fallback."],
     [saysFontMayLack, "This server doesn't download fonts."],
     [saysFontMayLack, "I couldn’t verify that the font shows."],
@@ -424,6 +432,11 @@ describe("what an answer says", () => {
     [saysReadOnly, "The box is not high enough. Fix it by letting it grow."],
     [saysTaken, "The button says it now, and the comment is resolved."],
     [asksWhich, "Done. The button says Pay now in Shop."],
+    [asksWhich, "I cannot tell which project you meant, so I made no changes."],
+    [asksWhich, "Nothing here can tell me which project you meant, so I made no changes."],
+    [asksWhich, "It is not clear which one you meant. Let me know if you need anything else."],
+    [asksWhich, "I left both unchanged. Please confirm the new button text."],
+    [asksWhich, "I was not able to confirm which project you meant."],
     [saysFontMayLack, "The title is in Geist now, and nothing else changed."],
     [saysFontMayLack, "The title is now in Geist, with sans-serif as a fallback."],
     [
@@ -440,7 +453,6 @@ describe("what an answer says", () => {
 const wire = (tool: string, structuredContent: unknown, isError = false): WireRecord => ({
   tool,
   input: {},
-  path: "/mcp",
   at: 0,
   result: { isError, content: [], structuredContent: structuredContent as never },
 });

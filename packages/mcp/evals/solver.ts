@@ -7,7 +7,7 @@ export type Described = { children: string[] };
 export type Solver = {
   /** What the user said. */
   prompt: string;
-  /** A call that has to succeed. The tool of a server other than `agentdesign` is `mcp__<server>__<tool>`. */
+  /** A call that has to succeed. */
   call(tool: string, input?: Record<string, unknown>): Promise<Output>;
   /** A call that may fail: `undefined` then. */
   tries(tool: string, input?: Record<string, unknown>): Promise<Output | undefined>;
@@ -21,9 +21,9 @@ export type Solutions = Readonly<Record<string, Solve>>;
 /** Another answer to one. `says`: a part of what its check says of it, so that it fails for what it is. */
 export type Attempt = { id: string; what: string; says?: string; solve: Solve };
 
-/** Solves with `solution` through the MCP servers of `agents`, as an agent does, and reports the same of itself. */
+/** Solves with `solution` through the MCP server of `agent`, as an agent does, and reports the same of itself. */
 export async function solveWith(
-  agents: Readonly<Record<string, Agent>>,
+  agent: Agent,
   prompt: string,
   solution: Solve,
 ): Promise<{ calls: ToolCall[]; answer: string }> {
@@ -32,14 +32,13 @@ export async function solveWith(
     tool: string,
     input: Record<string, unknown>,
   ): Promise<{ output?: Output; error?: string }> {
-    const [, server = "agentdesign", name = tool] = /^mcp__(.+?)__(.+)$/.exec(tool) ?? [];
     const failure = (error: string) => {
       calls.push({ tool, input, failed: true, error });
       return { error };
     };
     let result: ToolResult;
     try {
-      result = await agents[server]!.call(name, input);
+      result = await agent.call(tool, input);
     } catch (error) {
       // No answer, or one that is no tool's.
       return failure(String(error));

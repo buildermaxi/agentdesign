@@ -83,7 +83,7 @@ export function registerPrompts(server: McpServer, connection: Connection): void
     ) {
       throw new ProtocolError(
         ProtocolErrorCode.InvalidParams,
-        `\`${String(name)}\` changes a design, and your access to this project is to read it. List the ` +
+        `\`${String(name)}\` changes a design, and your access is to read it. List the ` +
           "prompts again for those you have.",
       );
     }

@@ -201,8 +201,17 @@ its own there.
   (`DocumentHost.during`), just before a file or an image is kept, and before the answer. What is open ends within about
   a second of a revocation. Only a write already begun goes on to its end.
 - **Projects share nothing**: documents, transactions, images, fonts, renders and browser are each project's. What a
-  caller names is looked for in the project of the URL alone, and one they may not reach answers as one that does
-  not exist. No project's folder holds another's, or the server's data.
+  caller names is looked for in one project alone, once their access to it is checked: the one the reference of an agent's call names, or that
+  of a person's URL. One they may not reach answers as one that does not exist, in the same words, and is named nowhere. No project's
+  folder holds another's, or the server's data.
+- **An agent has one address, `/mcp`, and each call says its project** (`packages/mcp/src/projects.ts`): in the reference of its
+  design, or as `project` for what makes a design or an image. The server keeps no project from one call to the next and guesses none: a call
+  that says none is refused, with what to give. The project is found before the tool runs, which then has that project's services
+  and nothing of another. Tools and instructions are those of what the agent may do in one project at least; a write in one it
+  may only read is `read-only`.
+- **To list opens nothing**: `list_files` reads the folder of a project that is not open. One that is broken or slow
+  is said `unavailable`, and holds back no other: its folder is waited for 5 s, then its files, read one at a time and again only once
+  they changed, 5 s more. A design not read by then has `pages: null`, and the next list goes on from there.
 - **No path goes in or out.** A design is `opendesign://<project>/<document>`. Any other name gets one same refusal,
   whether something is there or not. What a message leaves out goes to the log.
 - **The page's own text is given in Brotli, and nothing else is compressed**: its HTML, script and style are the same for
@@ -265,7 +274,8 @@ the app (`render-window.ts`). What is asked of the page is shared (`page.ts`), s
    transaction mode: `check` fails until the new one is in it (command below).
 2. Have the shared trace call it (`packages/mcp/src/testing/host-trace.ts`), or say in `NOT_TRACED` (`host-trace.test.ts`)
    where its host is tested.
-3. Add its refusals to `packages/server/tests/remote.test.ts`.
+3. Say what names its project on a remote server (`namedBy`), give its call in `packages/mcp/src/testing/every-call.ts`, which plays it on a project
+   it may not reach, one it may only read and none at all, and add its own refusals to `packages/server/tests/remote.test.ts`.
 4. Write its tables in [mcp.md](mcp.md) again: `UPDATE_MCP_REFERENCE=1 bun test packages/mcp/tests/reference.test.ts`, and count
    what it adds to what agents read (`UPDATE_CONTEXT=1`, below).
 

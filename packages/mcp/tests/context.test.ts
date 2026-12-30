@@ -56,13 +56,13 @@ beforeAll(async () => {
  * reading alone, so it has its own. Raise one only in a PR that says what the new text is worth.
  */
 const WRITER: ContextTotals = {
-  instructions: 3_300,
+  instructions: 3_600,
   tools: 55_600,
   defaultGuide: 34_500,
   largestTopic: 19_800,
 };
 const READER: ContextTotals = {
-  instructions: 1_850,
+  instructions: 2_000,
   tools: 20_500,
   defaultGuide: 6_500,
   largestTopic: 6_500,

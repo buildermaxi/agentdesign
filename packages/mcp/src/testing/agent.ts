@@ -157,3 +157,32 @@ export function expectSame(what: string, actual: unknown, expected: unknown): vo
   const [found, wanted] = [JSON.stringify(actual), JSON.stringify(expected)];
   if (found !== wanted) throw new Error(`${what}: expected ${wanted}, got ${found}.`);
 }
+
+/**
+ * `agent`, whose calls that say no project or no design are for `project` and for the design it last
+ * opened, made or listed: what a test of one project needs not say each time. What a call that says none
+ * gets from the server is tested with an agent of no project.
+ */
+export function workingIn(agent: Agent, project: string): Agent {
+  let last: string | undefined;
+  return {
+    ...agent,
+    async call(tool, args = {}) {
+      const inProject = ["create_file", "add_image", "list_files"].includes(tool);
+      const said = inProject
+        ? { project }
+        : tool === "get_guide" || tool === "open_file"
+          ? {}
+          : last;
+      const named = typeof said === "string" ? { file: said } : said;
+      const result = await agent.call(tool, { ...named, ...args });
+      const { path, files } = (result.structuredContent ?? {}) as {
+        path?: string;
+        files?: { path: string }[];
+      };
+      if (tool === "create_file" || tool === "open_file") last = path ?? last;
+      if (tool === "list_files") last ??= files?.[0]?.path;
+      return result;
+    },
+  };
+}

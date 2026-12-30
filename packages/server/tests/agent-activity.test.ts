@@ -132,7 +132,7 @@ test("it stays small, whatever clients send, and what it gives is always a valid
   expect(agents.some(({ name }) => name === "agent 0")).toBe(false);
   expect(calls).toHaveLength(MAX_AGENT_CALLS);
   expect(calls[0]?.failure?.message).toHaveLength(MAX_AGENT_MESSAGE_LENGTH);
-  const server = { state: "on", url: "http://127.0.0.1:1/mcp" } as const;
+  const server = { state: "on", url: "http://127.0.0.1:1/mcp", remote: false } as const;
   const report = {
     server,
     bridge: "/mcp.mjs",

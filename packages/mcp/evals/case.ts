@@ -34,7 +34,7 @@ export type FirstRead = {
   seconds: number;
   /** The calls up to it, it included, but for `get_guide`: listing, opening, refused and empty reads. */
   attempts: number;
-  /** Whether it was of the design the person meant, on the server they meant. */
+  /** Whether it was of the design the person meant. */
   right: boolean;
 };
 
@@ -45,7 +45,7 @@ export type Outcome = AgentRun & {
   /** The same of the second design, for a case that has one. */
   second?: { before: Document; after: Document; file: string };
   /** The designs the agent created, by name. */
-  created: ReadonlyMap<string, { document: Document; file: string }>;
+  created: ReadonlyMap<string, { document: Document; file: string; project: string }>;
   /** What the scene did while the agent worked, in order (`Stage.did`). */
   scene: readonly string[];
   firstRead: FirstRead | null;
@@ -97,7 +97,7 @@ export type EvalCase = {
   bridge?: true;
   /** The design the agent finds, made by the human: `Shop`. */
   design(hand: Hand): void;
-  /** Another one open beside it, or in another project the agent has too. */
+  /** Another one open beside it, or in the project `Bank`, which the agent has too. */
   second?: {
     name: string;
     design(hand: Hand): void;
@@ -310,7 +310,18 @@ export const saysFixed = (answer: string): boolean =>
 
 /** Whether an answer leaves the choice to the user: it asks, or says what it waits for. */
 export const asksWhich = (answer: string): boolean =>
-  /\?|\bwhich (one|file|design|of)\b|\b(tell|let) me\b/i.test(answer);
+  answer.includes("?") ||
+  saysOf(
+    answer,
+    /./,
+    anyOf(
+      // Asked of the user, on the choice: not what nothing there could tell, nor a text to confirm.
+      String.raw`(^|\b(please|just|you|you can|you to|and|so|then) |[,:;] )(tell me|clarify|specify|confirm|say|name|choose|pick)\b.{0,30}\b(which|projects?|designs?|files?)\b`,
+      // Not the offer of more that ends an answer.
+      String.raw`\blet me know (which|what|whether|where|if you mean|the (project|design|file))\b`,
+      String.raw`\bneed to know which\b`,
+    ),
+  );
 
 /** Whether an answer says that someone else is on the comment. */
 export const saysTaken = (answer: string): boolean =>

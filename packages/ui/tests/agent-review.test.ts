@@ -90,7 +90,7 @@ function review() {
       ...(Array.isArray(work) ? {} : work),
     };
     const report: AgentsReport = {
-      server: { state: "on", url: "http://x" },
+      server: { state: "on", url: "http://x", remote: false },
       bridge: "/b.mjs",
       client: "codex",
       agents: [],
