@@ -6,6 +6,8 @@ import { openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
 import { app, type WebContents } from "electron";
 import { chmod, readdir, readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
 import { assert, assertEqual, check, menuAction, waitFor } from "./harness.ts";
@@ -18,6 +20,8 @@ export type Shop = {
   pages(file?: string): Promise<string[]>;
   /** Another project there, with a copy of the design: its file, and the ID of the project. */
   addBank(): { project: string; file: string };
+  /** Connects an agent the server knows to a project: `claude` for the first, `codex` for the other. */
+  agent(name: string, project: string): ReturnType<typeof connectAgent>;
   /** Signs in with a new code, where the window asks for one. */
   signIn(page: WebContents): Promise<void>;
   origin: string;
@@ -28,8 +32,6 @@ export type Shop = {
   rename(page: WebContents, name: string): Promise<void>;
   /** Waits until the design on the server has a page of this name. */
   saved(name: string): Promise<unknown>;
-  /** What the proxy in front of it wants. */
-  pass: { id: string; secret: string } | null;
   /** The link of an invitation of Ann, whose code works once. */
   invite(): string;
   /** Takes back what the app was given with one. */
@@ -110,6 +112,12 @@ async function showTab(page: WebContents, name: string): Promise<void> {
   );
 }
 
+const designIn = async (file: string) => {
+  const opened = openDocument(await readFile(file, "utf8"));
+  assert(opened.ok, `${file} is no design`, opened);
+  return opened.document;
+};
+
 const pageNamed = (file: string, name: string) =>
   waitFor(`the page “${name}” in ${file}`, async () => {
     const opened = openDocument(await readFile(file, "utf8"));
@@ -173,6 +181,7 @@ export async function placesTogether(
   });
 
   const bank = shop.addBank();
+  let bankPath = "";
   await check(
     "a second project of the server opens beside them, its design of the same ID",
     async () => {
@@ -187,6 +196,7 @@ export async function placesTogether(
         return title.includes(bank.project) ? title : undefined;
       });
       assert(await running.openPath(there), "the design of the Bank did not open");
+      bankPath = there;
       assertEqual(await barOf(page), [tabNamed("Shop"), mine, tabNamed("Bank")], "the tabs");
     },
   );
@@ -211,6 +221,55 @@ export async function placesTogether(
     assertEqual(await shop.pages(), ["Of the Shop"], "the Shop's, after an undo in the Bank's");
     assertEqual(await shop.pages(file), ["Of this machine"], "the local one");
   });
+
+  await check(
+    "what agents did in each meanwhile is told in its own tab, and its own panel",
+    async () => {
+      // Each was seen as it is, and neither shows as the agents work: two designs of one ID.
+      await showTab(page, tabNamed("Shop"));
+      await running.agree();
+      await showTab(page, mine);
+      const { nodes } = await designIn(bank.file);
+      const [board] = Object.entries(nodes).find(([, { name }]) => name === "Board") ?? [];
+      assert(board !== undefined, "no board");
+      const work = async (name: string, project: string, at: string) => {
+        const there = await shop.agent(name, project);
+        const html = `<p>By ${name}</p>`;
+        const made = await there.call("insert_html", { file: at, parent: board, html });
+        await there.close();
+        assert(made.isError !== true, `what ${name} did`, made);
+      };
+      await work("claude", shop.project, path);
+      await work("codex", bank.project, bankPath);
+      const reviews = async (project: string, by: string) => {
+        await showTab(page, tabNamed(project));
+        const design = running.page;
+        // A server says which access the name goes with: `claude#6a78…`.
+        const card = await says(design, ".od-away-card", " changed 1 board");
+        assert(card.includes(`${by}#`), "who did it", card);
+        await press(design, "Review changes");
+        const said = await says(design, ".od-agents .od-away-section", `Changed by ${by}`);
+        const other = by === "claude" ? "codex" : "claude";
+        assert(!said.includes(other), "whose work is told", said);
+        const list = await says(design, ".od-agents", by);
+        assert(!list.includes(other), "the agents of the panel", list);
+        await press(design, "Back to my view");
+        assertEqual(
+          running.tabs.active?.place.at?.project,
+          project === "Shop" ? shop.project : bank.project,
+          "the place in front",
+        );
+      };
+      await reviews("Shop", "claude");
+      await reviews("Bank", "codex");
+      await showTab(page, mine);
+      assertEqual(await textOf(running.page, ".od-away"), "", "the local design");
+      menuAction("agents");
+      await waitFor("the panel to close", async () =>
+        (await textOf(running.page, ".od-agents")) === "" ? true : undefined,
+      );
+    },
+  );
 
   await check("with the server away, this machine's design and agents go on", async () => {
     await showTab(page, tabNamed("Shop"));
@@ -311,8 +370,6 @@ export async function placesTogether(
       "the last place",
     );
   });
-
-  if (shop.pass !== null) await giveAccess(page, shop, shop.pass);
 }
 
 /** Types in the fields of the dialog shown, by their names. */
@@ -335,11 +392,10 @@ const dialogGone = (page: WebContents) =>
     (await textOf(page, ".od-dialog")) === "" ? true : undefined,
   );
 
-/** No file of the app, nor its page, has a code of these links, or the secret of the proxy. */
-async function nothingTold(page: WebContents, shop: Shop, links: readonly string[]): Promise<void> {
+/** No file of the app, nor its page, has a code of these links. */
+async function nothingTold(page: WebContents, links: readonly string[]): Promise<void> {
   const codes = links.map((link) => link.slice(link.indexOf("#code=") + "#code=".length));
   const secrets = [...codes, ...codes.map((code) => code.replaceAll("-", ""))];
-  if (shop.pass !== null) secrets.push(shop.pass.secret);
   const html = (await page.executeJavaScript("document.documentElement.outerHTML")) as string;
   const folder = app.getPath("userData");
   const files = await readdir(folder, { recursive: true, withFileTypes: true });
@@ -359,32 +415,48 @@ async function nothingTold(page: WebContents, shop: Shop, links: readonly string
 async function addServer(running: RunningApp, shop: Shop): Promise<void> {
   const page = running.window.webContents;
   const link = shop.invite();
-  const { pass } = shop;
+
+  await check("another sign-in page is told, and is given neither a code nor a token", async () => {
+    const seen: string[] = [];
+    const front = createServer((req, res) => {
+      seen.push(JSON.stringify([req.url, req.headers]));
+      req.on("data", (chunk) => seen.push(String(chunk)));
+      res.writeHead(302, { location: "/login" }).end();
+    });
+    await new Promise<void>((resolve) => front.listen(0, "127.0.0.1", resolve));
+    const { port } = front.address() as AddressInfo;
+    const [, at = ""] = link.split("/projects/");
+    await openServers(page);
+    await press(page, "Add server");
+    await fill(page, { Address: `http://127.0.0.1:${port}/projects/${at}` });
+    await says(
+      page,
+      '.od-dialog [data-part="address"]',
+      "asks for a sign-in or a check of its own",
+    );
+    await press(page, "Add server");
+    await waitFor("the server to be tried", async () => (seen.length > 1 ? true : undefined));
+    await says(page, '.od-dialog [data-part="address"]', "Ask the server's owner to remove it");
+    await press(page, "Cancel");
+    await dialogGone(page);
+    front.closeAllConnections();
+    front.close();
+    const code = link.slice(link.indexOf("#code=") + "#code=".length);
+    for (const secret of [code, code.replaceAll("-", ""), "authorization"]) {
+      assert(!seen.join().includes(secret), "what it was sent", seen);
+    }
+    assertEqual(await kept("servers.json"), "", "what is kept of it");
+  });
 
   await check("a server is added with its link, which says who it is for first", async () => {
     await openServers(page);
     await press(page, "Add server");
     await fill(page, { Address: link });
-    if (pass !== null) {
-      await says(page, ".od-dialog", "Cloudflare Access is in front of this server");
-      await fill(page, { "Client ID": pass.id, "Client secret": "not-the-secret" });
-      await press(page, "Add server");
-      await says(page, ".od-dialog", "did not let this app in with them");
-      assertEqual(
-        [await kept("servers.json"), await kept("server-headers.json")],
-        ["", ""],
-        "what is kept of a refused one",
-      );
-      await fill(page, { "Client ID": pass.id, "Client secret": pass.secret });
-      await page.executeJavaScript(
-        `document.activeElement.dispatchEvent(new Event("change", { bubbles: true }))`,
-      );
-    }
     await says(page, ".od-dialog", "as Ann, to edit Shop.");
     await press(page, "Add server");
     await dialogGone(page);
     await says(page, ".od-settings-content", "Connected · Signed in as Ann");
-    await nothingTold(page, shop, [link]);
+    await nothingTold(page, [link]);
   });
 
   await check("a code used already adds nothing, and the address stays", async () => {
@@ -445,34 +517,7 @@ export async function startOnAdded(running: RunningApp, shop: Shop): Promise<voi
     assert(await running.openPath(shop.path), "the design did not open");
     await shop.rename(running.page, "With a new code");
     await shop.saved("With a new code");
-    await nothingTold(page, shop, [link]);
-  });
-}
-
-/** What `--join-headers` lent for one start is given for good. */
-async function giveAccess(
-  page: WebContents,
-  shop: Shop,
-  pass: { id: string; secret: string },
-): Promise<void> {
-  await check("the service token is tried, and kept only once it passes", async () => {
-    await openServers(page);
-    const save = async (id: string, secret: string) => {
-      await fill(page, { "Client ID": id, "Client secret": secret });
-      await press(page, "Save");
-    };
-    await press(page, `Actions on ${hostOf(shop)}`);
-    await press(page, "Cloudflare Access…");
-    await says(page, ".od-dialog", "service token");
-    await save("an-id", "not-the-secret");
-    await says(page, ".od-dialog", "did not let this app in with them");
-    assertEqual(await kept("server-headers.json"), "", "what is kept of a refused one");
-    await save(pass.id, pass.secret);
-    await dialogGone(page);
-    const file = await kept("server-headers.json");
-    assert(file.includes(shop.origin) && !file.includes(pass.secret), "what is kept", file);
-    const html = (await page.executeJavaScript("document.documentElement.outerHTML")) as string;
-    assert(!html.includes(pass.secret), "the secret is still in the page");
+    await nothingTold(page, [link]);
   });
 }
 
@@ -502,11 +547,7 @@ export async function startOnLast(running: RunningApp, shop: Shop, own: string):
       await press(page, "Remove server");
       await homeOn(running, false);
       await says(page, ".od-settings-content", "No server yet");
-      assertEqual(
-        [await kept("servers.json"), await kept("server-headers.json")],
-        ["", ""],
-        "secrets",
-      );
+      assertEqual(await kept("servers.json"), "", "what lets it in");
       assertEqual(JSON.parse(await kept("places.json")), { servers: [], last: null }, "places");
       assertEqual(
         running.tabs.list().map((tab) => tab.path),

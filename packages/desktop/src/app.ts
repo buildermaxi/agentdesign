@@ -34,7 +34,6 @@ import {
   libraryFiles,
   createInvitationClient,
   lookAtServer,
-  readHeaders,
   readRemoteAddress,
   type RemoteAddress,
   remoteAddress,
@@ -62,7 +61,6 @@ import {
   type WebContents,
   WebContentsView,
 } from "electron";
-import { readFileSync } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { TO_MAIN, TO_RENDERER } from "./channels.ts";
@@ -130,8 +128,6 @@ export type AppOptions = {
    * one elsewhere, which Home then lists first, whatever it listed last.
    */
   join?: string | null;
-  /** The file of the headers what is in front of that server wants: `--join-headers`. */
-  joinHeaders?: string | null;
   /** Keeps the tokens of the servers elsewhere: the system's keeper of secrets unless given (tests). */
   vault?: Vault;
   /**
@@ -276,12 +272,6 @@ export function fileFromArgs(args: readonly string[], cwd: string): string | nul
 export function joinFromArgs(args: readonly string[]): string | null {
   const asked = args.find((arg) => arg.startsWith("--join="));
   return asked === undefined ? null : asked.slice("--join=".length);
-}
-
-/** The file `--join-headers=<file>` names, or `null`. */
-export function joinHeadersFromArgs(args: readonly string[], cwd: string): string | null {
-  const asked = args.find((arg) => arg.startsWith("--join-headers="));
-  return asked === undefined ? null : resolve(cwd, asked.slice("--join-headers=".length));
 }
 
 const data = (name: string) => join(app.getPath("userData"), name);
@@ -682,8 +672,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return void places.tryNow(message.origin);
       case "server-remove":
         return void places.remove(message.origin);
-      case "server-access":
-        return void setAccess(message.origin, message.clientId, message.clientSecret);
       case "server-code": {
         const { type: _, ask, use, ...given } = message;
         return void answerCode(ask, use, given);
@@ -954,7 +942,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   const credentials = createCredentials({
     tokens: data("servers.json"),
-    headers: data("server-headers.json"),
+    serviceTokens: data("server-headers.json"),
     vault: options.vault ?? systemVault(),
   });
   const placesStore = createPlacesStore(data("places.json"));
@@ -964,18 +952,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** The project Home lists first, or why it is none; `null`: this machine. */
   function firstPlace(): RemoteAddress | string | null {
     if (localJoin !== null) return null;
-    if (asked !== null) return joined(asked);
+    if (asked !== null) return readRemoteAddress(asked);
     const { last } = placesStore;
     return last === null ? null : remoteAddress(last.origin, last.project);
-  }
-  function joined(address: string): RemoteAddress | string {
-    const at = readRemoteAddress(address);
-    const file = options.joinHeaders ?? null;
-    if (typeof at === "string" || file === null) return at;
-    const given = headersOf(file);
-    if (!given.ok) return given.message;
-    credentials.of(at.origin).lendHeaders(given.headers);
-    return at;
   }
 
   const chooseProjectsFolder =
@@ -1106,12 +1085,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   };
   powerMonitor.on("resume", onWake);
   window.once("closed", () => powerMonitor.off("resume", onWake));
-
-  async function setAccess(origin: string, id: string, secret: string): Promise<void> {
-    const refused = await places.servers.setAccess(origin, id, secret);
-    if (refused === undefined || window.isDestroyed()) return;
-    windowPage.channel.send({ type: "server-access", origin, refused });
-  }
 
   async function answerCode(ask: number, use: boolean, given: GivenCode): Promise<void> {
     const answer = await places.code(given, use);
@@ -1556,17 +1529,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     openPath,
     exportBundle: () => fileActions.exportBundle(),
   };
-}
-
-/** The headers in the file at `path`, or why there are none. */
-function headersOf(path: string): ReturnType<typeof readHeaders> {
-  try {
-    const read = readHeaders(readFileSync(path, "utf8"));
-    return read.ok ? read : { ok: false, message: `${path}: ${read.message}` };
-  } catch (error) {
-    const why = error instanceof Error ? error.message : String(error);
-    return { ok: false, message: `The headers of --join-headers could not be read: ${why}` };
-  }
 }
 
 const SERVER_GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/remote-access.md";

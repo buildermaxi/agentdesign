@@ -93,6 +93,7 @@ import { libraryChecks } from "./library.ts";
 import { hostTraceChecks } from "./host-trace.ts";
 import {
   leaveRemote,
+  keepServiceToken,
   leftBehind,
   prepareRemote,
   returnToRemote,
@@ -1238,17 +1239,15 @@ async function runRemote(which: string, port: number, folder: string): Promise<v
     folder,
     port,
     origin,
-    door: argument("door") ?? null,
-    headers: argument("headers") ?? null,
   };
   const left = which === "first" ? null : leftBehind(folder);
   const project = left?.project ?? prepareRemote(place);
+  // The second run is that of an app updated from 0.2.0.
+  if (which === "again") keepServiceToken(place);
   const running = await startApp({
     distDir: DIST,
     file: null,
-    ...(left !== null && which !== "again"
-      ? {}
-      : { join: `${origin}/projects/${project}`, joinHeaders: place.headers }),
+    ...(left !== null && which !== "again" ? {} : { join: `${origin}/projects/${project}` }),
     mcpPort: 0,
     vault: TEST_VAULT,
     dataDir: join(folder, "app"),

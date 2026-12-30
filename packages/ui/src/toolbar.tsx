@@ -5,6 +5,8 @@ import { AlignStartVertical } from "lucide-preact";
 import type { TargetedPointerEvent } from "preact";
 import type { ArrangeActionId } from "./arrange.ts";
 import { ActionMenu, type MenuAction } from "./action-menu.tsx";
+import type { ReviewedDesign } from "./agent-review.tsx";
+import { AwayCard } from "./away-card.tsx";
 import { Button } from "./controls.tsx";
 import type { Arrangeable, CanvasTool } from "./editor.ts";
 import { ACTION_ICONS } from "./action-icons.ts";
@@ -34,6 +36,10 @@ export type ToolbarHost = {
   run(id: BarActionId): void;
   /** Closes the message. */
   dismiss(): void;
+  /** The design, for what agents did in it since the person last saw it. */
+  readonly design: ReadonlySignal<ReviewedDesign | null>;
+  /** Opens the Agents panel; `null` where there is none. */
+  readonly openAgents: (() => void) | null;
 };
 
 type ToolItem = { id: RendererActionId; tool?: CanvasTool };
@@ -143,7 +149,10 @@ export function CanvasBars({ host }: { host: ToolbarHost }) {
   const groups = TOOLS.map((group) => group.filter(({ id }) => host.has(id)));
   return (
     <div class="od-bars">
-      <CanvasMessageArea host={host} />
+      <div class="od-canvas-message-area">
+        <AwayCard design={host.design} openPanel={host.openAgents} />
+        <CanvasMessageArea host={host} />
+      </div>
       <div class="od-bars-side">
         {host.has("undo") ? (
           <FloatingBar label="History" class="od-history" {...BAR_EVENTS}>
@@ -214,7 +223,7 @@ function CanvasMessageArea({ host }: { host: ToolbarHost }) {
   const message = host.message.value;
   return (
     // Always there: a reader hears only of what changes in a region it knows.
-    <div class="od-canvas-message-area" role="status">
+    <div class="od-canvas-message" role="status">
       {message === null ? null : (
         <MessageBox title={message.title} lines={message.lines} onClose={host.dismiss} />
       )}

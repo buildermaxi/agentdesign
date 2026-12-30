@@ -26,6 +26,13 @@ const ANN: Account = {
   expiresAt: "2027-01-27T12:00:00.000Z",
   projects: [SHOP, BANK],
 };
+/** How the server itself refuses. */
+const refusal = (message: string, data?: object) => ({
+  status: 401,
+  text: JSON.stringify({ jsonrpc: "2.0", error: { code: -32000, message, data }, id: null }),
+});
+const NOBODY = refusal("No valid credential.");
+const USED = refusal("This code was used already.", { reason: "used" });
 const DESIGN = `opendesign://${SHOP.id}/d1/card.opendesign`;
 
 function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
@@ -45,35 +52,46 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     up: start.up ?? true,
     /** What a proxy in front does with who it does not know. */
     elsewhere: false,
-    /** Until when a look at the session waits for its answer. */
+    /** What it answers then. */
+    front: { status: 302, text: "" },
+    /** Until when the next look at the session waits for its answer. */
     held: null as Promise<void> | null,
   };
   const asks: string[] = [];
   const bodies: string[] = [];
+  /** What the page sent while another page was in front: what that one has. */
+  const atFront: string[] = [];
   /** The codes the page asked about, without using them. */
   const looks: string[] = [];
   const ask: Ask = async (method, body, at) => {
+    if (server.elsewhere && body !== undefined) atFront.push(body);
     if (at === INVITATION_PATH) {
+      if (method === "GET") {
+        if (!server.up) return null;
+        return server.elsewhere ? server.front : { ...refusal("Only POST."), status: 405 };
+      }
       const { code = "" } = JSON.parse(body ?? "") as Record<string, string>;
       looks.push(code);
-      if (!server.up || server.elsewhere) return null;
+      if (!server.up) return null;
+      if (server.elsewhere) return server.front;
       if (server.codes[code] === null) {
         const { name, writes, id } = server.invites;
         const project = { id, name, writes };
         const expiresAt = "2026-12-29T14:05:00.000Z";
         return { status: 200, text: JSON.stringify({ name: "Ann", project, expiresAt }) };
       }
-      const error = { message: "This code was used already.", data: { reason: "used" } };
-      return { status: 401, text: JSON.stringify({ error }) };
+      return USED;
     }
     asks.push(method);
     const session = server.session;
     if (method === "GET" && server.held !== null) {
-      await server.held;
-      return session === null ? { status: 401, text: "" } : null;
+      const { held } = server;
+      server.held = null;
+      await held;
+      return session === null ? NOBODY : null;
     }
     if (!server.up) return null;
-    if (server.elsewhere) return { status: 302, text: "" };
+    if (server.elsewhere) return server.front;
     if (method === "DELETE") {
       server.session = null;
       return { status: 204, text: "" };
@@ -81,13 +99,12 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     if (method === "POST") {
       bodies.push(body ?? "");
       const { token = "", code, attempt } = JSON.parse(body ?? "") as Record<string, string>;
-      if (token.startsWith("od_agent")) return { status: 403, text: "" };
+      if (token.startsWith("od_agent")) return { ...refusal("This is an agent's."), status: 403 };
       if (code === undefined) server.session = server.tokens[token] ?? null;
       else {
         const former = server.codes[code];
         if (former !== null && former !== attempt) {
-          const error = { message: "This code was used already.", data: { reason: "used" } };
-          return { status: 401, text: JSON.stringify({ error }) };
+          return USED;
         }
         server.codes[code] = attempt ?? "";
         server.session = ANN;
@@ -97,15 +114,13 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
         return null;
       }
     }
-    return server.session === null
-      ? { status: 401, text: "" }
-      : { status: 200, text: JSON.stringify(server.session) };
+    return server.session === null ? NOBODY : { status: 200, text: JSON.stringify(server.session) };
   };
   const reads: string[] = [];
   const get = async (target: string) => {
     reads.push(target);
-    if (server.elsewhere) return { status: 302, text: "" };
-    if (server.session === null) return { status: 401, text: "" };
+    if (server.elsewhere) return server.front;
+    if (server.session === null) return NOBODY;
     return {
       status: 200,
       text: JSON.stringify(
@@ -133,6 +148,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
       scope: null,
       state: null,
       revision: 0,
+      current: false,
       features: [],
       pending: 0,
       drafts: [],
@@ -174,6 +190,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     asks,
     looks,
     bodies,
+    atFront,
     reads,
     links,
     went,
@@ -194,6 +211,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
 }
 
 const PAGE = `/projects/${SHOP.id}`;
+const IN_FRONT = "Another sign-in page is in front of the server";
 
 test("who opens a project signs in, then has its designs at its own addresses", async () => {
   const v = visit(PAGE);
@@ -274,8 +292,8 @@ test("a link that is good no more says so at once, and one not known is still th
   expect(used.problem()).toBe("This code was used already.");
 
   const away = visit(PAGE + LINK);
-  away.server.elsewhere = true;
   away.server.held = Promise.resolve();
+  Object.assign(away.server, { elsewhere: true, front: { status: 502, text: "Bad gateway" } });
   await settle();
   expect(away.text()).toBe("The code of your link is filled in. It signs in this browser, once.");
   expect(away.problem()).toBe("");
@@ -482,16 +500,56 @@ test("Home reads nothing more once the session ended, until someone signs in", a
   expect(v.reads.length).toBeGreaterThan(back);
 });
 
-test("a proxy that asks for its own sign-in first is said in place of the form, then the form", async () => {
+test.each([
+  ["sends elsewhere", 302, ""],
+  ["refuses in its own page", 401, "<h1>Sign in</h1>"],
+  ["checks the browser", 403, "<h1>Just a moment...</h1>"],
+])(
+  "another sign-in page that %s is said in place of the form, and has no token",
+  async (_, ...front) => {
+    const v = visit(PAGE);
+    await settle();
+    v.server.elsewhere = true;
+    v.server.front = { status: front[0], text: front[1] };
+    await v.signIn(TOKEN);
+    expect(v.atFront).toEqual([]);
+    expect(v.title()).toBe(IN_FRONT);
+    v.server.elsewhere = false;
+    v.clock.advance(AGAIN_MS);
+    await settle();
+    expect(v.title()).toBe("Sign in to design.example.com");
+  },
+);
+
+test.each([
+  ["with 200", 200],
+  ["with 503", 503],
+])("a page that answers %s in place of the server is given no token", async (_, status) => {
+  const v = visit(PAGE);
+  await settle();
+  Object.assign(v.server, { elsewhere: true, front: { status, text: "<h1>Sign in</h1>" } });
+  await v.signIn(TOKEN);
+  expect(v.atFront).toEqual([]);
+  expect(v.gate()?.textContent).toContain("does not answer");
+  v.server.elsewhere = false;
+  await v.signIn(TOKEN);
+  expect(v.gate()).toBeNull();
+});
+
+test("a link opened over the form, another sign-in page in front since, keeps its code", async () => {
   const v = visit(PAGE);
   await settle();
   v.server.elsewhere = true;
-  await v.signIn(TOKEN);
-  expect(v.title()).toBe("Sign in again");
+  v.window.location.hash = LINK;
+  await settle();
+  expect(v.atFront).toEqual([]);
+  expect(v.title()).toBe(IN_FRONT);
+  // Once it is gone, the code is asked about, and says who it is for.
   v.server.elsewhere = false;
   v.clock.advance(AGAIN_MS);
   await settle();
-  expect(v.title()).toBe("Sign in to design.example.com");
+  expect(v.looks).toEqual([CODE]);
+  expect(v.gate()?.textContent).toContain("as Ann, to edit Shop");
 });
 
 test("a project taken back leaves what is on the page to be read", async () => {
@@ -524,16 +582,16 @@ test("a server that does not answer is waited for, and a proxy's own sign-in is 
   v.server.session = null;
   v.clock.advance(AGAIN_MS);
   await settle();
-  expect(v.title()).toBe("Sign in again");
+  expect(v.title()).toBe(IN_FRONT);
   // Done in another tab, the page goes on by itself, with all that was on it.
   const open = spyOn(v.window, "open").mockImplementation(() => null as never);
-  await v.press("Sign in in another tab");
+  await v.press("Open it in another tab");
   expect(open.mock.calls[0]?.[0] as never).toBe(`${ORIGIN}/` as never);
   // One look that finds nobody is not the last.
   v.server.up = false;
   v.clock.advance(AGAIN_MS);
   await settle();
-  expect(v.title()).toBe("Sign in again");
+  expect(v.title()).toBe(IN_FRONT);
   Object.assign(v.server, { up: true, elsewhere: false, session: ANN });
   v.clock.advance(AGAIN_MS);
   await settle();
@@ -550,7 +608,7 @@ test("an older look at the session says nothing over the sign-in that came after
   expect(v.problem()).toContain("Your session ended");
   const look = Promise.withResolvers<void>();
   v.server.held = look.promise;
-  v.clock.advance(AGAIN_MS);
+  v.window.dispatchEvent(new v.window.Event("focus"));
   await settle();
   await v.signIn(TOKEN);
   expect(v.gate()).toBeNull();

@@ -32,12 +32,7 @@ const INVITATION = {
   project: ann.projects[0]!,
   expiresAt: "2026-12-29T12:05:00.000Z",
 };
-const given = (origin: string) => ({
-  origin,
-  code: "4HN80VC5RJ2D",
-  clientId: "",
-  clientSecret: "",
-});
+const given = (origin: string) => ({ origin, code: "4HN80VC5RJ2D" });
 
 /** What a link was given, and what was done with it. */
 type Link = {
@@ -240,6 +235,23 @@ test("what a place that was left still says is heard by nobody", () => {
   expect(h.places.home.account).toEqual({ name: "Ann", project: "Bank", writes: false });
 });
 
+test("another sign-in page in front of one place is said there alone", () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.inUse.add(1);
+  h.places.goTo(BANK);
+  h.links[2]!.now = reached("Bank");
+  h.links[2]!.events.onReached(reached("Bank"), false);
+  const edge = { step: "edge", since: SINCE, message: "It has a sign-in of its own." } as const;
+  h.links[1]!.remote!.onAway(edge);
+  // Of one server, and each asked for itself.
+  expect(h.places.all().map(({ state }) => state.is)).toEqual(["connecting", "away", "there"]);
+  expect(h.places.report()).toMatchObject({ here: BANK, away: null });
+  expect(h.said.filter((one) => one.includes(edge.message))).toEqual([
+    `${SHOP.project} report ${edge.message}`,
+  ]);
+});
+
 test("how one place is says nothing of the others", () => {
   const h = harness();
   h.places.goTo(SHOP);
@@ -376,7 +388,7 @@ test("removing a server takes Home back first, or keeps it all", async () => {
   expect(h.places.report().here).toBeNull();
 });
 
-test("what the person changes for a server is tried by every place on it", async () => {
+test("a server the person asks for is tried by every place on it", async () => {
   const h = harness();
   for (const [index, place] of [SHOP, BANK, DEPOT].entries()) {
     h.places.goTo(place);
@@ -385,8 +397,6 @@ test("what the person changes for a server is tried by every place on it", async
   const tried = () => h.links.map((link) => link.tried);
   await h.places.tryNow(HOME);
   expect(tried()).toEqual([0, 1, 1, 0]);
-  expect(await h.places.servers.setAccess(HOME, "id", "s3cret")).toBeNull();
-  expect(tried()).toEqual([0, 2, 2, 0]);
   h.places.wake();
   expect(h.links.map(({ woken }) => woken)).toEqual([0, 1, 1, 1]);
 });

@@ -75,7 +75,6 @@ import { type AgentClient, isAgentClient, isName as isAgentName } from "./agent-
 import {
   type CodeAnswer,
   type GivenCode,
-  isAccessText,
   isServerOrigin,
   type PlacesReport,
   type PlaceText,
@@ -219,8 +218,6 @@ export type MainMessage =
   | { type: "account"; account: SignedInAs | null }
   /** What Home lists, and the servers it may list the designs of: sent when any of it changes. */
   | { type: "places"; report: PlacesReport }
-  /** Answers a `server-access`: why it is not kept, or `null` once it is. */
-  | { type: "server-access"; origin: string; refused: string | null }
   /** Answers the `server-code` of the same `ask`. */
   | { type: "server-code"; ask: number; answer: CodeAnswer }
   /** Answers a `place-copy`: whether the text is in the clipboard. */
@@ -381,11 +378,6 @@ export type RendererMessage =
   /** Forget the server, and all that is kept for it. */
   | { type: "server-remove"; origin: string }
   /**
-   * What to show the Cloudflare Access in front of the server; two empty texts forget it. It goes no
-   * further than the main process and the server, and never comes back. Answered by `server-access`.
-   */
-  | { type: "server-access"; origin: string; clientId: string; clientSecret: string }
-  /**
    * What a one-time code is for, or with `use`, sign in with it and keep the server. It goes no
    * further than the main process and that server, and never comes back: `ask` says which one a
    * `server-code` answers.
@@ -490,15 +482,6 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       const report = readPlacesReport(fields.report);
       if (report === undefined) return invalid("places: `report` is not a report of places.");
       return valid({ type: "places", report });
-    }
-    case "server-access": {
-      const shape = exactKeys(fields, ["type", "origin", "refused"]);
-      if (shape !== undefined) return shape;
-      const { origin, refused } = fields;
-      if (!isServerOrigin(origin) || !isTextOrNull(refused)) {
-        return invalid("server-access: not a server and why it is refused.");
-      }
-      return valid({ type: "server-access", origin, refused });
     }
     case "server-code": {
       const shape = exactKeys(fields, ["type", "ask", "answer"]);
@@ -952,19 +935,8 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       if (!isServerOrigin(fields.origin)) return invalid(`${fields.type}: not a server.`);
       return valid({ type: fields.type, origin: fields.origin });
     }
-    case "server-access": {
-      const shape = exactKeys(fields, ["type", "origin", "clientId", "clientSecret"]);
-      if (shape !== undefined) return shape;
-      const { origin, clientId, clientSecret } = fields;
-      // Nothing of it is said: it is a secret.
-      if (!isServerOrigin(origin) || !isAccessText(clientId) || !isAccessText(clientSecret)) {
-        return invalid("server-access: not a server, a client ID and a client secret.");
-      }
-      return valid({ type: "server-access", origin, clientId, clientSecret });
-    }
     case "server-code": {
-      const keys = ["type", "ask", "use", "origin", "code", "clientId", "clientSecret"];
-      const shape = exactKeys(fields, keys);
+      const shape = exactKeys(fields, ["type", "ask", "use", "origin", "code"]);
       if (shape !== undefined) return shape;
       const { ask, use } = fields;
       const given = readGivenCode(fields);

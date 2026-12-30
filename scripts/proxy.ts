@@ -1,34 +1,58 @@
 // The proxy in front of a remote server, for the tests: `packages/server/tests` and `smoke.ts`.
 
-import { createServer, type IncomingMessage, request, type Server } from "node:http";
+import {
+  createServer,
+  type IncomingHttpHeaders,
+  type IncomingMessage,
+  request,
+  type Server,
+} from "node:http";
 import { type AddressInfo, connect as connectSocket } from "node:net";
 
+/** What each supported route adds to a request: where it is from, and for a tailnet, whose device it is. */
+const ROUTES = {
+  tailscale: {
+    "x-forwarded-for": "100.64.0.9",
+    "x-forwarded-proto": "https",
+    "tailscale-user-login": "someone@example.com",
+    "tailscale-user-name": "Someone",
+  },
+  cloudflare: {
+    "x-forwarded-for": "203.0.113.9",
+    "x-forwarded-proto": "https",
+    "cf-connecting-ip": "203.0.113.9",
+    "cf-ray": "8f0",
+  },
+};
+
 /**
- * What `tailscale serve`, Cloudflare and nginx do: every request comes from this machine, with the
- * `Host` as it was asked and headers that say where it is from. With a `door`, what Cloudflare
- * Access does besides: whoever has neither its headers nor its cookie is sent to sign in elsewhere.
+ * What Tailscale Serve and Cloudflare Tunnel do: every request comes from this machine, with the
+ * `Host` as it was asked and headers of the route. None of them gives a right.
  */
-export async function startProxy(door?: {
-  headers: Readonly<Record<string, string>>;
-  cookie: string;
-}): Promise<{
+export async function startProxy(route: keyof typeof ROUTES = "tailscale"): Promise<{
   url: string;
   to(port: number): void;
   /** Cuts the connections of the views, as a network does. */
   cut(): number;
+  /**
+   * Puts another sign-in page in front, as if someone added one: who has not its `cookie` is sent
+   * elsewhere. `null` takes it away.
+   */
+  guard(cookie: string | null): void;
+  /** What was sent to that page: the headers of each request. */
+  readonly guardSaw: readonly IncomingHttpHeaders[];
   close(): Promise<void>;
 }> {
   let target = 0;
-  const added = {
-    "x-forwarded-for": "203.0.113.9",
-    "x-forwarded-proto": "https",
-    ...(door === undefined ? {} : { "cf-ray": "8f0", "cf-connecting-ip": "203.0.113.9" }),
-  };
+  let door: string | null = null;
+  const guardSaw: IncomingHttpHeaders[] = [];
+  const added = ROUTES[route];
   const links = new Set<{ destroy(): unknown }>();
-  const passes = ({ headers }: IncomingMessage) =>
-    door === undefined ||
-    headers.cookie?.split("; ").includes(door.cookie) === true ||
-    Object.entries(door.headers).every(([name, value]) => headers[name] === value);
+  const passes = ({ headers }: IncomingMessage) => {
+    if (door === null || headers.cookie?.split("; ").includes(door) === true) return true;
+    guardSaw.push(headers);
+    return false;
+  };
   const server: Server = createServer((req, res) => {
     if (!passes(req)) {
       req.resume();
@@ -78,6 +102,8 @@ export async function startProxy(door?: {
       for (const link of links) link.destroy();
       return size;
     },
+    guard: (cookie) => void (door = cookie),
+    guardSaw,
     async close() {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));

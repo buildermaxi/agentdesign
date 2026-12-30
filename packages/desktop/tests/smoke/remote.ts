@@ -1,14 +1,13 @@
 // The app on a project of a server of another machine (#270): the built `serve.mjs --remote` at the
-// address of a proxy of `scripts/smoke.ts` that asks who comes first, reached by the window and by a page of it in Chromium, one
+// address of a proxy of `scripts/smoke.ts`, reached by the window and by a page of it in Chromium, one
 // person at both. Two runs of Electron, as a person who leaves and returns: in the first both views
 // close and an agent goes on; the second starts before the server does and finds what the agent left.
 
 import { commentsInOrder, openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
-import { readHeaders } from "@opendesign/server";
 import { app, Menu, powerMonitor, BrowserWindow, type WebContents } from "electron";
 import { spawn, spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppOptions } from "../../src/app.ts";
@@ -37,9 +36,6 @@ export type RemotePlace = {
   port: number;
   /** What it is reached at: a proxy's address, or its own. */
   origin: string;
-  /** What the proxy asks for before anything: the cookie of its sign-in, or the headers of a file. */
-  door: string | null;
-  headers: string | null;
 };
 
 const hostOf = ({ origin }: RemotePlace) => new URL(origin).host;
@@ -52,6 +48,14 @@ export const TEST_VAULT: NonNullable<AppOptions["vault"]> = {
   encryptString: (text) => Buffer.from([...text].toReversed().join("")),
   decryptString: (bytes) => [...bytes.toString()].toReversed().join(""),
 };
+
+const serviceTokensIn = (folder: string) => join(folder, "app", "server-headers.json");
+/** Writes what the app of 0.2.0 kept of a service token of Cloudflare Access for this server. */
+export function keepServiceToken({ folder, origin }: RemotePlace): void {
+  const headers = "cf-access-client-id: an-id.access\ncf-access-client-secret: a-secret";
+  const kept = { [origin]: TEST_VAULT.encryptString(headers).toString("base64") };
+  writeFileSync(serviceTokensIn(folder), JSON.stringify(kept), { mode: 0o600 });
+}
 
 /** `agentdesign access`, in a process of its own: what it says. */
 export function access(
@@ -125,21 +129,13 @@ export function prepareRemote(place: RemotePlace): string {
   return project;
 }
 
-const agentOf = (place: RemotePlace, project: string) =>
-  connectAgent(`${place.origin}/projects/${project}/mcp`, "claude", {
-    ...headersOf(place),
-    authorization: `Bearer ${tokenOf(place, "claude").token}`,
+const agentOf = (place: RemotePlace, project: string, name = "claude") =>
+  connectAgent(`${place.origin}/projects/${project}/mcp`, name, {
+    authorization: `Bearer ${tokenOf(place, name).token}`,
   });
 
-function headersOf({ headers }: RemotePlace): Record<string, string> {
-  if (headers === null) return {};
-  const read = readHeaders(readFileSync(headers, "utf8"));
-  assert(read.ok, "the headers of the proxy", read);
-  return read.headers;
-}
-
 /** A page of Chromium on the server, with a cookie jar that outlives the window. */
-async function openPage(running: RunningApp, { origin, door }: RemotePlace) {
+async function openPage(running: RunningApp) {
   const [width, height] = running.window.getContentSize() as [number, number];
   const other = new BrowserWindow({
     show: false,
@@ -147,10 +143,6 @@ async function openPage(running: RunningApp, { origin, door }: RemotePlace) {
     height,
     webPreferences: { offscreen: true, sandbox: true, partition: "persist:remote-page" },
   });
-  const [name = "", value] = door?.split("=") ?? [];
-  if (value !== undefined) {
-    await other.webContents.session.cookies.set({ url: origin, name, value });
-  }
   const problems: string[] = [];
   other.webContents.on("console-message", ({ level, message }) => {
     if (level === "error" || level === "warning") problems.push(message);
@@ -296,7 +288,7 @@ export async function leaveRemote(
   const { token, id: personalId } = tokenOf(place, "Ann");
   let path = "";
   let board = "";
-  const web = await openPage(running, place);
+  const web = await openPage(running);
   const { page } = web;
 
   await check("the window asks who signs in, and has the project of the server alone", async () => {
@@ -446,6 +438,11 @@ export async function returnToRemote(
     },
   );
 
+  await check("the service token 0.2.0 kept is off the disk, and the access is not", async () => {
+    assert(!existsSync(serviceTokensIn(folder)), "the service token is still there");
+    assert(existsSync(join(folder, "app", "servers.json")), "the access is gone");
+  });
+
   await check("both views return to what the agent left, signed in as they were", async () => {
     server = await startRemote(place);
     await waitFor(
@@ -455,7 +452,7 @@ export async function returnToRemote(
     );
     assertEqual(await gateOf(running.window.webContents), null, "the sign-in");
     assert(await running.openPath(path), "the design did not open");
-    const web = await openPage(running, place);
+    const web = await openPage(running);
     const { page } = web;
     await page.loadURL(`${place.origin}/projects/${project}#${encodeURIComponent(path)}`);
     const saved = await designOf(folder);
@@ -561,8 +558,6 @@ export async function returnToRemote(
 }
 
 function shopFor(place: RemotePlace, { project, path }: Pick<Left, "project" | "path">): Shop {
-  const headers = headersOf(place);
-  const [id, secret] = [headers["cf-access-client-id"], headers["cf-access-client-secret"]];
   return {
     origin: place.origin,
     project,
@@ -582,10 +577,12 @@ function shopFor(place: RemotePlace, { project, path }: Pick<Left, "project" | "
       const bank = /\(([0-9a-f]{16})\)/.exec(said)?.[1];
       assert(bank !== undefined, "no project was added", said);
       access(place, "grant", "Ann", "Bank", "write");
+      access(place, "agent", "add", "codex");
+      access(place, "grant", "codex", "Bank", "write");
       return { project: bank, file: join(folder, "card.opendesign") };
     },
+    agent: (name, id) => agentOf(place, id, name),
     signIn: (page) => signIn(page, hostOf(place), invite(place)),
-    pass: id === undefined || secret === undefined ? null : { id, secret },
     invite: () => invite(place),
     endAccess() {
       // One that ended already is not ended again.

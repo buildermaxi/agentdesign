@@ -160,7 +160,6 @@ export function createPlaces(options: PlacesOptions): Places {
     credentials,
     look: options.look,
     onChange,
-    onAccess: tryPlaces,
   });
   const invitations = createInvitations({
     credentials,
@@ -265,12 +264,10 @@ export function createPlaces(options: PlacesOptions): Places {
 
     function elsewhere(address: RemoteAddress | string): RemoteLink {
       const origin = typeof address === "string" ? "" : address.origin;
-      const { headers, tokens } = credentials.of(origin);
       return options.remote({
         address,
-        headers,
-        tokens,
-        enter: (code) => invitations.use({ origin, code, clientId: "", clientSecret: "" }),
+        tokens: credentials.of(origin),
+        enter: (code) => invitations.use({ origin, code }),
         ask: heard((asked) => {
           if (asked !== null) state = { is: "asks", ...asked };
           else if (state.is === "asks") state = { is: "connecting" };
@@ -395,7 +392,7 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     async signOut(origin) {
       if (!(await leaveServer(origin))) return;
-      if (!credentials.of(origin).tokens.forget()) {
+      if (!credentials.of(origin).forget()) {
         options.say(`Your access to ${hostOf(origin)} is still on the disk. ${CANNOT_WRITE}`);
       }
       await servers.tryNow(origin);

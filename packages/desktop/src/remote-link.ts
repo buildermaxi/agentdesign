@@ -11,7 +11,6 @@ import {
   type HostIdentity,
   incompatibility,
   type NotThere,
-  type RemoteAccess,
   type RemoteAddress,
   type RemoteClient,
 } from "@opendesign/server";
@@ -25,8 +24,6 @@ import type { Reached, ServerLink } from "./server-link.ts";
 export type RemoteLinkOptions = {
   /** Why it cannot be one, when it cannot. */
   address: RemoteAddress | string;
-  /** Sent with each request, for what is in front of the server. */
-  headers: RemoteAccess["headers"];
   tokens: TokenStore;
   /** Signs in with a one-time code: what it gives is then in `tokens`. */
   enter(code: string): Promise<CodeAnswer>;
@@ -95,7 +92,7 @@ async function look(server: RemoteClient): Promise<Found> {
 }
 
 export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
-  const { address, headers, tokens, retryMs = RETRY_MS } = options;
+  const { address, tokens, retryMs = RETRY_MS } = options;
   let token: string | null = null;
   /** Whose designs are open from here, once one signed in: what their pages hold is theirs. */
   let person: string | null = null;
@@ -116,9 +113,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
 
   const origin = typeof address === "string" ? "" : address.origin;
   const connect = (): RemoteClient | null =>
-    typeof address === "string"
-      ? null
-      : createRemoteClient(address, { token: () => token, headers });
+    typeof address === "string" ? null : createRemoteClient(address, () => token);
   let client = connect();
 
   function say(step: AwayStep, message: string): void {
@@ -203,7 +198,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       const { reason, reached, message } = found;
       if (reason === "nothing") {
         say(reached === true ? "server" : "network", `${message} It is asked again.`);
-      } else if (reason === "elsewhere") say("edge", `${message} ${BEHIND}`);
+      } else if (reason === "elsewhere") say("edge", message);
       else say("server", message);
     }
     again(Math.min(retryMs * 2 ** failures, MAX_RETRY_MS));
@@ -227,9 +222,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       failures = 0;
       return again(0);
     }
-    if (answer.is === "refused") {
-      ask(answer.of === "access" ? `${answer.message} ${BEHIND}` : answer.message);
-    }
+    if (answer.is === "refused") ask(answer.message);
     if (token !== null) again(retryMs);
   }
 
@@ -286,9 +279,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
             "can give you another.",
         );
       }
-      if (found.is === "refused") {
-        return refuse(found.reason === "elsewhere" ? `${found.message} ${BEHIND}` : found.message);
-      }
+      if (found.is === "refused") return refuse(found.message);
       const why = whyNot(found);
       if (why !== null) return refuse(why);
       tokens.keep(typed);
@@ -322,6 +313,3 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     drop: () => void (now = null),
   };
 }
-
-/** What to do about what is in front of the server. */
-const BEHIND = "Behind Cloudflare Access, give this app a service token: Settings, Servers.";

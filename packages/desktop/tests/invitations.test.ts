@@ -23,22 +23,13 @@ const invitation = {
 const good: Accepted = { ok: true, token: "od_new", account: ann };
 type Reason = Extract<Accepted, { ok: false }>["reason"];
 const not = (reason: Reason): Accepted => ({ ok: false, reason, message: `It said ${reason}.` });
-const pass = { clientId: "id", clientSecret: "s3cret" };
-const PASS = { "cf-access-client-id": "id", "cf-access-client-secret": "s3cret" };
-const given = (more: object = {}) => ({
-  origin: HOME,
-  code: CODE,
-  clientId: "",
-  clientSecret: "",
-  ...more,
-});
+const GIVEN = { origin: HOME, code: CODE };
 
 function harness(tokens: Record<string, string> = {}) {
   const fake = fakeCredentials(tokens);
   const h = Object.assign(fake, {
     /** The clients made: each is another device for the server. */
     made: [] as string[],
-    sent: [] as object[],
     listed: new Set<string>(),
     full: null as string | null,
     entered: [] as string[],
@@ -46,17 +37,11 @@ function harness(tokens: Record<string, string> = {}) {
   });
   const all = createInvitations({
     credentials: fake.credentials,
-    client({ origin, code }, headers) {
+    client({ origin, code }) {
       h.made.push(`${origin} ${code}`);
       return {
-        async look() {
-          h.sent.push(headers!());
-          return { ok: true, invitation };
-        },
-        async accept() {
-          h.sent.push(headers!());
-          return h.accept();
-        },
+        look: async () => ({ ok: true, invitation }),
+        accept: () => h.accept(),
       };
     },
     isListed: (origin) => h.listed.has(origin),
@@ -66,26 +51,22 @@ function harness(tokens: Record<string, string> = {}) {
   return Object.assign(h, { all });
 }
 
-test("a code is looked at, then used once: what it gives is kept, with what let it through", async () => {
+test("a code is looked at, then used once: what it gives is kept", async () => {
   const h = harness();
-  expect(await h.all.look(given(pass))).toEqual({ is: "good", invitation });
-  expect([h.tokens, h.headers, h.entered]).toEqual([{}, {}, []]);
-  expect(await h.all.use(given(pass))).toEqual({ is: "in" });
-  expect(h.sent).toEqual([PASS, PASS]);
-  expect([h.tokens, h.headers]).toEqual([{ [HOME]: "od_new" }, { [HOME]: PASS }]);
+  expect(await h.all.look(GIVEN)).toEqual({ is: "good", invitation });
+  expect([h.tokens, h.entered]).toEqual([{}, []]);
+  expect(await h.all.use(GIVEN)).toEqual({ is: "in" });
+  expect(h.tokens).toEqual({ [HOME]: "od_new" });
   expect(h.entered).toEqual([`Ann on ${HOME}`]);
   expect(h.made).toHaveLength(1);
 });
 
-test("signing in again sends what is kept for the server, and leaves it", async () => {
+test("signing in again on a server of the list needs no room for another", async () => {
   const h = harness({ [HOME]: "od_old" });
-  h.headers[HOME] = PASS;
   h.listed.add(HOME);
-  // No room is needed for one that is there.
   h.full = "Remove one first.";
-  expect(await h.all.use(given())).toEqual({ is: "in" });
-  expect(h.sent).toEqual([PASS]);
-  expect([h.tokens, h.headers]).toEqual([{ [HOME]: "od_new" }, { [HOME]: PASS }]);
+  expect(await h.all.use(GIVEN)).toEqual({ is: "in" });
+  expect(h.tokens).toEqual({ [HOME]: "od_new" });
 });
 
 const refused = (of: string, message: string) => ({
@@ -100,36 +81,33 @@ test("each refusal is of what the person can correct, and nothing is kept of it"
   for (const reason of ["used", "expired", "nothing", "elsewhere", "other"] as const) {
     h.accept = async () => not(reason);
     // oxlint-disable-next-line no-await-in-loop -- one after the other
-    answers.push(await h.all.use(given()));
+    answers.push(await h.all.use(GIVEN));
   }
-  h.accept = async () => not("elsewhere");
-  answers.push(await h.all.use(given(pass)));
-  answers.push(await h.all.use(given({ clientId: "id" })));
+  answers.push(await h.all.use({ ...GIVEN, origin: "https://[" }));
   h.full = "Remove one first.";
-  answers.push(await h.all.use(given()));
+  answers.push(await h.all.use(GIVEN));
   expect(answers as unknown[]).toEqual([
     refused("code", "It said used."),
     refused("code", "It said expired."),
     refused("address", "Try again with the same code"),
-    refused("access", "service token"),
+    refused("address", "It said elsewhere."),
     refused("address", "It said other."),
-    refused("access", "did not let this app in with them"),
-    refused("access", ""),
+    refused("address", "not the address of a server"),
     refused("address", "Remove one first."),
   ]);
-  expect([h.tokens, h.headers, h.entered]).toEqual([{ [HOME]: "od_old" }, {}, []]);
-  expect(JSON.stringify(answers)).not.toMatch(/4HN8|s3cret/);
+  expect([h.tokens, h.entered]).toEqual([{ [HOME]: "od_old" }, []]);
+  expect(JSON.stringify(answers)).not.toMatch(/4HN8/);
 });
 
 test("a code whose answer was lost is sent again by the same device", async () => {
   const h = harness();
   h.accept = async () => not("nothing");
-  await h.all.use(given());
+  await h.all.use(GIVEN);
   h.accept = async () => good;
-  expect(await h.all.use(given())).toEqual({ is: "in" });
+  expect(await h.all.use(GIVEN)).toEqual({ is: "in" });
   expect(h.made).toHaveLength(1);
   // Used, it is held no longer.
-  await h.all.look(given());
+  await h.all.look(GIVEN);
   expect(h.made).toHaveLength(2);
 });
 
@@ -140,6 +118,6 @@ test("a server removed while it answers does not come back", async () => {
     h.listed.clear();
     return good;
   };
-  expect(await h.all.use(given())).toMatchObject({ is: "refused", of: "address" });
+  expect(await h.all.use(GIVEN)).toMatchObject({ is: "refused", of: "address" });
   expect([h.tokens, h.entered]).toEqual([{}, []]);
 });

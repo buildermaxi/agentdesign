@@ -110,12 +110,7 @@ export function ServerAway(props: {
   const waits = step === "network" && here !== null;
   const machine = thisMachine(props.platform);
   // The one that may help is first; an address that is no server's has none, but to leave it.
-  const repair =
-    here === null
-      ? null
-      : step === "edge"
-        ? { label: "Give it a service token", run: go.settings }
-        : { label: "Try now", run: () => go.look(here.origin) };
+  const repair = here === null ? null : { label: "Try now", run: () => go.look(here.origin) };
   return (
     <section class="od-home-away" role="status" aria-label="The server cannot be used">
       <span class="od-place-icon">
@@ -125,7 +120,7 @@ export function ServerAway(props: {
         {waits
           ? "The server does not answer"
           : step === "edge"
-            ? "The server is behind a sign-in of its own"
+            ? "Another sign-in page is in front of the server"
             : "The server cannot be used"}
       </h2>
       <p>

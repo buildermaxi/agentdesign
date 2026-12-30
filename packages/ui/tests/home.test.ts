@@ -878,15 +878,14 @@ describe("the place of the window", () => {
       report: placesOf({
         here: "5a0b",
         servers: [SHOP],
-        away: { step: "edge", since, message: "What protects it did not let this app in." },
+        away: { step: "edge", since, message: "Something asks for its own sign-in." },
       }),
     });
     await settle();
-    expect(text()).toContain("did not let this app in");
-    expect(h.button("Try now")).toBeUndefined();
-    const settings = h.sent.length;
-    await h.click(h.button("Give it a service token")!);
-    expect(h.sent.length).toBeGreaterThan(settings);
+    expect(text()).toContain("Another sign-in page is in front of the server");
+    expect(text()).toContain("Something asks for its own sign-in.");
+    await h.click(h.button("Try now")!);
+    expect(h.sentOf("server-look")).toHaveLength(2);
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await h.report();
     expect(h.cards()).toHaveLength(4);

@@ -341,9 +341,9 @@ describe("Show change", () => {
     await r.press("Show change", here);
     expect(r.selected()).toEqual(["Card"]);
     expect(r.button("Show change", here!)).toBeUndefined();
-    await r.press("Back to your view", here);
+    await r.press("Back to my view", here);
     expect(r.selected()).toEqual(["D"]);
-    expect(r.button("Back to your view")).toBeUndefined();
+    expect(r.button("Back to my view")).toBeUndefined();
     // Nothing was written: it is a look.
     expect(r.ask({ kind: "undo" }).ok).toBe(true);
   });
@@ -358,7 +358,7 @@ describe("Show change", () => {
     expect(r.selected()).toEqual(["D"]);
     await r.press("Show change", there);
     expect(r.selected()).toEqual(["Far"]);
-    await r.press("Back to your view", there);
+    await r.press("Back to my view", there);
     expect(r.selected()).toEqual(["D"]);
   });
 
@@ -368,8 +368,8 @@ describe("Show change", () => {
     const show = r.button("Show change");
     expect(show.getAttribute("aria-label")).toBe("Show change: “Wider?”, A");
     await r.press("Show change");
-    expect(r.focused()).toBe(r.button("Back to your view"));
-    await r.press("Back to your view");
+    expect(r.focused()).toBe(r.button("Back to my view"));
+    await r.press("Back to my view");
     expect(r.focused()).toBe(r.button("Show change"));
   });
 
@@ -380,12 +380,12 @@ describe("Show change", () => {
     await r.tell({ requests: [r.request()] });
     await r.press("Show change");
     expect(r.selected()).toEqual(["A"]);
-    await r.press("Back to your view");
+    await r.press("Back to my view");
     r.run("setNodeProps", { nodeIds: [r.ids.A], locked: true });
     await r.tell({ requests: [r.request()] });
     await r.press("Show change");
     expect(r.selected()).toEqual([]);
-    expect(r.button("Back to your view")).toBeUndefined();
+    expect(r.button("Back to my view")).toBeUndefined();
     expect(r.container.textContent).toContain("it cannot be shown");
   });
 
@@ -395,13 +395,13 @@ describe("Show change", () => {
     await r.tell({ requests: [r.request()] });
     await r.press("Show change");
     await r.tell({ requests: [] });
-    await r.press("Back to your view");
+    await r.press("Back to my view");
     expect(r.selected()).toEqual(["D"]);
     await r.tell({ requests: [r.request()] });
     await r.press("Show change");
     r.load();
     await r.tell({ requests: [] });
-    expect(r.button("Back to your view")).toBeUndefined();
+    expect(r.button("Back to my view")).toBeUndefined();
   });
 });
 
@@ -412,7 +412,7 @@ describe("work that comes in", () => {
     await r.tell({ requests: [r.request({ board: r.far, calls: [] }), mine] });
     await r.press("Show change", r.groups()[1]);
     const back = r.focused();
-    expect(back.textContent).toBe("Back to your view");
+    expect(back.textContent).toBe("Back to my view");
     const newer = Array.from({ length: 6 }, (_, i) =>
       r.request({ key: { kind: "change", revision: 10 + i }, calls: [] }),
     );
@@ -420,13 +420,13 @@ describe("work that comes in", () => {
     expect(back.isConnected).toBe(true);
     expect(r.focused()).toBe(back);
     // Pressed, it is the same button, and its line stays under the keys.
-    await r.press("Back to your view");
+    await r.press("Back to my view");
     expect(r.focused()).toBe(back);
     expect(back.textContent).toBe("Show change");
     await r.press("Show change", back.closest("li")!);
     // The server forgot the request: another button has the way back, and the keys.
     await r.tell({ requests: newer });
-    expect(r.focused().textContent).toBe("Back to your view");
+    expect(r.focused().textContent).toBe("Back to my view");
   });
 
   test("moves neither the page, the camera, the selection nor the focus", async () => {

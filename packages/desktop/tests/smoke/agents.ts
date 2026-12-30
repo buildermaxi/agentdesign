@@ -340,7 +340,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
           .find((group) => group.getAttribute("aria-label") === "smoke-http, Reviewed")
           .querySelector(".od-review-actions button").focus()`);
         for (const [asked, shown, next] of [
-          ["the change", true, "Back to your view"],
+          ["the change", true, "Back to my view"],
           ["the view before", false, "Show change"],
         ] as const) {
           // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -371,6 +371,86 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
         );
         const said = `document.querySelector('.od-review > [role="status"]').textContent`;
         assertEqual(await page.executeJavaScript(said), "", "what is said as the panel opens");
+      },
+    );
+
+    await check(
+      "what an agent did in a tab behind is said once it is back, and gone through in the panel",
+      async () => {
+        await clickItem(running);
+        await panelGone(running);
+        // What the checks before did behind this tab is a summary of its own, which this one would go on from.
+        tabs.activate(tabs.at(first)?.id ?? null);
+        const behind = running.page;
+        const dismiss = () =>
+          behind.executeJavaScript(
+            `document.querySelector('.od-away button[aria-label="Dismiss"]')?.click()`,
+          );
+        const becomes = (what: string, script: string) =>
+          waitFor(what, async () => ((await behind.executeJavaScript(script)) ? true : undefined));
+        await becomes(
+          "the summary of the checks before",
+          `document.querySelector(".od-away") !== null`,
+        );
+        await dismiss();
+        await becomes("it to go", `document.querySelector(".od-away") === null`);
+        tabs.activate(tabs.at(second)?.id ?? null);
+        // A page hears that it is behind a moment after: until then, it shows what comes.
+        await becomes("the page to be behind", `document.visibilityState === "hidden"`);
+        const { pageId } = output<{ pageId: string }>(
+          await http.call("create_page", { name: "Behind", file: first }),
+        );
+        const { nodeId } = output<{ nodeId: string }>(
+          await http.call("create_artboard", {
+            pageId,
+            name: "Behind",
+            width: 100,
+            height: 100,
+            file: first,
+          }),
+        );
+        tabs.activate(tabs.at(first)?.id ?? null);
+        const page = running.page;
+        const read = (selector: string) =>
+          page.executeJavaScript(
+            `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`,
+          ) as Promise<string | null>;
+        const says = (selector: string, words: string) =>
+          waitFor(`"${words}" in ${selector}`, async () =>
+            (await read(selector))?.includes(words) === true ? true : undefined,
+          );
+        const isShown = `document.querySelector('.od-canvas [data-od-id="${nodeId}"]') !== null`;
+        const press = (words: string) =>
+          page.executeJavaScript(`[...document.querySelectorAll(".od-away button")]
+            .find((button) => button.textContent === ${JSON.stringify(words)}).click()`);
+        await says(".od-away-card", "smoke-http changed 1 board");
+        assertEqual(
+          await page.executeJavaScript(isShown),
+          false,
+          "the board, before it is asked for",
+        );
+        assertEqual(await readPanel(page), null, "the panel, before it is asked for");
+        await press("Review changes");
+        await panelShows(running, "the panel, opened for the review");
+        await says(".od-away-section", "1 of 2");
+        await waitFor("the board, and the keys on the next one", async () =>
+          (await page.executeJavaScript(
+            `${isShown} && document.activeElement?.textContent === "Next"`,
+          ))
+            ? true
+            : undefined,
+        );
+        assertEqual(await read(".od-away-card"), null, "the card, once in the panel");
+        await press("Next");
+        await says(".od-away-section", "Pages, tokens and notes");
+        await press("Back to my view");
+        await waitFor("the page they were on", async () =>
+          (await page.executeJavaScript(isShown)) ? undefined : true,
+        );
+        await dismiss();
+        await waitFor("the summary to go", async () =>
+          (await read(".od-away")) === null ? true : undefined,
+        );
       },
     );
 

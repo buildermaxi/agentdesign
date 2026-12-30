@@ -92,8 +92,14 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   server it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
   credential refused ends that until somebody signs in: nothing is asked with it again. A machine that wakes, or a network that is back,
   starts again at once on new connections, as the old ones may be dead and not say so.
-- **A server's token and headers go to its own origin only.** The page sends a secret once and never gets it back, and
-  neither is in a log or a message. `--join` says what Home lists, before the last place, and is not
+- **A server's token goes to its own origin only, and to agentdesign alone.** Each link, sign-in, code and look of Settings first asks
+  with no credential, at the session's address and where the credential goes next (`whyNotServer`), and the bridge at its own address
+  (`lookAhead`). What does not refuse that in our words (`packages/core/src/refusal.ts`) is not the server: a redirect, or a 401 or 403,
+  is another sign-in page in front. It is said, and given nothing. No redirect is followed. The bridge looks again after such an answer,
+  and leaves out of its `--headers` file the two of Cloudflare Access. Known limits: this is asked at each start and link, not at each
+  request, so a page put in front meanwhile may get those of a link that is open (one call of the bridge, but each one while the page answers 404 or 429);
+  a page in front of some other addresses alone is not looked for; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
+  back, and it is in no log or message. `--join` says what Home lists, before the last place, and is not
   written as it. A file on the command line opens on this machine, whatever Home lists.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.
 - **The app's server cannot draw or reach the desktop**: it asks the window's process over a private channel
@@ -133,6 +139,22 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
 - **No text to copy has a token**: a snippet names the variable or the file the client reads, and `invite` prints the token once, apart.
 - A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
 
+### Since the person last looked
+`ui/src/away-work.ts` tells what agents did while a design was out of sight, to a person who comes back: no history to browse.
+
+- **What they last saw is the design as their view showed it in front and current**: the page visible, the design its active tab, the
+  link live, every known change applied. The page keeps it, with the drafts: one loaded again has seen nothing, and tells nothing.
+- **It counts what agents changed since and still differs from that.** Each change comes to the page with its author. Work done and
+  undone meanwhile is nothing; what they had seen and an agent took back is a change. So are the comments agents resolved or replied to.
+- **An absence ends at the last change the server had made when they came back**, not at the last the page has: it may still be on its
+  way. The list `work` says which it is, so it is asked for at each return. It also says who made changes that came all at once.
+- **What is not known is said, with no count**: another opening of a design that differs, a list as long as it may be, a comment nobody is
+  known to have resolved, a list the server lacks or does not give (asked three times). What was told before stays.
+- **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. What is typed in a field is
+  kept first, and the review waits for one that is refused. "Back to my view" goes back to the view before the first step. Left
+  unanswered, it stays, and the next absence adds to it. Dismissing it forgets the summary alone, never a draft.
+- The app goes through the steps in the Agents panel. A browser has no such panel: the card itself has the steps, for a reader too.
+
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this
   machine. A request with a proxy's headers is refused, but a proxy that adds none and rewrites `Host` cannot be told
@@ -146,7 +168,8 @@ its own there.
 
 - **Only a credential gives a right.** A code gives one, and is none. No address, forwarded header, identity header or
   client's name does. `Host` and
-  `Origin` must be those of `--url`. It listens on 127.0.0.1, and the proxy has the TLS.
+  `Origin` must be those of `--url`. It listens on 127.0.0.1, and Tailscale Serve or
+  Cloudflare Tunnel has the TLS. The second is open to the internet: nothing here counts on something before it.
 - **An agent calls the MCP, a person everything else**; both may send images. An identity is the credential's: two agents
   of one name have their own claims, checkpoints, undo and transactions. Only a token's hash is kept, and every token ends.
 - **Access is asked of the database each time, never remembered**: at the request, when a queued write's turn comes
@@ -187,9 +210,9 @@ what reads a link are in `packages/core/src/invitation.ts`, the rules of use in 
 - **The code is in a link after the `#`**, which no server is sent. A page takes it out of its address before anything else
   (`takeInvitationCode`), as that is also where the name of a design is. It is never kept or logged, by either side, and no message
   repeats it. A browser may have noted the link in its history as it opened it: by then the code is used, or soon ends.
-- **The app looks before it uses** (`desktop/src/invitations.ts`), and sends a code, with the service token typed beside it, only
+- **The app looks before it uses** (`desktop/src/invitations.ts`), and sends a code only
   to an address the person finished typing: half of one may be another's. The window's page has the code while it is typed, the main process until it was used, and each answer is known by a
-  number. A code gives nothing that is kept until it is taken, the service token that let it through included.
+  number. A code gives nothing that is kept until it is taken.
 - **What a device keeps is its credential alone**: the browser's cookie (`HttpOnly`, for this host), or the app's token with the
   system's keeper of secrets. Where there is none, it is in memory alone, and the client says that closing it takes another code.
 - **Older versions meet it.** A change of `access.sqlite`, or of the format of a design, that an older version would read wrong takes
