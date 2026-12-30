@@ -7,7 +7,7 @@ same addresses: [self-hosting.md](self-hosting.md).
 - [Set it up](#set-it-up)
 - [Add people and agents](#add-people-and-agents)
 - [An agent's first read](#an-agents-first-read)
-- [Cloudflare Tunnel, or your own proxy](#cloudflare-tunnel-or-your-own-proxy)
+- [Cloudflare Tunnel](#cloudflare-tunnel)
 - [More projects](#more-projects)
 - [Update, and go back](#update-and-go-back)
 - [Back up](#back-up)
@@ -25,7 +25,7 @@ You need:
 - [Tailscale](https://tailscale.com/download) on it and on your devices. In its
   [DNS settings](https://login.tailscale.com/admin/dns), turn on MagicDNS, which gives the machine a name, and HTTPS Certificates,
   which a browser needs to sign you in. With a domain of your own instead:
-  [Cloudflare Tunnel, or your own proxy](#cloudflare-tunnel-or-your-own-proxy).
+  [Cloudflare Tunnel](#cloudflare-tunnel).
 
 Only have `root`, as on a new VPS? Make a user first:
 
@@ -70,7 +70,7 @@ takes it back afterwards. The first lets your user change all of Tailscale on th
   no other tool does. With it, `lint` and `render_breakpoints` still name in `notChecked` the rules a server cannot check, such as
   `missing-font`: nothing is known of those.
 
-Each is `ok`, `NO` when it failed, `??` when it was looked at and cannot be seen from there (a sign-in in front of the address, or
+Each is `ok`, `NO` when it failed, `??` when it was looked at and cannot be seen from there (another sign-in in front of the address, or
 systemd that does not answer), or `--` when nothing can be said until the server answers.
 
 `agentdesign status --json` gives the same to a program: `ok`, `failed`, `unknown` or `skipped` for the service, what answers on the
@@ -134,24 +134,21 @@ how to replace one, and what to do when it reads nothing.
 | It was sent to the wrong person | `agentdesign access revoke <ID>`, the one `invite` gave. If they used it, the device it signed in ends too |
 | A device is lost | `agentdesign access revoke <ID>` of that device. The others go on |
 
-## Cloudflare Tunnel, or your own proxy
+## Cloudflare Tunnel
 
-For an address of your own, with no Tailscale:
+For a public address of your own, with no Tailscale on any device:
 
 ```sh
 agentdesign up --url https://design.example.com
 ```
 
-The server listens on `127.0.0.1:7431` alone. Lead your proxy there, with TLS and with the `Host` left as it is. For Cloudflare,
-follow [An address: Cloudflare Tunnel](self-hosting.md#an-address-cloudflare-tunnel), and put Cloudflare Access before it: the
-address is public. Open the address once and pass Access before you open a link with a code: its own sign-in page would lose what is
-after the `#`, and could read it. With Caddy, this is all:
+The server listens on `127.0.0.1:7431` alone, and the tunnel leads there: make it as in
+[An address: Cloudflare Tunnel](self-hosting.md#an-address-cloudflare-tunnel).
 
-```
-design.example.com {
-	reverse_proxy 127.0.0.1:7431
-}
-```
+Anyone on the internet can then open the address, and gets a page that asks who they are: the designs are for those you invited, and
+agents with a token. That is the only sign-in there is. Put no other one before it, as the app and agents cannot pass it.
+
+People and agents are added and connect in the same way at both addresses: [Add people and agents](#add-people-and-agents).
 
 `agentdesign up --tailscale` goes back.
 
@@ -269,6 +266,7 @@ checks run, and gives the command that repairs each. The log is `journalctl --us
 | Another program uses the port 7431 | The agentdesign app, perhaps: close it, or `agentdesign up --port 7500` |
 | `systemctl --user` does not answer | Sign in as that user itself, over SSH: not with `sudo` |
 | It stops when you sign out | `sudo loginctl enable-linger $USER` |
+| "Something in front of … asks for a sign-in or a check of its own" | [Remove it](self-hosting.md#an-address-cloudflare-tunnel): agentdesign signs people in itself |
 | The page is refused | [self-hosting.md](self-hosting.md#when-something-is-wrong) has each message |
 | An agent is refused, or reads the wrong design | [connect-an-agent.md](connect-an-agent.md#when-it-reads-nothing-or-the-wrong-design) |
 

@@ -361,7 +361,7 @@ test("what was not looked at, or not seen, is not said to have failed", async ()
   const guarded = await report();
   expect([guarded.code, guarded.read.result]).toEqual([0, "unknown"]);
   expect(guarded.results).toEqual({ ...ALL_OK, address: "unknown" });
-  expect((await run("status")).text).toMatch(/\?\? {2}Address .*\n.*asks who comes first/);
+  expect((await run("status")).text).toMatch(/\?\? {2}Address .*\n.*asks for a sign-in of its own/);
 
   system.reaches = () => Promise.resolve("yes");
   const { run: ask } = system;
@@ -652,7 +652,7 @@ test("another site at the address is not taken for the server, nor a sign-in bef
   expect((await run("up", ...url)).text).toContain("http://127.0.0.1:7431");
   expect((await run("status")).code).toBe(1);
   system.reaches = () => Promise.resolve("guarded");
-  expect((await run("status")).text).toContain("asks who comes first");
+  expect((await run("status")).text).toContain("asks for a sign-in of its own");
 });
 
 const isGood = (token: string) => store((opened) => opened.authenticate(token) !== null);

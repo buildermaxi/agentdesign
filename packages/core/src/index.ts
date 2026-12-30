@@ -52,7 +52,6 @@ export {
   type CodeAnswer,
   type CodePart,
   type GivenCode,
-  isAccessText,
   isServerOrigin,
   MAX_SERVERS,
   type PlaceAway,
@@ -66,6 +65,7 @@ export {
   type ServerProject,
   type ServerState,
 } from "./places.ts";
+export { isInFront, readRefusal } from "./refusal.ts";
 export { formatHex, NAMED_COLORS, parseColor, type Rgba, rgbToHsl } from "./color.ts";
 export { colorKey, colorsIn, type HeldColor, holdsColors } from "./color-search.ts";
 export {

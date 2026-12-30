@@ -171,7 +171,7 @@ export function redact(text: string): string {
       .replaceAll(/\b(bearer|basic)\s+[^\s"',\\]+/gi, "$1 <redacted>")
       // All the cookies of a header, to the end of its line or of its string.
       .replaceAll(/(cookie\\?["']?\s*:\s*\\?["']?)[^\n"'\\]+/gi, "$1<redacted>")
-      // `?token=…`, `"cf-access-client-secret": "…"`, `cookie: …`.
+      // `?token=…`, `"client-secret": "…"`, `cookie: …`.
       .replaceAll(
         /([\w-]*(?:token|secret|password|cookie|authorization)[\w-]*\\?["']?\s*[=:]\s*\\?["']?)(?!<redacted>|(?:bearer|basic) <redacted>)[^\s"'&,;\\]+/gi,
         "$1<redacted>",

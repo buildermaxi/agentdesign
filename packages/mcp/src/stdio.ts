@@ -13,7 +13,7 @@ import {
   StdioServerTransport,
   serveStdio,
 } from "@modelcontextprotocol/server/stdio";
-import { BUILD_VERSION } from "@opendesign/core";
+import { BUILD_VERSION, isInFront } from "@opendesign/core";
 import { DEFAULT_PORT, MCP_PATH, NOT_RUN } from "./endpoint.ts";
 import { redactedIn, redactor, shown } from "./redact.ts";
 import type { ToolError } from "./tools.ts";
@@ -82,15 +82,25 @@ export const notRunningInstructions = (url: URL) =>
   ].join("\n");
 
 /** The same when something answered at `url`, and refused: the access, not the start, is to fix. */
-const refusedInstructions = (url: URL, status: number | undefined) =>
+const refusedInstructions = (url: URL, cause: unknown) =>
   [
-    `When this session started, agentdesign at ${shown(url)} refused the connection (HTTP ${status}): it gave no tools. This text is of that moment.`,
-    `1. Tell the user. ${WHY_REFUSED[status ?? 0] ?? "The server's owner finds why in its log."}`,
+    `When this session started, agentdesign at ${shown(url)} refused the connection (HTTP ${statusOf(cause)}): it gave no tools. This text is of that moment.`,
+    `1. Tell the user. ${whyRefused(cause) ?? "The server's owner finds why in its log."}`,
     "2. Then list the tools again, and call get_guide first: it has how to work here, and with `access` what you may do.",
     "If there are still none, ask the user to restart this session.",
   ].join("\n");
 
+const IN_FRONT =
+  "Something in front of the server asks for a sign-in or a check of its own, which an agent cannot pass: the server's owner removes it, as agentdesign asks for the token itself.";
+
 /** What an agent can tell of a refusal of its access. Never which project there is, or is not. */
+function whyRefused(cause: unknown): string | undefined {
+  const status = statusOf(cause) ?? 0;
+  return cause instanceof InFront || (status >= 300 && status < 400)
+    ? IN_FRONT
+    : WHY_REFUSED[status];
+}
+
 const WHY_REFUSED: Readonly<Record<number, string>> = {
   401: "Its token is missing, wrong or ended: the server's owner gives another, and the session is restarted with it.",
   403: "What stands before the server, or the server itself, does not let this connection in.",
@@ -150,7 +160,7 @@ async function createBridgeServer(
   const instructions = await app.connect().then(instructionsOf, (cause: unknown) => {
     const { reason } = relayFailure(url, cause);
     return reason === "request-refused"
-      ? refusedInstructions(url, statusOf(cause))
+      ? refusedInstructions(url, cause)
       : notRunningInstructions(url);
   });
   const server = new Server(BRIDGE_INFO, {
@@ -341,6 +351,27 @@ function isImplementation(value: unknown): value is Implementation {
   return typeof name === "string" && name !== "" && typeof version === "string";
 }
 
+/** Something in front of the server answered in its place, before it was given the headers. */
+class InFront extends Error {
+  readonly status: number;
+  constructor(status: number) {
+    super("no header was sent to it.");
+    this.status = status;
+  }
+}
+
+/**
+ * Throws `InFront` when another sign-in page answers at `url`: asked without the headers, which hold the
+ * agent's token, a server refuses in its own words.
+ */
+async function lookAhead(url: URL): Promise<void> {
+  const signal = AbortSignal.timeout(APP_OPEN_TIMEOUT_MS);
+  // Without what the address may hold of a secret either.
+  const bare = url.origin + url.pathname;
+  const answer = await fetch(bare, { redirect: "manual", signal });
+  if (isInFront(answer.status, await answer.text())) throw new InFront(answer.status);
+}
+
 type AppConnection = {
   /** The app's client, connected first if it is not yet. Rejects while the app cannot be reached. */
   connect(): Promise<Client>;
@@ -369,13 +400,16 @@ function createAppConnection(
       });
       // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the SDK's only error hook
       client.onerror = onerror;
-      const connecting = client
-        .connect(
-          new StreamableHTTPClientTransport(
-            url,
-            headers === undefined ? {} : { requestInit: { headers } },
+      const connecting = (headers === undefined ? Promise.resolve() : lookAhead(url))
+        .then(() =>
+          client.connect(
+            new StreamableHTTPClientTransport(
+              url,
+              // Nor to where a redirect leads.
+              headers === undefined ? {} : { requestInit: { headers, redirect: "manual" } },
+            ),
+            { timeout: APP_OPEN_TIMEOUT_MS },
           ),
-          { timeout: APP_OPEN_TIMEOUT_MS },
         )
         .then(() => {
           if (current === connecting) connected = client;
@@ -444,14 +478,15 @@ async function relay<T>(
   }
 }
 
-const statusOf = (cause: unknown) => (cause instanceof SdkHttpError ? cause.status : undefined);
+const statusOf = (cause: unknown) =>
+  cause instanceof SdkHttpError || cause instanceof InFront ? cause.status : undefined;
 
 /**
  * Whether the request was refused before anything was done. An error of the server, or of a proxy in
  * its place, does not say so: the call may have been made. Only a 503 with the mark of `agentdesign
  * serve --remote` does (`NOT_RUN`), which it answers as it stops, in place of the call.
  */
-function isRefusal(cause: unknown): cause is SdkHttpError {
+function isRefusal(cause: unknown): cause is SdkHttpError | InFront {
   const status = statusOf(cause);
   if (status === undefined || status < 500) return status !== undefined;
   // At the opening, there is no call to tell about: a server that stops is as one not up yet.
@@ -482,7 +517,7 @@ function isMarkedNotRun(body: unknown): boolean {
 
 function relayFailure(url: URL, cause: unknown): RelayFailure {
   if (isRefusal(cause)) {
-    const why = WHY_REFUSED[cause.status ?? 0];
+    const why = whyRefused(cause);
     return {
       reason: "request-refused",
       message:

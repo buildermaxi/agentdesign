@@ -64,7 +64,7 @@ const PROJECTS_REPORT = {
 };
 
 const SERVER = "https://design.example.com";
-const GIVEN = { origin: SERVER, code: "4HN80VC5RJ2D", clientId: "", clientSecret: "" };
+const GIVEN = { origin: SERVER, code: "4HN80VC5RJ2D" };
 const INVITATION = {
   name: "Ann",
   project: { id: "5a0b", name: "Shop", writes: true },
@@ -82,7 +82,6 @@ const PLACES = {
       projects: [{ id: "5a0b", name: "Shop", writes: true }],
       state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
       busy: false,
-      access: true,
     },
   ],
 };
@@ -238,8 +237,6 @@ describe("parseMainMessage", () => {
       type: "places",
       report: { ...PLACES, servers: [{ ...PLACES.servers[0], token: "x" }] },
     },
-    { type: "server-access", origin: SERVER },
-    { type: "server-access", origin: SERVER, refused: null, clientSecret: "x" },
     { type: "place-copied", what: "rm", ok: true },
     { type: "server-code", ask: 1 },
     { type: "server-code", ask: 0, answer: { is: "in" } },
@@ -405,9 +402,8 @@ describe("parseRendererMessage", () => {
     { type: "server-guide" },
     { type: "server-look", origin: SERVER },
     { type: "server-remove", origin: `${SERVER}:8443` },
-    { type: "server-access", origin: SERVER, clientId: "", clientSecret: "" },
     { type: "server-code", ask: 1, use: false, ...GIVEN },
-    { type: "server-code", ask: 2, use: true, ...GIVEN, clientId: "id", clientSecret: "s" },
+    { type: "server-code", ask: 2, use: true, ...GIVEN },
     { type: "open-palette" },
     { type: "settings-close" },
     { type: "appearance", appearance: "system" },
@@ -436,8 +432,6 @@ describe("parseRendererMessage", () => {
     { type: "server-guide", url: "https://a.example" },
     { type: "server-look" },
     { type: "server-remove", origin: "javascript:alert(1)" },
-    { type: "server-access", origin: SERVER, clientId: "id" },
-    { type: "server-access", origin: SERVER, clientId: "id", clientSecret: "x".repeat(1025) },
     { type: "server-code", ask: 0, use: true, ...GIVEN },
     { type: "server-code", ask: 1, ...GIVEN },
     { type: "server-code", ask: 1, use: true, ...GIVEN, code: "4HN8-0VC5-RJ2D" },
@@ -564,13 +558,11 @@ test.each([
         { is: "unknown" },
         { is: "signed-out" },
         { is: "away" },
-        { is: "stopped" },
         { is: "refused", message: "It is too old." },
       ].map((state) => Object.assign({}, PLACES.servers[0], { state })),
     },
   },
   { type: "places", report: { ...PLACES, servers: [], keeps: null } },
-  { type: "server-access", origin: SERVER, refused: "It did not pass." },
   { type: "server-code", ask: 1, answer: { is: "good", invitation: INVITATION } },
   { type: "server-code", ask: 1, answer: { is: "in" } },
   { type: "server-code", ask: 2, answer: { is: "refused", of: "code", message: "It was used." } },

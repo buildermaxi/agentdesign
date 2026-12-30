@@ -85,8 +85,6 @@ import { createDialogs } from "./dialog.tsx";
 import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
 import {
-  AccessDialog,
-  type AccessTried,
   type CopiedPlace,
   isOnThisMachine,
   OpenPlaceDialog,
@@ -721,32 +719,6 @@ export function startRenderer(options: RendererOptions): Renderer {
     );
   }
 
-  /** The server whose access is asked for in the dialog shown. */
-  let accessOf: string | null = null;
-  const accessTried = signal<AccessTried>({ busy: false, refused: null });
-  function askAccess(origin: string): void {
-    const report = placesReport.peek();
-    const server = report?.servers.find((one) => one.origin === origin);
-    if (report === null || server === undefined) return;
-    accessOf = origin;
-    accessTried.value = { busy: false, refused: null };
-    dialogs.show(
-      h(AccessDialog, {
-        server,
-        tried: accessTried,
-        keeps: report.keeps === true,
-        platform,
-        save(clientId, clientSecret) {
-          accessTried.value = { busy: true, refused: null };
-          bridge.send({ type: "server-access", origin, clientId, clientSecret });
-        },
-        close: dialogs.hide,
-      }),
-      dialogs.hide,
-      () => (accessOf = null),
-    );
-  }
-
   const codeTried = signal<CodeTried>({ busy: false, answer: null });
   /** The last code given: what is answered of an earlier one is not of what is typed now. */
   let codeAsks = 0;
@@ -812,11 +784,7 @@ export function startRenderer(options: RendererOptions): Renderer {
     const code = origin === undefined ? undefined : readCodeFor(origin, text);
     // What was refused is no longer what is there.
     signInAsked = { ...signInAsked, message: null };
-    giveCode(
-      origin !== undefined && code?.ok === true
-        ? { origin, code: code.value, clientId: "", clientSecret: "" }
-        : null,
-    );
+    giveCode(origin !== undefined && code?.ok === true ? { origin, code: code.value } : null);
     showSignIn(signInAsked);
   }
 
@@ -879,7 +847,6 @@ export function startRenderer(options: RendererOptions): Renderer {
             look: (origin: string) => bridge.send({ type: "server-look", origin }),
             add: () => askCode(null),
             askCode,
-            askAccess,
             askRemove,
             readGuide: () => bridge.send({ type: "server-guide" }),
           },
@@ -1736,11 +1703,6 @@ export function startRenderer(options: RendererOptions): Renderer {
         return;
       case "places":
         showPlaces(message.report);
-        return;
-      case "server-access":
-        if (message.origin !== accessOf || !accessTried.peek().busy) return;
-        accessTried.value = { busy: false, refused: message.refused };
-        if (message.refused === null) dialogs.hide();
         return;
       case "place-copied":
         showCopiedPlace({ what: message.what, ok: message.ok });

@@ -11,7 +11,7 @@ import {
   SESSION_PATH,
   SYNC_PROTOCOLS,
 } from "@opendesign/core";
-import { createRemoteClient, readHeaders, readRemoteAddress } from "@opendesign/server";
+import { createRemoteClient, readRemoteAddress } from "@opendesign/server";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import * as fs from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -29,8 +29,8 @@ const refusal = (message: string) => JSON.stringify({ jsonrpc: "2.0", error: { m
 let state: {
   tokens: Record<string, { id: string; name: string }>;
   granted: boolean;
-  /** What a proxy in front wants. */
-  service: string | null;
+  /** Another sign-in page is in front of it. */
+  guarded: boolean;
   schema: number;
   /** What a proxy answers in place of a server that is down. */
   down: number | "silent" | null;
@@ -40,6 +40,8 @@ let state: {
 let server: Server;
 let port: number;
 let asked: IncomingMessage[];
+/** The headers another sign-in page had. */
+let guardSaw: string[];
 /** Connections that carry nothing any more, as those of a machine that slept: none says so. */
 let dead: Set<Socket>;
 let streams: ServerResponse[];
@@ -52,9 +54,9 @@ function answer(req: IncomingMessage, res: ServerResponse): void {
   if (state.down !== null) return void res.writeHead(state.down).end("<h1>Bad gateway</h1>");
   const give = (status: number, body: string) =>
     res.writeHead(status, { "content-type": "application/json" }).end(body);
-  if (state.service !== null && req.headers["cf-access-client-secret"] !== state.service) {
-    res.writeHead(302, { location: "https://team.cloudflareaccess.com/cdn-cgi/access" }).end();
-    return;
+  if (state.guarded) {
+    guardSaw.push(JSON.stringify(req.headers));
+    return void res.writeHead(302, { location: "https://sign-in.example/login" }).end();
   }
   const token = /^Bearer (.*)$/.exec(req.headers.authorization ?? "")?.[1];
   const person = state.tokens[token ?? ""];
@@ -105,13 +107,13 @@ beforeEach(async () => {
   state = {
     tokens: { od_ann: { id: "a1", name: "Ann" }, od_eve: { id: "e1", name: "Eve" } },
     granted: true,
-    service: null,
+    guarded: false,
     schema: SCHEMA_VERSION,
     down: null,
     unsure: false,
   };
   dead = new Set();
-  [asked, streams, links] = [[], [], []];
+  [asked, guardSaw, streams, links] = [[], [], [], []];
   await listen();
 });
 afterEach(async () => {
@@ -135,7 +137,6 @@ function link(kept: string | null = null, options: Partial<RemoteLinkOptions> = 
   };
   const made = createRemoteLink({
     address: readRemoteAddress(`http://127.0.0.1:${port}${BASE}/`),
-    headers: () => ({}),
     tokens: {
       read: () => told.kept,
       keep: (token) => void (told.kept = token),
@@ -304,30 +305,43 @@ test("a project taken back is looked for again, with the same token", async () =
   expect(one.told.asks.at(-1)).toBeNull();
 });
 
-test("what is in front of the server gets the headers it wants, and is told from the server", async () => {
-  state.service = "s3cret";
-  const without = link("od_ann");
-  void without.start();
-  await until(() => without.told.away.length > 0);
-  expect(without.told.away[0]?.message).toContain("Settings, Servers");
-  expect(without.told.away[0]?.step).toBe("edge");
-  expect(without.told.kept).toBe("od_ann");
-  const read = readHeaders(
-    "# Access\nCF-Access-Client-Id: id\r\nCF-Access-Client-Secret: s3cret\n",
-  );
-  const headers = read.ok ? read.headers : {};
-  const one = link("od_ann", { headers: () => headers });
-  await one.start();
-  expect(one.now).not.toBeNull();
+test("another sign-in page in front of the server is said, has no token, and is waited for", async () => {
+  state.guarded = true;
+  const one = link("od_ann");
+  void one.start();
+  await until(() => one.told.away.length > 0);
+  expect(one.told.away[0]?.step).toBe("edge");
+  expect(one.told.away[0]?.message).toContain("Ask the server's owner to remove it");
+  const typing = link();
+  await typing.start();
+  await typing.signIn("od_ann");
+  expect(typing.told.asks.at(-1)?.message).toContain("Ask the server's owner to remove it");
+  expect(guardSaw.join()).not.toMatch(/od_ann|authorization/i);
+  // The access is as it was once that page is gone.
+  expect(one.told.kept).toBe("od_ann");
+  state.guarded = false;
+  await until(() => one.now !== null);
+  expect(one.told.away.at(-1)).toBeNull();
 });
 
-test("what the person changed for it is tried at once, not at the next look", async () => {
-  state.service = "s3cret";
-  let headers = {};
-  const one = link("od_ann", { headers: () => headers, retryMs: 60_000 });
+test("one put in front while the window is on the server is told at its next look, with no token", async () => {
+  const one = link("od_ann");
+  await one.start();
+  await until(() => streams.length === 1);
+  state.guarded = true;
+  streams[0]!.destroy();
+  await until(() => one.told.away.length > 0);
+  expect(one.told.away[0]?.step).toBe("edge");
+  expect(guardSaw.join()).not.toContain("od_ann");
+  expect(one.told.asks).toEqual([]);
+});
+
+test("a server the person asks for is tried at once, not at the next look", async () => {
+  state.guarded = true;
+  const one = link("od_ann", { retryMs: 60_000 });
   await one.start();
   expect(one.now).toBeNull();
-  headers = { "cf-access-client-secret": "s3cret" };
+  state.guarded = false;
   one.tryNow();
   await until(() => one.now !== null);
   expect(one.told.away.at(-1)).toBeNull();
@@ -431,13 +445,12 @@ test("the first step that fails is the one said, with since when, and no secret"
   state = {
     tokens: {},
     granted: false,
-    service: "s3cret",
+    guarded: true,
     schema: SCHEMA_VERSION + 1,
     down: 502,
     unsure: false,
   };
-  let headers: Record<string, string> = { "cf-access-client-secret": "wr0ng" };
-  const one = link("od_ann", { headers: () => headers });
+  const one = link("od_ann");
   const start = Date.now();
   void one.start();
   const step = (name: string) => until(() => one.told.away.at(-1)?.step === name);
@@ -450,7 +463,7 @@ test("the first step that fails is the one said, with since when, and no secret"
   await step("edge");
   // The same absence, whatever keeps it going.
   expect(Date.parse(one.told.away.at(-1)!.since)).toBe(since);
-  headers = { "cf-access-client-secret": "s3cret" };
+  state.guarded = false;
   await until(() => one.told.asks.length > 0);
   expect(one.told.away.at(-1)).toBeNull();
   expect(one.told.asks.at(-1)?.message).toContain("Your access ended");
@@ -464,7 +477,7 @@ test("the first step that fails is the one said, with since when, and no secret"
   await one.signIn("od_ann");
   expect(one.now).not.toBeNull();
   const said = JSON.stringify([one.told.away, one.told.asks]);
-  for (const secret of ["od_ann", "s3cret", "wr0ng", "Bad gateway"]) {
+  for (const secret of ["od_ann", "Bad gateway"]) {
     expect(said).not.toContain(secret);
   }
 });
@@ -503,24 +516,10 @@ test("an address is a project's, over https unless it is of this machine", () =>
   }
 });
 
-test("the headers given are those of what is in front alone, and no value is told", () => {
-  for (const [text, why] of [
-    ["Authorization: Bearer s3cret", "authorization"],
-    ["cookie: s3cret", "cookie"],
-    ["Host: s3cret", "host"],
-    ["A: b\n\ns3cret", "line 3"],
-    ["A: s3cret\u0007", "line 1"],
-  ] as const) {
-    const read = readHeaders(text);
-    expect(read.ok ? "" : read.message).toContain(why);
-    expect(read.ok ? "" : read.message).not.toContain("s3cret");
-  }
-});
-
 test("an image is sent as its bytes, where an agent sends one", async () => {
   const address = readRemoteAddress(`http://127.0.0.1:${port}${BASE}`);
   if (typeof address === "string") throw new Error(address);
-  const client = createRemoteClient(address, { token: () => "od_ann", headers: () => ({}) });
+  const client = createRemoteClient(address, () => "od_ann");
   expect(await client.addImage(new Uint8Array(3))).toEqual({
     ok: true,
     src: "asset://ab",

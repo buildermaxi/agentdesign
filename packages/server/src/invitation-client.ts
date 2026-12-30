@@ -10,6 +10,7 @@ import {
 } from "@opendesign/core";
 import { randomBytes } from "node:crypto";
 import { asking, type NotThere, parsed, read, whyRefused } from "./host-client.ts";
+import { whyNotServer } from "./remote-client.ts";
 
 /** Why a code gave nothing: the server's own reason, or that it was not reached. */
 export type NotInvited = NotThere | { ok: false; reason: InvitationRefusal; message: string };
@@ -30,12 +31,15 @@ export type InvitationClient = {
 const MAX_ANSWER_BYTES = 4 * 1024 * 1024;
 const TOKEN = /^od_person_[\w-]{43}$/;
 
-/** `headers`: for what is in front of the server, as they are then. Nothing here is written anywhere. */
-export function createInvitationClient(
-  { origin, code }: { origin: string; code: string },
-  headers: () => Readonly<Record<string, string>> = () => ({}),
-): InvitationClient {
-  const ask = asking(origin, { far: { headers } });
+/** The code goes to the server alone, never to what is in front of it. Nothing here is written anywhere. */
+export function createInvitationClient({
+  origin,
+  code,
+}: {
+  origin: string;
+  code: string;
+}): InvitationClient {
+  const ask = asking(origin, { far: { headers: () => ({}) } });
   const attempt = randomBytes(32).toString("base64url");
 
   async function post<T>(
@@ -43,6 +47,8 @@ export function createInvitationClient(
     body: object,
     readAnswer: (answer: unknown) => T | undefined,
   ): Promise<T | NotInvited> {
+    const not = await whyNotServer(origin, ask);
+    if (not !== null) return not;
     const bytes = Buffer.from(JSON.stringify(body));
     const type = { "content-type": "application/json", "content-length": bytes.byteLength };
     let status: number;

@@ -3,6 +3,7 @@ import {
   formatCode,
   INVITATION_PATH,
   type InvitationView,
+  isInFront,
   projectPath,
   readAccount,
   readCode,
@@ -62,7 +63,7 @@ const PROJECT = /^\/projects\/([0-9a-f]+)\/?$/;
 type Answer =
   | { is: "in"; account: Account }
   | { is: "out" }
-  /** What is in front of the server wants its own sign-in, which only a page load shows. */
+  /** Another sign-in page is in front of the server, which only a page load shows. */
   | { is: "elsewhere" }
   | { is: "away" };
 
@@ -124,8 +125,8 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   async function look(): Promise<Answer> {
     const answer = await ask("GET").catch(() => null);
     if (answer === null) return { is: "away" };
+    if (isInFront(answer.status, answer.text)) return { is: "elsewhere" };
     if (answer.status === 401) return { is: "out" };
-    if (answer.status >= 300 && answer.status < 400) return { is: "elsewhere" };
     const account = answer.status === 200 ? readAccount(parsed(answer.text)) : undefined;
     return account === undefined ? { is: "away" } : { is: "in", account };
   }
@@ -164,14 +165,14 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
         askingToken = false;
         gate.show(
           h(GateMessage, {
-            title: "Sign in again",
+            title: "Another sign-in page is in front of the server",
             text:
-              `What protects ${place} asks you to sign in there again. Do it in another tab: ` +
-              "this page then goes on by itself, with all that is on it.",
+              `Something in front of ${place} asks for a sign-in of its own, before agentdesign's. ` +
+              "Pass it in another tab: this page then goes on by itself, with all that is on it.",
             children: h(Button, {
               variant: "primary",
               onClick: () => void view.open(`${origin}/`, "_blank", "noopener"),
-              children: "Sign in in another tab",
+              children: "Open it in another tab",
             }),
           }),
         );
@@ -232,13 +233,18 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     askToken(null, true);
     signIns++;
     signingIn = true;
+    // The form may have waited long: what is typed goes to the server alone, not to what is before it.
+    if ((await look()).is === "elsewhere") {
+      signingIn = false;
+      return meet({ is: "elsewhere" });
+    }
     const typed = readCode(token);
     const body = typed === undefined ? { token } : { code: typed, attempt: attemptOf(typed) };
     const answer = await ask("POST", JSON.stringify(body)).catch(() => null);
     signingIn = false;
     const account = answer?.status === 200 ? readAccount(parsed(answer.text)) : undefined;
     if (account !== undefined) return enter(account);
-    if (answer !== null && answer.status >= 300 && answer.status < 400) {
+    if (answer !== null && isInFront(answer.status, answer.text)) {
       return meet({ is: "elsewhere" });
     }
     const refused = readInvitationRefusal(parsed(answer?.text ?? ""));

@@ -24,8 +24,6 @@ export type ServerState =
   | { is: "signed-out" }
   /** It does not answer: it is looked at again. */
   | { is: "away" }
-  /** What is in front of it (Cloudflare Access) did not let the app in. */
-  | { is: "stopped" }
   /** Anything else, which `message` says. */
   | { is: "refused"; message: string };
 
@@ -36,15 +34,13 @@ export type ServerEntry = {
   state: ServerState;
   /** It is being asked now, because the person wants it. */
   busy: boolean;
-  /** The app has something to show what is in front of it. */
-  access: boolean;
 };
 
 /**
  * What a window needs to work on a server elsewhere, in the order it is looked at: the first that
  * fails is what is said, as nothing past it is known. The access of the person and their project come
  * after, and are asked for (`SignInAsked`); then each design, which its own view follows.
- * `network`: nothing answers. `edge`: what is in front of the server did not let the app in.
+ * `network`: nothing answers. `edge`: another sign-in page is in front of the server.
  * `server`: what answers cannot be used, or the address is no server's.
  */
 export type AwayStep = "network" | "edge" | "server";
@@ -71,10 +67,9 @@ export type PlacesReport = {
 /** The most servers kept. */
 export const MAX_SERVERS = 100;
 const MAX_PROJECTS = 10_000;
-/** The longest address of a server, and the longest value sent for what is in front of it. */
+/** The longest address of a server. */
 const MAX_ORIGIN_LENGTH = 512;
 const MAX_PORT = 65_535;
-const MAX_ACCESS_LENGTH = 1024;
 
 /** Whether `value` is the origin of a server elsewhere: in clear, one of this machine alone. */
 export const isServerOrigin = (value: unknown): value is string =>
@@ -112,7 +107,6 @@ function readServerState(value: unknown): ServerState | undefined {
     case "unknown":
     case "signed-out":
     case "away":
-    case "stopped":
       return exactKeys(value, ["is"]) === undefined ? { is } : undefined;
     case "in":
       return exactKeys(value, ["is", "name", "until"]) === undefined &&
@@ -130,15 +124,13 @@ function readServerState(value: unknown): ServerState | undefined {
 }
 
 function readServerEntry(value: unknown): ServerEntry | undefined {
-  const keys = ["origin", "projects", "state", "busy", "access"];
+  const keys = ["origin", "projects", "state", "busy"];
   if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
-  const { origin, busy, access } = value;
+  const { origin, busy } = value;
   const projects = readServerProjects(value.projects);
   const state = readServerState(value.state);
-  if (!isServerOrigin(origin) || typeof busy !== "boolean" || typeof access !== "boolean") {
-    return undefined;
-  }
-  return projects && state && { origin, projects, state, busy, access };
+  if (!isServerOrigin(origin) || typeof busy !== "boolean") return undefined;
+  return projects && state && { origin, projects, state, busy };
 }
 
 export function readPlacesReport(value: unknown): PlacesReport | undefined {
@@ -175,26 +167,17 @@ function readAway(value: unknown): PlacesReport["away"] | undefined {
     : undefined;
 }
 
-/**
- * A one-time code for the server at `origin`, and what to show the Cloudflare Access in front of it:
- * two empty texts for what is kept already, if anything is.
- */
-export type GivenCode = { origin: string; code: string; clientId: string; clientSecret: string };
-
-/** Whether `value` may be sent for what is in front of a server. */
-export const isAccessText = (value: unknown): value is string =>
-  typeof value === "string" && value.length <= MAX_ACCESS_LENGTH;
+/** A one-time code for the server at `origin`. */
+export type GivenCode = { origin: string; code: string };
 
 /** `undefined` when it is not one: nothing of it is said, as all of it is secret. */
 export function readGivenCode(value: Record<string, unknown>): GivenCode | undefined {
-  const { origin, code, clientId, clientSecret } = value;
+  const { origin, code } = value;
   // As `readCode` gives it: no more, and no less.
   if (typeof code !== "string" || code.length !== CODE_LENGTH || readCode(code) !== code) {
     return undefined;
   }
-  return isServerOrigin(origin) && isAccessText(clientId) && isAccessText(clientSecret)
-    ? { origin, code, clientId, clientSecret }
-    : undefined;
+  return isServerOrigin(origin) ? { origin, code } : undefined;
 }
 
 /** What came of a code. */
@@ -205,7 +188,7 @@ export type CodeAnswer =
   | { is: "in" }
   /** `of`: what the person has to look at again. */
   | { is: "refused"; of: CodePart; message: string };
-export type CodePart = "address" | "code" | "access";
+export type CodePart = "address" | "code";
 
 export function readCodeAnswer(value: unknown): CodeAnswer | undefined {
   if (!isFields(value)) return undefined;
@@ -218,7 +201,7 @@ export function readCodeAnswer(value: unknown): CodeAnswer | undefined {
       : undefined;
   }
   if (is !== "refused" || exactKeys(value, ["is", "of", "message"]) !== undefined) return undefined;
-  return (of === "address" || of === "code" || of === "access") && typeof message === "string"
+  return (of === "address" || of === "code") && typeof message === "string"
     ? { is, of, message }
     : undefined;
 }

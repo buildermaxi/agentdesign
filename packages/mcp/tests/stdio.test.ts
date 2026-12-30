@@ -432,7 +432,8 @@ describe("the bridge process", () => {
       hostname: "127.0.0.1",
       fetch(request) {
         seen.push([request.headers.get("authorization"), request.headers.get("x-door")]);
-        return new Response("", { status: 401 });
+        const error = { code: -32000, message: "No valid credential." };
+        return Response.json({ jsonrpc: "2.0", error, id: null }, { status: 401 });
       },
     });
     cleanup.push(() => door.stop(true));
@@ -444,8 +445,12 @@ describe("the bridge process", () => {
       params: { name: "create_page", arguments: { name: "P" }, _meta: MODERN_ENVELOPE },
     });
     expect(await bridge.answer(1)).toMatchObject({ result: { isError: true } });
-    expect(seen.length).toBeGreaterThan(0);
-    for (const headers of seen) expect(headers).toEqual(["Bearer secret-token", "open"]);
+    // Each connection asks once with none, to see that it is the server.
+    expect(seen[0]).toEqual([null, null]);
+    const [bare, given] = [0, 1].map((at) => seen.filter((_, i) => i % 2 === at));
+    expect(given!.length).toBeGreaterThan(0);
+    for (const headers of bare!) expect(headers).toEqual([null, null]);
+    for (const headers of given!) expect(headers).toEqual(["Bearer secret-token", "open"]);
 
     for (const [url, path, why] of [
       ["http://design.example.com/mcp", file, "needs an https URL"],
@@ -459,6 +464,50 @@ describe("the bridge process", () => {
       expect(run.stderr.toString()).not.toContain("secret-token");
     }
   });
+});
+
+test.each([
+  ["sends elsewhere", 302, ""],
+  ["refuses in its own page", 401, "<h1>Sign in</h1>"],
+  ["checks the browser", 403, "<h1>Just a moment...</h1>"],
+])("another sign-in page that %s is told, and has none of the headers", async (_, status, body) => {
+  const folder = await mkdtemp(join(tmpdir(), "opendesign-bridge-"));
+  cleanup.push(() => rm(folder, { recursive: true }));
+  const file = join(folder, "headers");
+  await writeFile(file, "Authorization: Bearer secret-token\n");
+  const seen: string[] = [];
+  let followed = 0;
+  const listen = (answer: () => Response) => {
+    const made = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      fetch(request) {
+        seen.push(JSON.stringify([...request.headers]));
+        return answer();
+      },
+    });
+    cleanup.push(() => made.stop(true));
+    return `http://127.0.0.1:${made.port}`;
+  };
+  const login = listen(() => (followed++, new Response("<h1>Sign in</h1>")));
+  const front = listen(
+    () => new Response(body, { status, headers: { location: `${login}/login` } }),
+  );
+  const bridge = spawnBridge(["--url", `${front}/mcp`, "--headers", file]);
+  bridge.send({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "create_page", arguments: { name: "P" }, _meta: MODERN_ENVELOPE },
+  });
+  const { result } = (await bridge.answer(1)) as { result: ToolResult };
+  const { reason, message } = toolError(result);
+  expect(reason).toBe("request-refused");
+  expect(message).toContain("asks for a sign-in or a check of its own");
+  expect(message).toContain("the server's owner removes it");
+  expect(seen.length).toBeGreaterThan(0);
+  expect(followed).toBe(0);
+  expect(seen.join()).not.toMatch(/secret-token|authorization/i);
 });
 
 /** A TCP relay to the app at `url`, which `cut` stops: connections drop, new ones are refused. */

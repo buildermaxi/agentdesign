@@ -223,14 +223,12 @@ test("each problem of a server says what to do about it", async () => {
   expect(s.asked()).toEqual([{ type: "server-look", origin: SERVER }]);
   await show({ is: "away" }, { busy: true });
   expect(s.button("Try design.example.com now").textContent).toBe("Trying…");
-  await show({ is: "stopped" });
-  expect(s.text()).toContain("Cloudflare Access did not let this app in.");
-  expect(s.button("Edit the access to design.example.com")).toBeDefined();
   await show({ is: "signed-out" });
   expect(s.text()).toContain("Your access ended. Sign in with a new code to go on.");
   expect(s.q(".od-place-project")).toBeNull();
   await show({ is: "refused", message: "The server cannot be used: update it." });
   expect(s.text()).toContain("The server cannot be used: update it.");
+  expect(s.button("Try design.example.com now")).toBeDefined();
   await show({ is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" }, { projects: [] });
   expect(s.text()).toContain("No project yet: the owner of the server gives the access");
 });
@@ -270,46 +268,6 @@ test("removing a server is asked first", async () => {
   expect(s.asked()).toEqual([{ type: "server-remove", origin: SERVER }]);
 });
 
-test("the service token is only sent: refused, it says why, and once taken it is gone", async () => {
-  const s = await servers({ servers: [{ ...SHOP, state: { is: "stopped" }, access: true }] });
-  s.button("Edit the access to design.example.com").click();
-  await settle();
-  expect(s.dialog()?.textContent).toContain("One is given already");
-  const save = () => s.inDialog("Save") ?? s.inDialog("Trying…");
-  expect((save() as HTMLButtonElement).disabled).toBe(true);
-  await s.type("Client ID", " id ");
-  await s.type("Client secret", "s3cret");
-  save().click();
-  await settle();
-  expect(s.asked()).toEqual([
-    { type: "server-access", origin: SERVER, clientId: "id", clientSecret: "s3cret" },
-  ]);
-  expect(save().textContent).toBe("Trying…");
-  await s.deliver({ type: "server-access", origin: SERVER, refused: "It did not pass." });
-  expect(s.dialog()?.querySelector('[role="alert"]')?.textContent).toBe("It did not pass.");
-  save().click();
-  await settle();
-  // The answer about another server is not this one's.
-  await s.deliver({ type: "server-access", origin: "https://b.example.com", refused: null });
-  expect(s.dialog()).not.toBeNull();
-  await s.deliver({ type: "server-access", origin: SERVER, refused: null });
-  expect(s.dialog()).toBeNull();
-  s.button("Edit the access to design.example.com").click();
-  await settle();
-  expect([...s.dialog()!.querySelectorAll("input")].map(({ value }) => value)).toEqual(["", ""]);
-});
-
-test("with no safe place for secrets, the dialog says they last until the app ends", async () => {
-  const s = await servers({
-    servers: [{ ...SHOP, state: { is: "stopped" } }],
-    keeps: false,
-  });
-  s.button("Edit the access to design.example.com").click();
-  await settle();
-  expect(s.dialog()?.textContent).toContain("asked again at the next start");
-  expect(s.dialog()?.textContent).not.toContain("kept encrypted");
-});
-
 test("Home may be asked for from Settings, which are over it", async () => {
   const s = await open();
   const available = () =>
@@ -324,11 +282,11 @@ test("Home may be asked for from Settings, which are over it", async () => {
 });
 
 test("a dialog of Settings goes with them, and its answer comes too late", async () => {
-  const s = await servers({ servers: [{ ...SHOP, state: { is: "stopped" } }] });
-  const access = () => s.button("Edit the access to design.example.com") ?? s.button("Add access");
-  access().click();
+  const s = await codeDialog({ servers: [SHOP] }, "Add server");
+  await s.type("Address", LINK);
+  s.inDialog("Add server").click();
   await settle();
-  expect(s.dialog()).not.toBeNull();
+  const { ask } = s.codes().at(-1)!;
   await s.deliver({ type: "settings", settings: null });
   expect(s.dialog()).toBeNull();
   expect(s.container.ownerDocument.activeElement).toBe(s.q(".od-home"));
@@ -340,7 +298,8 @@ test("a dialog of Settings goes with them, and its answer comes too late", async
   await settle();
   const shown = () => s.dialog()?.textContent;
   const before = shown();
-  await s.deliver({ type: "server-access", origin: SERVER, refused: null });
+  expect(before).toBeDefined();
+  await s.answer({ is: "in" }, ask);
   expect(shown()).toBe(before);
 });
 
@@ -382,7 +341,6 @@ test("the link given has the address and the code: it says what it is for, then 
   await s.type("Address", ` ${LINK}\n`);
   expect(s.field("Address")!.value).toBe(`${SERVER}/projects/5a0b`);
   expect(s.field("Code")!.value).toBe(SHOWN);
-  const access = { clientId: "", clientSecret: "" };
   expect(s.codes()).toEqual([
     {
       type: "server-code",
@@ -390,7 +348,6 @@ test("the link given has the address and the code: it says what it is for, then 
       use: false,
       origin: SERVER,
       code: CODE,
-      ...access,
     },
   ]);
   await s.answer(GOOD);
@@ -449,7 +406,7 @@ test("what cannot be read is said under its field once sent, and goes with a cor
   expect(s.codes().filter(({ use }) => use)).toEqual([]);
 });
 
-test("a code refused leaves what was typed; what is in front of the server asks for its own", async () => {
+test("a code refused leaves what was typed; another sign-in page is said of the address", async () => {
   const s = await codeDialog({}, "Add server");
   await s.type("Address", SERVER);
   await s.type("Code", SHOWN);
@@ -457,21 +414,12 @@ test("a code refused leaves what was typed; what is in front of the server asks 
   await s.answer({ is: "refused", of: "code", message: "This code was used already." });
   expect(s.problems()).toBe("This code was used already.");
   expect([s.field("Address")!.value, s.focused()]).toEqual([SERVER, s.field("Code")!]);
-  expect(s.field("Client ID")).toBeUndefined();
+  // Nothing is asked for beside the address and the code.
+  expect(s.dialog()!.querySelectorAll("input")).toHaveLength(2);
   s.inDialog("Add server").click();
-  await s.answer({ is: "refused", of: "access", message: "It wants a service token." });
-  expect(s.problems()).toBe("It wants a service token.");
-  expect(s.focused()).toBe(s.field("Client ID")!);
-  await s.type("Client ID", "id");
-  // Half of it says nothing of the code.
-  const before = s.codes().length;
-  await s.leave("Client ID");
-  expect(s.codes()).toHaveLength(before);
-  // Two fields filled together, as by a keeper of passwords.
-  await Promise.all([s.type("Client ID", "id-2"), s.type("Client secret", "s3cret")]);
-  s.inDialog("Add server").click();
-  await settle();
-  expect(s.codes().at(-1)).toMatchObject({ use: true, clientId: "id-2", clientSecret: "s3cret" });
+  await s.answer({ is: "refused", of: "address", message: "A sign-in is in front of it." });
+  expect(s.problems()).toBe("A sign-in is in front of it.");
+  expect(s.focused()).toBe(s.field("Address")!);
 });
 
 test("an access that ended is had again with a code of that server", async () => {
@@ -507,14 +455,6 @@ test("what the main process would not read is said under its field, and never se
   s.inDialog("Add server").click();
   await settle();
   expect(s.q("[data-problem]")?.getAttribute("data-part")).toBe("address");
-  await s.type("Address", SERVER);
-  s.q(".od-dialog-fold")!.click();
-  await settle();
-  await s.type("Client ID", "id");
-  await s.type("Client secret", "x".repeat(1025));
-  s.inDialog("Add server").click();
-  await settle();
-  expect(s.q("[data-problem]")?.textContent).toContain("Client secret");
   expect(s.codes()).toEqual([]);
 });
 

@@ -15,7 +15,7 @@
 // fails, and a failure leaves a report (`smoke-report.ts`).
 
 import { existsSync, rmSync } from "node:fs";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
 import { createServer, type Server } from "node:net";
 import { tmpdir } from "node:os";
@@ -136,24 +136,12 @@ async function electron(name: string, switches: readonly string[]): Promise<numb
 async function onRemote(): Promise<void> {
   const folder = await realpath(await mkdtemp(join(tmpdir(), "opendesign-smoke-remote-")));
   // `--origin=<https URL> --port=<port>`: through the proxy that leads there to this port, by hand.
-  // One that asks who comes first also takes `--headers=<file>` and `--door=<cookie name>=<value>`.
-  const given = args.filter((arg) => /^--(?:origin|port|headers|door)=/.test(arg));
-  // Else through one that asks who comes first, as Cloudflare Access: the page has its cookie, the
-  // app the headers of `--join-headers`.
-  const cookie = "CF_Authorization=let-in";
-  const headers = { "cf-access-client-id": "an-id.access", "cf-access-client-secret": "a-secret" };
-  const proxy = await startProxy({ headers, cookie });
+  const given = args.filter((arg) => /^--(?:origin|port)=/.test(arg));
+  // Else through one that adds what Cloudflare Tunnel does. `smoke:serve` has Tailscale Serve too.
+  const proxy = await startProxy("cloudflare");
   const port = await freePort();
   proxy.to(port);
-  const file = join(folder, "headers");
-  await writeFile(
-    file,
-    Object.entries(headers)
-      .map((header) => header.join(": "))
-      .join("\n"),
-  );
-  const door = [`--origin=${proxy.url}`, `--port=${port}`, `--door=${cookie}`, `--headers=${file}`];
-  const place = given.length === 0 ? door : given;
+  const place = given.length === 0 ? [`--origin=${proxy.url}`, `--port=${port}`] : given;
   try {
     const run = (which: string) =>
       electron(`remote-${which}`, [`--remote=${which}`, ...place, `--folder=${folder}`]);

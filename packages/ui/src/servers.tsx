@@ -19,13 +19,11 @@ import {
   Plus,
   RefreshCw,
   Server,
-  Shield,
   Trash2,
 } from "lucide-preact";
 import type { ComponentChildren } from "preact";
-import { useEffect, useState } from "preact/hooks";
-import { Button, TextInput } from "./controls.tsx";
-import { Dialog, DialogField } from "./dialog.tsx";
+import { Button } from "./controls.tsx";
+import { Dialog } from "./dialog.tsx";
 import { Icon } from "./icon.tsx";
 import { MenuButton } from "./menu-button.tsx";
 import { hostOf, namesOf, thisMachine, ThisMachine } from "./place-names.ts";
@@ -47,8 +45,6 @@ export type ServersProps = {
   add(): void;
   /** Asks for a new code. */
   askCode(origin: string): void;
-  /** Asks what to show the Cloudflare Access in front of it. */
-  askAccess(origin: string): void;
   askRemove(origin: string): void;
   readGuide(): void;
 };
@@ -108,7 +104,7 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
     <PlaceCard
       icon={Server}
       title={host}
-      problem={state.is === "signed-out" || state.is === "stopped" || state.is === "refused"}
+      problem={state.is === "signed-out" || state.is === "refused"}
       rows={shown.map(({ id, name, writes }) => (
         <li key={id} class="od-place-project">
           <span class="od-place-name" title={name}>
@@ -134,14 +130,6 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
         <Button aria-label={`Try ${host} now`} disabled={busy} onClick={() => props.look(origin)}>
           {busy ? "Trying…" : "Try now"}
         </Button>
-      ) : state.is === "stopped" ? (
-        <Button
-          aria-label={`Edit the access to ${host}`}
-          disabled={busy}
-          onClick={() => props.askAccess(origin)}
-        >
-          Edit access
-        </Button>
       ) : state.is === "signed-out" ? (
         <Button aria-label={`Sign in to ${host}`} onClick={() => props.askCode(origin)}>
           Sign in
@@ -153,8 +141,7 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
         menu="od-end-menu"
         options={SERVER_ACTIONS}
         onPick={(action) => {
-          if (action === "access") props.askAccess(origin);
-          else if (action === "copy") props.copy({ origin });
+          if (action === "copy") props.copy({ origin });
           else if (action === "remove") props.askRemove(origin);
         }}
       />
@@ -163,7 +150,6 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
 }
 
 const SERVER_ACTIONS = [
-  { value: "access", label: "Cloudflare Access…", icon: Shield },
   { value: "copy", label: "Copy address", icon: Copy },
   { value: "remove", label: "Remove server…", icon: Trash2, starts: true, danger: true },
 ];
@@ -194,12 +180,6 @@ function ServerLine({ server: { state, projects } }: { server: ServerEntry }) {
     case "away":
       return (
         <PlaceLine icon={RefreshCw}>Does not answer. It is tried again automatically.</PlaceLine>
-      );
-    case "stopped":
-      return (
-        <PlaceLine icon={CircleAlert} problem>
-          Cloudflare Access did not let this app in.
-        </PlaceLine>
       );
     case "refused":
       return (
@@ -418,92 +398,5 @@ function Point(props: { icon: LucideIcon; children: string }) {
       <Icon of={props.icon} size={16} />
       <span>{props.children}</span>
     </li>
-  );
-}
-
-/** What became of the access given last: it is tried first. */
-export type AccessTried = { busy: boolean; refused: string | null };
-
-/**
- * The service token for the Cloudflare Access in front of a server. It is only sent: what is kept
- * never comes back here.
- */
-export function AccessDialog(props: {
-  server: ServerEntry;
-  tried: ReadonlySignal<AccessTried>;
-  /** It is there at the next start. */
-  keeps: boolean;
-  platform: Platform;
-  save(clientId: string, clientSecret: string): void;
-  close(): void;
-}) {
-  const { server, platform } = props;
-  const { busy, refused } = props.tried.value;
-  const [id, setId] = useState("");
-  const [secret, setSecret] = useState("");
-  const ready = id.trim() !== "" && secret.trim() !== "" && !busy;
-  const save = () => {
-    if (ready) props.save(id.trim(), secret.trim());
-  };
-  // The field to correct has the keys once it is refused.
-  const [root, setRoot] = useState<HTMLDivElement | null>(null);
-  useEffect(() => {
-    if (refused !== null) root?.querySelector("input")?.focus();
-  }, [refused]);
-  return (
-    <Dialog
-      title="Cloudflare Access"
-      icon={Shield}
-      width={520}
-      foot={
-        props.keeps
-          ? `It is kept encrypted on ${thisMachine(platform)}.`
-          : `It is asked again at the next start: ${thisMachine(platform)} has no safe place for it.`
-      }
-      buttons={
-        <>
-          {server.access ? (
-            <Button variant="danger" disabled={busy} onClick={() => props.save("", "")}>
-              Forget it
-            </Button>
-          ) : null}
-          <Button onClick={props.close}>Cancel</Button>
-          <Button variant="primary" disabled={!ready} onClick={save}>
-            {busy ? "Trying…" : "Save"}
-          </Button>
-        </>
-      }
-      close={props.close}
-      submit={save}
-    >
-      <div class="od-dialog-fields" ref={setRoot}>
-        <p>
-          {`The app cannot open the sign-in page in front of ${hostOf(server.origin)}, so it sends a service token instead.`}
-          {server.access ? " One is given already: another replaces it." : ""}
-        </p>
-        <DialogField label="Client ID">
-          <TextInput
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            value={id}
-            onInput={(event) => setId((event.currentTarget as HTMLInputElement).value)}
-          />
-        </DialogField>
-        <DialogField label="Client secret">
-          <TextInput
-            type="password"
-            autocomplete="off"
-            spellcheck={false}
-            disabled={busy}
-            value={secret}
-            onInput={(event) => setSecret((event.currentTarget as HTMLInputElement).value)}
-          />
-        </DialogField>
-        <p class="od-dialog-problem" role="alert">
-          {refused}
-        </p>
-      </div>
-    </Dialog>
   );
 }
