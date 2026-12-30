@@ -92,6 +92,7 @@ import {
 } from "./servers.tsx";
 import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
+import { followSwipes } from "./swipe.ts";
 import { PaletteItem, TabBar } from "./tabs.tsx";
 import {
   createFontRegistry,
@@ -396,6 +397,8 @@ export function startRenderer(options: RendererOptions): Renderer {
     },
   };
   const isMac = options.editor?.isMac ?? /Mac/.test(dom.defaultView?.navigator.platform ?? "");
+  // Not over the tab bar, which scrolls sideways, nor what covers the window.
+  if (isMac && native && inWindow) followSwipes(stage, (to) => bridge.send({ type: "swipe", to }));
   // The bar at the top of the window stays in use.
   const aboveOverlays = inWindow ? TAB_BAR_HEIGHT : 0;
   const dialogs = createDialogs(container, aboveOverlays, () => actions.changed());
@@ -813,8 +816,9 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (shown === (shows !== null)) return;
     settingsArea.hidden = shows === null;
     if (shows === null) {
-      // Its dialogs go with it.
+      // Its dialogs go with it, and the library opened over it: it would hide what shows next.
       dialogs.hide();
+      closeLibrary();
       const focused = settingsArea.contains(dom.activeElement) || dom.activeElement === dom.body;
       view?.removeEventListener("keydown", settingsKeys);
       render(null, settingsArea);
@@ -1208,6 +1212,8 @@ export function startRenderer(options: RendererOptions): Renderer {
         // From Settings too, which are over it.
         return current !== null || settingsShown.peek();
       case "copy-mcp-url":
+      case "back":
+      case "forward":
       case "next-tab":
       case "previous-tab":
       case "tab-1":
@@ -1873,6 +1879,8 @@ const OVER_LIBRARY: ReadonlySet<RunnableActionId> = new Set<RunnableActionId>([
   "image-library",
   "delete-unused-images",
   "empty-image-library",
+  "back",
+  "forward",
   "next-tab",
   "previous-tab",
   "tab-1",

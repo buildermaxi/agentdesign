@@ -73,6 +73,7 @@ export type ActionDefinition = {
 const mod = (key: string): Shortcut => ({ key, mod: true });
 const modShift = (key: string): Shortcut => ({ key, mod: true, shift: true });
 const bare = (key: string): Shortcut => ({ key });
+const alt = (key: string): Shortcut => ({ key, alt: true });
 const shifted = (key: string): Shortcut => ({ key, shift: true });
 /** Shift and a digit of the top row, whatever that key types. */
 const shiftedDigit = (digit: string): Shortcut => ({
@@ -93,7 +94,7 @@ const showTab = <N extends TabNumber>(n: N) =>
     kind: "main",
     scope: "global",
     shortcuts: all(mod(String(n))),
-    menu: { menu: "Tabs", group: 1 },
+    menu: { menu: "Tabs", group: 2 },
   }) as const;
 
 /** A tool of the canvas (#171): what the next press on it does. */
@@ -395,6 +396,24 @@ export const ACTIONS = [
   arrange("align-bottom", "Align Bottom", 1),
   arrange("distribute-horizontally", "Distribute Horizontally", 2),
   arrange("distribute-vertically", "Distribute Vertically", 2),
+  // What the window showed before (#111). Outside a Mac, the keys of a browser and of a file manager:
+  // no text field has a use for them there, while on a Mac ⌥← goes to the word before.
+  {
+    id: "back",
+    title: "Back",
+    kind: "main",
+    scope: "global",
+    shortcuts: { mac: [mod("[")], other: [alt("ArrowLeft")] },
+    menu: { menu: "Tabs", group: 0 },
+  },
+  {
+    id: "forward",
+    title: "Forward",
+    kind: "main",
+    scope: "global",
+    shortcuts: { mac: [mod("]")], other: [alt("ArrowRight")] },
+    menu: { menu: "Tabs", group: 0 },
+  },
   // Tabs (#167)
   {
     id: "next-tab",
@@ -402,7 +421,7 @@ export const ACTIONS = [
     kind: "main",
     scope: "global",
     shortcuts: all(modShift("]")),
-    menu: { menu: "Tabs", group: 0 },
+    menu: { menu: "Tabs", group: 1 },
   },
   {
     id: "previous-tab",
@@ -410,7 +429,7 @@ export const ACTIONS = [
     kind: "main",
     scope: "global",
     shortcuts: all(modShift("[")),
-    menu: { menu: "Tabs", group: 0 },
+    menu: { menu: "Tabs", group: 1 },
   },
   showTab(1),
   showTab(2),
@@ -563,9 +582,9 @@ export function inPalette(action: ActionDefinition): boolean {
   return action.kind === "main" || action.kind === "renderer";
 }
 
-/** Whether `shortcut` has the platform modifier: the menu registers it as an accelerator. */
+/** Whether `shortcut` has the platform modifier, or Alt: the menu registers it as an accelerator. */
 export function isAccelerator(shortcut: Shortcut): boolean {
-  return shortcut.mod === true;
+  return shortcut.mod === true || shortcut.alt === true;
 }
 
 /** Whether two shortcuts are the same keys. */
@@ -610,8 +629,8 @@ export function matchesShortcut(press: KeyPress, shortcut: Shortcut, platform: P
 
 /**
  * The action among `actions` that `press` is a shortcut of on `platform`, or `undefined`. With
- * `accelerators: false`, a menu item's first shortcut with the platform modifier is left out: the
- * menu runs it, not the key.
+ * `accelerators: false`, a menu item's first shortcut is left out if it is an accelerator
+ * (`isAccelerator`): the menu runs it, not the key.
  */
 export function actionForKey(
   press: KeyPress,
@@ -632,7 +651,7 @@ export function actionForKey(
 
 /**
  * Whether the menu runs the shortcut at `index` of `action` on `platform`: the first one, when it
- * has the platform modifier and the action has a menu item there.
+ * is an accelerator and the action has a menu item there.
  */
 export function handledByMenu(
   action: ActionDefinition,

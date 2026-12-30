@@ -5,7 +5,7 @@
 
 import { commentsInOrder, openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
-import { app, powerMonitor, BrowserWindow, type WebContents } from "electron";
+import { app, Menu, powerMonitor, BrowserWindow, type WebContents } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
@@ -311,6 +311,10 @@ export async function leaveRemote(
     assert(home.includes("Ann") && home.includes("Shop"), "whose Home it is", home);
     assert(await running.openPath(path), "the design did not open");
     await showing(running.page, "From an agent");
+    // It was opened from Home, which showed once signed in (#111).
+    await waitFor("Back, to Home", async () =>
+      Menu.getApplicationMenu()?.getMenuItemById("back")?.enabled === true ? true : undefined,
+    );
     assertEqual(
       await running.openPath(join(folder, "left.json.opendesign")),
       false,

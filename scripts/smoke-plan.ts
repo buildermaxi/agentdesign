@@ -16,6 +16,7 @@ export const MAIN_GROUPS = [
   "comments",
   "tabs",
   "background",
+  "history",
   "agents",
   "files",
   "images",
