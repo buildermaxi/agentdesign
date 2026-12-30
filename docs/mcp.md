@@ -39,6 +39,45 @@ offers, not that a render will succeed.
   in its message. Once it is installed the next call works, with no restart and no new list.
 - The other tools go on without it. A size that has to be rendered to be known is then `null`, and says why.
 
+## Which design a call is about
+
+**Pass on the `file` you were given.** Several designs can be open. `create_file` and `open_file` return a `path`,
+which every tool about a design takes as `file`. It still works after the person renames the design, or looks at another one. A `path` of
+`list_files` may be of a design that is not open: give it to `open_file` first.
+
+```
+create_file      { "name": "Checkout" }
+              →  { "path": "/home/ann/designs/Checkout.opendesign", "pageId": "1-k3" }
+create_artboard  { "file": "/home/ann/designs/Checkout.opendesign", "pageId": "1-k3",
+                   "name": "Cart", "width": 390, "height": 844 }
+```
+
+**Two designs open, and no `file`:** a call that could mean either is refused, never sent to the one you happen to look at. The
+answer has the choice, to call again with one of them:
+
+```
+get_tokens       {}
+              →  { "error": { "reason": "file-required",
+                              "files": ["/home/ann/designs/Checkout.opendesign", "/home/ann/designs/Home.opendesign"], … } }
+```
+
+**Nobody has the design open in a window or a page:** there is then no selection to read, and `viewed` says so. The agent asks which node is meant, or finds
+it with `find_nodes`:
+
+```
+get_selection    { "file": "/home/ann/designs/Checkout.opendesign" }
+              →  { "nodes": [], "viewed": false, … }
+```
+
+**On a remote server**, a design has a reference in place of a path, used the same way. No path is taken, of either machine:
+
+```
+list_files       { "query": "checkout" }
+              →  { "files": [{ "path": "opendesign://3f…/9a…/Checkout.opendesign", "name": "Checkout", … }] }
+open_file        { "path": "opendesign://3f…/9a…/Checkout.opendesign" }
+get_tree         { "file": "opendesign://3f…/9a…/Checkout.opendesign" }
+```
+
 ## Tools
 
 The first sentence of each tool's description, and that of the connections told otherwise. Several designs may be open: each tool about one takes `file`.

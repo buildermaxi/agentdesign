@@ -43,13 +43,15 @@ test("a page with no place for a part is refused, not left without it", () => {
   expect(() => withReference("# Tools\n")).toThrow("No place");
 });
 
-test("what README and the reference name as a tool is one", async () => {
+test("what README and the guides name as a tool is one", async () => {
   const words = new Set<string>([
     ...TOOLS.map(({ name }) => name),
     ...TOOLS.flatMap(({ name }) => name.split("_")[0] ?? []),
   ]);
   const pages = await Promise.all(
-    [PAGE, join(ROOT, "README.md")].map((path) => Bun.file(path).text()),
+    ["README.md", "docs/mcp.md", "docs/connect-an-agent.md", "docs/on-your-computer.md"].map(
+      (path) => Bun.file(join(ROOT, path)).text(),
+    ),
   );
   const named = pages.flatMap((page) =>
     [...page.matchAll(/(?<![\w/-])[a-z]+(?:_[a-z]+)+(?![\w-])/g)]
