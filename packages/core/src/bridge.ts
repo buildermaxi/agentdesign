@@ -165,6 +165,11 @@ export type MainMessage =
    * committed, so an agent's write to this document waits for nobody.
    */
   | { type: "background" }
+  /**
+   * Whether the window shows this page, or another in its place (#149). Chromium says the same of a page
+   * behind and of one whose window is minimized or covered, which the person still has in front.
+   */
+  | { type: "in-front"; is: boolean }
   /** What the tab bar shows (#167), sent to the window's own page when it changes. */
   | { type: "tabs"; report: TabsReport }
   /**
@@ -616,6 +621,12 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       const { kind } = fields;
       if (kind !== "undo" && kind !== "redo") return invalid("history: neither undo nor redo.");
       return valid({ type: "history", kind });
+    }
+    case "in-front": {
+      const shape = exactKeys(fields, ["type", "is"]);
+      if (shape !== undefined) return shape;
+      if (typeof fields.is !== "boolean") return invalid("in-front: neither true nor false.");
+      return valid({ type: "in-front", is: fields.is });
     }
     case "background":
     case "release": {

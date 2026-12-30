@@ -119,8 +119,11 @@ export type PlaceTabs = {
   agentOpened(document: HostDocument): Promise<void>;
   /** The server closed the document by itself: so does its tab, and the user is told why. */
   closed(document: HostDocument, message: string): void;
-  /** Opens every document again on a server that was just started: the tabs stay. */
-  reopen(): Promise<void>;
+  /**
+   * Opens every document again on a server that was just started: the tabs stay. `named`: a tab has the
+   * document's new name, others may not yet.
+   */
+  reopen(named?: () => void): Promise<void>;
   /**
    * Does what the person is doing in the document's page first, for the server about to close it by
    * itself: the page is held until `resume`, or `closed`. Gives why something of it would be lost.
@@ -474,13 +477,16 @@ export function createTabs<P, H extends TabPlace>(deps: TabsDeps<P, H>): Tabs<P,
     );
   }
 
-  async function reopen(place: H): Promise<void> {
+  async function reopen(place: H, named?: () => void): Promise<void> {
     const its = entries.filter((entry) => entry.place === place);
     await Promise.all(
       its.map(async (entry) => {
         const found = await place.open(entry.path);
         // Its page says why, when it could not be: it asks for the document too.
-        if (found.ok) entry.document = found.document.id;
+        if (found.ok) {
+          entry.document = found.document.id;
+          named?.();
+        }
         // What was not saved went with the former server.
         forget(entry);
         while (entry.serverHolds > 0) letGoOfServer(entry);
@@ -507,7 +513,7 @@ export function createTabs<P, H extends TabPlace>(deps: TabsDeps<P, H>): Tabs<P,
         remove(entry);
         place.report(message);
       },
-      reopen: () => reopen(place),
+      reopen: (named) => reopen(place, named),
       async settle(document) {
         const entry = tabOf(place, document);
         if (entry === undefined) return null;

@@ -33,11 +33,14 @@ function fakePlace(name: string) {
     quit: { ok: true } as QuitOutcome,
     /** What it waits for before it answers. */
     gate: Promise.resolve(),
+    /** The same, for one file. */
+    slow: new Map<string, Promise<void>>(),
     untitled: 0,
     starts: 1,
   };
   async function open(path: string) {
     await server.gate;
+    await server.slow.get(path);
     const message = refusals.get(path);
     if (message !== undefined) return { ok: false as const, message };
     // Two places name two documents the same.
@@ -302,6 +305,26 @@ describe("what the server does by itself", () => {
     expect(h.page(A).messages).toEqual([]);
     // Change 3 is not the change 3 of the server that went.
     expect(await h.tabs.close(h.idOf(A))).toBe(false);
+  });
+
+  test("started again, each tab's new name is said as it has it, not once the slowest does", async () => {
+    const h = harness();
+    await h.opened(A, B);
+    h.documents.clear();
+    h.server.starts = 2;
+    const slow = Promise.withResolvers<void>();
+    const named: (string | undefined)[] = [];
+    const first = Promise.withResolvers<void>();
+    h.server.slow.set(A, slow.promise);
+    const again = h.local.reopen(() => {
+      named.push(h.tabs.active?.document);
+      first.resolve();
+    });
+    await first.promise;
+    expect(named).toEqual([`${B}#2`]);
+    slow.resolve();
+    await again;
+    expect(named).toHaveLength(2);
   });
 });
 

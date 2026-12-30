@@ -6,6 +6,7 @@ type Lasting = Extract<
   {
     type:
       | "document"
+      | "in-front"
       | "notice"
       | "connection"
       | "fonts"

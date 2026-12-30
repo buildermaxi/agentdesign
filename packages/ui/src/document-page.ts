@@ -73,6 +73,8 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
   let following: Following | null = null;
   /** The renderer shows it: its text came. */
   let shown = false;
+  /** The window shows this page, or would if it were in sight. */
+  let inFront = false;
   /** Its file, where it is now. */
   let path = "";
   /** Who hears the main process beside this page. */
@@ -112,9 +114,9 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
       case "release":
         renderer.release();
         return;
-      case "background":
-        lookAt(false);
-        tell(message);
+      case "in-front":
+        inFront = message.is;
+        look();
         return;
       case "connection":
         ({ connection } = message);
@@ -149,15 +151,19 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
         changed();
       },
     });
-    lookAt(dom.visibilityState !== "hidden");
+    look();
     changed();
   }
 
-  function lookAt(front: boolean): void {
-    following?.shared.client.focus(front);
+  /**
+   * Tells who looks at the design. A window minimized or covered hides it, and it stays the one the person
+   * had in front, for an agent asked about "this": not one behind another tab, or Home.
+   */
+  function look(): void {
+    following?.looked(inFront && (dom.visibilityState === "hidden" ? "hidden" : true));
   }
-  view.addEventListener("focus", () => lookAt(true));
-  dom.addEventListener("visibilitychange", () => lookAt(dom.visibilityState !== "hidden"));
+  view.addEventListener("focus", look);
+  dom.addEventListener("visibilitychange", look);
 
   // --- What the page says -------------------------------------------------------------------------
 
@@ -335,7 +341,7 @@ const OWN: ReadonlySet<string> = new Set<MainMessage["type"]>([
   "link-closed",
   "settle",
   "release",
-  "background",
+  "in-front",
   "connection",
 ]);
 

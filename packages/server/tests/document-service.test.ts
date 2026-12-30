@@ -279,6 +279,22 @@ describe("open and cached documents", () => {
     expect(service.documents.active()).toBe(null);
   });
 
+  test("a view of a window covered never wins over one that is looked at", async () => {
+    const [a, b] = [await load("/a"), await load("/b")];
+    const [mine, theirs] = [service.view(a), service.view(b)];
+    // The last one looked at, then covered: the other is really in sight.
+    theirs.focus("hidden");
+    expect(service.documents.active()).toBe(a);
+    // Both covered: the last one looked at.
+    mine.focus("hidden");
+    expect(service.documents.active()).toBe(b);
+    mine.focus();
+    expect(service.documents.active()).toBe(a);
+    // The person of one went Home.
+    mine.focus(false);
+    expect(service.documents.active()).toBe(b);
+  });
+
   test("a renamed document keeps its ID and its former path, and no other takes it", async () => {
     const document = await opened("/old");
     const { documentId, generation, environmentId } = document;

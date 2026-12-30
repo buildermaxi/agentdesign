@@ -531,9 +531,7 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
   /** The host knows which view the person looks at: at most one of this page. */
   function lookAtTab(): void {
     const focus = dom.visibilityState === "hidden" ? "hidden" : true;
-    for (const tab of tabs) {
-      tab.following.shared.client.focus(tab === active ? focus : false);
-    }
+    for (const tab of tabs) tab.following.looked(tab === active && focus);
   }
 
   // --- The address and the reload -----------------------------------------------------------------

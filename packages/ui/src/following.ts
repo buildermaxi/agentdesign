@@ -4,6 +4,7 @@ import {
   type SharedClientOptions,
   type SharedDocument,
   type SyncClient,
+  type SyncFocus,
   type SyncState,
   type Timers,
 } from "@opendesign/core";
@@ -31,6 +32,8 @@ export type Following = {
   readonly unsent: boolean;
   /** Who edits it, and what of the person's it did not take. */
   readonly sharing: Sharing;
+  /** Who looks at it now, as the server is told, by each link it has: `hidden` is in front, out of sight. */
+  looked(focus: SyncFocus): void;
   readonly actions: Pick<
     SharingActions,
     "edit" | "again" | "discard" | "discardField" | "keep" | "keepTheirs" | "showOverlap"
@@ -110,6 +113,7 @@ export function followDocument(options: FollowingOptions): Following {
   let lasts = false;
   let lastsTimer: unknown = null;
 
+  let focus: SyncFocus = false;
   /**
    * Looks at the first draft against the design as it is now, which any change may have changed. One the
    * design has already leaves nothing to choose, as notes typed twice: it is no draft any more. Not by
@@ -352,6 +356,10 @@ export function followDocument(options: FollowingOptions): Following {
       },
       discard,
     },
+    looked(next) {
+      focus = next;
+      shared.client.focus(focus);
+    },
     get ready() {
       return shared.document !== null && shared.client.scope !== null;
     },
@@ -381,6 +389,7 @@ export function followDocument(options: FollowingOptions): Following {
       const kept = shared.handOver();
       shared = follow();
       shared.takeOn(kept);
+      shared.client.focus(focus);
     },
     close() {
       linkIsKnown();
