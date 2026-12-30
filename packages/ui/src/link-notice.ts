@@ -32,7 +32,9 @@ export function linkNotice(
   if (connection?.is === "asks" || connection?.is === "failed") return null;
   const host = connection?.server ?? null;
   const server = host ?? "the server";
-  const hasDetails = host !== null;
+  // The server answers all the rest: what is known of it would only say that it is connected.
+  const isOfDesign = host !== null && connection?.is === "there";
+  const hasDetails = host !== null && !isOfDesign;
   const isShown = shared.document !== null;
   const detail = !isShown
     ? `${name} opens once it answers.`
@@ -69,7 +71,7 @@ export function linkNotice(
   const away = connection?.away ?? null;
   const { status } = shared.client;
   const stuck = status.state === "connecting" ? status.stuck : undefined;
-  const trying = connection?.is === "away" ? connection.trying : stuck === undefined;
+  const trying = away === null ? stuck === undefined : connection?.trying === true;
   // Known for sure, it needs no time to be worth a word: somebody has to do something.
   if (away !== null && away.outage !== true) {
     const title =
@@ -92,7 +94,11 @@ export function linkNotice(
   }
   return {
     kind: "reconnecting",
-    title: host === null ? "Reconnecting…" : `Reconnecting to ${host}…`,
+    title: isOfDesign
+      ? "Reconnecting this design…"
+      : host === null
+        ? "Reconnecting…"
+        : `Reconnecting to ${host}…`,
     detail: stuck === "text" ? "The server answers, but does not give the design yet." : detail,
     action: "retry",
     trying,
@@ -120,6 +126,7 @@ export function createShownLinkNotice(): ShownLinkNotice {
     said,
     show(design, next, isBack) {
       const before = of === design ? notice.peek() : null;
+      if (of !== design) said.value = "";
       of = design;
       if (JSON.stringify(notice.peek()) !== JSON.stringify(next)) notice.value = next;
       if (next === null) {

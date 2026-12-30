@@ -122,7 +122,7 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   `BRIEF_OUTAGE_MS` is not said. A pause, and what somebody has to repair, are said at once. A sign-in asked, or a design that is over, has
   its own words and no such notice. A screen reader hears each kind once and the return, never a try.
 - **The page knows its design, the main process its server**: `PlaceConnection` gives the page the second, with no address but the host.
-  Where there is a screen of the servers, the notice opens it (`details`).
+  Where there is a screen of the servers, the notice opens it (`details`), unless the server is there and only the design's own link is not.
 - **Settings say when the server was last there** (`seen` in `places.json`), when it is asked next, why in plain words, and one thing to do.
 - **A pause is of one server**, offered while it has a problem. Nothing of it is asked by itself then, not when the machine wakes nor when
   the network is back; its tabs and what was not sent stay. Retry, Resume, a sign-in, or opening a project of it from Home ends it. It is in

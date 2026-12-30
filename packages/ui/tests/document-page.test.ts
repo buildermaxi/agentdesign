@@ -454,6 +454,15 @@ describe("the connection of the design, on its canvas", () => {
     expect(p.heard.at(-1)).toBe("");
   });
 
+  test("with its server there for all the rest, the design alone is waited for, with no details", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    // Settings would say that the server is connected, and have nothing to do about it.
+    expect(p.text()).toContain("Reconnecting this design…");
+    expect(p.buttons()).toEqual(["Retry now"]);
+  });
+
   test("the server of this machine has no details: Settings list those elsewhere", async () => {
     const p = await elsewhere();
     p.link.drop();

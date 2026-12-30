@@ -563,7 +563,8 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       const notice = linkNotice(following, name, {
         server: view.location.host,
         // Who signs in again has all the page: nothing is reconnecting meanwhile.
-        is: paused ? "asks" : "there",
+        // Nothing but the links of its designs says how the server is.
+        is: paused ? "asks" : "away",
         away: null,
         trying: false,
       });
