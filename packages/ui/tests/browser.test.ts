@@ -274,8 +274,12 @@ function visit(
       query(selector)!.click();
       await settle();
     },
-    key(key: string, init: { ctrlKey?: boolean } = {}) {
-      window.dispatchEvent(
+    /** Presses a key, and tells whether the browser has it: the page did not take it. */
+    key(
+      key: string,
+      init: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {},
+    ): boolean {
+      return window.dispatchEvent(
         new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
       );
     },
@@ -387,6 +391,23 @@ describe("the tabs of a page", () => {
     await settle();
     expect(v.tabs()).toEqual(["another", "ticket"]);
     expect(v.links.at(-1)?.path).toBe(path("ticket"));
+  });
+
+  test("the browser's own Back and Forward keys are left to it, on a design and on Home (#111)", async () => {
+    const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
+    v.link("card").read();
+    await settle();
+    const left = () => [
+      v.key("[", { metaKey: true }),
+      v.key("]", { metaKey: true }),
+      v.key("ArrowLeft", { altKey: true }),
+      v.key("ArrowRight", { altKey: true }),
+    ];
+    expect(left()).toEqual([true, true, true, true]);
+    // The page takes others.
+    expect(v.key("a", { ctrlKey: true })).toBe(false);
+    await v.click(HOME_TAB);
+    expect(left()).toEqual([true, true, true, true]);
   });
 
   test("Back to the address of a design renamed since finds its tab", async () => {

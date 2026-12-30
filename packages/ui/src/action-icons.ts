@@ -1,5 +1,7 @@
 import type { RunnableActionId } from "@opendesign/core";
 import {
+  ArrowLeft,
+  ArrowRight,
   AlignCenterHorizontal,
   AlignCenterVertical,
   AlignEndHorizontal,
@@ -89,6 +91,8 @@ export const ACTION_ICONS: Readonly<Record<RunnableActionId, LucideIcon>> = {
   "align-bottom": AlignEndHorizontal,
   "distribute-horizontally": AlignHorizontalSpaceAround,
   "distribute-vertically": AlignVerticalSpaceAround,
+  back: ArrowLeft,
+  forward: ArrowRight,
   "next-tab": SquareArrowRight,
   "previous-tab": SquareArrowLeft,
   "tab-1": LayoutGrid,

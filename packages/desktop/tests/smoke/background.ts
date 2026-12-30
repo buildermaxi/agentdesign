@@ -68,7 +68,7 @@ const board = (name: string) =>
 type Bar = { tabs: { name: string | null; active: boolean; agents: string | null }[] };
 
 /** Kills the page `contents`, and waits until it is loaded again. */
-async function crashPage(contents: WebContents): Promise<void> {
+export async function crashPage(contents: WebContents): Promise<void> {
   const killed = contents.getOSProcessId();
   killRenderer(contents);
   await waitFor("the page to be loaded again", async () => {

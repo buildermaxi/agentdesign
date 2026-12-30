@@ -103,6 +103,7 @@ import {
   TEST_VAULT,
 } from "./remote.ts";
 import { joinedChecks, serverChecks } from "./server.ts";
+import { historyChecks } from "./history.ts";
 import { homeAfterMissingFile, homeChecks } from "./home.ts";
 import { settingsChecks } from "./settings.ts";
 import { fontChecks, offlineFontChecks, writeFontDocument } from "./fonts.ts";
@@ -1073,6 +1074,7 @@ async function run(): Promise<void> {
     await group("comments", () => commentChecks(running, folder));
     await group("tabs", () => tabChecks(running, folder));
     await group("background", () => backgroundChecks(running, folder));
+    await group("history", () => historyChecks(running, folder));
     await group("agents", () => agentsChecks(running, folder));
     await group("files", () => fileChecks(running, folder));
 
