@@ -4,6 +4,7 @@
 
 import { app, type ProcessMetric, webContents } from "electron";
 import { readFileSync } from "node:fs";
+import { lately } from "./lately.ts";
 
 const SAMPLE_MS = 1_000;
 /** As long as the shortest wait that fails a check (`waitFor`, `sendEvents`). */
@@ -33,8 +34,8 @@ export function watchProcesses(): void {
 
 function sample(): void {
   const at = performance.now();
-  const isLate = (time: number) => time >= at - LATELY_MS - SAMPLE_MS;
-  taken = [...taken.filter(isLate), at];
+  taken = lately([...taken, at], at - LATELY_MS);
+  const [start] = taken as [number];
   for (const metric of app.getAppMetrics()) {
     const { samples = [] } = known.get(metric.pid) ?? {};
     const linux = onLinux(metric.pid);
@@ -43,9 +44,9 @@ function sample(): void {
     known.set(metric.pid, { name: nameOf(metric), samples });
   }
   for (const [pid, { samples }] of known) {
-    const late = samples.filter((one) => isLate(one.at));
-    if (late.length === 0) known.delete(pid);
-    else samples.splice(0, samples.length - late.length);
+    const kept = samples.filter((one) => one.at >= start);
+    if (kept.length === 0) known.delete(pid);
+    else samples.splice(0, samples.length - kept.length);
   }
 }
 
