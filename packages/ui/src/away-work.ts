@@ -1,5 +1,4 @@
 import {
-  type AgentRequest,
   type AgentWork,
   type CommentId,
   diffDocuments,
@@ -7,9 +6,11 @@ import {
   hostListPath,
   isEmptyDiff,
   MAX_WORK_DOCUMENTS,
+  MAX_WORK_NODES,
   MAX_WORK_REQUESTS,
   type NodeId,
   nodeNameIn,
+  type Patch,
   readAgentWork,
   summarizeChanges,
   type SyncChange,
@@ -23,14 +24,15 @@ import type { ViewState } from "./editor.ts";
 /**
  * What agents did in a design since the person last saw it (#110), told once when they are back.
  *
- * What they last saw is the last change their view showed while it was in front and current: the page
+ * What they last saw is the design as their view showed it while it was in front and current: the page
  * visible, the design its active tab, the link live. Hidden, behind another tab, or cut from its server, it
  * shows nothing to them, whatever comes meanwhile. It is kept by the page, with the drafts: a page
  * loaded again has seen nothing yet, and tells nothing.
  *
- * What was done is what the server tells the Agents panel (`AgentWork`), and who resolved a comment is what
- * the changes themselves say. Both know one opening of the document, and so many changes: past that, the
- * history is said to be incomplete, with no count.
+ * What was done is what agents changed meanwhile that differs from what the person last saw. Each change
+ * comes with its author. After too many to be kept one by one, the text is read again: who made them is then
+ * what the server tells the Agents panel (`AgentWork`). What neither knows is said to be missing, with
+ * no count.
  */
 export type Away = {
   readonly work: ReadonlySignal<AwayWork | null>;
@@ -58,7 +60,7 @@ export type AwayStep = { key: string; agents: string[] } & (
       board: NodeId | null;
       nodeIds: NodeId[];
     }
-  | { kind: "comment"; comment: CommentId }
+  | { kind: "comment"; comment: CommentId; did: "resolved" | "replied" }
 );
 
 /** What the server answers: `null` when it does not tell it, `undefined` when there was no answer. */
@@ -81,12 +83,16 @@ export type AwayOptions = {
   timers: Timers;
 };
 
-/** How long after no answer the server is asked again, and how many times in all. */
+/** How long the server has to answer, how long after that it is asked again, and how many times in all. */
+export const WORK_WAIT_MS = 10_000;
 export const WORK_AGAIN_MS = 2_000;
 const WORK_TRIES = 3;
 
-/** What showed as the person left. */
-type Seen = { scope: SyncScope; revision: number; resolved: ReadonlySet<CommentId> };
+/** The design as the person last saw it: a copy. */
+type Seen = { scope: SyncScope; revision: number; document: Document };
+
+/** What is on no board, among the nodes agents changed. */
+const NO_BOARD = "";
 
 export function createAway({ client, inFront, read, timers }: AwayOptions): AwayTracker {
   const work = signal<AwayWork | null>(null);
@@ -94,26 +100,24 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
   const reviewing = signal<Reviewing | null>(null);
   const said = signal("");
   let looking = false;
-  /** Where what is told begins: the last leaving, or an earlier one whose card is still there. */
-  let from: Seen | null = null;
-  /** The last leaving. */
+  /** As they left it, until what was done since is told. */
   let left: Seen | null = null;
-  /** Only the file was read again since then, in front of the person. */
+  /** As they left it before the first thing the card tells. */
+  let base: Document | null = null;
+  /** The document the page follows. Its scope is never that of a text still on its way. */
+  let last: Seen | null = null;
+  /** Only the file was read again since they left, in front of them. */
   let onlyReread = false;
-  /** The document as it was last known: after a cut, it stays as it was then. */
-  let last: { document: Document; scope: SyncScope; revision: number } | null = null;
-  /** Who resolved each comment since `from`, `null` for a person. */
-  const resolvers = new Map<CommentId, string | null>();
-  /** Since `from`: a part of what was done is not known. */
+  /** Since they left. The agents that changed each node (or `NO_BOARD`), the last changed last. */
+  let changedBy = new Map<string, Set<string>>();
+  /** Who resolved each comment, `null` for a person. */
+  let resolvedBy = new Map<CommentId, string | null>();
+  /** Changes came all at once, with no author. `lost`: of an opening nobody can tell of any more. */
+  let skipped = false;
   let lost = false;
-  /** Since `left`: someone else changed the design, a part of what was done is not known. */
-  let others = false;
-  let lostAway = false;
   /** Each question asked, so that an answer to a former one is ignored. */
   let asking = 0;
-  let again: unknown = null;
-  /** The answer, until the page holds the changes it tells of. */
-  let answer: { work: AgentWork | null } | null = null;
+  let timer: unknown = null;
 
   const isReread = () => {
     const { status } = client();
@@ -122,97 +126,133 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
 
   function stopAsking(): void {
     asking++;
-    answer = null;
-    if (again !== null) timers.clearTimeout(again);
-    again = null;
-  }
-
-  function forget(): void {
-    from = null;
-    resolvers.clear();
-    lost = false;
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
   }
 
   function leave(): void {
     stopAsking();
-    const { document, scope, revision } = client();
+    // Said once: the card that is still there when they are back is not news.
+    said.value = "";
     // Gone again before it was told: it is still to be, from the first leaving.
-    if (document === null || scope === null || left !== null) return;
-    const resolved = Object.entries(document.comments).filter(([, comment]) => comment.resolved);
-    left = { scope, revision, resolved: new Set(resolved.map(([id]) => id)) };
-    // A card the person did not answer goes on from where it began: nothing of it is lost.
-    from ??= left;
+    if (last === null || left !== null) return;
+    left = { ...last, document: structuredClone(last.document) };
     onlyReread = isReread();
-    others = lostAway = false;
+    changedBy = new Map();
+    resolvedBy = new Map();
+    skipped = lost = false;
   }
 
   function comeBack(): void {
-    if (left === null) return;
-    if (!onlyReread) return void ask(++asking, WORK_TRIES);
-    left = null;
-    // The history of the former opening is gone with it.
-    if (work.peek() === null) forget();
+    if (left === null || last === null) return;
+    if (onlyReread) {
+      left = null;
+      return;
+    }
+    // What comes from now on, they see as it comes: it is not in what they missed.
+    const missed = differences(left.document, last.document);
+    const found = { missed, steps: ownSteps(missed), whole: !lost };
+    if (skipped && !missed.isEmpty) ask(found, WORK_TRIES);
+    else tell(found);
   }
 
-  async function ask(own: number, tries: number): Promise<void> {
-    const told = await read().catch(() => undefined);
-    if (own !== asking) return;
-    if (told === undefined && tries > 1) {
-      again = timers.setTimeout(() => {
-        again = null;
-        void ask(own, tries - 1);
+  type Found = { missed: Differences; steps: AwayStep[]; whole: boolean };
+
+  /** What agents changed as the page followed it, if it still differs. */
+  function ownSteps({ boards, elsewhere, wasOn }: Differences): AwayStep[] {
+    const steps: AwayStep[] = [];
+    for (const [id, by] of [...changedBy].toReversed()) {
+      const agents = [...by].toReversed();
+      if (id === NO_BOARD) {
+        if (elsewhere) steps.push(boardStep(null, agents, []));
+        continue;
+      }
+      for (const board of wasOn.get(id) ?? []) {
+        steps.push(boardStep(board, agents, boards.get(board)?.has(id) === true ? [id] : []));
+      }
+    }
+    return steps;
+  }
+
+  function ask(found: Found, tries: number): void {
+    const own = ++asking;
+    let isOver = false;
+    const answered = (told: WorkAnswer) => {
+      if (isOver || own !== asking) return;
+      isOver = true;
+      stopAsking();
+      if (told !== undefined || tries === 1) return tell(withWork(found, told ?? null));
+      timer = timers.setTimeout(() => {
+        timer = null;
+        ask(found, tries - 1);
       }, WORK_AGAIN_MS);
-      return;
-    }
-    answer = { work: told ?? null };
-    tell();
+    };
+    // A link may hold and give nothing.
+    timer = timers.setTimeout(() => answered(undefined), WORK_WAIT_MS);
+    read().then(answered, () => answered(undefined));
   }
 
-  /** Tells it, once the page shows all of what the server's answer is about. */
-  function tell(): void {
-    const { document, scope, revision } = client();
-    if (answer === null || from === null || left === null) return;
-    if (document === null || scope === null) return;
-    const listed = answer.work;
-    const own = listed?.find(
-      (one) => one.document === scope.document && one.generation === scope.generation,
+  /** With what the server tells of the changes that came all at once. */
+  function withWork({ missed, steps, whole }: Found, told: AgentWork | null): Found {
+    const { scope, revision } = left!;
+    const now = last!.scope;
+    const own = told?.find(
+      ({ document, generation }) => document === now.document && generation === now.generation,
     );
-    if (own !== undefined && own.revision > revision) return;
-    stopAsking();
-    const all = own?.requests ?? [];
-    const standing = all.filter(({ undone, changes }) => undone < changes);
-    const since = (seen: Seen) => (isSameOpening(seen.scope, scope) ? seen.revision : 0);
-    const resolvedBy = (seen: Seen) => resolvedSince(document, seen.resolved, resolvers, all);
-    const recent = resolvedBy(left);
-    const isNew =
-      lostAway ||
-      recent.steps.length > 0 ||
-      !recent.whole ||
-      (listed === null && others) ||
-      standing.some(({ revision: at }) => at > since(left!));
+    const requests = own?.requests ?? [];
+    const since = isSameOpening(scope, now) ? revision : 0;
+    // Of one partly undone, only the total is told: the board says whether something of it is left.
+    const differing = requests.filter(({ board }) => differs(missed, board));
+    const standing = differing.filter((one) => one.revision > since && one.undone < one.changes);
+    // Taken back since they left, maybe: nothing tells when.
+    const isUndone = differing.some(
+      ({ board, undone }) => undone > 0 && !standing.some((one) => one.board === board),
+    );
+    const isListed =
+      told !== null &&
+      (own !== undefined || told.length < MAX_WORK_DOCUMENTS) &&
+      // Past the limit, the first ones were forgotten: some may have been of these.
+      !(requests.length === MAX_WORK_REQUESTS && requests.at(-1)!.revision > since);
+    return {
+      missed,
+      steps: [
+        ...standing.map(({ board, agent, nodeIds }) => boardStep(board, [agent], nodeIds)),
+        ...steps,
+      ],
+      whole: whole && isListed && !isUndone,
+    };
+  }
+
+  function tell({ missed, steps, whole }: Found): void {
+    const was = left!.document;
     left = null;
+    const comments = commentSteps(was, last!.document, resolvedBy);
+    const fresh = merged([...steps, ...comments.steps]);
     const before = work.peek();
-    if (!isNew) {
-      if (before === null) forget();
-      return;
-    }
-    const comments = resolvedBy(from);
-    const whole =
-      !lost &&
-      comments.whole &&
-      (listed === null ? !others : own !== undefined || listed.length < MAX_WORK_DOCUMENTS) &&
-      // Past the limit, the oldest were forgotten: some may have been of these.
-      !(all.length === MAX_WORK_REQUESTS && all.at(-1)!.revision > since(from) + 1);
-    const steps = [
-      ...boardSteps(standing.filter(({ revision: at }) => at > since(from!))),
-      ...comments.steps,
-    ];
-    // Of a former opening, only what was told of it is left.
-    const former = before === null || isSameOpening(from.scope, scope) ? [] : before.steps;
-    const made = { steps: merged([...steps, ...former]), whole: whole && before?.whole !== false };
+    const isWhole = whole && comments.whole;
+    if (fresh.length === 0 && isWhole && (before === null || missed.isEmpty)) return;
+    base = before === null ? was : base;
+    // What was told and is again as it was before is no longer there to be seen.
+    const stands = differences(base!, last!.document);
+    const former = (before?.steps ?? []).filter(
+      (step) => step.kind === "comment" || differs(stands, step.board),
+    );
+    const made = {
+      steps: merged([...fresh, ...former]),
+      whole: isWhole && before?.whole !== false,
+    };
+    if (made.steps.length === 0 && made.whole) return dismiss();
     work.value = made;
+    if (fresh.length === 0 && isWhole) return;
     if ((reviewing.peek()?.step ?? null) === null) taken.value = false;
     said.value = awayText(made);
+  }
+
+  function dismiss(): void {
+    work.value = null;
+    taken.value = false;
+    said.value = "";
+    base = null;
   }
 
   return {
@@ -220,14 +260,7 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
     taken,
     reviewing,
     said,
-    dismiss() {
-      work.value = null;
-      taken.value = false;
-      said.value = "";
-      // Asked for already, what is next is told from the last leaving.
-      if (left === null) forget();
-      else from = left;
-    },
+    dismiss,
     look() {
       const now = inFront() && client().current;
       if (now === looking) {
@@ -238,28 +271,32 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
       if (now) comeBack();
       else leave();
     },
-    changed(change) {
-      if (last !== null) last.revision = change.revision;
-      if (from !== null) {
-        const agent = change.author.kind === "agent" ? change.author.id : null;
-        if (change.n === null) others = true;
-        for (const { id, changes } of summarizeChanges(change.patches).comments) {
-          if (changes.includes("resolved")) resolvers.set(id, agent);
-          else if (changes.includes("reopened")) resolvers.delete(id);
+    changed({ revision, author, patches }) {
+      if (last !== null) last.revision = revision;
+      // In front of them, or once they are back and only the server is still to answer.
+      if (left === null || looking) return;
+      if (author.kind === "agent") {
+        for (const id of nodesIn(patches)) {
+          const by = changedBy.get(id) ?? new Set();
+          // Again, it is the last one.
+          by.delete(author.id);
+          changedBy.delete(id);
+          changedBy.set(id, by.add(author.id));
         }
       }
-      if (answer !== null) tell();
+      for (const { id, changes } of summarizeChanges(patches).comments) {
+        if (changes.includes("resolved")) {
+          resolvedBy.set(id, author.kind === "agent" ? author.id : null);
+        } else if (changes.includes("reopened")) resolvedBy.delete(id);
+      }
     },
     reset() {
       const { document, scope, revision } = client();
       if (document === null || scope === null) return;
-      if (from !== null && last !== null) {
-        // The changes in between did not come one by one: who made them is the server's to tell.
-        if (isSameOpening(last.scope, scope)) others ||= revision > last.revision;
-        // With another opening, what is known of the former one is that nothing was done, or not.
-        else if (others || !isEmptyDiff(diffDocuments(last.document, document))) {
-          lost = lostAway = true;
-        }
+      if (left !== null) {
+        if (last !== null && isSameOpening(last.scope, scope)) skipped = true;
+        // Of another opening, what is known is whether the design is as it was.
+        else lost ||= !differences(left.document, document).isEmpty;
       }
       last = { document, scope, revision };
     },
@@ -269,54 +306,113 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
 const isSameOpening = (a: SyncScope, b: SyncScope) =>
   a.environment === b.environment && a.document === b.document && a.generation === b.generation;
 
-/** A step for each board, the one changed last first. */
-function boardSteps(requests: readonly AgentRequest[]): AwayStep[] {
-  return requests.map(({ agent, board, nodeIds }) => ({
-    key: `board ${board ?? ""}`,
-    kind: "board",
-    board,
-    agents: [agent],
-    nodeIds: [...nodeIds],
-  }));
+/** The nodes `patches` write, and `NO_BOARD` for what is not one. A comment is no work on the design. */
+function nodesIn(patches: readonly Patch[]): Set<string> {
+  const found = new Set<string>();
+  for (const { path } of patches) {
+    const [root, id] = path;
+    if (root === "nodes" || root === "relations") found.add(String(id));
+    else if (root !== "comments") found.add(NO_BOARD);
+  }
+  return found;
 }
+
+type Differences = {
+  isEmpty: boolean;
+  /** Each board that differs, with the nodes on it now that do. */
+  boards: ReadonlyMap<NodeId, ReadonlySet<NodeId>>;
+  /** The boards each node that differs was on, and is on. */
+  wasOn: ReadonlyMap<NodeId, readonly NodeId[]>;
+  /** The pages, the tokens or the notes differ. */
+  elsewhere: boolean;
+};
+
+function differences(before: Document, after: Document): Differences {
+  const diff = diffDocuments(before, after);
+  const { added, removed, moved, changed } = diff.nodes;
+  const boards = new Map<NodeId, Set<NodeId>>();
+  const wasOn = new Map<NodeId, NodeId[]>();
+  for (const id of [...added, ...removed, ...[...moved, ...changed].map((one) => one.id)]) {
+    const now = boardOf(after, id);
+    const on = new Set([boardOf(before, id), now].filter((board) => board !== null));
+    wasOn.set(id, [...on]);
+    for (const board of on) {
+      const nodes = boards.get(board) ?? new Set();
+      boards.set(board, board === now ? nodes.add(id) : nodes);
+    }
+  }
+  const isEmpty = isEmptyDiff(diff);
+  const none = { added: [], removed: [], changed: [], moved: [] };
+  const rest = { ...diff, nodes: none, comments: none };
+  return { isEmpty, boards, wasOn, elsewhere: !isEmptyDiff(rest) };
+}
+
+const differs = ({ boards, elsewhere }: Differences, board: NodeId | null) =>
+  board === null ? elsewhere : boards.has(board);
+
+/** The artboard node `id` of `doc` is in, or is; `null` if the document has no such node. */
+function boardOf(doc: Document, id: NodeId): NodeId | null {
+  if (!Object.hasOwn(doc.nodes, id)) return null;
+  let board = id;
+  for (;;) {
+    const parent = doc.relations[board]?.parent;
+    if (parent === undefined || !Object.hasOwn(doc.nodes, parent)) return board;
+    board = parent;
+  }
+}
+
+const boardStep = (
+  board: NodeId | null,
+  agents: string[],
+  nodeIds: readonly NodeId[],
+): AwayStep => ({
+  key: `board ${board ?? ""}`,
+  kind: "board",
+  board,
+  agents,
+  nodeIds: [...nodeIds],
+});
 
 /** One step for each thing, with all the agents and the nodes told of it. */
 function merged(steps: readonly AwayStep[]): AwayStep[] {
-  const found = new Map<string, AwayStep>();
+  const found = new Map<string, { step: AwayStep; agents: Set<string>; nodeIds: Set<NodeId> }>();
   for (const step of steps) {
-    const known = found.get(step.key);
-    if (known === undefined) {
-      found.set(step.key, { ...step });
-      continue;
-    }
-    known.agents = [...new Set([...known.agents, ...step.agents])];
-    if (known.kind === "board" && step.kind === "board") {
-      known.nodeIds = [...new Set([...known.nodeIds, ...step.nodeIds])];
-    }
+    const known = found.get(step.key) ?? { step, agents: new Set(), nodeIds: new Set() };
+    found.set(step.key, known);
+    for (const agent of step.agents) known.agents.add(agent);
+    if (step.kind === "board") for (const id of step.nodeIds) known.nodeIds.add(id);
+    else if (step.did === "resolved") known.step = step;
   }
-  return [...found.values()];
+  const all: AwayStep[] = [];
+  for (const { step, agents, nodeIds } of found.values()) {
+    if (step.kind === "comment") all.push({ ...step, agents: [...agents] });
+    else all.push({ ...step, agents: [...agents], nodeIds: [...nodeIds] });
+  }
+  return all;
 }
 
 /**
- * The comments resolved now and not `before`, by agents. A change that did not come one by one names
- * nobody: the comment is then of the agent that worked for it, if one did, or of someone not known.
+ * The comments agents resolved or replied to since `was`. A reply names its author. A comment does not
+ * say who resolved it: with no change that does, it is of someone not known, whoever worked for it.
  */
-function resolvedSince(
-  doc: Document,
-  before: ReadonlySet<CommentId>,
-  resolvers: ReadonlyMap<CommentId, string | null>,
-  requests: readonly AgentRequest[],
+function commentSteps(
+  was: Document,
+  now: Document,
+  resolvedBy: ReadonlyMap<CommentId, string | null>,
 ): { steps: AwayStep[]; whole: boolean } {
   const steps: AwayStep[] = [];
   let whole = true;
-  for (const [id, { resolved }] of Object.entries(doc.comments)) {
-    if (!resolved || before.has(id)) continue;
-    const by = resolvers.has(id)
-      ? resolvers.get(id)
-      : requests.find(({ key }) => key.kind === "comment" && key.id === id)?.agent;
-    if (by === undefined) whole = false;
-    else if (by !== null) {
-      steps.push({ key: `comment ${id}`, kind: "comment", comment: id, agents: [by] });
+  for (const [id, { resolved, replies }] of Object.entries(now.comments)) {
+    const before = Object.hasOwn(was.comments, id) ? was.comments[id] : undefined;
+    const step = { key: `comment ${id}`, kind: "comment", comment: id } as const;
+    if (resolved && before?.resolved !== true) {
+      const by = resolvedBy.get(id);
+      if (by === undefined) whole = false;
+      else if (by !== null) steps.push({ ...step, did: "resolved", agents: [by] });
+    }
+    for (const [reply, { author }] of Object.entries(replies)) {
+      if (author.kind !== "agent" || Object.hasOwn(before?.replies ?? {}, reply)) continue;
+      steps.push({ ...step, did: "replied", agents: [author.id] });
     }
   }
   return { steps, whole };
@@ -337,21 +433,25 @@ export function awayText({ steps, whole }: AwayWork): string {
     .join(" ");
 }
 
+const counted = (n: number, of: string) => `${n} ${of}${n === 1 ? "" : "s"}`;
+
 function doneIn(steps: readonly AwayStep[]): string {
   const boards = steps.filter((step) => step.kind === "board" && step.board !== null).length;
-  const comments = steps.filter(({ kind }) => kind === "comment").length;
+  const comments = (did: "resolved" | "replied") =>
+    steps.filter((step) => step.kind === "comment" && step.did === did).length;
+  const [resolved, replied] = [comments("resolved"), comments("replied")];
   const changed = [
-    ...(boards === 0 ? [] : [boards === 1 ? "1 board" : `${boards} boards`]),
+    ...(boards === 0 ? [] : [counted(boards, "board")]),
     ...(steps.some((step) => step.kind === "board" && step.board === null)
       ? ["the pages, tokens or notes"]
       : []),
   ];
-  return [
+  const parts = [
     ...(changed.length === 0 ? [] : [`changed ${changed.join(" and ")}`]),
-    ...(comments === 0
-      ? []
-      : [`resolved ${comments === 1 ? "1 comment" : `${comments} comments`}`]),
-  ].join(" and ");
+    ...(resolved === 0 ? [] : [`resolved ${counted(resolved, "comment")}`]),
+    ...(replied === 0 ? [] : [`replied to ${counted(replied, "comment")}`]),
+  ];
+  return [parts.slice(0, -1).join(", "), parts.at(-1)].filter(Boolean).join(" and ");
 }
 
 const MAX_COMMENT_CHARS = 90;
@@ -369,14 +469,22 @@ export function stepTitle(doc: Document, step: AwayStep): string {
 
 /** The nodes to show for a step: none when nothing of it is on the canvas any more. */
 export function stepNodes(doc: Document, step: AwayStep): NodeId[] {
-  const isThere = (id: NodeId) => Object.hasOwn(doc.nodes, id);
   if (step.kind === "comment") {
     const node = doc.comments[step.comment]?.node;
-    return node !== undefined && isThere(node) ? [node] : [];
+    return node !== undefined && Object.hasOwn(doc.nodes, node) ? [node] : [];
   }
-  if (step.board === null || !isThere(step.board)) return [];
-  const left = step.nodeIds.filter(isThere);
-  return left.length > 0 ? left : [step.board];
+  const { board } = step;
+  if (board === null || !Object.hasOwn(doc.nodes, board)) return [];
+  const own = new Set(step.nodeIds.filter((id) => boardOf(doc, id) === board));
+  const isInside = (id: NodeId) => {
+    for (let at = doc.relations[id]?.parent; at !== undefined; at = doc.relations[at]?.parent) {
+      if (own.has(at)) return true;
+    }
+    return false;
+  };
+  // One inside another shows with it.
+  const shown = [...own].filter((id) => !isInside(id)).slice(0, MAX_WORK_NODES);
+  return shown.length > 0 ? shown : [board];
 }
 
 /** Asks a page's server for the agents' work, by its own `get`. */

@@ -62,6 +62,8 @@ export function AwaySection({ design }: { design: ReviewedDesign }) {
   );
 }
 
+const DID = { resolved: "Resolved", replied: "Answered" } as const;
+
 /** What was done, then one thing after the other, each shown on the canvas. */
 function AwaySteps({ design, review }: { design: ReviewedDesign; review?: () => void }) {
   const { doc, away } = design;
@@ -84,12 +86,13 @@ function AwaySteps({ design, review }: { design: ReviewedDesign; review?: () => 
   /** Around the ends, so that no button goes from under the keys. */
   const show = (index: number) => {
     const next = steps.at(index % steps.length);
-    if (next !== undefined) design.showStep(next, `${place(steps.indexOf(next))}. ${words(next)}`);
+    if (next === undefined) return false;
+    return design.showStep(next, `${place(steps.indexOf(next))}. ${words(next)}`);
   };
   const place = (index: number) => `${index + 1} of ${steps.length}`;
   const words = (one: (typeof steps)[number]) => [stepTitle(doc, one), ...notes(one)].join(". ");
   const notes = (one: (typeof steps)[number]) => [
-    `${one.kind === "comment" ? "Resolved by" : "Changed by"} ${one.agents.join(", ")}`,
+    `${one.kind === "board" ? "Changed" : DID[one.did]} by ${one.agents.join(", ")}`,
     ...(stepNodes(doc, one).length > 0
       ? []
       : [one.kind === "board" && one.board === null ? "Not on the canvas" : "No longer there"]),
@@ -118,8 +121,8 @@ function AwaySteps({ design, review }: { design: ReviewedDesign; review?: () => 
               variant="primary"
               icon={Eye}
               onClick={() => {
-                review?.();
-                show(0);
+                // The panel comes in place of the fields: only once what they hold is kept.
+                if (show(0)) review?.();
               }}
             >
               Review changes

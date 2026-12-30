@@ -965,10 +965,22 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (shown === null || target === null) return null;
     const { away } = target;
     const { reviewing } = away;
+    /**
+     * What they were typing or dragging is done, before the canvas goes elsewhere: a field goes with what
+     * is selected, and what was typed in it with the field. False when one holds a text that is refused.
+     */
+    function canLeave(): boolean {
+      if (open !== target) return false;
+      const [refused] = settleDrafts(documentArea);
+      // The notes are kept without their field, whatever there is to say of them.
+      target!.notes.settle();
+      settleHuman(target!);
+      if (refused === undefined) return true;
+      canvasMessage.value = { title: "Correct this first", lines: [`${refused}.`] };
+      return false;
+    }
     /** Shows `nodeIds`. `step`: the person goes through all that was done, and this is one of them. */
     function lookAt(key: string, nodeIds: readonly NodeId[], step: string | null): void {
-      // What they were typing or dragging is done: the canvas goes elsewhere.
-      settleHuman(target!);
       const { editor } = target!;
       const before = reviewing.peek();
       // From one change to the next, their own view is the one before the first; unless they went
@@ -991,20 +1003,21 @@ export function startRenderer(options: RendererOptions): Renderer {
       shown: computed(() => reviewing.value?.key ?? null),
       away,
       show(key, nodeIds) {
-        if (open === target) lookAt(key, nodeIds, null);
+        if (canLeave()) lookAt(key, nodeIds, null);
       },
       showStep(step, words) {
-        if (open !== target) return;
+        if (!canLeave()) return false;
         lookAt(step.key, stepNodes(shown.doc, step), step.key);
         away.said.value = words;
+        return true;
       },
       back() {
         const from = reviewing.peek();
+        if (!canLeave()) return;
         reviewing.value = null;
         // Said once: the summary that shows again is not news.
         away.said.value = "";
-        if (open !== target || from === null) return;
-        settleHuman(target);
+        if (from === null) return;
         target.editor.showView(from.was);
       },
     };

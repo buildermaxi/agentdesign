@@ -56,8 +56,11 @@ export type ReviewedDesign = {
   back(): void;
   /** What agents did since the person last saw it, and the one of its steps they are at. */
   away: Away;
-  /** Goes to `step`, saying `words` aloud: the view to go back to is the one before the first. */
-  showStep(step: AwayStep, words: string): void;
+  /**
+   * Goes to `step`, saying `words` aloud: the view to go back to is the one before the first. False when
+   * it stays, for a text the person has to correct.
+   */
+  showStep(step: AwayStep, words: string): boolean;
 };
 
 /** What one agent did on one board; `null`: on none. */

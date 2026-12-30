@@ -568,6 +568,32 @@ describe("what agents did while the person was away", () => {
     expect(section()).toBeUndefined();
   }, 60_000);
 
+  test("keeps what is typed in a field of the panels as the review begins, or does not begin", async () => {
+    const p = await backFromAway();
+    const name = () => p.host.session.document.pages[p.pageId]?.name;
+    await p.returns();
+    // What is refused is in its field alone, which would go with the selection: the review waits.
+    const before = p.view();
+    const field = typeIn(p, "Page name", "Ty\u0007ped");
+    field.focus();
+    await p.press("Review changes");
+    expect(p.view()).toBe(before);
+    expect(card(p)).toContain("claude changed 2 boards");
+    expect(p.of("run-action")).toEqual([]);
+    expect(p.container.ownerDocument.activeElement).toBe(field);
+    expect(field.value).toBe("Ty\u0007ped");
+    expect(p.container.querySelector(".od-canvas-message")?.textContent).toContain(
+      "in the Page name field was refused",
+    );
+    // The press leaves the keys in the field, so nothing else commits it.
+    typeIn(p, "Page name", "Typed");
+    await p.press("Review changes");
+    await p.pass(200);
+    expect(name()).toBe("Typed");
+    expect(p.renderer.viewState()?.selection).toEqual([p.artboard]);
+    expect(p.following().shared.client.drafts).toEqual([]);
+  }, 60_000);
+
   test("leaves what the server did not take", async () => {
     const p = await backFromAway();
     p.rename("Mine");

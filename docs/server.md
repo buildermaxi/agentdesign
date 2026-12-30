@@ -126,16 +126,18 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
 - A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
 
 ### Since the person last looked
-`ui/src/away-work.ts` counts what agents did while a design was out of sight, for a person who comes back: no history to browse.
+`ui/src/away-work.ts` tells what agents did while a design was out of sight, to a person who comes back: no history to browse.
 
-- **What they last saw is the last change their view showed in front and current**: the page visible, the design its active tab, the
+- **What they last saw is the design as their view showed it in front and current**: the page visible, the design its active tab, the
   link live, every known change applied. The page keeps it, with the drafts: one loaded again has seen nothing, and tells nothing.
-- **It counts what is confirmed and still stands**: the requests of `work` after that revision, less the undone ones, and the comments
-  resolved since, by who the changes say. A person's own changes are not in it. It is told once the page holds the revision of the list.
-- **What is not known is said, with no count**: another opening of a design that differs, more requests than the list keeps, a comment
-  nobody is known to have resolved, a list that does not answer (asked three times) or that the server lacks.
-- **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. "Back to my view" goes back to
-  the view before the first step. Left unanswered, it goes on from where it began. Dismissing it forgets the summary alone, never a draft.
+- **It counts what agents changed since and still differs from that.** Each change comes to the page with its author. Work done and
+  undone meanwhile is nothing; what they had seen and an agent took back is a change. So are the comments agents resolved or replied to.
+- **The list `work` is asked for only when changes came all at once**, too many to be kept one by one, for who made them.
+- **What is not known is said, with no count**: another opening of a design that differs, a list as long as it may be, a comment nobody is
+  known to have resolved, a list the server lacks or does not give (asked three times). What was told before stays.
+- **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. What is typed in a field is
+  kept first, and the review waits for one that is refused. "Back to my view" goes back to the view before the first step. Left
+  unanswered, it stays, and the next absence adds to it. Dismissing it forgets the summary alone, never a draft.
 - The app goes through the steps in the Agents panel. A browser has no such panel: the card itself has the steps, for a reader too.
 
 ## On this machine alone

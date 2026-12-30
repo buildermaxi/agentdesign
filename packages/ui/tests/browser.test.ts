@@ -1117,30 +1117,6 @@ describe("what agents did in a design behind another tab", () => {
     v.link("other").read();
     await settle();
     v.agent("card", "setNodeProps", { nodeIds: [v.designs.card!.board], name: "Checkout" });
-    v.answers["/sync/work"] = [
-      {
-        document: "d",
-        generation: v.link("card").client.scope!.generation,
-        revision: 1,
-        requests: [
-          {
-            agent: "claude",
-            board: v.designs.card!.board,
-            key: { kind: "change", revision: 1 },
-            time: new Date(0).toISOString(),
-            revision: 1,
-            changes: 1,
-            undone: 0,
-            nodeIds: [v.designs.card!.text],
-            saved: "saved",
-            calls: [],
-          },
-        ],
-        checks: [],
-        failures: [],
-        reads: [],
-      },
-    ];
     expect(v.query(".od-away-card")).toBeNull();
     await v.click(tabOf("card"));
     const card = () => v.query(".od-away-card")?.textContent;
@@ -1154,7 +1130,7 @@ describe("what agents did in a design behind another tab", () => {
     await press("Review changes");
     expect(card()).toContain("Checkout");
     expect(card()).toContain("1 of 1 · Changed by claude");
-    expect(v.link("card").selected).toEqual([v.designs.card!.text]);
+    expect(v.link("card").selected).toEqual([v.designs.card!.board]);
     // Another tab, and back: they are still at it.
     await v.click(tabOf("other"));
     expect(card()).toBeUndefined();

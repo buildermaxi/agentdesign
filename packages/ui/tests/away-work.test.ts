@@ -4,16 +4,24 @@
 import {
   type AgentRequest,
   type AgentWork,
+  applyPatches,
   type Author,
   createDocument,
   type Document,
   type DocumentWork,
   MAX_WORK_REQUESTS,
+  type Patch,
   type SyncClient,
   type SyncStatus,
 } from "@opendesign/core";
 import { describe, expect, test } from "bun:test";
-import { awayText, createAway, WORK_AGAIN_MS, type WorkAnswer } from "../src/away-work.ts";
+import {
+  awayText,
+  createAway,
+  WORK_AGAIN_MS,
+  WORK_WAIT_MS,
+  type WorkAnswer,
+} from "../src/away-work.ts";
 import { editor, HUMAN, manualTimers, settle } from "./helpers.ts";
 
 const CLAUDE: Author = { kind: "agent", id: "claude" };
@@ -35,6 +43,7 @@ function away() {
   let document: Document = made.doc;
   let status: SyncStatus = { state: "live" };
   let revision = 10;
+  let time = 1_000_000;
   let opening = { environment: "e", document: "d", generation: 1, view: "v" };
   let front = true;
   let caughtUp = true;
@@ -72,6 +81,11 @@ function away() {
   });
   tracker.reset();
   tracker.look();
+  /** The page's document holds one more change: read again, it is no longer the session's own. */
+  const follow = (patches: readonly Patch[]) => {
+    revision++;
+    if (document !== made.doc) applyPatches(document, patches);
+  };
   const step = (next: SyncStatus) => {
     status = next;
     tracker.look();
@@ -117,6 +131,13 @@ function away() {
       changes?.(document);
       tracker.reset();
     },
+    opens: () => void (opening = { ...opening, generation: opening.generation + 1 }),
+    arrives() {
+      revision = 0;
+      requests = [];
+      document = structuredClone(document);
+      tracker.reset();
+    },
     /** The changes of a long time are not kept one by one: the text is read again. */
     skip(changes: (doc: Document) => void, count = 600) {
       revision += count;
@@ -126,9 +147,9 @@ function away() {
     },
     /** One change of `author`, as the page gets it; `board`: told as a request of its own. */
     change(author: Author, name: string, input: unknown, board?: string | null, n = null) {
-      const result = made.session.execute(name, input, { author, time: 0 });
+      const result = made.session.execute(name, input, { author, time: (time += 10_000) });
       if (!result.ok) throw new Error(result.message);
-      revision++;
+      follow(result.patches);
       if (board !== undefined && author.kind === "agent") a.request(author.id, board);
       tracker.changed({ revision, author, patches: result.patches, n });
       tracker.look();
@@ -151,8 +172,20 @@ function away() {
         ...requests,
       ];
     },
+    make: (name: string, input: unknown) =>
+      made.execute(name, input).output as { pageId?: string; nodeId?: string },
     rename: (author: Author, id: string, name: string) =>
       a.change(author, "setNodeProps", { nodeIds: [id], name }, id),
+    /** `author` takes back the last change. */
+    undo(author: Author) {
+      const undone = made.session.undo();
+      if (!undone.ok) throw new Error(undone.message);
+      follow(undone.patches);
+      tracker.changed({ revision, author, patches: undone.patches, n: null });
+      tracker.look();
+    },
+    reply: (author: Author, commentId: string, text: string) =>
+      a.change(author, "replyToComment", { commentId, text }),
     resolve: (author: Author, commentId: string) =>
       a.change(author, "resolveComment", { commentId }),
   };
@@ -217,23 +250,68 @@ describe("what is told", () => {
     expect(a.say()).toBe("claude changed the pages, tokens or notes.");
   });
 
-  test("nothing until the design is as on the server: neither the changes missed, nor a later answer", async () => {
+  test("nothing until the design is as on the server", async () => {
     const a = away();
     a.cut();
     a.lag(true);
     await a.back();
-    expect(a.asked).toBe(0);
-    a.lag(false);
-    // The server tells of a change that is still on its way.
-    a.answer(async () => {
-      a.request("claude", a.pay, { revision: 12 });
-      return a.list({ revision: 12 });
-    });
     a.rename(CLAUDE, a.cart, "Cart 2");
-    await settle();
-    expect([a.asked, a.say()]).toEqual([1, null]);
+    expect(a.say()).toBeNull();
+    a.lag(false);
     a.rename(CLAUDE, a.pay, "Pay 2");
     expect(a.say()).toBe("claude changed 2 boards.");
+    // Each change came with its author: there is nothing to ask.
+    expect(a.asked).toBe(0);
+  });
+
+  test("an answer to a comment, which may be a question, and one resolved with it is told once", async () => {
+    const a = away();
+    a.reply(CLAUDE, a.comments[0], "Seen as it came");
+    a.cut();
+    a.reply(HUMAN, a.comments[0], "Mine");
+    a.reply(CLAUDE, a.comments[0], "Which blue?");
+    await a.back();
+    expect(a.say()).toBe("claude replied to 1 comment.");
+    expect(a.steps()).toEqual([`comment ${a.comments[0]}`]);
+    a.tracker.dismiss();
+    a.cut();
+    a.reply(CLAUDE, a.comments[1], "Done");
+    a.resolve(CLAUDE, a.comments[1]);
+    a.reply(CLAUDE, a.comments[0], "Still: which blue?");
+    await a.back();
+    expect(a.say()).toBe("claude resolved 1 comment and replied to 1 comment.");
+  });
+
+  test("what an agent took back, only if the person had seen it", async () => {
+    const a = away();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    a.cut();
+    // For one request, the first change of which they saw: the board is as they left it.
+    a.rename(CLAUDE, a.cart, "Cart 3");
+    a.undo(CLAUDE);
+    await a.back();
+    expect(a.say()).toBeNull();
+    a.cut();
+    a.undo(CLAUDE);
+    await a.back();
+    expect(a.say()).toBe("claude changed 1 board.");
+  });
+
+  test("every board of one large write", async () => {
+    const a = away();
+    const { pageId } = a.make("createPage", { name: "Many" });
+    const boards = Array.from(
+      { length: MAX_WORK_REQUESTS + 1 },
+      (_, i) => a.make("createArtboard", { pageId, name: `B${i}`, width: 10, height: 10 }).nodeId!,
+    );
+    a.tracker.reset();
+    a.cut();
+    a.change(CLAUDE, "setStyles", {
+      nodeIds: boards,
+      declarations: [{ property: "opacity", value: "0.5" }],
+    });
+    await a.back();
+    expect(a.say()).toBe(`claude changed ${boards.length} boards.`);
   });
 });
 
@@ -299,38 +377,75 @@ describe("a history that is not whole", () => {
     const old = away();
     old.answer(async () => null);
     old.cut();
+    old.skip(() => undefined);
     await old.back();
     expect(old.say()).toBeNull();
     old.cut();
-    old.rename(CLAUDE, old.cart, "Cart 2");
+    old.skip((doc) => void (doc.nodes[old.cart]!.name = "Other"));
     await old.back();
     expect(old.say()).toContain("what agents did is not known");
   });
 
-  test("a comment resolved among changes not kept is of who worked for it, or of nobody known", async () => {
+  test("a list cut short by one large write is said to be", async () => {
     const a = away();
     a.cut();
-    a.request("claude", a.cart, {
-      key: { kind: "comment", id: a.comments[0] },
-      revision: 100,
-    });
-    a.skip((doc) => void (doc.comments[a.comments[0]]!.resolved = true));
-    await a.back();
-    expect(a.say()).toBe("claude changed 1 board and resolved 1 comment.");
-    a.tracker.dismiss();
-    a.cut();
-    a.skip((doc) => void (doc.comments[a.comments[1]]!.resolved = true));
+    // All of one change, the first one after they left: there may have been more of it.
+    for (let i = 0; i < MAX_WORK_REQUESTS; i++) a.request("claude", a.cart, { revision: 11 });
+    a.skip((doc) => void (doc.nodes[a.cart]!.name = "Other"));
     await a.back();
     expect(a.say()).toContain("Its history is incomplete");
   });
 
-  test("a server that does not answer is asked again, then it is said", async () => {
+  test("of changes not kept one by one, a board is told by who the server names, if it differs", async () => {
     const a = away();
-    a.answer(async () => undefined);
     a.cut();
-    a.rename(CLAUDE, a.cart, "Cart 2");
+    a.skip((doc) => {
+      doc.nodes[a.cart]!.name = "Other";
+      doc.nodes[a.done]!.name = "By a person";
+    });
+    a.request("claude", a.cart);
+    // Of one made and then taken back, only the total is told.
+    a.request("claude", a.pay, { changes: 2, undone: 1 });
     await a.back();
-    for (const _ of [1, 2]) {
+    expect(a.say()).toBe("claude changed 1 board.");
+    expect(a.steps()).toEqual([`board ${a.cart}`]);
+  });
+
+  test("work taken back among changes not kept, which they may have seen, is said to be missing", async () => {
+    const a = away();
+    a.request("claude", a.cart, { revision: 9, undone: 1 });
+    a.cut();
+    a.skip((doc) => void (doc.nodes[a.cart]!.name = "As it was before"));
+    await a.back();
+    expect(a.say()).toContain("what agents did is not known");
+  });
+
+  test("a comment resolved among changes not kept is of nobody known, whoever worked for it", async () => {
+    const a = away();
+    a.cut();
+    a.skip((doc) => void (doc.comments[a.comments[0]]!.resolved = true));
+    a.request("claude", a.cart, { key: { kind: "comment", id: a.comments[0] }, revision: 8 });
+    await a.back();
+    expect(a.say()).toBe(
+      "This design changed. Its history is incomplete: what agents did is not known.",
+    );
+    expect(a.steps()).toEqual([]);
+  });
+
+  test.each([
+    ["does not answer", 0, () => Promise.resolve(undefined)],
+    ["never ends its answer", WORK_WAIT_MS, (): Promise<undefined> => new Promise(() => undefined)],
+  ] as const)("a server that %s is asked again, then it is said", async (_, wait, answer) => {
+    const a = away();
+    a.answer(answer);
+    a.cut();
+    a.skip((doc) => void (doc.nodes[a.cart]!.name = "Other"));
+    await a.back();
+    for (const isLast of [false, false, true]) {
+      a.clock.advance(wait);
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      await settle();
+      if (isLast) break;
       expect(a.say()).toBeNull();
       a.clock.advance(WORK_AGAIN_MS);
       // oxlint-disable-next-line no-await-in-loop -- one after the other
@@ -339,19 +454,80 @@ describe("a history that is not whole", () => {
     expect(a.asked).toBe(3);
     expect(a.say()).toContain("Its history is incomplete");
   });
+
+  test("the text of another opening on its way as they leave hides nothing done in it", async () => {
+    const a = away();
+    // The client knows the new opening before it has its text.
+    a.opens();
+    a.reread();
+    a.hide();
+    a.arrives();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await a.back();
+    expect(a.say()).toBe("claude changed 1 board.");
+  });
 });
 
 describe("gone again", () => {
   test("before it was told, it is told from the first leaving", async () => {
     const a = away();
     a.cut();
-    a.rename(CLAUDE, a.cart, "Cart 2");
+    a.skip((doc) => void (doc.nodes[a.cart]!.name = "Other"));
+    a.request("claude", a.cart);
     a.answer(() => new Promise(() => undefined));
     await a.back();
     a.cut();
     a.answer(null);
     await a.back();
     expect(a.say()).toBe("claude changed 1 board.");
+  });
+
+  test("with the card still there, what they watch meanwhile is not added to it", async () => {
+    const a = away();
+    a.hide();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await a.back();
+    a.rename(CLAUDE, a.pay, "Pay 2");
+    a.resolve(CLAUDE, a.comments[0]);
+    a.hide();
+    a.rename(CLAUDE, a.done, "Done 2");
+    await a.back();
+    expect(a.steps()).toEqual([`board ${a.done}`, `board ${a.cart}`]);
+  });
+
+  test("with the card still there, no answer leaves what it had, and what is taken back goes", async () => {
+    const a = away();
+    a.hide();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await a.back();
+    a.answer(async () => null);
+    a.cut();
+    a.skip((doc) => void (doc.nodes[a.pay]!.name = "Other"));
+    await a.back();
+    expect(a.steps()).toEqual([`board ${a.cart}`]);
+    expect(a.say()).toContain("Its history is incomplete");
+
+    const b = away();
+    b.hide();
+    b.rename(CLAUDE, b.cart, "Cart 2");
+    await b.back();
+    b.undo(CLAUDE);
+    b.hide();
+    b.rename(CLAUDE, b.pay, "Pay 2");
+    await b.back();
+    expect(b.steps()).toEqual([`board ${b.pay}`]);
+  });
+
+  test("it is said aloud once, not each time the design is in front again", async () => {
+    const a = away();
+    a.hide();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await a.back();
+    expect(a.tracker.said.value).toBe("claude changed 1 board.");
+    a.hide();
+    expect(a.tracker.said.value).toBe("");
+    await a.back();
+    expect([a.tracker.said.value, a.say()]).toEqual(["", "claude changed 1 board."]);
   });
 
   test("with the card still there, what comes adds to it, and nothing new leaves it as it is", async () => {
