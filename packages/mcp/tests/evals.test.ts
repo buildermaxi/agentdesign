@@ -7,6 +7,7 @@ import {
   asksWhich,
   type EvalCase,
   fingerprint,
+  helpersOf,
   saysFixed,
   saysFontMayLack,
   saysNoHover,
@@ -266,6 +267,27 @@ describe("the fixture of a case", () => {
     ["a second design", { second: { name: "B", design: one.design } }],
   ] as [string, Partial<EvalCase>][])("is another with %s", (_, more) => {
     expect(of(more)).not.toBe(fingerprint(one));
+  });
+  const calls = (source: string) => {
+    const check = Object.assign(() => [], { toString: () => "() => judge()" });
+    return fingerprint({ ...one, check }, [source]);
+  };
+  const judge = "export const judge = () =>\n  texts();\n";
+  test("is another when what its check calls changes, however far", () => {
+    const texts = 'function texts() {\n  return [" "];\n}\n';
+    expect(calls(judge + texts)).not.toBe(calls(judge + texts.replace('" "', '""')));
+    expect(calls(judge)).not.toBe(calls(judge.replace("texts()", "[]")));
+  });
+  test("is the same when only a comment or what it does not call changes", () => {
+    const other = "const other = 1;\n";
+    expect(calls(judge + other)).toBe(calls(`/** Judges. */\n${judge}const other = 2;\n`));
+  });
+  test("has the helpers of the real checks", () => {
+    const { check } = CASES.find(({ id }) => id === "two-directions")!;
+    const helpers = helpersOf(String(check));
+    for (const name of ["directions", "wordsIn", "textsIn", "ESSENTIALS"]) {
+      expect(helpers.some((helper) => helper.includes(` ${name}`))).toBe(true);
+    }
   });
 });
 
