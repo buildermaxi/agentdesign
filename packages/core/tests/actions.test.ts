@@ -79,12 +79,14 @@ describe("the registry", () => {
     expect(new Set(actions.map((action) => action.title)).size).toBe(actions.length);
   });
 
-  test("a key without the platform modifier never fires while a text is edited", () => {
-    // Typing in a text would run it: such a key is the canvas's only.
+  test("a key that types or moves in a text never fires while one is edited", () => {
+    // Typing would run it: such a key is the canvas's only. Alt and an arrow is one on a Mac alone.
     for (const action of actions) {
       for (const platform of PLATFORMS) {
         for (const shortcut of action.shortcuts[platform]) {
-          if (shortcut.mod !== true)
+          const isFree =
+            platform === "other" && shortcut.alt === true && shortcut.key.startsWith("Arrow");
+          if (shortcut.mod !== true && !isFree)
             expect([action.id, action.scope]).not.toEqual([action.id, "global"]);
         }
       }
@@ -110,6 +112,18 @@ describe("the registry", () => {
 });
 
 describe("shortcuts", () => {
+  test("Back and Forward are ⌘[ and ⌘] on a Mac, and Alt with an arrow elsewhere", () => {
+    const labels = (platform: Platform) =>
+      ["back", "forward"].map((id) => shortcutLabel(byId(id).shortcuts[platform][0]!, platform));
+    expect(labels("mac")).toEqual(["⌘[", "⌘]"]);
+    expect(labels("other")).toEqual(["Alt+←", "Alt+→"]);
+    expect(acceleratorOf(byId("back").shortcuts.other[0]!)).toBe("Alt+Left");
+    expect(actionForKey(press("ArrowLeft", { alt: true }), "other", actions)?.id).toBe("back");
+    // The word before, in a text.
+    expect(actionForKey(press("ArrowLeft", { alt: true }), "mac", actions)).toBeUndefined();
+    expect(actionForKey(press("ArrowLeft", {}), "other", actions)?.id).toBe("nudge");
+  });
+
   test("the platform modifier is ⌘ on a Mac and Ctrl elsewhere, never both", () => {
     const shortcut = { key: "D", mod: true } as const;
     expect(matchesShortcut(press("d", { meta: true }), shortcut, "mac")).toBe(true);
@@ -166,6 +180,7 @@ describe("shortcuts", () => {
     expect(handledByMenu(byId("undo"), "mac", 0)).toBe(true);
     expect(handledByMenu(byId("redo"), "mac", 1)).toBe(false);
     expect(handledByMenu(byId("delete"), "mac", 0)).toBe(false);
+    expect(handledByMenu(byId("back"), "other", 0)).toBe(true);
     expect(handledByMenu(byId("bold"), "mac", 0)).toBe(false);
   });
 

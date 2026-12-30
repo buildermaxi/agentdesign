@@ -85,7 +85,13 @@ const refuse = () => {
 const silence = () => new Promise<never>(() => undefined);
 
 function visit(
-  options: { hash?: string; tabs?: string[]; make?: () => FontFace; writes?: boolean } = {},
+  options: {
+    hash?: string;
+    tabs?: string[];
+    make?: () => FontFace;
+    writes?: boolean;
+    isMac?: boolean;
+  } = {},
 ) {
   const { window, container } = page();
   window.happyDOM.setURL(`${ORIGIN}/${options.hash ?? ""}`);
@@ -245,7 +251,7 @@ function visit(
     connect,
     get,
     timers: clock.timers,
-    editor: { isMac: false, timers: clock.timers, measure },
+    editor: { isMac: options.isMac ?? false, timers: clock.timers, measure },
     fonts: { set: { add: () => undefined }, make: options.make ?? (() => ({}) as FontFace) },
     installed: (family) => family === "Arial",
   });
@@ -283,8 +289,12 @@ function visit(
       query(selector)!.click();
       await settle();
     },
-    key(key: string, init: { ctrlKey?: boolean } = {}) {
-      window.dispatchEvent(
+    /** Presses a key, and tells whether the browser has it: the page did not take it. */
+    key(
+      key: string,
+      init: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {},
+    ): boolean {
+      return window.dispatchEvent(
         new window.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...init }),
       );
     },
@@ -397,6 +407,26 @@ describe("the tabs of a page", () => {
     expect(v.tabs()).toEqual(["another", "ticket"]);
     expect(v.links.at(-1)?.path).toBe(path("ticket"));
   });
+
+  test.each([true, false])(
+    "the browser's own Back and Forward keys are left to it, on a design and on Home, on a Mac: %p (#111)",
+    async (isMac) => {
+      const v = visit({ hash: `#${encodeURIComponent(path("card"))}`, isMac });
+      v.link("card").read();
+      await settle();
+      const left = () => [
+        v.key("[", { metaKey: true }),
+        v.key("]", { metaKey: true }),
+        v.key("ArrowLeft", { altKey: true }),
+        v.key("ArrowRight", { altKey: true }),
+      ];
+      expect(left()).toEqual([true, true, true, true]);
+      // The page takes others.
+      expect(v.key("a", isMac ? { metaKey: true } : { ctrlKey: true })).toBe(false);
+      await v.click(HOME_TAB);
+      expect(left()).toEqual([true, true, true, true]);
+    },
+  );
 
   test("Back to the address of a design renamed since finds its tab", async () => {
     const v = visit({ hash: `#${encodeURIComponent(path("card"))}` });
@@ -1123,6 +1153,7 @@ describe("what agents did in a design behind another tab", () => {
     v.agent("card", "setNodeProps", { nodeIds: [v.designs.card!.board], name: "Checkout" });
     expect(v.query(".od-away-card")).toBeNull();
     await v.click(tabOf("card"));
+    await settle();
     const card = () => v.query(".od-away-card")?.textContent;
     const press = async (words: string) => {
       const buttons = [...v.container.querySelectorAll<HTMLElement>(".od-away-card button")];

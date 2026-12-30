@@ -132,7 +132,8 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
   link live, every known change applied. The page keeps it, with the drafts: one loaded again has seen nothing, and tells nothing.
 - **It counts what agents changed since and still differs from that.** Each change comes to the page with its author. Work done and
   undone meanwhile is nothing; what they had seen and an agent took back is a change. So are the comments agents resolved or replied to.
-- **The list `work` is asked for only when changes came all at once**, too many to be kept one by one, for who made them.
+- **An absence ends at the last change the server had made when they came back**, not at the last the page has: it may still be on its
+  way. The list `work` says which it is, so it is asked for at each return. It also says who made changes that came all at once.
 - **What is not known is said, with no count**: another opening of a design that differs, a list as long as it may be, a comment nobody is
   known to have resolved, a list the server lacks or does not give (asked three times). What was told before stays.
 - **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. What is typed in a field is

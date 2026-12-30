@@ -298,6 +298,8 @@ export type RendererMessage =
   | { type: "open-palette" }
   /** The human leaves the Settings screen for what the window showed before. */
   | { type: "settings-close" }
+  /** The human swiped on Home or Settings (#111): the main process knows whether the system wants it. */
+  | { type: "swipe"; to: "back" | "forward" }
   /** The human picked how the app looks. */
   | { type: "appearance"; appearance: Appearance }
   /**
@@ -670,6 +672,13 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
     case "sign-out": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
+    }
+    case "swipe": {
+      const shape = exactKeys(fields, ["type", "to"]);
+      if (shape !== undefined) return shape;
+      const { to } = fields;
+      if (to !== "back" && to !== "forward") return invalid("swipe: `to` must be back or forward.");
+      return valid({ type: "swipe", to });
     }
     case "choose-image": {
       const shape = exactKeys(fields, ["type", "id"]);

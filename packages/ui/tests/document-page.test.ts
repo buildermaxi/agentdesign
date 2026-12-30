@@ -526,6 +526,26 @@ describe("what agents did while the person was away", () => {
     expect(card(p)).toBeNull();
   }, 60_000);
 
+  test("is said whole when they are back before the last changes are", async () => {
+    const p = await opened();
+    p.deliver({ type: "background" });
+    const { pageId } = p.agentDoes("createPage", { name: "Behind" }, null);
+    const { nodeId } = p.agentDoes("createArtboard", {
+      pageId,
+      name: "Behind",
+      width: 100,
+      height: 100,
+    });
+    p.agentDoes("setNodeProps", { nodeIds: [nodeId], name: "Behind 2" }, nodeId);
+    // The server has them, and the page has heard of none.
+    expect(p.following().shared.client.revision).toBe(0);
+    p.window.dispatchEvent(new p.window.Event("focus"));
+    await settle();
+    expect(card(p)).toBeNull();
+    await p.pass();
+    expect(card(p)).toContain("claude changed 1 board and the pages, tokens or notes.");
+  });
+
   test("is gone through in the Agents panel, one thing after the other, and back", async () => {
     const p = await backFromAway();
     await p.returns();

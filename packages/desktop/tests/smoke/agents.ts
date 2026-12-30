@@ -381,19 +381,22 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
         await panelGone(running);
         // What the checks before did behind this tab is a summary of its own, which this one would go on from.
         tabs.activate(tabs.at(first)?.id ?? null);
+        const behind = running.page;
         const dismiss = () =>
-          running.page.executeJavaScript(
+          behind.executeJavaScript(
             `document.querySelector('.od-away button[aria-label="Dismiss"]')?.click()`,
           );
-        await waitFor("the summary of the checks before to go", async () => {
-          await dismiss();
-          return (await running.page.executeJavaScript(
-            `document.querySelector(".od-away") === null`,
-          ))
-            ? true
-            : undefined;
-        });
+        const becomes = (what: string, script: string) =>
+          waitFor(what, async () => ((await behind.executeJavaScript(script)) ? true : undefined));
+        await becomes(
+          "the summary of the checks before",
+          `document.querySelector(".od-away") !== null`,
+        );
+        await dismiss();
+        await becomes("it to go", `document.querySelector(".od-away") === null`);
         tabs.activate(tabs.at(second)?.id ?? null);
+        // A page hears that it is behind a moment after: until then, it shows what comes.
+        await becomes("the page to be behind", `document.visibilityState === "hidden"`);
         const { pageId } = output<{ pageId: string }>(
           await http.call("create_page", { name: "Behind", file: first }),
         );
