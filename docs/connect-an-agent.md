@@ -59,7 +59,8 @@ takes back the last change too, whoever made it.
 
 ## A project on a server
 
-The server gives each project an address of its own, `https://design.example.com/projects/<project ID>/mcp`. On the server:
+A server has one address for agents, `https://design.example.com/mcp`, whatever its projects. An agent reaches there those its name was invited
+to: one more invitation is enough for the next project, with nothing to change where the agent runs. On the server:
 
 ```sh
 agentdesign invite claude --agent                   # may write
@@ -67,13 +68,20 @@ agentdesign invite reviewer --agent --read          # may only read
 agentdesign invite shop-agent --agent --project Shop --days 30
 ```
 
+`--project` says which project the invitation is for. The agent lists the projects it may reach and picks: name the project in your request,
+or it asks you when several fit.
+
+**A session may reach every project its agent was invited to.** What is written in one of them (a text, a comment, the notes) could mislead it into
+changing another. The server keeps the projects apart, and cannot tell that a call was not what you wanted. To keep the work of a client apart,
+invite another name for it, to that project alone.
+
 It prints who the agent is and how its changes are signed, until when, **what that name may do in every project**, the commands for Claude
 Code and Codex, which have no secret, and last the token, once. From a clone, `access token claude` gives the token, and the commands are these:
 
 ```sh
-claude mcp add --transport http agentdesign https://design.example.com/projects/<project ID>/mcp \
+claude mcp add --transport http agentdesign https://design.example.com/mcp \
   --header 'Authorization: Bearer ${AGENTDESIGN_TOKEN}'
-codex mcp add agentdesign --url https://design.example.com/projects/<project ID>/mcp \
+codex mcp add agentdesign --url https://design.example.com/mcp \
   --bearer-token-env-var AGENTDESIGN_TOKEN
 ```
 
@@ -83,14 +91,14 @@ The single quotes matter: with double ones the shell puts the token itself in th
 {
   "mcpServers": {
     "agentdesign": {
-      "url": "https://design.example.com/projects/<project ID>/mcp",
+      "url": "https://design.example.com/mcp",
       "headers": { "Authorization": "Bearer ${env:AGENTDESIGN_TOKEN}" }
     }
   }
 }
 ```
 
-The app gives the same, with the address of the project it is on, and never a token: it knows only yours.
+The app gives the same, whatever project it is on, and never a token: it knows only yours.
 
 **A person's link or code is not for an agent.** `agentdesign invite Ann` signs in a browser or the app, once. Never put it in the
 configuration of an MCP client: it does not work there, and whoever reads it first is Ann.
@@ -130,7 +138,7 @@ environment that has agentdesign, then "Add server":
 
 - **By address**: `http://127.0.0.1:7431/mcp`, or the port that Agents shows.
 - **By command**, which may start before the app does: the one Agents gives for "Other", as "stdio bridge".
-- **A project of a server**: its address, and a header `Authorization` with `Bearer ${AGENTDESIGN_TOKEN}`, or the token itself marked
+- **A server elsewhere**: its address, and a header `Authorization` with `Bearer ${AGENTDESIGN_TOKEN}`, or the token itself marked
   **Secret**.
 
 The same, in the `settings.json` of that environment:
@@ -139,7 +147,7 @@ The same, in the `settings.json` of that environment:
 {
   "mcpServers": {
     "agentdesign": {
-      "url": "https://design.example.com/projects/<project ID>/mcp",
+      "url": "https://design.example.com/mcp",
       "headers": { "Authorization": "Bearer ${AGENTDESIGN_TOKEN}" }
     }
   }
@@ -194,11 +202,13 @@ reads it before it goes on.
 | "agentdesign is not running, or does not answer at …" | The bridge finds nothing at that address. Compare the port with the one in Agents, and give it with `--url` |
 | Refused connection, by address | The app is closed, on another port, or on another machine than the agent: `127.0.0.1` is always the agent's own |
 | It is connected, and Agents does not list it | It talks to another agentdesign: a second one, on another port or in another environment. Copy the snippet again |
-| `file-required` | Several designs are open, and it did not say which: nothing was done. Give it the path. The request above has it |
+| `file-required` | Several designs are open, or it is on a server, and it did not say which: nothing was done. Give it the path. The request above has it |
+| `invalid-path`, `unknown-project` | On a server: that name has no access to the project, or there is none. `agentdesign access list`, there. It works in the wrong one: name the project |
+| `project-unavailable` | The server cannot open the project, such as one whose folder is gone. Its log says why. The others go on |
 | `file-not-open` | The design is not open in that server: `open_file` with the path, then the same call |
 | `no-document-open`, or no node and `viewed: false` | Nobody looks at a design there, so nothing is selected: it asks which board, or finds it by name |
 | HTTP 401 | The token ended, was revoked, or was not sent: is `AGENTDESIGN_TOKEN` set in the terminal the client was started from? |
-| HTTP 404 on a project | That name has no access to this project, or there is no such project. `agentdesign access list`, on the server |
+| HTTP 404 | The address is that of before a server had one for every project, or is not whole: it is `https://<your server>/mcp`. The token stays the same |
 | `read-only` | It may read alone. `agentdesign access grant <name> <project> write` gives more, to all its tokens. Another invitation changes no right it has |
 
 More on lists of tools that do not refresh, and on an access that changed: [mcp.md](mcp.md#when-the-access-or-the-server-changes).

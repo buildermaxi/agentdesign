@@ -305,7 +305,7 @@ test("a device revoked reads and edits no more, and nothing else ends", async ()
   await call(agent, "list_files");
   // A person's device calls no tool, as before.
   const theirs = { authorization: `Bearer ${other!.token}` };
-  expect(await statusOf(`/projects/${shop}/mcp`, post(theirs))).toBe(403);
+  expect(await statusOf("/mcp", post(theirs))).toBe(403);
 });
 
 test("a client of before the codes signs in as it did, and spends none", async () => {

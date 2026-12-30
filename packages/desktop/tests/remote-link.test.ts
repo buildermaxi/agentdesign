@@ -168,7 +168,7 @@ test("a person signs in once: their token is kept, and sent with each request", 
   expect(one.told.asks.at(-1)).toBeNull();
   expect(one.told.kept).toBe("od_ann");
   expect(one.told.accounts).toEqual([{ name: "Ann", project: "Shop", writes: true }]);
-  expect(one.now?.agents).toEqual({ on: true, url: `http://127.0.0.1:${port}${BASE}/mcp` });
+  expect(one.now?.agents).toEqual({ on: true, url: `http://127.0.0.1:${port}/mcp` });
   expect([one.joined, one.remote, one.now?.owned]).toEqual([true, true, false]);
 
   const next = link("od_ann");
@@ -546,7 +546,8 @@ test("an address is a project's, over https unless it is of this machine", () =>
     "http://design.example.com/projects/5a0b",
     "https://ann:x@design.example.com/projects/5a0b",
     "https://design.example.com/projects/../mcp",
-    "https://design.example.com/projects/5a0b/mcp",
+    "https://design.example.com/mcp",
+    "https://design.example.com/projects/5a0b/sync",
     "ftp://localhost/projects/5a0b",
     "design",
   ]) {

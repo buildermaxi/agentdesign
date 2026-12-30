@@ -152,7 +152,7 @@ bun run access ~/agentdesign-data token claude        # its token, shown once
 bun run serve --remote ~/agentdesign-data --url https://design.example.com
 ```
 
-The agent connects to `https://design.example.com/projects/<project ID>/mcp` with the header
+The agent connects to `https://design.example.com/mcp`, one address for every project it is let into, with the header
 `Authorization: Bearer <token>`, which its client reads from a variable:
 [the token of a remote project](docs/connect-an-agent.md#the-token-of-a-remote-project). A person (`person add`) gets a link with a code that works once
 (`invite <person> Shop --url https://design.example.com`): they open it in a browser, or give it to the app in Settings, Servers,

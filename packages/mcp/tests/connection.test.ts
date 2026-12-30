@@ -137,7 +137,7 @@ describe("a caller who may only read", () => {
   test("is told to inspect and to report, and never how to write", async () => {
     const { client, call } = await connectAs("remoteReader");
     const instructions = client.getInstructions() ?? "";
-    expect(instructions).toContain("You may read this project, not change it");
+    expect(instructions).toContain("You may read, not change");
     expect(instructions).toContain("Report what you find");
     const { guide } = output<{ guide: string }>(await call("get_guide"));
     expect(guide).toContain("## How to inspect");

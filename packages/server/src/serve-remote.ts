@@ -1,11 +1,14 @@
 import {
   createMcpEndpoint,
-  createMcpServer,
+  createProjectsServer,
   DEFAULT_PORT,
   imageFailure,
+  type ListedDesign,
   listenLocally,
+  MCP_PATH,
   NOT_RUN,
   pathOf,
+  type Projects,
   refuseUpgrade,
   remoteNotes,
   type VerifiedCaller,
@@ -56,7 +59,9 @@ import {
 } from "./page-files.ts";
 import { readPublicUrl } from "./public-url.ts";
 import {
+  designsOfClosed,
   openRemoteProject,
+  projectOfReference,
   type RemoteProject,
   type RemoteProjectOptions,
 } from "./remote-project.ts";
@@ -84,6 +89,8 @@ export type ServeRemoteOptions = {
   clock?: () => number;
   /** Tests only: how often what is open is checked again. */
   checkEveryMs?: number;
+  /** Tests only: how the designs of a project that is not open are listed, and how long is waited for. */
+  listing?: { designsOf?: typeof designsOfClosed; waitMs?: number };
 };
 
 export type RunningRemoteService = {
@@ -117,10 +124,15 @@ const KEEP_ALIVE_MS = 120_000;
  */
 const READ_WAITS_MS = 20_000;
 
+/** How long the designs of one project are waited for: past it, it is listed without them. */
+const LISTING_MS = 5000;
+
 /** The page's address, for the project it is about. */
 const PAGE_ROUTE = /^(?:\/|(\/projects\/[0-9a-f]+)\/?)$/;
 const ACTIONS = hostActionPath("");
-const ROUTE = /^\/projects\/([^/]+)(\/mcp|\/images|\/sync(?:\/.*)?)$/;
+const ROUTE = /^\/projects\/([^/]+)(\/images|\/sync(?:\/.*)?)$/;
+/** Where the MCP of one project was (#123): only said to be elsewhere, whatever its ID and whoever asks. */
+const FORMER_MCP = /^\/projects\/[^/]*\/mcp\/?$/;
 
 /** Who asks, and how it proved it. A cookie is sent by a browser, whatever page asks. */
 type Asker = { identity: Identity; by: "token" | "session" };
@@ -132,10 +144,22 @@ type Share = {
   running: number;
   sockets: number;
 };
-/** One MCP request let in. */
+/** One request for a project let in. */
 type Call = { project: RemoteProject; projectId: string; asker: Asker; role: Role; share: Share };
+/** One request to the MCP let in. `reached`: the access to the project it is for, once that is known. */
+type McpCall = { asker: Asker; share: Share; address: string; reached: VerifiedCaller | null };
 /** Something open that ends with its access. */
 type Live = { allowed(): boolean; end(): void };
+
+/** What an agent reaches each project with (`RemoteProject.services`). */
+const PROJECT_SERVICES: Projects["serves"] = new Set([
+  "document",
+  "assets",
+  "images",
+  "renderer",
+  "app",
+  "transactions",
+]);
 
 /** Why a request goes no further. */
 class Refusal {
@@ -195,7 +219,8 @@ const tooMany = (waitMs: number, message: string) =>
  *    MCP, and a person all but the MCP. A code gives one, once, to who sends it on purpose
  *    (`answerInvitation`): it is no credential itself.
  * 3. Its share of the server (`RemoteLimits`).
- * 4. The project: what it was given there, asked again at each call, message and answer.
+ * 4. The project: what it was given there, asked again at each call, message and answer. It is the one of
+ *    the address, but for the MCP, which has one address: there it is the one each call names (`Projects`).
  */
 export async function serveRemote(
   options: ServeRemoteOptions,
@@ -282,6 +307,8 @@ export async function serveRemote(
 
   const live = new Set<Live>();
   const projects = new Map<string, Promise<RemoteProject | null>>();
+  /** Those of them that are open. */
+  const loaded = new Map<string, RemoteProject>();
   /** Those whose project is gone, on their way out. */
   const leaving = new Set<Promise<unknown>>();
   let stopping = false;
@@ -315,7 +342,10 @@ export async function serveRemote(
       ...(renderer === undefined ? {} : { renderer }),
       ...(network === undefined ? {} : { network }),
     });
-    if (opened.ok) return opened.project;
+    if (opened.ok) {
+      loaded.set(id, opened.project);
+      return opened.project;
+    }
     console.error(`Project ${project.name} (${id}) did not open: ${opened.message}`);
     return null;
   }
@@ -326,8 +356,13 @@ export async function serveRemote(
     for (const [id, opening] of projects) {
       if (store.project(id) !== undefined) continue;
       projects.delete(id);
+      loaded.delete(id);
       const left = opening
-        .then((project) => project?.close())
+        .then((project) => {
+          // One that was still opening.
+          loaded.delete(id);
+          return project?.close();
+        })
         .catch((error: unknown) => console.error(`Project ${id} did not close:`, error))
         .finally(() => leaving.delete(left));
       leaving.add(left);
@@ -369,21 +404,24 @@ export async function serveRemote(
     return address;
   }
 
-  /** Rules 2 to 4, for a request to `/projects/<id>…`. */
-  async function admit(req: IncomingMessage) {
-    const [, projectId = "", rest = ""] = ROUTE.exec(pathOf(req)) ?? [];
-    if (rest === "") throw new Refusal(404, "Nothing is here.");
+  /** Rules 2 and 3. */
+  function identify(req: IncomingMessage): { asker: Asker; share: Share } {
     const asker = askerOf(req);
     if (asker === null) throw NOT_SIGNED_IN();
     const share = shareOf(asker.identity);
     const wait = share.requests.take();
     if (wait > 0) throw tooMany(wait, "Too many requests: wait before the next one.");
+    return { asker, share };
+  }
+
+  /** Rules 2 to 4, for a request to `/projects/<id>…`. */
+  async function admit(req: IncomingMessage) {
+    const [, projectId = "", rest = ""] = ROUTE.exec(pathOf(req)) ?? [];
+    if (rest === "") throw new Refusal(404, "Nothing is here.");
+    const { asker, share } = identify(req);
     const role = store.roleOf(asker.identity, projectId);
     if (role === null) throw NO_PROJECT();
     const { kind } = asker.identity.principal;
-    if (rest === "/mcp" && kind !== "agent") {
-      throw new Refusal(403, "The MCP is for agents: this credential is a person's.");
-    }
     if (rest.startsWith(SYNC_PATH) && kind !== "person") {
       throw new Refusal(403, "Views are for people: this credential is an agent's. Use the MCP.");
     }
@@ -401,39 +439,150 @@ export async function serveRemote(
     }
   }
 
-  const mcp = createMcpEndpoint<Call & { address: string }>((call) => {
-    const { project, projectId, asker, role, share, address } = call;
-    const { principal } = asker.identity;
-    const caller: VerifiedCaller = {
-      id: authorOf(principal),
-      writes: role === "write",
-      allowed() {
-        const now = roleNow(asker, projectId);
-        return role === "write" ? now === "write" : now !== null;
+  /** What `identity` may reach now. Not known is nothing. */
+  function reachNow({ identity }: Asker): ReturnType<AccessStore["reachOf"]> {
+    try {
+      return store.reachOf(identity);
+    } catch (error) {
+      console.error("The access could not be checked:", error);
+      return null;
+    }
+  }
+
+  /** Those whose designs did not come in time, until they do: they are not listed again meanwhile. */
+  const slow = new Set<string>();
+  const { designsOf = designsOfClosed, waitMs = LISTING_MS } = options.listing ?? {};
+  /** The designs of a project, `null` when they cannot be told now. It is not opened for them. */
+  async function listedOf(id: string): Promise<ListedDesign[] | null> {
+    const project = store.project(id);
+    if (project === undefined || slow.has(id)) return null;
+    const listing = loaded.get(id)?.designs() ?? designsOf(project, store);
+    let late: NodeJS.Timeout | undefined;
+    const waited = new Promise<null>((resolve) => {
+      late = setTimeout(() => {
+        console.error(`Project ${id} was not listed in ${waitMs} ms.`);
+        slow.add(id);
+        void listing.catch(() => null).finally(() => slow.delete(id));
+        resolve(null);
+      }, waitMs);
+    });
+    try {
+      return await Promise.race([listing, waited]);
+    } catch (error) {
+      console.error(`Project ${id} could not be listed: ${errorMessage(error)}`);
+      return null;
+    } finally {
+      clearTimeout(late);
+    }
+  }
+
+  /** The projects as `call` reaches them: the access to one is asked before it is looked at. */
+  function projectsFor(call: McpCall): Projects {
+    const { asker, share } = call;
+    const list = () =>
+      (reachNow(asker) ?? []).map(({ id, name, role }) => ({ id, name, writes: role === "write" }));
+    return {
+      serves: PROJECT_SERVICES,
+      list,
+      idOf: projectOfReference,
+      async reach(id) {
+        const role = roleNow(asker, id);
+        if (role === null) return "no-access";
+        const caller: VerifiedCaller = {
+          id: authorOf(asker.identity.principal),
+          writes: role === "write",
+          // One let in to write ends when it may only read: the next one is told so.
+          allowed() {
+            const now = roleNow(asker, id);
+            return role === "write" ? now === "write" : now !== null;
+          },
+        };
+        call.reached = caller;
+        let project: RemoteProject;
+        try {
+          project = await projectOf(id);
+        } catch (error) {
+          if (error instanceof Refusal) return "unavailable";
+          throw error;
+        }
+        const services = project.services(async (download) => {
+          const wait = share.downloads.take();
+          if (wait > 0) {
+            return imageFailure(
+              "too-many-requests",
+              `Too many images were downloaded: the next one can be in ${Math.ceil(wait / 1000)} s.`,
+            );
+          }
+          return share.images.run(() => allImages.run(download));
+        }, caller.allowed);
+        return { services, caller, onCall: project.onCall };
+      },
+      designs: listedOf,
+      heard: (only) => (told) => {
+        const watchers = list()
+          .filter(({ id }) => only === undefined || id === only)
+          .flatMap(({ id }) => loaded.get(id)?.onCall(told) ?? []);
+        return {
+          reached() {},
+          ended(outcome, about) {
+            // Each is read by the people of its own project: nothing of another is said there.
+            const said = outcome.ok ? outcome : { ...outcome, message: "The call failed." };
+            for (const watcher of watchers) watcher.ended(said, about);
+          },
+        };
       },
     };
-    const services = project.services(async (download) => {
-      const wait = share.downloads.take();
-      if (wait > 0) {
-        return imageFailure(
-          "too-many-requests",
-          `Too many images were downloaded: the next one can be in ${Math.ceil(wait / 1000)} s.`,
-        );
-      }
-      return share.images.run(() => allImages.run(download));
-    }, caller.allowed);
-    const { name = "" } = store.project(projectId) ?? {};
-    return createMcpServer(services, {
-      caller,
-      place: { kind: "project", id: projectId, name },
-      onCall: project.onCall,
-      notes: remoteNotes(caller, `${address}${projectPath(projectId)}/images`),
+  }
+
+  const mcp = createMcpEndpoint<McpCall>((call) => {
+    const { asker, address } = call;
+    const id = authorOf(asker.identity.principal);
+    return createProjectsServer(projectsFor(call), {
+      id,
+      allowed: () => reachNow(asker) !== null,
+      notes: (writes) => remoteNotes({ id, writes }, address),
     });
   });
+
+  /** One message of an agent: it ends with its credential, and with its access to the project it reached. */
+  async function answerMcp(
+    req: IncomingMessage,
+    res: ServerResponse,
+    address: string,
+  ): Promise<void> {
+    const { asker, share } = identify(req);
+    if (asker.identity.principal.kind !== "agent") {
+      throw new Refusal(403, "The MCP is for agents: this credential is a person's.");
+    }
+    if (stopping) throw notRun("The server is stopping.");
+    if (!takeRoom(share)) {
+      throw tooMany(1000, "Too many requests are running: wait for one to end.");
+    }
+    const call: McpCall = { asker, share, address, reached: null };
+    const answering: Live = {
+      allowed: () => reachNow(asker) !== null && call.reached?.allowed() !== false,
+      end: () => res.destroy(),
+    };
+    live.add(answering);
+    res.once("close", () => {
+      live.delete(answering);
+      leaveRoom(share);
+    });
+    const body = req.method === "POST" ? await readMessage(req) : undefined;
+    return mcp.handle(req, res, call, body);
+  }
 
   async function answer(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const address = checkHost(req);
     const path = pathOf(req);
+    if (FORMER_MCP.test(path)) {
+      throw new Refusal(
+        404,
+        `The MCP is at ${address}${MCP_PATH} now, for every project: set that URL in your client. ` +
+          "The token stays the same.",
+      );
+    }
+    if (path === MCP_PATH) return answerMcp(req, res, address);
     if (path === SESSION_PATH) return answerSession(req, res);
     if (path === INVITATION_PATH || path === DEVICE_PATH) return answerInvitation(req, res, path);
     if (givePage(req, res, address)) return;
@@ -464,10 +613,6 @@ export async function serveRemote(
     });
     const project = await projectOf(projectId);
     if (res.destroyed) return;
-    if (rest === "/mcp") {
-      const body = req.method === "POST" ? await readMessage(req) : undefined;
-      return mcp.handle(req, res, { project, projectId, asker, role, share, address }, body);
-    }
     if (rest === "/images")
       return receiveImage(req, res, { project, projectId, asker, role, share });
     if (!rest.startsWith(`${SYNC_PATH}/`)) throw new Refusal(404, "Nothing is here.");

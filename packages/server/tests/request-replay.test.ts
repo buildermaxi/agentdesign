@@ -188,7 +188,7 @@ test("the server of another machine: the same, and what the agent does once its 
     );
     const views = new Map<string, SyncClient>();
     const results = await replayRequests({
-      url: remote.mcp(shop),
+      url: remote.mcp,
       headers: { authorization: `Bearer ${token}` },
       renders: false,
       async open(name, text) {

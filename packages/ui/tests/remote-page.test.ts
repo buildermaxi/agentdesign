@@ -235,6 +235,15 @@ test("who opens a project signs in, then has its designs at its own addresses", 
   expect(v.went).toEqual(["/"]);
 });
 
+test("the MCP URL it copies is the server's, whatever project it shows", async () => {
+  const v = visit(PAGE, { signedIn: ANN });
+  await settle();
+  await v.press("Copy MCP URL");
+  await settle();
+  expect(v.container.textContent).toContain(`${ORIGIN}/mcp`);
+  expect(v.container.textContent).not.toContain(`${PAGE}/mcp`);
+});
+
 test("the code of a link leaves the address at once, and is used when the person says so", async () => {
   const v = visit(PAGE + LINK);
   expect(v.window.location.href).toBe(ORIGIN + PAGE);

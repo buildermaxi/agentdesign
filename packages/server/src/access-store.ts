@@ -77,6 +77,11 @@ export type AccessStore = {
    * are all looked at again.
    */
   roleOf(identity: Identity, projectId: string): Role | null;
+  /**
+   * Every project `identity` may reach now, by name, and what it may do there. `null`: its credential or
+   * its session ended, which one with no project is told apart from.
+   */
+  reachOf(identity: Identity): { id: string; name: string; role: Role }[] | null;
 
   /** The path in its project's folder of the design of that ID. */
   documentPath(projectId: string, documentId: string): string | undefined;
@@ -288,6 +293,19 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
     WHERE credentials.id = :credential AND credentials.revoked_at IS NULL
       AND credentials.expires_at > :now
       AND (:session IS NULL OR sessions.expires_at > :now)
+  `);
+
+  /** One row with no project for a credential that holds and was given none. */
+  const reachQuery = db.prepare(`
+    SELECT projects.id AS id, projects.name AS name, grants.role AS role
+    FROM credentials
+    LEFT JOIN sessions ON sessions.hash = :session AND sessions.credential_id = credentials.id
+    LEFT JOIN grants ON grants.principal_id = credentials.principal_id
+    LEFT JOIN projects ON projects.id = grants.project_id
+    WHERE credentials.id = :credential AND credentials.revoked_at IS NULL
+      AND credentials.expires_at > :now
+      AND (:session IS NULL OR sessions.expires_at > :now)
+    ORDER BY projects.name, projects.id
   `);
 
   const VALID = "credentials.revoked_at IS NULL AND credentials.expires_at > ?";
@@ -577,6 +595,17 @@ export function openAccessStore(folder: string, options: OpenAccessStoreOptions 
         now: clock(),
       });
       return row === undefined ? null : (row.role as Role);
+    },
+    reachOf({ credentialId, session }) {
+      const rows = reachQuery.all({ credential: credentialId, session, now: clock() });
+      if (rows.length === 0) return null;
+      return rows
+        .filter(({ id }) => id !== null)
+        .map(({ id, name, role }) => ({
+          id: id as string,
+          name: name as string,
+          role: role as Role,
+        }));
     },
 
     documentPath: (projectId, id) =>

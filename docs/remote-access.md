@@ -162,6 +162,9 @@ agentdesign access project add Shop ~/shop
 agentdesign invite shop-agent --agent --project Shop
 ```
 
+An agent that is connected already needs no other address: `agentdesign invite claude --agent --project Shop` lets it into this one too, and it
+finds it at its next list. It then reaches both in one session: [when to give another name](connect-an-agent.md#a-project-on-a-server).
+
 To bring designs of the app with their images: [Move a project there, and back](self-hosting.md#move-a-project-there-and-back). There,
 `access` is `agentdesign access`, and everything is your user's: no `chown`, and no `/var/lib`.
 
@@ -180,6 +183,15 @@ thing stops it: the new version may have written a design, or the accesses, in a
 stays stopped, rather than run without them, and the message names the files. Wait for a version that repairs it, or
 [put the backup back](#put-a-backup-back). `agentdesign update <an older version>` looks first too, and changes nothing if that
 version could not read what is there.
+
+**An agent connected to a server of 0.1.0 has to be given the new address, once.** Each project had one then, and the server now has one for all of them. Until then
+many clients only say that they could not connect. The token stays the same, and so does what it may reach:
+
+```sh
+claude mcp remove agentdesign
+claude mcp add --transport http agentdesign https://design.example.com/mcp \
+  --header 'Authorization: Bearer ${AGENTDESIGN_TOKEN}'
+```
 
 Tokens given before the codes stay good until they end. A version from before the codes takes none, but the devices they signed in
 go on there. In the app, a project opened there with `--join` still takes a token where it asks for a code.

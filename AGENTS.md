@@ -138,9 +138,10 @@ in the PR who can start it, who sees it, and how each recovers.
   (isolated installs, see `bunfig.toml`) and by lint. Editing any of those to make an import compile changes the
   architecture: ask first.
 - Import another package as `@opendesign/<name>`, never by relative path.
-- What a remote caller names is looked for in the project of its URL alone, and its access is asked of the store again
-  before each write and each answer. A message for one says no path of the machine. A new route or tool gets its refusals
-  in `packages/server/tests/remote.test.ts`.
+- What a remote caller names is looked for in one project alone: the one an agent's reference names, or that of a person's
+  URL, once the access to it is checked. It is asked of the store again before each write and each answer. A message for one
+  says no path of the machine, and nothing of a project it may not reach. A new route or tool gets its refusals in
+  `packages/server/tests/remote.test.ts`, and a tool its call in `packages/mcp/src/testing/every-call.ts`.
 - Anything entering `core` from outside (file, MCP call, IPC message) is `unknown` until validated.
 - UI that might be reused (a control, a dialog, a card, a message…) is a shared component in `packages/ui`, never
   markup and styles local to one screen. Look for an existing one first: `controls.tsx` holds `Button`, `TextInput`

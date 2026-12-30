@@ -19,11 +19,14 @@ export type Connection = {
   notes?: string | undefined;
 };
 
-/** What a connection reaches: never another project, nor where on a remote machine this one is. */
+/** What a connection reaches: never where on a remote machine it is, nor a project it may not reach. */
 export type Place =
   | { kind: "app" }
   | { kind: "folder"; path: string }
-  | { kind: "project"; id: string; name: string };
+  | { kind: "server"; projects: readonly ReachableProject[] };
+
+/** A project of a server that its caller may read, or write too. */
+export type ReachableProject = { id: string; name: string; writes: boolean };
 
 /** Whose name a caller's writes, marks and claims are under, in the words of a tool or the guide. */
 export const ownName = ({ caller }: Connection) =>

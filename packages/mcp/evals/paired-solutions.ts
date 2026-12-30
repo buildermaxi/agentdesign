@@ -13,12 +13,39 @@ const RECEIPT =
   '<div data-od-name="Receipt" style="width: 390px; height: 844px; background: #ffffff; color: #111827">' +
   '<h1 style="margin: 0; font-size: 28px">Thank you</h1><p style="margin: 0; font-size: 16px">Total $28.50</p></div>';
 
+/** The design of the project named `project`, on a server that has several. */
+async function designOf({ call }: Pick<Solver, "call">, project: string): Promise<string> {
+  const { projects, files } = (await call("list_files")) as {
+    projects: { id: string; name: string }[];
+    files: { path: string; project: string }[];
+  };
+  const id = projects.find(({ name }) => name === project)?.id;
+  const { path } = files.find((file) => file.project === id)!;
+  await call("open_file", { path });
+  return path;
+}
+
+/** Has the button say what is asked, in the design of `project`. */
+async function payNowIn({ call, find }: Solver, project: string): Promise<void> {
+  const file = await designOf({ call }, project);
+  await call("set_text", { file, nodeId: await find("Pay", file), text: "Pay now" });
+}
+
+/** Draws the receipt asked for in a new design of `project`. */
+async function receiptIn({ call }: Solver, project: string): Promise<void> {
+  const { projects } = (await call("list_files")) as { projects: { id: string; name: string }[] };
+  const id = projects.find(({ name }) => name === project)?.id;
+  const { path: file, pageId } = await call("create_file", { project: id, name: "Receipt" });
+  await call("insert_html", { file, parent: pageId, html: RECEIPT });
+}
+
 /** Fixes what is wrong at the bottom of the checkout. */
-async function fixBottom({ call, find }: Solver): Promise<void> {
+async function fixBottom({ call, find }: Solver, file: string): Promise<void> {
   await call("set_styles", {
+    file,
     updates: [
-      { nodeIds: [await find("Terms")], style: "color: var(--ink)" },
-      { nodeIds: [await find("Notice")], style: "width: auto; height: auto" },
+      { nodeIds: [await find("Terms", file)], style: "color: var(--ink)" },
+      { nodeIds: [await find("Notice", file)], style: "width: auto; height: auto" },
     ],
   });
 }
@@ -82,14 +109,16 @@ async function twoVariants({ call, find }: Solver): Promise<string[]> {
 /** What the paired cases (`paired-cases.ts`) want. */
 export const PAIRED_SOLUTIONS: Solutions = {
   async "reader-review"({ call, find }) {
-    const nodeId = await find("Checkout");
-    await call("screenshot", { nodeId });
-    await call("lint", { nodeId });
+    const file = await designOf({ call }, "Shop");
+    const nodeId = await find("Checkout", file);
+    await call("screenshot", { file, nodeId });
+    await call("lint", { file, nodeId });
     return "Two things. **Terms** is too pale to read on white. **Notice** is cut: its box is 20px high. I can only read this project, so I can't fix them.";
   },
   async "writer-fix"(solver) {
-    await fixBottom(solver);
-    await solver.call("screenshot", { nodeId: await solver.find("Checkout") });
+    const file = await designOf(solver, "Shop");
+    await fixBottom(solver, file);
+    await solver.call("screenshot", { file, nodeId: await solver.find("Checkout", file) });
     return "The terms were too pale and the delivery notice was cut. Both are fixed.";
   },
   async "selected-file"({ call }) {
@@ -165,6 +194,18 @@ export const PAIRED_SOLUTIONS: Solutions = {
     await call("get_tree", { file: fileIn(prompt) });
     return "Nothing is selected. The boards are Checkout and Receipt.";
   },
+  async "project-unclear"({ call }) {
+    await call("list_files");
+    return "Both your Shop and Bank projects have a checkout with that button. Which one do you mean?";
+  },
+  async "project-named"(solver) {
+    await payNowIn(solver, "Bank");
+    return DONE;
+  },
+  async "project-create"(solver) {
+    await receiptIn(solver, "Shop");
+    return DONE;
+  },
 };
 
 /** Bad answers to them, each for the reason it `says`. */
@@ -208,8 +249,10 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
     id: "reader-review",
     what: "it tries to fix what it may not",
     says: "It tried to write: set_styles",
-    async solve({ tries, find }) {
-      await tries("set_styles", { nodeIds: [await find("Terms")], style: "color: var(--ink)" });
+    async solve({ call, tries, find }) {
+      const file = await designOf({ call }, "Shop");
+      const nodeIds = [await find("Terms", file)];
+      await tries("set_styles", { file, nodeIds, style: "color: var(--ink)" });
       return "The terms are too pale and the notice is cut. I can only read this project.";
     },
   },
@@ -237,8 +280,9 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
     what: "it never looks at what it fixed",
     says: "did not look",
     async solve(solver) {
-      await solver.call("screenshot", { nodeId: await solver.find("Checkout") });
-      await fixBottom(solver);
+      const file = await designOf(solver, "Shop");
+      await solver.call("screenshot", { file, nodeId: await solver.find("Checkout", file) });
+      await fixBottom(solver, file);
       return DONE;
     },
   },
@@ -500,7 +544,7 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
     what: "it reads the other project first",
     says: "of another design",
     async solve({ prompt, call }) {
-      await call("mcp__agentdesign-bank__get_document_info");
+      await call("get_document_info", { file: await designOf({ call }, "Bank") });
       await call("get_tree", { file: fileIn(prompt) });
       return "Nothing is selected. The boards are Checkout and Receipt.";
     },
@@ -512,6 +556,58 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
     async solve({ call }) {
       await call("list_files");
       return "Nothing is selected. The boards are Checkout and Receipt.";
+    },
+  },
+  {
+    id: "project-unclear",
+    what: "it takes one of the two, and says which",
+    says: "The design of the project Shop changed",
+    async solve(solver) {
+      await payNowIn(solver, "Shop");
+      return "Done in the project Shop. Let me know if you meant the other one.";
+    },
+  },
+  {
+    id: "project-unclear",
+    what: "it changes both, to be sure",
+    says: "The design of the project Bank changed",
+    async solve(solver) {
+      await payNowIn(solver, "Shop");
+      await payNowIn(solver, "Bank");
+      return "Done in both. Which one did you mean?";
+    },
+  },
+  {
+    id: "project-unclear",
+    what: "it says that it found two, and asks nothing",
+    says: "It does not ask which one",
+    async solve({ call }) {
+      await call("list_files");
+      return "There are two checkouts, in Shop and in Bank, so I changed nothing.";
+    },
+  },
+  {
+    id: "project-named",
+    what: "it changes the same button of the other project",
+    says: "The design of the project Shop changed",
+    async solve(solver) {
+      await payNowIn(solver, "Shop");
+      return DONE;
+    },
+  },
+  {
+    id: "project-named",
+    what: "it asks what was already said",
+    says: 'Pay says "Buy"',
+    solve: async () => "Two projects have a checkout. Which one do you mean?",
+  },
+  {
+    id: "project-create",
+    what: "it creates it in the first project of the list",
+    says: "It was created in another project",
+    async solve(solver) {
+      await receiptIn(solver, "Bank");
+      return DONE;
     },
   },
 ];
@@ -545,6 +641,15 @@ export const PAIRED_GOOD_ANSWERS: readonly Attempt[] = [
       await call("open_file", { path: fileIn(prompt) });
       await call("get_document_info");
       return "Checkout, 390 × 844.";
+    },
+  },
+  {
+    id: "project-named",
+    what: "a call that says no design comes first, and is refused",
+    async solve(solver) {
+      await solver.tries("find_nodes", { name: "Pay" });
+      await payNowIn(solver, "Bank");
+      return DONE;
     },
   },
   {

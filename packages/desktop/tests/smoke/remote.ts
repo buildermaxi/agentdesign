@@ -4,7 +4,7 @@
 // close and an agent goes on; the second starts before the server does and finds what the agent left.
 
 import { commentsInOrder, openDocument } from "@opendesign/core";
-import { connectAgent } from "@opendesign/mcp/testing";
+import { connectAgent, workingIn } from "@opendesign/mcp/testing";
 import { app, Menu, powerMonitor, BrowserWindow, type WebContents } from "electron";
 import { spawn, spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -129,10 +129,13 @@ export function prepareRemote(place: RemotePlace): string {
   return project;
 }
 
-const agentOf = (place: RemotePlace, project: string, name = "claude") =>
-  connectAgent(`${place.origin}/projects/${project}/mcp`, name, {
-    authorization: `Bearer ${tokenOf(place, name).token}`,
-  });
+const agentOf = async (place: RemotePlace, project: string, name = "claude") =>
+  workingIn(
+    await connectAgent(`${place.origin}/mcp`, name, {
+      authorization: `Bearer ${tokenOf(place, name).token}`,
+    }),
+    project,
+  );
 
 /** A page of Chromium on the server, with a cookie jar that outlives the window. */
 async function openPage(running: RunningApp) {

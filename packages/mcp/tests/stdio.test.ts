@@ -644,7 +644,7 @@ const refusalOf = (message: string) =>
 describe("a bridge to a server behind a proxy (#20)", () => {
   test.each([
     [401, "Its token is missing, wrong or ended"],
-    [404, "no such project, or no access to it"],
+    [404, "A server has one for every project, at its `/mcp`"],
   ])("refused at the opening with %d, says so and not to start the app", async (status, why) => {
     const { url, state } = gateway(status);
     state.said = refusalOf("No.");
@@ -770,7 +770,7 @@ test("what the agent is told of the address has none of its secrets", async () =
 });
 
 test("a bridge to another machine says whose server to start, not an app of this one", () => {
-  const told = notRunningInstructions(new URL("https://design.example.com/projects/1/mcp"));
+  const told = notRunningInstructions(new URL("https://design.example.com/mcp"));
   expect(told).toContain("https://design.example.com started, by its owner");
   expect(told).not.toContain("start the agentdesign app");
   for (const words of ["List the tools again", "get_guide", "`access`", "restart this session"]) {

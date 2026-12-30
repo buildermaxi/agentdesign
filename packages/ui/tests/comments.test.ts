@@ -15,7 +15,7 @@ type E = ReturnType<typeof editorOn>;
 
 /** What the Agents panel shows, for the tests where it takes the thread's place. */
 const AGENTS: AgentsReport = {
-  server: { state: "on", url: "http://x" },
+  server: { state: "on", url: "http://x", remote: false },
   bridge: "/b.mjs",
   client: "codex",
   agents: [],

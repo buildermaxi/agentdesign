@@ -1,6 +1,9 @@
 import {
   BUILD_VERSION,
+  getPages,
   type LibraryReport,
+  openDocument,
+  projectName,
   type ProjectsReport,
   SCHEMA_VERSION,
   SYNC_BEAT_MS,
@@ -13,16 +16,18 @@ import {
   type AssetStore,
   type CallObserver,
   FILE_EXTENSION,
-  type FileFailure,
   fileFailure,
   type FileReferences,
   type ImageFailure,
   type AddedImage,
+  type ListedDesign,
+  NO_SUCH_DESIGN,
   type OpenDocument,
   type OpenDocuments,
   type Renderer,
   type ToolServices,
 } from "@opendesign/mcp";
+import * as fs from "node:fs/promises";
 import { basename, join, relative, sep } from "node:path";
 import type { AccessStore, Project } from "./access-store.ts";
 import { createAgentActivity } from "./agent-activity.ts";
@@ -39,6 +44,7 @@ import { createImageImport, type ResolveHost } from "./image-import.ts";
 import { checkProjectFolder, projectData } from "./project-folder.ts";
 import { createSyncMount, type SyncMount } from "./sync-http.ts";
 import { createSyncHub } from "./sync-hub.ts";
+import { designsIn } from "./workspace.ts";
 
 /**
  * One project of a remote server: its folder, its image library, its fonts, its renders, its
@@ -56,6 +62,8 @@ export type RemoteProject = {
   services(downloads: DownloadGate, allowed: () => boolean): ToolServices;
   /** Told of each call of its agents. */
   onCall: CallObserver;
+  /** Its designs, and which are open or looked at. */
+  designs(): Promise<ListedDesign[]>;
   sync: SyncMount;
   /** Keeps an image someone sent. */
   addImage(bytes: Uint8Array): Promise<AddedImage | ImageFailure>;
@@ -81,6 +89,14 @@ export type RemoteProjectOptions = {
 };
 
 const REFERENCE = /^opendesign:\/\/([0-9a-f]+)\/([0-9a-f]+)(?:\/[^/]*)?$/;
+/** The project that `reference` is written with; `undefined` when it is no reference. */
+export const projectOfReference = (reference: string): string | undefined =>
+  REFERENCE.exec(reference)?.[1];
+/** The design of ID `id` in the project `projectId`, its file at `path`. */
+const referenceIn = (projectId: string, id: string, path: string) =>
+  `opendesign://${projectId}/${id}/${basename(path)}`;
+/** `path` as the store has it: relative to the project's folder, `root`. */
+const pathIn = (root: string, path: string) => relative(root, path).split(sep).join("/");
 /** A project nobody captures from this long needs no browser. */
 const RENDERER_IDLE_MS = 5 * 60_000;
 /** Something that reads as a path of this machine. */
@@ -102,10 +118,9 @@ export async function openRemoteProject(
   const { root } = served.folder;
 
   const own = projectData(data, project.id);
-  const inFolder = (path: string) => relative(root, path).split(sep).join("/");
+  const inFolder = (path: string) => pathIn(root, path);
   /** The design of ID `id`, at `path` in the folder. */
-  const referenceTo = (id: string, path: string) =>
-    `opendesign://${project.id}/${id}/${basename(path)}`;
+  const referenceTo = (id: string, path: string) => referenceIn(project.id, id, path);
   /** Only a newly created or discovered file, or a recovery copy, gets a new ID. */
   function register(path: string): string {
     try {
@@ -420,6 +435,18 @@ export async function openRemoteProject(
         };
       },
       onCall: activity.observe,
+      async designs() {
+        const known = await appFor(() => false).files();
+        const open = new Set(documents.list().map(({ path }) => path));
+        const active = documents.active()?.path;
+        return known.map(({ pages, ...file }) =>
+          Object.assign(file, {
+            pages: async () => pages,
+            open: open.has(file.path),
+            active: file.path === active,
+          }),
+        );
+      },
       sync,
       addImage: async (bytes) => answered(await library.add(bytes, options.imageBytes)),
       async close() {
@@ -432,11 +459,43 @@ export async function openRemoteProject(
   };
 }
 
-const NO_SUCH_DESIGN: FileFailure = fileFailure(
-  "invalid-path",
-  "That names no design of this project: nothing was done. Give the `path` that list_files, " +
-    "open_file or create_file returned (`opendesign://…`).",
-);
+/**
+ * The designs of `project`, which is not open: its folder is read, and none of its files until their pages
+ * are asked for. Throws when the folder is not there, or no longer the project's.
+ */
+export async function designsOfClosed(
+  { id: projectId, folder }: Project,
+  store: AccessStore,
+): Promise<ListedDesign[]> {
+  const served = await serveFolder(folder);
+  if (!served.ok) throw new Error(served.message);
+  const { root, stillLeadsTo } = served.folder;
+  if (root !== folder) throw new Error(`${folder} now leads to ${root}.`);
+  const paths = await designsIn(root, (unread, error) => {
+    if (unread === root) throw error;
+  });
+  const listed = paths.map(async (path): Promise<ListedDesign[]> => {
+    const stats = await fs.stat(path).catch(() => null);
+    // Gone since.
+    if (stats === null) return [];
+    return [
+      {
+        path: referenceIn(projectId, store.documentId(projectId, pathIn(root, path)), path),
+        name: projectName(path),
+        modified: stats.mtime.toISOString(),
+        missing: false,
+        open: false,
+        active: false,
+        async pages() {
+          const read = (await stillLeadsTo(path)) ? await readTextFile(path) : null;
+          const design = read?.ok === true ? openDocument(read.text) : null;
+          return design?.ok === true ? getPages(design.document).length : null;
+        },
+      },
+    ];
+  });
+  return (await Promise.all(listed)).flat();
+}
 
 /** `result`, unless it tells where something is on this machine: that is said in the log alone. */
 function unnamed<T extends { ok: boolean }>(result: T): T {

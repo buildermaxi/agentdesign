@@ -327,7 +327,7 @@ describe("the Home screen", () => {
     expect(h.sentOf("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
     // The panel's report has what the dialog shows. Open already, it stays.
     const report = {
-      server: { state: "on" as const, url: "http://x" },
+      server: { state: "on" as const, url: "http://x", remote: false },
       bridge: "/b.mjs",
       client: "codex" as const,
       agents: [],
@@ -728,7 +728,7 @@ describe("helpers", () => {
     const h = home();
     await h.report();
     const panel = {
-      server: { state: "on", url: "http://127.0.0.1:1/mcp" },
+      server: { state: "on", url: "http://127.0.0.1:1/mcp", remote: false },
       bridge: "/mcp.mjs",
       client: "codex",
       agents: [],

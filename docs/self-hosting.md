@@ -221,10 +221,11 @@ The window has one project at a time, or this computer. When the server does not
 starts a server of its own meanwhile, and nothing is written on this machine. One person edits in one view at a time:
 "Edit here" takes over from another.
 
-**An agent** has the MCP of one project, `https://design.example.com/projects/<project ID>/mcp`, with its own token:
+**An agent** has the MCP of the server, `https://design.example.com/mcp`, with its own token. It reaches there every project its name was let into, those of
+later included:
 
 ```sh
-claude mcp add --transport http agentdesign https://design.example.com/projects/<project ID>/mcp \
+claude mcp add --transport http agentdesign https://design.example.com/mcp \
   --header 'Authorization: Bearer ${AGENTDESIGN_TOKEN}'
 ```
 
@@ -235,7 +236,7 @@ A client that only speaks stdio, or that reads no variable, runs the bridge with
 
 ```sh
 claude mcp add agentdesign -- node <clone>/dist/mcp.mjs \
-  --url https://design.example.com/projects/<project ID>/mcp --headers <file>
+  --url https://design.example.com/mcp --headers <file>
 ```
 
 ```

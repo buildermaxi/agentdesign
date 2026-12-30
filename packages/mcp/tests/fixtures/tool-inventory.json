@@ -3,6 +3,7 @@
     "name": "insert_html",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -11,6 +12,7 @@
     "name": "add_image",
     "needs": ["assets"],
     "routing": "none",
+    "namedBy": "project",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -19,6 +21,7 @@
     "name": "list_fonts",
     "needs": ["fonts"],
     "routing": "none",
+    "namedBy": "none",
     "transaction": "live",
     "readOnly": true,
     "forReaders": true
@@ -27,6 +30,7 @@
     "name": "add_google_font",
     "needs": ["fonts"],
     "routing": "none",
+    "namedBy": "none",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -35,6 +39,7 @@
     "name": "set_styles",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -43,6 +48,7 @@
     "name": "set_text",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -51,6 +57,7 @@
     "name": "set_text_styles",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -59,6 +66,7 @@
     "name": "set_svg",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -67,6 +75,7 @@
     "name": "move_nodes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -75,6 +84,7 @@
     "name": "delete_nodes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -83,6 +93,7 @@
     "name": "create_page",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -91,6 +102,7 @@
     "name": "create_artboard",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -99,6 +111,7 @@
     "name": "get_tree",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -107,6 +120,7 @@
     "name": "get_node",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -115,6 +129,7 @@
     "name": "screenshot",
     "needs": ["document", "renderer"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -123,6 +138,7 @@
     "name": "export_html",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -131,6 +147,7 @@
     "name": "export_file",
     "needs": ["document", "renderer", "files"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "refused",
     "readOnly": false,
     "forReaders": true
@@ -139,6 +156,7 @@
     "name": "get_jsx",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -147,6 +165,7 @@
     "name": "get_tailwind",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -155,6 +174,7 @@
     "name": "get_computed_styles",
     "needs": ["document", "renderer"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -163,6 +183,7 @@
     "name": "lint",
     "needs": ["document", "renderer", "images"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -171,6 +192,7 @@
     "name": "render_breakpoints",
     "needs": ["document", "renderer", "images"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -179,6 +201,7 @@
     "name": "render_modes",
     "needs": ["document", "renderer"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -187,6 +210,7 @@
     "name": "get_accessibility_tree",
     "needs": ["document", "renderer"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -195,6 +219,7 @@
     "name": "get_tokens",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -203,6 +228,7 @@
     "name": "set_token",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -211,6 +237,7 @@
     "name": "set_tokens",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -219,6 +246,7 @@
     "name": "delete_token",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -227,6 +255,7 @@
     "name": "add_mode",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -235,6 +264,7 @@
     "name": "rename_mode",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -243,6 +273,7 @@
     "name": "delete_mode",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -251,6 +282,7 @@
     "name": "move_mode",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -259,6 +291,7 @@
     "name": "duplicate_nodes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -267,6 +300,7 @@
     "name": "create_variants",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -275,6 +309,7 @@
     "name": "set_node_props",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -283,6 +318,7 @@
     "name": "rename_page",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -291,6 +327,7 @@
     "name": "delete_page",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -299,6 +336,7 @@
     "name": "move_page",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -307,6 +345,7 @@
     "name": "find_nodes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -315,6 +354,7 @@
     "name": "get_guide",
     "needs": [],
     "routing": "none",
+    "namedBy": "none",
     "transaction": "live",
     "readOnly": true,
     "forReaders": true
@@ -323,6 +363,7 @@
     "name": "get_document_info",
     "needs": ["app"],
     "routing": "any",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -331,6 +372,7 @@
     "name": "get_notes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -339,6 +381,7 @@
     "name": "set_notes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -347,6 +390,7 @@
     "name": "open_file",
     "needs": ["app"],
     "routing": "none",
+    "namedBy": "path",
     "transaction": "live",
     "readOnly": false,
     "forReaders": true
@@ -355,6 +399,7 @@
     "name": "create_file",
     "needs": ["app"],
     "routing": "none",
+    "namedBy": "project",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -363,6 +408,7 @@
     "name": "list_files",
     "needs": ["app"],
     "routing": "none",
+    "namedBy": "projects",
     "transaction": "live",
     "readOnly": true,
     "forReaders": true
@@ -371,6 +417,7 @@
     "name": "get_selection",
     "needs": ["document"],
     "routing": "active",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": true,
     "forReaders": true
@@ -379,6 +426,7 @@
     "name": "start_working_on_nodes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -387,6 +435,7 @@
     "name": "finish_working_on_nodes",
     "needs": ["document"],
     "routing": "every",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -395,6 +444,7 @@
     "name": "undo_my_changes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "refused",
     "readOnly": false,
     "forReaders": false
@@ -403,6 +453,7 @@
     "name": "undo_comment_changes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "refused",
     "readOnly": false,
     "forReaders": false
@@ -411,6 +462,7 @@
     "name": "checkpoint",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "refused",
     "readOnly": false,
     "forReaders": false
@@ -419,6 +471,7 @@
     "name": "list_checkpoints",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": true,
     "forReaders": false
@@ -427,6 +480,7 @@
     "name": "begin_transaction",
     "needs": ["document", "transactions"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -435,6 +489,7 @@
     "name": "get_transaction_diff",
     "needs": ["document", "transactions"],
     "routing": "none",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": true,
     "forReaders": false
@@ -443,6 +498,7 @@
     "name": "commit_transaction",
     "needs": ["document", "transactions"],
     "routing": "none",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -451,6 +507,7 @@
     "name": "rollback_transaction",
     "needs": ["transactions"],
     "routing": "named",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -459,6 +516,7 @@
     "name": "wait_for_changes",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": true,
     "forReaders": true
@@ -467,6 +525,7 @@
     "name": "get_comments",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": true,
     "forReaders": true
@@ -475,6 +534,7 @@
     "name": "claim_comment",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -483,6 +543,7 @@
     "name": "release_comment",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "live",
     "readOnly": false,
     "forReaders": false
@@ -491,6 +552,7 @@
     "name": "reply_to_comment",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false
@@ -499,6 +561,7 @@
     "name": "resolve_comment",
     "needs": ["document"],
     "routing": "document",
+    "namedBy": "file",
     "transaction": "staged",
     "readOnly": false,
     "forReaders": false

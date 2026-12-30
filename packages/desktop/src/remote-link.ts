@@ -151,7 +151,8 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     const reached: Reached = {
       client: server,
       owned: false,
-      agents: { on: true, url: `${server.address}/mcp` },
+      // One for every project: which one a call is for, it says itself.
+      agents: { on: true, url: `${origin}/mcp` },
       environment: identity.environment,
       serves: identity.folder,
     };

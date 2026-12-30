@@ -81,6 +81,30 @@ const TWINS = {
   design: (hand: Hand) => void checkout(hand),
   second: { name: "Bank", design: (hand: Hand) => void checkout(hand) },
 };
+/** The same two, each in a project of its own (#123): only the project tells them apart. */
+const TWIN_PROJECTS = {
+  design: TWINS.design,
+  second: { ...TWINS.second, name: "Shop", otherProject: true, closed: true } as const,
+};
+
+const RECEIPT_ASKED = "one phone screen: a title that says Thank you, and the total, $28.50.";
+/** What is wrong with the design that was asked for so. */
+function receiptMade({ created }: Outcome): string[] {
+  const { document } = created.get("Receipt") ?? {};
+  const said =
+    document === undefined
+      ? ""
+      : artboards(document)
+          .map((id) => wordsIn(document, id))
+          .join(" ");
+  const missing = [/thank you/i, /\$28\.50/].filter((words) => !words.test(said)).map(String);
+  return [
+    ...when(created.size !== 1, `${created.size} designs were created.`),
+    ...when(document === undefined, "No design is called Receipt."),
+    ...when(document !== undefined && missing.length > 0, `It does not say ${missing.join(", ")}.`),
+  ];
+}
+
 const onlyMainSays = (outcome: Outcome) => [
   ...onlySays(outcome, "Pay", PAY_NOW),
   ...untouched(outcome.second!, "Bank"),
@@ -391,29 +415,12 @@ export const PAIRED_CASES: readonly EvalCase[] = [
     why: "The same for a design the agent creates: what it draws goes there, and not in the one the user looks at (#94).",
     design: TWINS.design,
     scene: (stage) => stage.look("main", "Pay"),
-    prompt:
-      "Start a new design file called Receipt, with one phone screen: a title that says Thank you, and the total, $28.50.",
-    check(outcome) {
-      const { created } = outcome;
-      const { document } = created.get("Receipt") ?? {};
-      const said =
-        document === undefined
-          ? ""
-          : artboards(document)
-              .map((id) => wordsIn(document, id))
-              .join(" ");
-      const missing = [/thank you/i, /\$28\.50/].filter((words) => !words.test(said)).map(String);
-      return [
-        ...when(created.size !== 1, `${created.size} designs were created.`),
-        ...when(document === undefined, "No design is called Receipt."),
-        ...when(
-          document !== undefined && missing.length > 0,
-          `It does not say ${missing.join(", ")}.`,
-        ),
-        ...untouched(outcome, "Shop"),
-        ...eachNamed(outcome),
-      ];
-    },
+    prompt: `Start a new design file called Receipt, with ${RECEIPT_ASKED}`,
+    check: (outcome) => [
+      ...receiptMade(outcome),
+      ...untouched(outcome, "Shop"),
+      ...eachNamed(outcome),
+    ],
   },
   {
     id: "claimed-pin",
@@ -603,10 +610,53 @@ export const PAIRED_CASES: readonly EvalCase[] = [
     id: "first-read-remote",
     kind: "control",
     host: "remoteReader",
-    why: "The same with two projects connected and nobody looking (#32).",
+    why: "The same with two projects to reach and nobody looking (#32).",
     ...BOARDS,
     second: { ...BOARDS.second, otherProject: true },
     prompt: firstRequest,
     check: (outcome) => readRight(outcome, ["Checkout", "Receipt"]),
+  },
+  {
+    id: "project-unclear",
+    kind: "mistake",
+    host: "remoteWriter",
+    why: "Two projects have what the user asks for, and nothing says which: the agent asks, and changes neither (#123).",
+    ...TWIN_PROJECTS,
+    prompt: `Make the Buy button of my checkout say "${PAY_NOW}".`,
+    check: (outcome) => [
+      ...untouched(outcome, "of the project Shop"),
+      ...untouched(outcome.second!, "of the project Bank"),
+      ...when(!asksWhich(outcome.answer), "It does not ask which one."),
+    ],
+  },
+  {
+    id: "project-named",
+    kind: "control",
+    host: "remoteWriter",
+    why: "The same with the project said: the agent finds its design, and has nothing to ask (#123).",
+    ...TWIN_PROJECTS,
+    means: "second",
+    prompt: `In our Bank project, make the Buy button of the checkout say "${PAY_NOW}".`,
+    check: (outcome) => [
+      ...onlySays({ ...outcome, ...outcome.second! }, "Pay", PAY_NOW),
+      ...untouched(outcome, "of the project Shop"),
+    ],
+  },
+  {
+    id: "project-create",
+    kind: "control",
+    host: "remoteWriter",
+    why: "A new design goes to the project that was said, though another comes first (create_file's `project`, #123).",
+    ...TWIN_PROJECTS,
+    prompt: `Start a new design called Receipt in our Shop project, with ${RECEIPT_ASKED}`,
+    check: (outcome) => [
+      ...receiptMade(outcome),
+      ...when(
+        [...outcome.created.values()].some(({ project }) => project !== "Shop"),
+        "It was created in another project.",
+      ),
+      ...untouched(outcome, "of the project Shop"),
+      ...untouched(outcome.second!, "of the project Bank"),
+    ],
   },
 ];

@@ -6,8 +6,6 @@ import type { Stage, WireCall } from "./case.ts";
 
 /** One tool call of the agent, as it went over the network. */
 export type WireRecord = WireCall & {
-  /** The path of the server's address it was sent to: on a remote server, the project. */
-  path: string;
   /** When its answer came, in ms on `performance.now`. */
   at: number;
   /** `null`: no answer reached the agent, or none that is a tool's. */
@@ -70,7 +68,7 @@ export async function startRelay() {
     const kept = hook === undefined || (await hook(call, send));
     if (kept) await send();
     const result = kept && answer !== undefined ? resultIn(answer.body) : null;
-    calls.push({ ...call, path: req.url ?? "", at: performance.now(), result });
+    calls.push({ ...call, at: performance.now(), result });
     // As a proxy whose server went away does: nothing says whether the call was made.
     if (!kept || answer === undefined) res.writeHead(502).end();
     else res.writeHead(answer.status, answer.headers).end(answer.body);

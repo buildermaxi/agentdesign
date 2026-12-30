@@ -19,6 +19,8 @@ import {
   type AssetStore,
   connectionOf,
   createMcpServer,
+  createProjectsServer,
+  TOOLS,
   type CaptureRequest,
   type CaptureResult,
   createChangeFeed,
@@ -363,7 +365,10 @@ export async function connectProfile(name: ProfileName) {
   const has = (need: Parameters<typeof connection.services.has>[0]) =>
     connection.services.has(need);
   const services: ToolServices = {
-    documents: singleDocument(host),
+    documents: singleDocument(
+      host,
+      connection.references ? `opendesign://0123456789abcdef/1` : null,
+    ),
     images: assets,
     ...(has("assets") ? { assets } : {}),
     ...(has("renderer") ? { renderer } : {}),
@@ -373,18 +378,38 @@ export async function connectProfile(name: ProfileName) {
     ...(has("files") ? { files } : {}),
     ...(connection.references ? { references: { check: () => undefined } } : {}),
   };
-  const { caller: id, notes, place, writes } = connection;
-  const caller = id === undefined ? undefined : { id, writes, allowed: () => true };
-  expect(connectionOf(services, caller, { place, notes })).toEqual({
-    ...connection,
-    caller: id,
-    notes,
-  });
-  const server = createMcpServer(services, {
-    ...(caller === undefined ? {} : { caller }),
-    ...(place === undefined ? {} : { place }),
-    ...(notes === undefined ? {} : { notes }),
-  });
+  const { caller: id, notes, place } = connection;
+  let server: ReturnType<typeof createMcpServer>;
+  let within: Record<string, string> = {};
+  if (place?.kind === "server" && id !== undefined) {
+    // Its one project, which every call is for unless it says another.
+    const [project] = place.projects;
+    if (project === undefined) throw new Error("No project.");
+    const { writes } = project;
+    within = { file: `opendesign://${project.id}/1`, project: project.id };
+    server = createProjectsServer(
+      {
+        serves: connection.services,
+        list: () => place.projects,
+        idOf: () => project.id,
+        reach: async () => ({
+          services,
+          caller: { id, writes, allowed: () => true },
+          onCall: () => ({ reached() {}, ended() {} }),
+        }),
+        designs: async () => [],
+        heard: () => () => ({ reached() {}, ended() {} }),
+      },
+      { id, allowed: () => true, notes: () => notes ?? "" },
+    );
+  } else {
+    expect(connectionOf(services, undefined, { place, notes })).toEqual({
+      ...connection,
+      caller: undefined,
+      notes,
+    });
+    server = createMcpServer(services, place === undefined ? {} : { place });
+  }
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test-agent", version: "1.0.0" });
   await Promise.all([server.connect(theirs), client.connect(ours)]);
@@ -393,8 +418,12 @@ export async function connectProfile(name: ProfileName) {
     client,
     session,
     tools: tools as ListedTool[],
-    call: async (tool: string, args: Record<string, unknown> = {}) =>
-      (await client.callTool({ name: tool, arguments: args })) as ToolResult,
+    call: async (tool: string, args: Record<string, unknown> = {}) => {
+      const { namedBy } = TOOLS.find(({ name: each }) => each === tool) ?? {};
+      const own = namedBy === undefined ? undefined : within[namedBy];
+      const said = own === undefined ? args : { [namedBy as string]: own, ...args };
+      return (await client.callTool({ name: tool, arguments: said })) as ToolResult;
+    },
     close: async () => {
       await client.close();
       await server.close();

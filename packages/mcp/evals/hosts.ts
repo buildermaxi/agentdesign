@@ -12,10 +12,10 @@ export type ServerAddress = { url: string; headers: Record<string, string> };
 
 /** A server of the product, in a process and folders of its own. */
 export type Host = {
-  /** What the agent is connected to: `agentdesign`, and `agentdesign-bank` when it has a second project. */
-  servers: Record<string, ServerAddress>;
+  /** What the agent is connected to, for all its projects. */
+  server: ServerAddress;
   /** Connects another agent to it, past the relay's record. */
-  join(name: string, server?: string): Promise<Agent>;
+  join(name: string): Promise<Agent>;
   /** Where a person's view connects: `null` on a server where nobody looks. */
   views: string | null;
   /** Has the person go to the tab of an open design, where the server is told of it apart from their view. */
@@ -75,6 +75,11 @@ const running = (child: Child) => ({
   },
 });
 
+const joining =
+  ({ url, headers }: ServerAddress): Host["join"] =>
+  (name) =>
+    connectAgent(url, name, { ...headers, ...GRADER_HEADERS });
+
 export async function startHost(
   kind: HostKind,
   { root, designs, bank }: HostFolders,
@@ -82,12 +87,6 @@ export async function startHost(
   { checkout, twoProjects }: { checkout: string; twoProjects: boolean },
 ): Promise<Host> {
   const built = (name: string) => join(checkout, "dist", name);
-  const joining =
-    (servers: Host["servers"]): Host["join"] =>
-    (name, server = "agentdesign") => {
-      const { url, headers } = servers[server]!;
-      return connectAgent(url, name, { ...headers, ...GRADER_HEADERS });
-    };
 
   if (kind === "folder" || kind === "app") {
     const data = join(root, "data");
@@ -101,9 +100,7 @@ export async function startHost(
     const line = linesOf(child);
     const port = portIn(await line());
     relay.to(port, { keepsHost: false });
-    const servers = {
-      agentdesign: { url: `http://127.0.0.1:${relay.port}/mcp`, headers: {} },
-    };
+    const server = { url: `http://127.0.0.1:${relay.port}/mcp`, headers: {} };
     /** Has the app's server do something. The other has no such orders, and needs none. */
     async function tell(order: string): Promise<void> {
       if (kind === "folder") return;
@@ -113,8 +110,8 @@ export async function startHost(
     }
     return {
       ...running(child),
-      servers,
-      join: joining(servers),
+      server,
+      join: joining(server),
       views: `http://127.0.0.1:${port}`,
       show: (path) => tell(`show ${path}`),
       // `serve` saves before it answers.
@@ -134,13 +131,13 @@ export async function startHost(
     if (child.exitCode !== 0) throw new Error(`access ${args[0]}: ${problem}`);
     return said;
   };
-  const projects: [server: string, project: string, folder: string][] = [
-    ["agentdesign", "Shop", designs],
-    ...(twoProjects ? [["agentdesign-bank", "Bank", bank] as [string, string, string]] : []),
+  const projects: [name: string, folder: string][] = [
+    ["Shop", designs],
+    ...(twoProjects ? [["Bank", bank] as [string, string]] : []),
   ];
   const ids: string[] = [];
   /* oxlint-disable no-await-in-loop -- one command after the other: they write one file */
-  for (const [, name, folder] of projects) {
+  for (const [name, folder] of projects) {
     ids.push(/\(([0-9a-f]{16})\)/.exec(await access("project", "add", name, folder))?.[1] ?? "");
   }
   await access("agent", "add", "claude");
@@ -157,14 +154,11 @@ export async function startHost(
     "--port=0",
   ]);
   relay.to(portIn(await linesOf(child)()), { keepsHost: true });
-  const headers = { authorization: `Bearer ${token}` };
-  const servers = Object.fromEntries(
-    projects.map(([server], i) => [server, { url: `${origin}/projects/${ids[i]}/mcp`, headers }]),
-  );
+  const server = { url: `${origin}/mcp`, headers: { authorization: `Bearer ${token}` } };
   return {
     ...running(child),
-    servers,
-    join: joining(servers),
+    server,
+    join: joining(server),
     views: null,
     show: async () => undefined,
     // It saves before it answers.

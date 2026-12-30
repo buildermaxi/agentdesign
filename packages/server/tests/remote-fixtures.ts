@@ -2,7 +2,7 @@
 // what gives an access to them.
 
 import { createSyncClient, type SyncClient } from "@opendesign/core";
-import { type Agent, connectAgent, type ToolResult } from "@opendesign/mcp/testing";
+import { type Agent, connectAgent, type ToolResult, workingIn } from "@opendesign/mcp/testing";
 import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -43,8 +43,10 @@ export type Remote = {
   folder(project: "shop" | "bank"): string;
   /** A token of someone new, with that access. */
   token(kind: "agent" | "person", name: string, access?: { shop?: Role; bank?: Role }): Issued;
-  mcp(project: string): string;
-  agent(token: string, project: string, name?: string): Promise<Agent>;
+  /** The one MCP URL. */
+  mcp: string;
+  /** With `project`, it works there alone (`workingIn`). */
+  agent(token: string, project?: string, name?: string): Promise<Agent>;
   /** A person's view of the design at `path`, by token. */
   view(token: string, project: string, path: string, headers?: Record<string, string>): SyncClient;
   restart(options?: Partial<ServeRemoteOptions>): Promise<void>;
@@ -104,13 +106,11 @@ export async function startRemote(options: Partial<ServeRemoteOptions> = {}): Pr
       const { token, id } = store.issue(principal, 1);
       return { token, id, principal, bearer: { authorization: `Bearer ${token}` } };
     },
-    mcp: (project) => `${proxy.url}/projects/${project}/mcp`,
+    mcp: `${proxy.url}/mcp`,
     async agent(token, project, name = "claude") {
-      const agent = await connectAgent(remote.mcp(project), name, {
-        authorization: `Bearer ${token}`,
-      });
+      const agent = await connectAgent(remote.mcp, name, { authorization: `Bearer ${token}` });
       agents.add(agent);
-      return agent;
+      return project === undefined ? agent : workingIn(agent, project);
     },
     view(token, project, path, headers = { authorization: `Bearer ${token}` }) {
       const client = createSyncClient({

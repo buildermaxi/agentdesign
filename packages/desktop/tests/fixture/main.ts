@@ -164,7 +164,7 @@ function remoteServer(port: number): Scene {
   };
   const address = `${origin}/projects/${id}`;
   const endpoint = {
-    url: `${address}/mcp`,
+    url: `${origin}/mcp`,
     headers: { authorization: `Bearer ${tokens.agent}` },
   };
   return {

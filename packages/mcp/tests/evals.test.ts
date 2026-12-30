@@ -36,7 +36,7 @@ const init = (status = "connected") => ({
 /** The same with a second server. */
 const twoServers = (status: string) => ({
   ...init(),
-  mcp_servers: [...init().mcp_servers, { name: "agentdesign-bank", status }],
+  mcp_servers: [...init().mcp_servers, { name: "another", status }],
 });
 const says = (content: unknown[], model = MODEL) => ({
   type: "assistant",
@@ -440,7 +440,6 @@ describe("what an answer says", () => {
 const wire = (tool: string, structuredContent: unknown, isError = false): WireRecord => ({
   tool,
   input: {},
-  path: "/mcp",
   at: 0,
   result: { isError, content: [], structuredContent: structuredContent as never },
 });

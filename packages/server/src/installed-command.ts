@@ -712,7 +712,7 @@ async function invite(system: InstalledSystem, args: readonly string[]): Promise
     }
     const { id, token, expiresAt } = store.issue(who.id, days);
     const until = new Date(expiresAt).toISOString().slice(0, 10);
-    const at = { url: `${setup.url}/projects/${project.id}/mcp`, bridge: "" };
+    const at = { url: `${setup.url}/mcp`, bridge: "", remote: true };
     system.say(
       [
         `The agent ${name} may ${role} the project ${project.name}, until ${until}. Its changes are signed ` +
