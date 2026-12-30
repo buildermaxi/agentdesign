@@ -1012,6 +1012,29 @@ describe("a design the page may change", () => {
     expect(link.asks).toEqual(["take-over", "deleteNodes"]);
   });
 
+  test("gives the choice back with the right to edit", async () => {
+    const { v, link } = await edited();
+    const commands = [
+      {
+        name: "setText",
+        input: { nodeId: v.designs.card!.text, text: "Mine" },
+        copied: [],
+        created: [],
+      },
+    ];
+    const keep = () =>
+      [...v.query(".od-layer-card")!.querySelectorAll("button")].find(
+        ({ textContent }) => textContent === "Keep mine",
+      )!;
+    link.edits("other");
+    link.client.setAside(1, { kind: "edit", ids: "abcdef1", entry: "gesture", commands }, conflict);
+    await settle();
+    expect(keep().disabled).toBe(true);
+    link.edits("self");
+    await settle();
+    expect(keep().disabled).toBe(false);
+  });
+
   test("keeps what the server did not take, until the person makes it again or drops it", async () => {
     const { v, link } = await edited();
     const { text } = v.designs.card!;
@@ -1037,7 +1060,7 @@ describe("a design the page may change", () => {
     await settle();
     expect(row(v)).toContain("You and someone else both changed “Hello”.");
     const choice = () => v.query(".od-layer-card")?.textContent;
-    expect(choice()).toContain("YoursTypedNowHello");
+    expect(choice()).toContain("“Hello”.YoursTypedNowHelloKeep mine");
     expect(row(v)).toContain("1 of 3");
     expect(leaves()).toBe(false);
     // Not on another tab, and still there on the way back.

@@ -657,7 +657,9 @@ describe("what the person and an agent both changed", () => {
     const p = await bothChanged("Mine");
     expect(p.texts()).toEqual(["Agent"]);
     expect(bar(p)).toContain("You and claude both changed “Agent”.");
-    expect(choice(p)).toContain("YoursMineclaudeAgent");
+    expect(choice(p)).toBe(
+      "You and claude both changed “Agent”.YoursMineclaudeAgentKeep mineKeep the agent’sKeep both",
+    );
     expect(p.renderer.viewState()?.selection).toEqual([]);
     // The bar leads there, with the keys on the choice.
     await p.press("Show both", ".od-sharing");
@@ -700,6 +702,53 @@ describe("what the person and an agent both changed", () => {
     expect(choice(p)).toBe("");
     expect(bar(p)).toBe("");
     expect(p.following().shared.client.drafts).toEqual([]);
+  });
+
+  test("is not settled by what they are typing, which they may take back", async () => {
+    const p = await bothChanged("Mine");
+    const { shared } = p.following();
+    p.link.drop();
+    await p.pass(50);
+    shared.beginGesture({ time: 0 });
+    shared.execute("setText", { nodeId: p.title, text: "Mine" }, { time: 0 });
+    p.link.restore();
+    p.deliver({ type: "document", path: PATH });
+    await p.pass(200);
+    expect(shared.client.current).toBe(true);
+    expect(shared.client.drafts).toHaveLength(1);
+    shared.undo();
+    await p.pass();
+    p.agentDoes("setNodeProps", { nodeIds: [p.artboard], name: "Later" });
+    await p.pass(200);
+    expect(p.texts()).toEqual(["Agent"]);
+    expect(shared.client.drafts).toHaveLength(1);
+    expect(choice(p)).toContain("YoursMineclaudeAgent");
+  });
+
+  test("waits for a field that is refused, as a review does", async () => {
+    const p = await bothChanged("Mine");
+    const field = typeIn(p, "Page name", "");
+    const { selection } = p.renderer.viewState()!;
+    await p.press("Show both", ".od-sharing");
+    expect(p.renderer.viewState()?.selection).toEqual(selection);
+    expect(field.isConnected).toBe(true);
+    expect(p.container.textContent).toContain("Correct this first");
+    expect(choice(p)).toContain("YoursMine");
+  });
+
+  test("of a deleted layer can still be brought back once their access is had again", async () => {
+    const p = await bothChanged("Mine", (at) =>
+      at.agentDoes("deleteNodes", { nodeIds: [at.artboard] }),
+    );
+    const text = JSON.stringify({ type: "refused", reason: "access-ended", message: "It ended." });
+    p.deliver({ type: "link-text", link: 1, text });
+    await p.pass(100);
+    p.deliver({ type: "document", path: PATH });
+    await p.pass(300);
+    expect(bar(p)).toContain("claude deleted “A”, with “Agent” in it, which you changed.");
+    await p.press("Keep mine", ".od-sharing");
+    await p.pass(100);
+    expect(p.texts()).toEqual(["Mine"]);
   });
 
   test("of a layer the agent deleted, is chosen in the bar, and brought back", async () => {

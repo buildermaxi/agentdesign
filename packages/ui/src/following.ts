@@ -110,7 +110,8 @@ export function followDocument(options: FollowingOptions): Following {
 
   /**
    * Looks at the first draft against the design as it is now, which any change may have changed. One the
-   * design has already leaves nothing to choose, as notes typed twice: it is no draft any more.
+   * design has already leaves nothing to choose, as notes typed twice: it is no draft any more. Not by
+   * what the person does just now: the server may refuse it, or they may take it back.
    */
   function compareDraft(): void {
     const { client } = shared;
@@ -122,6 +123,11 @@ export function followDocument(options: FollowingOptions): Following {
       if (draft === undefined || found === null) break;
       if (found.state !== "landed") {
         if (found.clashes && found.state === "differs") of = { draft, overlap: found };
+        break;
+      }
+      if (shared.unanswered) {
+        const last = overlap.peek();
+        if (last?.draft === draft) of = { draft, overlap: last.overlap };
         break;
       }
       client.discard(draft.n);
@@ -225,7 +231,9 @@ export function followDocument(options: FollowingOptions): Following {
       },
       onAnswered: () => options.onAnswered?.(),
       onEditor() {
-        if (current()) roleChanged();
+        if (!current()) return;
+        compareDraft();
+        roleChanged();
       },
       onDraft() {
         if (current()) compareDraft();
@@ -302,7 +310,7 @@ export function followDocument(options: FollowingOptions): Following {
       keepTheirs: (n) => discard([n]),
       showOverlap() {
         const of = overlap.peek();
-        if (of === null || !shown() || renderer().showOverlap()) return;
+        if (of === null || !shown() || renderer().showOverlap() !== "hidden") return;
         unshown = of.draft.n;
         compareDraft();
         onTold();
@@ -345,12 +353,9 @@ export function followDocument(options: FollowingOptions): Following {
       }
     },
     renew() {
-      const { drafts } = shared.client;
+      const kept = shared.handOver();
       shared = follow();
-      const { client } = shared;
-      for (const { operation, refusal } of drafts) {
-        client.setAside(client.begin(), operation, refusal);
-      }
+      shared.takeOn(kept);
     },
     close() {
       linkIsKnown();

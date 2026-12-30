@@ -29,7 +29,8 @@ export type Version = { label: string | null; mine: string; theirs: string };
 export const MAX_VERSIONS = 4;
 
 /** Who wrote over it, when it was an agent. */
-export const agentOf = ({ by }: Overlap): string | null => (by?.kind === "agent" ? by.id : null);
+export const agentOf = ({ by }: Overlap): string | null =>
+  by !== null && by !== "self" && by.kind === "agent" ? by.id : null;
 
 /** What happened, in one sentence. */
 export function overlapText(doc: Document, { draft, overlap }: DraftOverlap): string {
@@ -39,6 +40,9 @@ export function overlapText(doc: Document, { draft, overlap }: DraftOverlap): st
     return `${agent ?? "Someone else"} deleted “${within ?? name}”${within === null ? "" : `, with “${name}” in it`}, which you changed.`;
   }
   const what = subject(doc, overlap);
+  if (overlap.by === "self") {
+    return `A change of yours to ${what} was not made, and you have changed it again since.`;
+  }
   const both = `You and ${agent ?? "someone else"} both changed ${what}.`;
   if (overlap.by !== null) return both;
   if (draft.refusal.reason === "uncertain") {

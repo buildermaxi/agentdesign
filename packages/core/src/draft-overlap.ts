@@ -1,8 +1,8 @@
-import { getChildren } from "./tree.ts";
+import { childrenIndex, getDescendants } from "./tree.ts";
 import type { Document, NodeId, ParentId, Position } from "./document.ts";
 import type { EditCommand } from "./edit.ts";
 import { exportHtml } from "./html-export.ts";
-import { nodeNameIn } from "./node-name.ts";
+import { nodeNamer } from "./node-name.ts";
 import type { Patch } from "./patch.ts";
 import type { Author } from "./session.ts";
 
@@ -12,16 +12,23 @@ import type { Author } from "./session.ts";
  * so it is never of a design that has changed since.
  */
 export type Overlap = {
-  /** Who wrote over it last: `null` when nobody did, or when it is not known. */
-  by: Author | null;
+  /**
+   * Who wrote over it last. `self`: the person, by a later change of their own in this view. `null` when
+   * nobody did, or when it is not known.
+   */
+  by: Author | "self" | null;
   /** Someone else changed what it changes, or it is not known that nobody did. */
   clashes: boolean;
   /**
    * `differs`: making it changes `changes`. `landed`: the design has it already, there is nothing left
-   * to make. `refused`: it cannot be made as the design is now.
+   * to make; it may be by what the person does just now, which the host has not. `refused`: it cannot
+   * be made as the design is now.
    */
   state: "differs" | "landed" | "refused";
-  /** What making it would write over what is there: none when it first has to bring something back. */
+  /**
+   * What making it would write over what is there, each thing once, whatever it was on the way: none
+   * when it first has to bring something back.
+   */
   changes: readonly Patch[];
   /** The nodes of the document it changes. */
   nodes: readonly NodeId[];
@@ -51,6 +58,9 @@ export function removedFrom(
   by: Author | null,
 ): Removed[] {
   const roots = new Set<NodeId>();
+  if (![...gone].some((id) => wanted.has(id))) return [];
+  const children = childrenIndex(doc);
+  const nameOf = nodeNamer(doc);
   for (const id of gone) {
     if (!wanted.has(id) || !Object.hasOwn(doc.nodes, id)) continue;
     let root = id;
@@ -64,20 +74,15 @@ export function removedFrom(
     const relation = doc.relations[root];
     const written = exportHtml(doc, root);
     if (relation === undefined || !written.ok) return [];
-    const ids: NodeId[] = [];
-    const stack = [root];
-    for (let id = stack.pop(); id !== undefined; id = stack.pop()) {
-      ids.push(id);
-      stack.push(...getChildren(doc, id).toReversed());
-    }
+    const ids = [root, ...getDescendants(doc, root, children)];
     return [
       {
         by,
         ids,
-        names: new Map(ids.map((id) => [id, nodeNameIn(doc, id)])),
+        names: new Map(ids.map((id) => [id, nameOf(id)])),
         html: written.html,
         parent: relation.parent,
-        index: getChildren(doc, relation.parent).indexOf(root),
+        index: (children.get(relation.parent) ?? []).indexOf(root),
         position: relation.position,
       },
     ];
@@ -93,20 +98,23 @@ export function deletedBy(patches: readonly Patch[]): Set<NodeId> {
   );
 }
 
-/** Every string of the inputs of `commands`: the IDs they name are among them. */
+/** The fields of a command's input that hold what the person wrote, never an ID. */
+const WRITTEN = new Set(["text", "html", "name", "value"]);
+const isWritten = (key: string, value: unknown) => WRITTEN.has(key) && typeof value === "string";
+
+/** The strings of the inputs of `commands` that may be IDs: all those they name are among them. */
 export function namedIn(commands: readonly EditCommand[]): Set<string> {
   const found = new Set<string>();
   const stack: unknown[] = commands.map(({ input }) => input);
   while (stack.length > 0) {
     const value = stack.pop();
     if (typeof value === "string") found.add(value);
-    else if (typeof value === "object" && value !== null) stack.push(...Object.values(value));
+    else if (typeof value === "object" && value !== null) {
+      for (const [key, each] of Object.entries(value)) if (!isWritten(key, each)) stack.push(each);
+    }
   }
   return found;
 }
-
-/** The fields of a command's input that hold what the person wrote, never an ID. */
-const WRITTEN = new Set(["text", "html", "name", "value"]);
 
 /** `input` with each ID that `renamed` has by its new one. */
 export function withIds(input: unknown, renamed: (id: string) => string): unknown {
@@ -116,7 +124,7 @@ export function withIds(input: unknown, renamed: (id: string) => string): unknow
   return Object.fromEntries(
     Object.entries(input).map(([key, value]: [string, unknown]) => [
       key,
-      WRITTEN.has(key) && typeof value === "string" ? value : withIds(value, renamed),
+      isWritten(key, value) ? value : withIds(value, renamed),
     ]),
   );
 }

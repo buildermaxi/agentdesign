@@ -70,7 +70,9 @@ export function OverlapChoice(props: {
         <Button
           disabled={disabled}
           title={
-            isLost ? "Brings it back, with your change" : "Puts yours in place of what is there"
+            isLost
+              ? "Brings it back with your change, without its comments"
+              : "Puts yours in place of what is there"
           }
           onClick={() => actions.keep(draft.n, "mine")}
         >

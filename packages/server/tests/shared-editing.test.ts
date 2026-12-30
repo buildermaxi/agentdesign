@@ -875,6 +875,108 @@ describe("a draft over what someone else did", () => {
     expect(view.doc.overlap(first(view))).toMatchObject(AGENT_TOO);
   });
 
+  test("typed key by key tells what is left in the end, not each value on the way", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => {
+        for (const typed of ["P", "Pe", "Per", "Pers", "Perso", "Person"]) {
+          view.run(...setText(title, typed));
+        }
+      },
+    );
+    expect(view.doc.overlap(first(view))?.changes).toEqual([
+      { op: "update", path: ["nodes", title, "text"], value: "Person" },
+    ]);
+  });
+
+  test("of what was deleted, then what it was in, brings both back", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => there().host.execute("deleteNodes", { nodeIds: [title] }, AGENT),
+      () => view.run(...setText(title, "Mine")),
+    );
+    await there().host.execute("deleteNodes", { nodeIds: [card] }, AGENT);
+    await clock.pass(500);
+    await there().host.execute("deleteNodes", { nodeIds: [board] }, AGENT);
+    await clock.pass(500);
+    expect(view.doc.overlap(first(view))).toMatchObject({
+      state: "differs",
+      lost: { name: "Title", within: "B" },
+    });
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    const now = await onHost();
+    const [back] = getChildren(now, PAGE) as [string];
+    const [hero] = getChildren(now, back) as [string];
+    expect(textsIn(now, hero)).toEqual(["Mine"]);
+    await expectConverged(view);
+    view.undo();
+    await clock.pass(1_000);
+    expect(getChildren(await onHost(), PAGE)).toEqual([]);
+  });
+
+  test("whose words are the ID of a layer has nothing to do with that layer", async () => {
+    const view = await joined();
+    await overlapped(
+      view,
+      () => agentWrites(title, "Agent"),
+      () => view.run(...setText(title, note)),
+    );
+    await there().host.execute("deleteNodes", { nodeIds: [note] }, AGENT);
+    await clock.pass(500);
+    expect(view.doc.overlap(first(view))).toMatchObject({ state: "differs", lost: null });
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(getChildren(await onHost(), board)).toEqual([card]);
+  });
+
+  test("beaten since by the person's own change blames nobody", async () => {
+    const view = await joined();
+    network.up = false;
+    network.cut();
+    await clock.pass(10);
+    view.run(...setText(title, "One"));
+    view.run(...setText(title, "Two"));
+    await agentWrites(title, "Agent");
+    network.up = true;
+    await clock.pass(5_000);
+    expect(reasons(view)).toEqual(["conflict", "conflict"]);
+    expect(keep(view)).toEqual({ ok: true });
+    await clock.pass(1_000);
+    expect(view.doc.overlap(first(view))).toMatchObject({ by: "self", clashes: true });
+  });
+
+  test.each([
+    ["page", "deletePage", { pageId: PAGE }, []],
+    [
+      "token",
+      "deleteToken",
+      { name: "--ink" },
+      [["setToken", { name: "--ink", type: "color", value: "#000000" }]],
+    ],
+    ["mode", "deleteMode", { name: "dark" }, [["addMode", { name: "dark" }]]],
+  ] as const)(
+    "that deletes a %s that is gone has nothing left to do",
+    async (_, name, input, made) => {
+      const view = await joined();
+      for (const [before, given] of made) view.run(before, given);
+      await clock.pass(500);
+      view.begin();
+      view.run(name, input);
+      const other = await joined();
+      other.doc.client.takeOver();
+      await clock.pass(500);
+      const n = first(view);
+      expect(view.doc.overlap(n)).not.toMatchObject({ state: "landed" });
+      await there().host.execute(name, input, AGENT);
+      await clock.pass(500);
+      expect(view.doc.overlap(n)).toMatchObject({ state: "landed" });
+    },
+  );
+
   test("that the design has already says so, and asked for again is not made twice", async () => {
     const view = await joined();
     // The page is told nothing of its own changes, then the host forgets who asked for them.

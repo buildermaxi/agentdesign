@@ -110,6 +110,19 @@ export type SharedDocument = {
   ): { ok: true } | { ok: false; message: string };
   /** How draft `n` stands against the document as it is now: `null` if there is no such edit. */
   overlap(n: number): Overlap | null;
+  /** The drafts, with what is known of them, for the document that takes the place of this one. */
+  handOver(): KeptDrafts;
+  /** Goes on with the drafts of the one before, which is over: before anything of the host comes. */
+  takeOn(kept: KeptDrafts): void;
+};
+
+/** What a view keeps of its drafts as it follows its document anew. */
+export type KeptDrafts = {
+  drafts: readonly { draft: SyncDraft; told: Told | undefined }[];
+  removed: ReadonlyMap<NodeId, Removed>;
+  restored: ReadonlyMap<string, string>;
+  /** As it was last: what is gone in the next one was deleted meanwhile. */
+  document: Document | null;
 };
 
 /** What a `SyncClient` needs of who has the document, all but its network. */
@@ -151,7 +164,7 @@ type Operation = {
 };
 
 /** What is known of a draft that it does not say itself. */
-type Told = { wrote: readonly Patch[]; by: Author | null };
+type Told = { wrote: readonly Patch[]; by: Overlap["by"] };
 
 /** Operation `n`, before its first command. */
 const blank = (n: number, ids: string): Operation => ({
@@ -184,6 +197,8 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
   const removed = new Map<NodeId, Removed>();
   /** What was brought back, by the ID it had. */
   const restored = new Map<string, string>();
+  /** The document of the view this one takes the place of, until this one has its own. */
+  let former: Document | null = null;
 
   const client = connect({
     ...rest,
@@ -225,8 +240,12 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       for (const { undo } of [...pending, ...(taken === null ? [] : [taken])].toReversed()) {
         apply(shown, undo);
       }
-      const gone = Object.keys(shown.nodes).filter((id) => !Object.hasOwn(document.nodes, id));
-      keepRemoved(shown, new Set(gone), null, taken);
+    }
+    const before = shown ?? former;
+    former = null;
+    if (before !== null) {
+      const gone = Object.keys(before.nodes).filter((id) => !Object.hasOwn(document.nodes, id));
+      keepRemoved(before, new Set(gone), null, taken);
     }
     for (const operation of pending) {
       operation.beaten ??= { wrote: operation.redo, by: null };
@@ -399,8 +418,7 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     const { patches, n } = change;
     forgetDrafts();
     for (const [draft, { wrote }] of drafted) {
-      // Of the person's own later change, there is nobody else to name.
-      const by = n === null ? change.author : null;
+      const by = n === null ? change.author : "self";
       if (patchesOverlap(patches, wrote)) drafted.set(draft, { wrote, by });
     }
     const operation = n === null ? undefined : pending.find((each) => each.n === n);
@@ -444,6 +462,8 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     );
     const wanted = namedIn([...kept, ...own]);
     for (const [was, id] of restored) if (wanted.has(was)) wanted.add(id);
+    // What is to be brought back needs what it was in.
+    for (const { parent } of removed.values()) wanted.add(parent);
     for (const subtree of removedFrom(doc, gone, wanted, by)) {
       for (const id of subtree.ids) removed.set(id, subtree);
     }
@@ -534,14 +554,22 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       : id;
   }
 
-  /** What `commands` are on that someone deleted, and that is not there again. */
+  /**
+   * What `commands` are on that someone deleted, and that is not there again: each after what it was in,
+   * when that was deleted too. By each, the first node of it they need.
+   */
   function lostBy(commands: readonly EditCommand[]): Map<Removed, NodeId> {
     const lost = new Map<Removed, NodeId>();
     for (const named of namedIn(commands)) {
-      const id = idNow(named);
-      const subtree = removed.get(id) ?? removed.get(restored.get(named) ?? "");
-      if (subtree === undefined || Object.hasOwn(opened().nodes, id)) continue;
-      if (!lost.has(subtree)) lost.set(subtree, id);
+      const chain: [Removed, NodeId][] = [];
+      for (let at = named; ; at = chain[0]![0].parent) {
+        const id = idNow(at);
+        const subtree = removed.get(id) ?? removed.get(restored.get(at) ?? "");
+        if (subtree === undefined || Object.hasOwn(opened().nodes, id)) break;
+        if (chain.some(([each]) => each === subtree)) break;
+        chain.unshift([subtree, id]);
+      }
+      for (const [subtree, id] of chain) if (!lost.has(subtree)) lost.set(subtree, id);
     }
     return lost;
   }
@@ -551,18 +579,28 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
    * it was made, whatever was said of it.
    */
   function hasLanded({ commands }: DraftEdit): boolean {
-    const { nodes, pages, comments } = opened();
+    const { nodes, pages, comments, tokens } = opened();
     const isThere = (id: string) =>
       Object.hasOwn(nodes, id) ||
       Object.hasOwn(pages, id) ||
       Object.hasOwn(comments, id) ||
       Object.values(comments).some(({ replies }) => Object.hasOwn(replies, id));
     if (commands.some(({ created }) => created.some(isThere))) return true;
-    return commands.every(
-      (command) =>
-        command.name === "deleteNodes" &&
-        [...namedIn([command])].every((id) => !isThere(idNow(id))),
-    );
+    return commands.every((command) => {
+      const { name, input } = command;
+      switch (name) {
+        case "deleteNodes":
+        case "deletePage":
+        case "deleteComment":
+          return [...namedIn([command])].every((id) => !isThere(idNow(id)));
+        case "deleteToken":
+          return !Object.hasOwn(tokens.items, (input as { name: string }).name);
+        case "deleteMode":
+          return !tokens.modes.includes((input as { name: string }).name);
+        default:
+          return false;
+      }
+    });
   }
 
   /**
@@ -601,7 +639,8 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       return null;
     };
     for (const { ids, html, parent, index, position } of lost) {
-      const back = go("insertHtml", { parent: idNow(parent), index, html }, ids);
+      const into = renamed.get(idNow(parent)) ?? idNow(parent);
+      const back = go("insertHtml", { parent: into, index, html }, ids);
       if (back !== null) return fail(`What was deleted cannot be brought back: ${back}`);
       if (position === undefined) continue;
       const positions = [{ nodeId: renamed.get(ids[0]!), ...position }];
@@ -625,14 +664,10 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
     const doc = opened();
     const { wrote, by } = drafted.get(n) ?? { wrote: [], by: null };
     const reason = client.drafts.find((each) => each.n === n)?.refusal.reason;
-    const [subtree, id] = [...lostBy(edit.commands)][0] ?? [];
-    const lost =
-      subtree === undefined || id === undefined
-        ? null
-        : {
-            name: subtree.names.get(id) ?? id,
-            within: subtree.ids[0] === id ? null : (subtree.names.get(subtree.ids[0]!) ?? null),
-          };
+    const gone = [...lostBy(edit.commands)];
+    // Those it is in come first: the first one that holds what it is on is the whole of what went.
+    const [subtree] = gone[0] ?? [];
+    const lost = subtree === undefined ? null : lostIn(subtree, gone);
     const clashes = lost !== null || by !== null || (reason !== undefined && UNSEEN.has(reason));
     const about = { by: subtree?.by ?? by, clashes, lost };
     const nothing = { changes: [], nodes: [], both: null } as const;
@@ -649,8 +684,14 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
         nodes: [...nodes].map(String).filter((each) => Object.hasOwn(doc.nodes, each)),
       };
     }
-    const { redo } = made.operation;
-    apply(doc, made.operation.undo);
+    const { undo } = made.operation;
+    const touched = new Touched(doc);
+    const back = apply(doc, undo);
+    touched.add(back);
+    apply(doc, back);
+    // Typed or dragged, it wrote many values: the person has to see the last.
+    const redo = touched.changes();
+    apply(doc, undo);
     if (redo.length === 0) return { ...about, ...nothing, state: "landed" };
     if (lost !== null) return { ...about, ...nothing, state: "differs" };
     const nodes = new Set(redo.flatMap(({ path }) => (isNodes(path) ? [String(path[1])] : [])));
@@ -763,6 +804,35 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       const edit = editOf(n);
       return edit === null || shown === null ? null : overlapOf(n, edit);
     },
+    handOver() {
+      const drafts = client.drafts.map((draft) => ({ draft, told: drafted.get(draft.n) }));
+      return { drafts, removed, restored, document: shown };
+    },
+    takeOn({ drafts, removed: gone, restored: back, document }) {
+      former = document;
+      for (const [id, subtree] of gone) removed.set(id, subtree);
+      for (const [was, id] of back) restored.set(was, id);
+      for (const { draft, told } of drafts) {
+        const n = client.begin();
+        if (told !== undefined) drafted.set(n, told);
+        client.setAside(n, draft.operation, draft.refusal);
+      }
+    },
+  };
+}
+
+/** The name of what a draft is on, and of all that went with it, from the outermost, `subtree`. */
+function lostIn(subtree: Removed, gone: readonly [Removed, NodeId][]): Overlap["lost"] {
+  // The innermost of the first chain: the next one that is in none of those before starts another.
+  let [last, id] = gone[0]!;
+  for (const [next, on] of gone.slice(1)) {
+    if (!last.ids.includes(next.parent)) break;
+    [last, id] = [next, on];
+  }
+  const root = subtree.ids[0]!;
+  return {
+    name: last.names.get(id) ?? id,
+    within: root === id ? null : (subtree.names.get(root) ?? null),
   };
 }
 

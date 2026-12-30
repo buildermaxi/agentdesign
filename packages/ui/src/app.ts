@@ -171,8 +171,11 @@ export type Renderer = {
   stopped(): void;
   /** Ends what the person is in the middle of, kept: their typing, their drag. */
   settle(): void;
-  /** Goes to the layer of `Followed.overlap`, with the keys on its choice: false if it cannot show. */
-  showOverlap(): boolean;
+  /**
+   * Goes to the layer of `Followed.overlap`, with the keys on its choice. `hidden`: it cannot be shown.
+   * `refused`: a field holds a text that is, which would go with the selection.
+   */
+  showOverlap(): "shown" | "hidden" | "refused";
   /** What would be lost if the panels were replaced without committing. */
   pendingFields(): PendingField[];
   /**
@@ -938,6 +941,21 @@ export function startRenderer(options: RendererOptions): Renderer {
     );
   }
 
+  /**
+   * What they were typing or dragging is done, before the canvas goes elsewhere: a field goes with what
+   * is selected, and what was typed in it with the field. False when one holds a text that is refused.
+   */
+  function canLeave(target: Open): boolean {
+    if (open !== target) return false;
+    const [refused] = settleDrafts(documentArea);
+    // The notes are kept without their field, whatever there is to say of them.
+    target.notes.settle();
+    settleHuman(target);
+    if (refused === undefined) return true;
+    canvasMessage.value = { title: "Correct this first", lines: [`${refused}.`] };
+    return false;
+  }
+
   /** The design the agents' work is told of, with where the person was before they looked at it: none under Home. */
   const reviewed = computed<ReviewedDesign | null>(() => {
     const shown = panels.value;
@@ -945,20 +963,6 @@ export function startRenderer(options: RendererOptions): Renderer {
     if (shown === null || target === null) return null;
     const { away } = target;
     const { reviewing } = away;
-    /**
-     * What they were typing or dragging is done, before the canvas goes elsewhere: a field goes with what
-     * is selected, and what was typed in it with the field. False when one holds a text that is refused.
-     */
-    function canLeave(): boolean {
-      if (open !== target) return false;
-      const [refused] = settleDrafts(documentArea);
-      // The notes are kept without their field, whatever there is to say of them.
-      target!.notes.settle();
-      settleHuman(target!);
-      if (refused === undefined) return true;
-      canvasMessage.value = { title: "Correct this first", lines: [`${refused}.`] };
-      return false;
-    }
     /** Shows `nodeIds`. `step`: the person goes through all that was done, and this is one of them. */
     function lookAt(key: string, nodeIds: readonly NodeId[], step: string | null): void {
       const { editor } = target!;
@@ -983,17 +987,17 @@ export function startRenderer(options: RendererOptions): Renderer {
       shown: computed(() => reviewing.value?.key ?? null),
       away,
       show(key, nodeIds) {
-        if (canLeave()) lookAt(key, nodeIds, null);
+        if (canLeave(target)) lookAt(key, nodeIds, null);
       },
       showStep(step, words) {
-        if (!canLeave()) return false;
+        if (!canLeave(target)) return false;
         lookAt(step.key, stepNodes(shown.doc, step), step.key);
         away.said.value = words;
         return true;
       },
       back() {
         const from = reviewing.peek();
-        if (!canLeave()) return;
+        if (!canLeave(target)) return;
         reviewing.value = null;
         // Said once: the summary that shows again is not news.
         away.said.value = "";
@@ -1929,14 +1933,15 @@ export function startRenderer(options: RendererOptions): Renderer {
       actions.changed();
     },
     showOverlap() {
-      if (open === null) return false;
+      if (open === null) return "hidden";
+      if (!canLeave(open)) return "refused";
       const { editor, overlap } = open;
       const [node] = overlap.shown.peek()?.overlap.nodes ?? [];
-      if (node === undefined || !editor.reveal([node])) return false;
+      if (node === undefined || !editor.reveal([node])) return "hidden";
       const card = editor.layerCard;
       card.hidden = false;
       card.querySelector("button")?.focus({ preventScroll: true });
-      return true;
+      return "shown";
     },
     pendingFields: () => [...pendingFields(documentArea), ...(open?.notes.pending() ?? [])],
     settle,

@@ -97,10 +97,11 @@ against the design **as it is now**, each time that changes, so a choice is neve
 - **"Keep both"** puts the person's text in a copy, right after the agent's. It is offered for a text alone, in the flow of its
   parent. Two values of one property cannot both be, two boards or placed layers would lie one over the other, and a copy
   of a whole tree is no longer the layer they changed.
-- **Deleted by the other side**: "Keep mine" brings back what was deleted, with the change. **Moved**: the draft applies where the
+- **Deleted by the other side**: "Keep mine" brings back what was deleted, with what that was in if it went too, and
+  the change. It has new IDs, so the comments of what was deleted stay with no layer. **Moved**: the draft applies where the
   layer is now, unless the person moved it as well; then both places show.
 - **May have landed** (`uncertain`, or the file was read again): it is compared first. A draft the design already has is dropped with no
-  question, and never made twice. Else both versions show, and the person looks before it is applied.
+  question, and never made twice; not one it has only by what the person is typing, which they may take back. Else both versions show, and the person looks before it is applied.
 
 Whatever is kept is one edit of the person, which one undo takes back. Drafts are no part of the summary of what agents did
 (`docs/server.md`): dismissing it leaves them. They live in the page, and end with it.

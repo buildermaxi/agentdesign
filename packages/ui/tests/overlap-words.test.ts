@@ -52,6 +52,9 @@ describe("the sentence", () => {
     expect(said({ nodes: [board], by: { kind: "human" } as Overlap["by"] })).toBe(
       "You and someone else both changed “Cart”.",
     );
+    expect(said({ nodes: [board], by: "self" })).toBe(
+      "A change of yours to “Cart” was not made, and you have changed it again since.",
+    );
     expect(said({ changes: [set(["pages", page, "name"], "Start")] })).toBe(
       "You and claude both changed the page “Home”.",
     );
