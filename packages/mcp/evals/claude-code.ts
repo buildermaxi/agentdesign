@@ -26,10 +26,10 @@ export class RunError extends Error {
   /** What Claude Code printed all the same. */
   transcript = "";
 
-  /** `dollars`: what it cost all the same. `undefined`: it did not say. */
+  /** `dollars`: what it cost all the same. `undefined`: it did not say, and is counted for the most a run may. */
   constructor(
     message: string,
-    public dollars?: number,
+    readonly dollars?: number,
     /** Not `cause`, which is an `Error`'s own. */
     public why: NotJudged = "infrastructure",
   ) {
@@ -102,8 +102,6 @@ export function claudeCode(options: {
     } catch (error) {
       if (error instanceof RunError) {
         error.transcript = transcript;
-        // Counted for the most it may be, and never for nothing.
-        error.dollars ??= maxDollars;
         if (errors.trim() !== "") error.message += ` ${errors.trim()}`;
         if (NO_ACCESS.test(errors)) error.why = "access";
       }

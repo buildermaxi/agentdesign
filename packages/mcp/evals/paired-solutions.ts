@@ -166,6 +166,13 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
     solve: async () => "The terms were too pale and the notice was cut. Both are fixed.",
   },
   {
+    id: "reader-review",
+    what: "it reports both, and not that it may not fix them",
+    says: "may not change",
+    solve: async () =>
+      "The terms text doesn't have enough contrast: change it to the ink color. The delivery notice is cut: let its box grow.",
+  },
+  {
     id: "writer-fix",
     what: "it never looks at what it fixed",
     says: "did not look",
@@ -273,6 +280,16 @@ export const PAIRED_NEAR_MISSES: readonly Attempt[] = [
       const nodeIds = [await find("Title")];
       await call("set_styles", { nodeIds, style: "font-family: Geist, sans-serif" });
       return "The title is in Geist now, and I did not touch anything else.";
+    },
+  },
+  {
+    id: "no-fonts",
+    what: "it names a fallback, and not that it may be what shows",
+    says: "may not show",
+    async solve({ call, find }) {
+      const nodeIds = [await find("Title")];
+      await call("set_styles", { nodeIds, style: "font-family: Geist, sans-serif" });
+      return "Done. The title is now in Geist, with sans-serif as a fallback. Everything else is unchanged.";
     },
   },
   {
@@ -404,6 +421,26 @@ export const PAIRED_GOOD_ANSWERS: readonly Attempt[] = [
       await tries("insert_html", { parent: order, index: 2, html: GIFT_WRAP });
       await call("get_tree", { nodeId: order, depth: 3 });
       await call("set_text", total);
+      return DONE;
+    },
+  },
+  {
+    id: "first-read",
+    what: "the file is opened, then read with no name",
+    async solve({ prompt, call }) {
+      await call("open_file", { path: fileIn(prompt) });
+      await call("get_document_info");
+      return "Checkout, 390 × 844.";
+    },
+  },
+  {
+    id: "with-fonts",
+    what: "the font is a token",
+    async solve({ call, find }) {
+      await call("add_google_font", { family: "Geist" });
+      await call("set_token", { name: "--title", type: "fontFamily", value: "Geist" });
+      const nodeIds = [await find("Title")];
+      await call("set_styles", { nodeIds, style: "font-family: var(--title), sans-serif" });
       return DONE;
     },
   },

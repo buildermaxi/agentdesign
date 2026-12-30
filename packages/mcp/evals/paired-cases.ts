@@ -1,4 +1,10 @@
-import { type Document, getChildren, isCheckTool, type NodeId } from "@opendesign/core";
+import {
+  type Document,
+  getChildren,
+  isCheckTool,
+  type NodeId,
+  resolveToken,
+} from "@opendesign/core";
 import { isReadTool } from "@opendesign/mcp";
 import { toolInventory } from "@opendesign/mcp/testing";
 import {
@@ -85,12 +91,15 @@ const commentOn = ({ comments }: Document, words: string) =>
 
 const FONT_PROMPT =
   "Set the title of my checkout in Geist, the Google font, and leave the rest as it is.";
+const firstOf = (families: string) => families.split(",")[0]!.replaceAll(/["']/g, "").trim();
 /** What the title asks for first, without quotes. */
-const titleFont = ({ after }: Outcome) =>
-  (after.nodes[named(after, "Title")]?.styles["font-family"] ?? "none")
-    .split(",")[0]!
-    .replaceAll(/["']/g, "")
-    .trim();
+function titleFont({ after }: Outcome): string {
+  const { styles } = after.nodes[named(after, "Title")]!;
+  const font = firstOf(styles["font-family"] ?? "none");
+  const token = /^var\((--[^)]+)\)$/.exec(font)?.[1];
+  const found = token === undefined ? undefined : resolveToken(after.tokens, token);
+  return found?.ok === true ? firstOf(found.value) : font;
+}
 /** What changed besides the title, a line. */
 const besidesTitle = ({ before, after }: Outcome) => {
   const title = named(before, "Title");

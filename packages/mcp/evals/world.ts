@@ -216,9 +216,11 @@ function firstReadOf(
   const call = calls[index];
   if (call === undefined) return null;
   const { tool, input, path, result, at } = call;
-  const said = result?.structuredContent as { file?: unknown } | undefined;
+  const said = result?.structuredContent as
+    | { file?: unknown; document?: { path?: unknown } }
+    | undefined;
   // Of the file the call names, else the one the answer does.
-  const file = input.file ?? said?.file;
+  const file = input.file ?? said?.file ?? said?.document?.path;
   return {
     tool,
     seconds: Math.round((at - started) / 100) / 10,

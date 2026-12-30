@@ -1,18 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 
 /**
  * What all the runs of a series cost, whatever command started them (`--ledger`), in a file of its own: a
  * line as a run starts, with the most it may cost, and one as it ends, with what it did. A run that never
- * said its end counts for its most. One command at a time writes it.
+ * said its end counts for its most. One command at a time: each reads it once, as it starts.
  */
 export type Ledger = {
   /** All that was spent, and the most of what has not ended. */
   readonly spent: number;
-  starts(run: string, most: number): void;
-  ends(run: string, dollars: number): void;
+  /** A run of this name starts. Gives what to call with what it did cost. */
+  starts(name: string, most: number): (dollars: number) => void;
 };
 
-type Line = { run: string; most: number } | { run: string; dollars: number };
+/** `run`: an ID of that start alone. A run done again under the same name takes nothing off the first. */
+type Line = { run: string; name: string; most: number } | { run: string; dollars: number };
 
 export function openLedger(path: string): Ledger {
   const runs = new Map<string, number>();
@@ -28,7 +30,10 @@ export function openLedger(path: string): Ledger {
     get spent() {
       return [...runs.values()].reduce((total, dollars) => total + dollars, 0);
     },
-    starts: (run, most) => write({ run, most }),
-    ends: (run, dollars) => write({ run, dollars }),
+    starts(name, most) {
+      const run = randomUUID();
+      write({ run, name, most });
+      return (dollars) => write({ run, dollars });
+    },
   };
 }

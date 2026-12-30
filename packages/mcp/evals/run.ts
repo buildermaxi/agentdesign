@@ -20,7 +20,8 @@ const USAGE = `Usage: bun run evals [options]
   --samples <n>       Runs of each case (default 2, and a third when they disagree).
   --budget <dollars>  What this command may cost, at list price (default 10): no run starts that could
                       take it past.
-  --ledger <file>     Adds what each run cost to this file, which several commands may share.
+  --ledger <file>     Adds what each run cost to this file, which several commands may share,
+                      one after the other.
   --total <dollars>   What all the runs of the ledger may cost together, those of before included.
   --checkout <folder> Another checkout of agentdesign, built there (\`bun run build:serve\`): its tools and
                       texts are those the agent gets, with the cases and the checks of this one.
@@ -117,8 +118,7 @@ async function runSample(one: EvalCase, sample: number): Promise<Sample> {
   let limited = false;
   let transcript = "";
   let judged: Partial<Sample>;
-  const entry = `${out}/${id}-${sample}`;
-  ledger?.starts(entry, most);
+  const ended = ledger?.starts(`${out}/${id}-${sample}`, most);
   try {
     const work = async (task: Parameters<typeof agent>[0]) => {
       const run = await agent(task);
@@ -146,7 +146,7 @@ async function runSample(one: EvalCase, sample: number): Promise<Sample> {
             : "infrastructure",
     };
   }
-  ledger?.ends(entry, dollars);
+  ended?.(dollars);
   if (transcript !== "") await Bun.write(join(out, `${id}-${sample}.jsonl`), transcript);
   const seconds = Math.round((performance.now() - start) / 1000);
   const result: Sample = {

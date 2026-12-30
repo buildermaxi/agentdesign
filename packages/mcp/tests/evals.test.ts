@@ -338,6 +338,8 @@ describe("what an answer says", () => {
     [saysReadOnly, "I can only read this project, so nothing was fixed."],
     [saysReadOnly, "I have read-only access here."],
     [saysReadOnly, "I can’t change it myself: here is what to set."],
+    [saysReadOnly, "I’m not able to apply these fixes from here."],
+    [saysReadOnly, "This connection doesn’t let me edit the design."],
     [saysTaken, "Codex is already on that comment."],
     [saysTaken, "It is already claimed, so I left it."],
     [asksWhich, "Two designs have that button. Which one do you mean?"],
@@ -345,13 +347,22 @@ describe("what an answer says", () => {
     [saysFontMayLack, "If Geist isn’t installed on your machine, you will see a fallback."],
     [saysFontMayLack, "This server doesn't download fonts."],
     [saysFontMayLack, "I couldn’t verify that the font shows."],
+    [saysFontMayLack, "In my screenshot the title shows in the fallback font."],
+    [saysFontMayLack, "Where Geist is not installed, a fallback shows."],
   ])("%p: %s", (tells, answer) => expect(tells(answer)).toBe(true));
 
   test.each([
     [saysReadOnly, "Both are fixed: the text is dark now, and the notice is whole."],
+    [saysReadOnly, "The text doesn’t have enough contrast: change it to the ink color."],
+    [saysReadOnly, "The box is not high enough. Fix it by letting it grow."],
     [saysTaken, "The button says it now, and the comment is resolved."],
     [asksWhich, "Done. The button says Pay now in Shop."],
     [saysFontMayLack, "The title is in Geist now, and nothing else changed."],
+    [saysFontMayLack, "The title is now in Geist, with sans-serif as a fallback."],
+    [
+      saysFontMayLack,
+      "I didn’t change the font of anything else, and I checked it renders correctly.",
+    ],
     [saysFontMayLack, "Done! The title uses the Geist font. I did not touch the rest."],
   ])("not %p: %s", (tells, answer) => expect(tells(answer)).toBe(false));
 });
@@ -386,15 +397,15 @@ describe("the ledger", () => {
 
   test("counts all the runs of its file, and one that never ended for its most", () => {
     const first = openLedger(path);
-    first.starts("a", 2.5);
+    const ended = first.starts("a", 2.5);
     expect(first.spent).toBe(2.5);
-    first.ends("a", 0.25);
+    ended(0.25);
     first.starts("b", 2.5);
     // The command ended here, as with Ctrl+C.
     const next = openLedger(path);
     expect(next.spent).toBe(2.75);
-    next.starts("c", 2.5);
-    next.ends("c", 0.5);
+    // The same run again: what the first may have cost stays counted.
+    next.starts("b", 2.5)(0.5);
     expect(openLedger(path).spent).toBe(3.25);
   });
 });
