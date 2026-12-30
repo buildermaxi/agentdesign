@@ -50,6 +50,9 @@ const NATIVE: ReadonlySet<string> = new Set([
   "empty-image-library",
   "agents",
   "settings",
+  // A browser has its own, with their keys: each design shown is in its history.
+  "back",
+  "forward",
   // A page has no way yet to add an image to the library of its server.
   "place-image",
 ]);

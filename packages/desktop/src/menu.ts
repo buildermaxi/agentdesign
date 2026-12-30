@@ -41,9 +41,9 @@ export type MenuRunners = {
 
 /**
  * The application menu on `platform`, generated from the registry (`ACTIONS`): every item is an
- * action, its ID the action's, its accelerator the action's first shortcut. A shortcut without the
- * platform modifier (Delete) is shown but not registered: the renderer handles that key, so a text
- * field keeps it.
+ * action, its ID the action's, its accelerator the action's first shortcut. A shortcut that is no
+ * accelerator (Delete) is shown but not registered: the renderer handles that key, so a text field
+ * keeps it.
  */
 export function menuTemplate(
   platform: Platform,
