@@ -5,8 +5,9 @@ import { toNodeHandler } from "@modelcontextprotocol/node";
 import { createMcpHandler, McpServer } from "@modelcontextprotocol/server";
 import { DEFAULT_PORT, MCP_PATH, NOT_RUN } from "./endpoint.ts";
 import { type CallObserver, observeCalls } from "./calls.ts";
-import { connectionOf, type Place } from "./connection.ts";
+import { type Connection, connectionOf, type Place } from "./connection.ts";
 import { serverInstructions } from "./instructions.ts";
+import { type Projects, registerProjectTools } from "./projects.ts";
 import { registerPrompts } from "./prompts.ts";
 import { registerTools, type ToolServices, type VerifiedCaller } from "./tools.ts";
 
@@ -37,6 +38,30 @@ export function createMcpServer(services: ToolServices, options: McpServerOption
   const server = new McpServer(SERVER_INFO, { instructions: serverInstructions(connection) });
   const watcherOf = onCall === undefined ? undefined : observeCalls(server, onCall, caller);
   registerTools(server, services, connection, { watcherOf, caller });
+  registerPrompts(server, connection);
+  return server;
+}
+
+/**
+ * The same for a server of several projects, `caller` being who the host verified (#123). What it is served
+ * is what it may do in at least one of them, as asked now: a server is made for each request.
+ */
+export function createProjectsServer(
+  projects: Projects,
+  { id, allowed, notes }: { id: string; allowed(): boolean; notes(writes: boolean): string },
+): McpServer {
+  const reachable = projects.list();
+  const caller = { id, allowed, writes: reachable.some(({ writes }) => writes) };
+  const connection: Connection = {
+    writes: caller.writes,
+    references: true,
+    services: projects.serves,
+    place: { kind: "server", projects: reachable },
+    caller: id,
+    notes: notes(caller.writes),
+  };
+  const server = new McpServer(SERVER_INFO, { instructions: serverInstructions(connection) });
+  registerProjectTools(server, projects, connection, caller);
   registerPrompts(server, connection);
   return server;
 }

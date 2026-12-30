@@ -21,9 +21,9 @@ import { MAX_TABS } from "./tabs.ts";
  * process keeps it in memory and sends it to the page in front while the panel is open.
  */
 
-/** The app's MCP server: at `url`, or off, `message` saying why and what to do. */
+/** The MCP server: at `url`, `remote` when it is one elsewhere, which asks for a token; or off, `message` saying why and what to do. */
 export type AgentServerStatus =
-  | { state: "on"; url: string }
+  | { state: "on"; url: string; remote: boolean }
   | { state: "off"; reason: AgentServerOffReason; message: string };
 
 /** `port-taken`: another program holds the port, and no other is tried. */
@@ -112,22 +112,18 @@ export const TOKEN_VARIABLE = "AGENTDESIGN_TOKEN";
 /** Stands for the file the bridge reads the token from (`packages/mcp/src/stdio-main.ts`). */
 const HEADERS_FILE = "HEADERS_FILE";
 
-/** Whether the MCP server at `url` is a project of a server elsewhere: it asks for a token. */
-export const isRemoteServer = (url: string): boolean => /\/projects\/[0-9a-f]+\/mcp$/.test(url);
-
 /**
  * What a person copies to connect `client` to the app's MCP server, whose address is `url`, through
  * `form`: a command to run, a configuration to add, or, for `other`, the bare address or command.
- * `bridge` is the absolute path of the bridge's script. For a server elsewhere, the client reads the token
+ * `bridge` is the absolute path of the bridge's script. For a server elsewhere (`remote`), the client reads the token
  * itself as it starts, from `TOKEN_VARIABLE` or from the bridge's file: the snippet may be shown or sent.
  */
 export function connectSnippet(
   client: AgentClient,
   form: SnippetForm,
-  at: { url: string; bridge: string },
+  at: { url: string; bridge: string; remote: boolean },
 ): string {
-  const { url, bridge } = at;
-  const remote = isRemoteServer(url);
+  const { url, bridge, remote } = at;
   const launch = ["node", bridge, "--url", url, ...(remote ? ["--headers", HEADERS_FILE] : [])];
   const command = launch.map(shellWord).join(" ");
   switch (client) {
@@ -194,9 +190,10 @@ export function readAgentsReport(value: unknown): AgentsReport | undefined {
 }
 
 function readServer(value: unknown): AgentServerStatus | undefined {
-  if (hasExactly(value, ["state", "url"])) {
-    return value.state === "on" && typeof value.url === "string"
-      ? { state: "on", url: value.url }
+  if (hasExactly(value, ["state", "url", "remote"])) {
+    const { state, url, remote } = value;
+    return state === "on" && typeof url === "string" && typeof remote === "boolean"
+      ? { state, url, remote }
       : undefined;
   }
   if (!hasExactly(value, ["state", "reason", "message"]) || value.state !== "off") return undefined;

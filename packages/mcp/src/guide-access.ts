@@ -1,4 +1,4 @@
-import { type Connection, type Place } from "./connection.ts";
+import type { Connection, Place, ReachableProject } from "./connection.ts";
 import { serverInstructions } from "./instructions.ts";
 
 /**
@@ -13,19 +13,28 @@ function where(place: Place | undefined): string {
       return "The agentdesign app of this machine.";
     case "folder":
       return `The designs of the folder \`${place.path}\`, on this machine, and nothing outside it.`;
-    case "project":
-      return `The project ${JSON.stringify(place.name)} (\`${place.id}\`) of a server, and no other.`;
+    case "server":
+      return place.projects.length === 0
+        ? "A server where you may reach no project now."
+        : `These projects of a server, and no other: ${place.projects.map(said).join(", ")}.`;
     case undefined:
       return "A server of agentdesign.";
   }
 }
+
+const said = ({ id, name, writes }: ReachableProject) =>
+  `${JSON.stringify(name)} (\`${id}\`, ${writes ? "read and write" : "read only"})`;
+
+/** Whether what may be done is not the same in every project. */
+const isMixed = (place: Place | undefined) =>
+  place?.kind === "server" && new Set(place.projects.map(({ writes }) => writes)).size > 1;
 
 export function accessTopic(connection: Connection): string[] {
   const { writes, caller, place } = connection;
   return [
     "# Your access now",
     `- **Where**: ${where(place)}`,
-    `- **What**: ${writes ? "read and write" : "read only: no tool that writes is served to you"}.`,
+    `- **What**: ${writes ? "read and write" : "read only: no tool that writes is served to you"}${isMixed(place) ? ", but where the project is read only" : ""}.`,
     ...(caller === undefined ? [] : [`- **As**: \`${caller}\`.`]),
     "",
     "## When it is not what you were told",
@@ -38,9 +47,8 @@ export function accessTopic(connection: Connection): string[] {
       "before you do it again.",
     "3. **Given the right to write again**, read the design first: others may have changed it. " +
       "get_guide with no topic has how to work with the access you have now.",
-    "4. **Refused with HTTP 401** (the token ended) **or 404** (no access to the project), nothing " +
-      "here answers, this topic included: tell the user, who asks the server's owner. A new token " +
-      "takes a new connection.",
+    "4. **Refused with HTTP 401** (the token ended), nothing here answers, this topic included: tell " +
+      "the user, who asks the server's owner. A new token takes a new connection.",
     "",
     "## Your instructions now",
     serverInstructions(connection),

@@ -18,20 +18,21 @@ import { CHECKOUT, type Host, type ServerAddress, startHost } from "./hosts.ts";
 import { createPerson } from "./person.ts";
 import { firstReadIn, type Relay, startRelay } from "./relay.ts";
 
-/** How an agent reaches one server: at an address, or by a program it starts (the stdio bridge). */
+/** How an agent reaches the server: at an address, or by a program it starts (the stdio bridge). */
 export type Connection = ServerAddress | { command: string; args: string[] };
 
 /** What does the work of a case. `folder`: an empty one of its own, to run in. */
 export type AgentUnderTest<Report extends AgentRun = AgentRun> = (task: {
-  servers: Record<string, Connection>;
+  server: Connection;
   folder: string;
   prompt: string;
 }) => Promise<Report>;
 
 const CLAIM_AGAIN_MS = 30_000;
 
-/** The name of the main design, as its file and its server have it. */
+/** The name of the main design, as its file and its project have it. */
 const MAIN = "Shop";
+const OTHER_PROJECT = "Bank";
 
 /** What a server answers when it, and not the agent, is at fault: such a run is not judged. */
 const FAULTS: ReadonlySet<unknown> = new Set([
@@ -66,15 +67,15 @@ export async function runCase<Report extends AgentRun>(
   );
   await Promise.all([designs, bank, folder].map((path) => mkdir(path)));
   const apart = second?.otherProject === true;
-  const place = (name: string, server: string, draw: EvalCase["design"]) => {
-    const path = join(server === "agentdesign" ? designs : bank, `${name}.opendesign`);
-    return { name, server, path, ...drawDesign(draw) };
+  const place = (name: string, project: string, draw: EvalCase["design"]) => {
+    const path = join(project === MAIN ? designs : bank, `${name}.opendesign`);
+    return { name, project, path, ...drawDesign(draw) };
   };
   const drawn = [
-    place(MAIN, "agentdesign", design),
+    place(MAIN, MAIN, design),
     ...(second === undefined
       ? []
-      : [place(second.name, apart ? "agentdesign-bank" : "agentdesign", second.design)]),
+      : [place(second.name, apart ? OTHER_PROJECT : MAIN, second.design)]),
   ];
   await Promise.all(drawn.map(({ path, text }) => Bun.write(path, text)));
 
@@ -89,24 +90,23 @@ export async function runCase<Report extends AgentRun>(
       twoProjects: apart,
     });
     const { join: joinHost, views } = host;
-    const joined = async (name: string, server: string) => {
-      const other = await joinHost(name, server);
+    const joined = async (name: string) => {
+      const other = await joinHost(name);
       others.push(other);
       return other;
     };
     // Open, as the file the user talks about is: last, so that it is the one in front.
-    const files: { file: string; grader: Agent }[] = [];
-    for (const { name, path, server } of drawn.toReversed()) {
+    const files: string[] = [];
+    const grader = await joined("grader");
+    for (const { name, path, project } of drawn.toReversed()) {
       // oxlint-disable-next-line no-await-in-loop -- in this order
-      const grader = await joined("grader", server);
-      // oxlint-disable-next-line no-await-in-loop
-      const file = kind.startsWith("remote") ? await referenceOf(grader, name) : path;
-      const closed = name === second?.name && second.closed === true;
+      const file = kind.startsWith("remote") ? await referenceOf(grader, name, project) : path;
+      const closed = path === drawn[1]?.path && second?.closed === true;
       // oxlint-disable-next-line no-await-in-loop
       if (!closed) await output(grader, "open_file", { path: file });
-      files.unshift({ file, grader });
+      files.unshift(file);
     }
-    const [{ file, grader } = { file: "", grader: others[0]! }] = files;
+    const [file = "", secondFile = ""] = files;
 
     const did: string[] = [];
     if (views !== null) person = createPerson(views);
@@ -125,7 +125,7 @@ export async function runCase<Report extends AgentRun>(
       },
       edit: (command, input) => person!.edit(command, input),
       async claim(words) {
-        const other = await joined("codex", "agentdesign");
+        const other = await joined("codex");
         const { comments } = (await output(other, "get_comments", { file })) as {
           comments: { id: string; text: string }[];
         };
@@ -144,27 +144,26 @@ export async function runCase<Report extends AgentRun>(
     await one.scene?.(stage);
 
     const prompt = typeof one.prompt === "string" ? one.prompt : one.prompt(file);
-    const servers = one.bridge === true ? bridged(host.servers, checkout) : host.servers;
+    const server = one.bridge === true ? bridged(host.server, checkout) : host.server;
     const started = performance.now();
-    const report = await agent({ servers, folder, prompt });
+    const report = await agent({ server, folder, prompt });
     if (!host.alive()) throw new Error("The server ended while the agent worked.");
     checkFaults(relay, did);
     await host.save();
     const after = await Promise.all(
       drawn.map(async ({ path }) => read(await Bun.file(path).text())),
     );
-    const alone = second === undefined || apart;
-    const meant = one.means === "second" ? files[1]!.file : file;
-    const firstRead = firstReadOf(relay, started, { file: meant, alone, host });
+    const meant = one.means === "second" ? secondFile : file;
+    const firstRead = firstReadOf(relay, started, { file: meant, alone: second === undefined });
     const problems = await judge(one.check, {
       ...report,
       before: drawn[0]!.document,
       after: after[0]!,
       ...(drawn[1] === undefined
         ? {}
-        : { second: { before: drawn[1].document, after: after[1]!, file: files[1]!.file } }),
+        : { second: { before: drawn[1].document, after: after[1]!, file: secondFile } }),
       created: await createdIn(
-        designs,
+        { [MAIN]: designs, [OTHER_PROJECT]: bank },
         drawn.map(({ path }) => path),
       ),
       scene: did,
@@ -187,33 +186,34 @@ export async function runCase<Report extends AgentRun>(
   }
 }
 
-/** The designs under `folder` besides those at `known`, by name. */
-async function createdIn(folder: string, known: readonly string[]): Promise<Outcome["created"]> {
-  const names = await readdir(folder, { recursive: true });
-  const paths = names
-    .filter((name) => name.endsWith(".opendesign"))
-    .map((name) => join(folder, name))
-    .filter((path) => !known.includes(path));
-  return new Map(
-    await Promise.all(
+/** The designs in the folder of each project besides those at `known`, by name. */
+async function createdIn(
+  folders: Readonly<Record<string, string>>,
+  known: readonly string[],
+): Promise<Outcome["created"]> {
+  const found = Object.entries(folders).map(async ([project, folder]) => {
+    const names = await readdir(folder, { recursive: true });
+    const paths = names
+      .filter((name) => name.endsWith(".opendesign"))
+      .map((name) => join(folder, name))
+      .filter((path) => !known.includes(path));
+    return Promise.all(
       paths.map(async (file) => {
         const document = read(await Bun.file(file).text());
-        return [basename(file, ".opendesign"), { document, file }] as const;
+        return [basename(file, ".opendesign"), { document, file, project }] as const;
       }),
-    ),
-  );
+    );
+  });
+  return new Map((await Promise.all(found)).flat());
 }
 
 type Selection = { file?: string; nodes?: { id: string }[] };
 
-/** The same servers through `agentdesign mcp`, which the agent starts. */
-const bridged = (servers: Host["servers"], checkout: string): Record<string, Connection> =>
-  Object.fromEntries(
-    Object.entries(servers).map(([name, { url }]) => [
-      name,
-      { command: "node", args: [join(checkout, "dist/mcp.mjs"), "--url", url] },
-    ]),
-  );
+/** The same server through `agentdesign mcp`, which the agent starts. */
+const bridged = ({ url }: ServerAddress, checkout: string): Connection => ({
+  command: "node",
+  args: [join(checkout, "dist/mcp.mjs"), "--url", url],
+});
 
 /** Throws when what the agent was answered says nothing of our texts: a fault of the server or of the scene. */
 function checkFaults({ calls, faults }: Relay, did: readonly string[]): void {
@@ -234,12 +234,12 @@ export const LOST = "lost ";
 function firstReadOf(
   { calls }: Relay,
   started: number,
-  meant: { file: string; alone: boolean; host: Host },
+  meant: { file: string; alone: boolean },
 ): FirstRead | null {
   const index = firstReadIn(calls);
   const call = calls[index];
   if (call === undefined) return null;
-  const { tool, input, path, result, at } = call;
+  const { tool, input, result, at } = call;
   const said = result?.structuredContent as
     | { file?: unknown; document?: { path?: unknown } }
     | undefined;
@@ -249,10 +249,8 @@ function firstReadOf(
     tool,
     seconds: Math.round((at - started) / 100) / 10,
     attempts: calls.slice(0, index + 1).filter((each) => each.tool !== "get_guide").length,
-    right:
-      path === new URL(meant.host.servers.agentdesign!.url).pathname &&
-      // Named by neither: it is the only one there, or nobody can say which was read.
-      (file === undefined ? meant.alone : file === meant.file),
+    // Named by neither: it is the only one there, or nobody can say which was read.
+    right: file === undefined ? meant.alone : file === meant.file,
   };
 }
 
@@ -265,13 +263,15 @@ async function judge(check: EvalCase["check"], outcome: Outcome): Promise<string
   }
 }
 
-/** What a remote server names the design `name` by. */
-async function referenceOf(grader: Agent, name: string): Promise<string> {
-  const { files } = (await output(grader, "list_files", {})) as {
-    files: { path: string; name: string }[];
+/** What a remote server names the design `name` of `project` by. */
+async function referenceOf(grader: Agent, name: string, project: string): Promise<string> {
+  const { projects, files } = (await output(grader, "list_files", {})) as {
+    projects: { id: string; name: string }[];
+    files: { path: string; name: string; project: string }[];
   };
-  const found = files.find((file) => basename(file.name, ".opendesign") === name);
-  if (found === undefined) throw new Error(`The server lists no ${name}.`);
+  const id = projects.find((each) => each.name === project)?.id;
+  const found = files.find((each) => each.name === name && each.project === id);
+  if (found === undefined) throw new Error(`The server lists no ${name} in ${project}.`);
   return found.path;
 }
 

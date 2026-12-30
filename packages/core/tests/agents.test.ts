@@ -8,7 +8,6 @@ import {
   type AgentCall,
   type AgentsReport,
   connectSnippet,
-  isRemoteServer,
   MAX_AGENT_CALLS,
   MAX_AGENT_MESSAGE_LENGTH,
   MAX_AGENT_NAME_LENGTH,
@@ -19,8 +18,8 @@ import {
   SNIPPET_FORMS,
 } from "../src/index.ts";
 
-const AT = { url: "http://127.0.0.1:50123/mcp", bridge: "/opt/agentdesign/mcp.mjs" };
-const ON = { state: "on", url: AT.url } as const;
+const AT = { url: "http://127.0.0.1:50123/mcp", bridge: "/opt/agentdesign/mcp.mjs", remote: false };
+const ON = { state: "on", url: AT.url, remote: false } as const;
 const OFF = { state: "off", reason: "port-taken", message: "Port 7431 is taken." } as const;
 const CALL: AgentCall = {
   id: 1,
@@ -140,11 +139,9 @@ describe("connectSnippet", () => {
 });
 
 describe("connectSnippet for a server elsewhere", () => {
-  const FAR = { ...AT, url: "https://design.example.com/projects/5a0b/mcp" };
+  const FAR = { ...AT, url: "https://design.example.com/mcp", remote: true };
 
   test("says where the agent's token goes, and holds none", () => {
-    expect(isRemoteServer(FAR.url)).toBe(true);
-    expect(isRemoteServer(AT.url)).toBe(false);
     expect(connectSnippet("claude-code", "http", FAR)).toBe(
       `claude mcp add --transport http agentdesign ${FAR.url} --header 'Authorization: Bearer \${AGENTDESIGN_TOKEN}'`,
     );
@@ -204,6 +201,8 @@ describe("the agents messages", () => {
 
   test.each([
     { type: "agents-status", status: { server: ON } },
+    { type: "agents-status", status: { server: { state: "on", url: AT.url }, open: false } },
+    { type: "agents-status", status: { server: { ...ON, remote: "no" }, open: false } },
     { type: "agents", report: REPORT },
     { type: "agents", report: {}, focus: false },
     { type: "agents", report: REPORT, focus: 1 },

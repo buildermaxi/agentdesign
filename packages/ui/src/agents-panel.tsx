@@ -8,7 +8,6 @@ import {
   type AgentsReport,
   type AgentsStatus,
   connectSnippet,
-  isRemoteServer,
   SNIPPET_FORMS,
   type SnippetForm,
   TOKEN_VARIABLE,
@@ -216,7 +215,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
   const [form, setForm] = useState<SnippetForm>("http");
   if (report === null) return null;
   const { server, client, bridge, setup } = report;
-  const remote = server.state === "on" && isRemoteServer(server.url);
+  const remote = server.state === "on" && server.remote;
   const copied = props.copied.value;
   const done = copied?.client === client && copied.form === form ? copied : null;
   return (
@@ -265,7 +264,7 @@ export function ConnectDialog(props: ConnectDialogProps) {
             />
           </div>
           <div class="od-connect-snippet" data-form={form}>
-            <pre>{connectSnippet(client, form, { url: server.url, bridge })}</pre>
+            <pre>{connectSnippet(client, form, { url: server.url, bridge, remote })}</pre>
             <Button
               quiet
               icon={done?.ok === true ? Check : Copy}

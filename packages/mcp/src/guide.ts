@@ -230,13 +230,12 @@ function files({ references, place }: Connection): string {
     return (
       "12. **Designs**: several may be open at once. Pass `file`, the `opendesign://…` that " +
       "list_files, open_file or create_file returned, to every call about a design: it reaches that " +
-      "one, and still does once it is renamed. No path is taken, of your machine or of the " +
-      "server's. create_file makes a design in this project, under the `name` you give. Without " +
-      "`file`, a call with IDs reaches the only open design holding them, and one that could mean " +
-      "several is refused (`file-required`, with the open ones in `files`). list_files lists the " +
-      "designs of the project, the latest changed first, with `query` to find the one the user " +
-      "names by part of its name; open_file its `path` to work in it. A `missing` one is no " +
-      "longer there. get_document_info lists those open, and the one in view, if anyone looks."
+      "one, and still does once it is renamed. One without is refused (`file-required`). No path is " +
+      "taken, of your machine or of the server's. create_file makes a design in `project`, under the " +
+      "`name` you give. list_files lists the designs of your projects, the latest changed first, with " +
+      "`query` to find the one the user names by part of its name, and says which is open and which " +
+      "is in view (`active`), if anyone looks; open_file its `path` to work in it. A `missing` one is " +
+      "no longer there."
     );
   }
   const made =

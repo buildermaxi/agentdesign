@@ -22,17 +22,14 @@ const without = (...needs: ToolNeed[]) =>
 const REMOTE = {
   references: true,
   services: without("fonts", "files"),
-  place: { kind: "project", id: "0123456789abcdef", name: "Shop" },
   caller: "claude#0123456789ab",
 } as const;
 /** With what its host adds (`serve-remote.ts`), at an address that never changes. */
 const remote = (writes: boolean): Connection => ({
   ...REMOTE,
   writes,
-  notes: remoteNotes(
-    { id: REMOTE.caller, writes },
-    `https://design.example.com/projects/${REMOTE.place.id}/images`,
-  ),
+  place: { kind: "server", projects: [{ id: "0123456789abcdef", name: "Shop", writes }] },
+  notes: remoteNotes({ id: REMOTE.caller, writes }, "https://design.example.com"),
 });
 
 export const PROFILES: Readonly<Record<ProfileName, Profile>> = {
@@ -53,12 +50,12 @@ export const PROFILES: Readonly<Record<ProfileName, Profile>> = {
   },
   remoteWriter: {
     title: "Remote, write",
-    what: "`agentdesign serve --remote`, with the `write` role in the project",
+    what: "`agentdesign serve --remote`, with the `write` role in a project at least",
     connection: remote(true),
   },
   remoteReader: {
     title: "Remote, read",
-    what: "`agentdesign serve --remote`, with the `read` role in the project",
+    what: "`agentdesign serve --remote`, with the `read` role in its projects",
     connection: remote(false),
   },
 };

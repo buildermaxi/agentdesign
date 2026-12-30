@@ -55,14 +55,11 @@ export function claudeCode(options: {
   effort?: string;
   maxDollars: number;
 }): AgentUnderTest<ClaudeReport> {
-  return async ({ servers: given, folder, prompt }) => {
+  return async ({ server, folder, prompt }) => {
     const { model, effort, maxDollars } = options;
-    const mcpServers = Object.fromEntries(
-      Object.entries(given).map(([name, server]) => [
-        name,
-        { type: "command" in server ? "stdio" : "http", ...server },
-      ]),
-    );
+    const mcpServers = {
+      [SERVER_NAME]: { type: "command" in server ? "stdio" : "http", ...server },
+    };
     const child = Bun.spawn(
       [
         "claude",
@@ -78,9 +75,7 @@ export function claudeCode(options: {
         "--disable-slash-commands",
         "--no-session-persistence",
         "--tools=",
-        `--allowedTools=${Object.keys(given)
-          .map((name) => `mcp__${name}`)
-          .join(",")}`,
+        `--allowedTools=mcp__${SERVER_NAME}`,
         "--permission-mode=dontAsk",
         "--",
         prompt,

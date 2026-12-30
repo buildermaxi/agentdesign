@@ -64,13 +64,11 @@ const fonts = ({ services }: Connection) =>
 export function readingWorkflow(connection: Connection): string[] {
   return [
     "## How to inspect",
-    "You may read this project, not change it: no tool that writes is served to you, and a call to " +
-      "one is refused.",
+    "You may read, not change: no tool that writes is served to you, and a call to one is refused.",
     "1. **Find the design.** list_files lists them, the latest changed first, with `query` to find " +
       "the one the user names by part of its name. open_file opens it, which changes nothing in it. " +
-      "Pass its `path` as `file` to every call about it: several may be open, and a call that could " +
-      "mean several is refused (`file-required`, with the open ones in `files`). A call with IDs " +
-      "and no `file` reaches the only one holding them. A `missing` one is no longer there.",
+      "Pass its `path` as `file` to every call about it: one without is refused (`file-required`). A " +
+      "`missing` one is no longer there.",
     `2. **Read it.** ${HOW_TO_READ} \`drafts\` are versions that could not be saved, which open_file ` +
       "opens too.",
     "3. **Look at it.** screenshot a node by its ID, then run lint, which lists overflowing or cut " +

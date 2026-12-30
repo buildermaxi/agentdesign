@@ -1,4 +1,4 @@
-import type { AppFile, FileFailure } from "./app.ts";
+import { type AppFile, type FileFailure, fileFailure } from "./app.ts";
 import { createMemoryHost, type DocumentHost } from "./host.ts";
 
 /**
@@ -16,6 +16,16 @@ export type FileReferences = {
   /** Why `file` names no design here, or `undefined`. Whether it is there, or was, is asked later. */
   check(file: string): FileFailure | undefined;
 };
+
+/**
+ * The one refusal of a reference that leads nowhere: malformed, a path, of a design that is gone, or of a
+ * project its caller may not reach, or that never was.
+ */
+export const NO_SUCH_DESIGN: FileFailure = fileFailure(
+  "invalid-path",
+  "That names no design you can reach: nothing was done. Give the `path` that list_files, " +
+    "open_file or create_file returned (`opendesign://…`).",
+);
 
 /** A document open in the app. */
 export type OpenDocument = {

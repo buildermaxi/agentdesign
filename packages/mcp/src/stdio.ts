@@ -112,7 +112,7 @@ const IN_FRONT =
 const NOT_THE_SERVER =
   "What answers there is not the agentdesign server: the address is another one's, or a page is in front of it. The server's owner finds which.";
 
-/** What an agent can tell of a refusal of its access. Never which project there is, or is not. */
+/** What an agent can tell of a refusal of its access. */
 function whyRefused(cause: unknown): string | undefined {
   if (isFromInFront(cause)) return IN_FRONT;
   return cause instanceof NotTheServer ? NOT_THE_SERVER : WHY_REFUSED[statusOf(cause) ?? 0];
@@ -129,7 +129,7 @@ const NO_WORDS = JSON.stringify({ jsonrpc: "2.0", error: { message: "" } });
 const WHY_REFUSED: Readonly<Record<number, string>> = {
   401: "Its token is missing, wrong or ended: the server's owner gives another, and the session is restarted with it.",
   403: "What stands before the server, or the server itself, does not let this connection in.",
-  404: "There is no such project, or no access to it: the server's owner gives it, and the same token then works again.",
+  404: "There is no MCP at this address. A server has one for every project, at its `/mcp`: the user sets that URL, with the same token.",
 };
 
 export type BridgeOptions = {
@@ -271,7 +271,7 @@ async function createBridgeServer(
    * began each under: rolled back when the agent goes away (#73). Only these: a client with the
    * same name elsewhere keeps its own.
    */
-  const begun = new Map<string, Record<string, unknown>>();
+  const begun: Begun = new Map();
 
   server.setRequestHandler("tools/call", async (request, ctx) => {
     const { name, arguments: args } = request.params;
@@ -292,7 +292,7 @@ async function createBridgeServer(
   // oxlint-disable-next-line unicorn/prefer-add-event-listener -- the SDK's only close hook
   server.onclose = () => {
     stopWatching();
-    void rollBackBegun(app, begun).finally(() => app.close());
+    void rollBackBegun(app, begun, headers !== undefined).finally(() => app.close());
   };
   return server;
 }
@@ -309,9 +309,12 @@ function instructionsOf(app: Client): string | undefined {
   return own === undefined ? builds : `${own}\n${builds}`;
 }
 
+/** The transactions the agent has open, by their ID: what each was begun with. */
+type Begun = Map<string, { meta: Record<string, unknown>; file: unknown }>;
+
 /** Keeps `begun` up to date with a tool call relayed to the app and its result. */
 function trackTransaction(
-  begun: Map<string, Record<string, unknown>>,
+  begun: Begun,
   name: string,
   args: Record<string, unknown> | undefined,
   result: unknown,
@@ -326,7 +329,7 @@ function trackTransaction(
   }
   const { transactionId } = structuredContent as { transactionId?: unknown };
   if (name === "begin_transaction" && typeof transactionId === "string") {
-    begun.set(transactionId, meta);
+    begun.set(transactionId, { meta, file: args?.file });
   } else if (name === "rollback_transaction" && typeof transactionId === "string") {
     begun.delete(transactionId);
   } else if (name === "commit_transaction" && typeof args?.transactionId === "string") {
@@ -337,12 +340,9 @@ function trackTransaction(
 /**
  * Rolls back, in the app, the transactions the agent began through the bridge and left open: its
  * process is gone. Best effort, briefly: a bridge killed outright sends nothing, and the app ends
- * them after their idle time.
+ * them after their idle time. A server elsewhere is told the design of each: it guesses none.
  */
-async function rollBackBegun(
-  app: AppConnection,
-  begun: ReadonlyMap<string, Record<string, unknown>>,
-): Promise<void> {
+async function rollBackBegun(app: AppConnection, begun: Begun, elsewhere: boolean): Promise<void> {
   if (begun.size === 0) return;
   let client: Client;
   try {
@@ -351,9 +351,13 @@ async function rollBackBegun(
     return;
   }
   await Promise.allSettled(
-    [...begun].map(([transactionId, meta]) =>
+    [...begun].map(([transactionId, { meta, file }]) =>
       client.callTool(
-        { name: "rollback_transaction", arguments: { transactionId }, _meta: meta },
+        {
+          name: "rollback_transaction",
+          arguments: { transactionId, ...(elsewhere ? { file } : {}) },
+          _meta: meta,
+        },
         { timeout: ROLLBACK_ON_CLOSE_TIMEOUT_MS },
       ),
     ),
