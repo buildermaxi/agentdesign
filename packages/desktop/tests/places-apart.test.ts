@@ -180,7 +180,7 @@ function startWindow() {
         pickImageFile: async () => null,
         chooseFolder: async () => null,
         reveal: () => undefined,
-        openPath: () => undefined,
+        openPath: (path) => void place.tabs.open(path),
         home: (message) => places.home === place && void home.push(message),
         report: place.report,
         onListed: (report) => places.lists.heard(place.at, report),
@@ -332,4 +332,25 @@ test("what Home saw of a server shows while it is away, and is forgotten with th
   await w.places.signOut(origin);
   expect(w.places.lists.report()).toEqual([]);
   expect(await picture()).toBe(404);
+});
+
+test("a design asked for on a server that is away does not open once it is back", async () => {
+  const w = startWindow();
+  await w.places.start();
+  await until(() => w.shop.link.now !== null);
+  refuses = true;
+  server.closeAllConnections();
+  const path = `opendesign://${BANK}/${DOCUMENT}/card.opendesign`;
+  w.places.openDesign({ origin, project: BANK }, path);
+  await until(() => w.places.home.at?.project === BANK && w.places.home.state.is === "away");
+  await Bun.sleep(20);
+  refuses = false;
+  await until(() => w.places.home.link.now !== null);
+  await Bun.sleep(50);
+  expect(w.tabs.list()).toEqual([]);
+  expect(asked.filter((url) => url.endsWith(hostActionPath("open")))).toEqual([]);
+  // Asked for now, it opens.
+  w.places.openDesign({ origin, project: BANK }, path);
+  await until(() => w.tabs.list().length === 1);
+  for (const place of w.places.all()) void place.link.quit([]);
 });

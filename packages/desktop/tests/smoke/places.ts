@@ -516,6 +516,21 @@ export async function placesTogether(
         ? true
         : undefined,
     );
+    // A name typed is kept as the person goes on to another field, which has the keys.
+    await press(page, `Actions for ${host}`);
+    await press(page, "Rename…");
+    const hasKeys = (await page.executeJavaScript(`(() => {
+      document.querySelector(".od-env input").value = "Studio";
+      const field = document.querySelector(".od-home-search input");
+      field.focus();
+      return document.activeElement === field;
+    })()`)) as boolean;
+    assertEqual(hasKeys, true, "whether the search field has the keys");
+    await says(page, ".od-env-nav", "Studio");
+    running.places.mark(shop.origin, { label: null, pinned: false });
+    await waitFor("its address again", async () =>
+      (await textOf(page, ".od-env-nav")).includes("Studio") ? undefined : true,
+    );
     await search(page, "card");
     for (const title of [THIS, `Shop · ${host}`, `Bank · ${host}`]) {
       const section = `.od-home-found[aria-label="${title}"]`;

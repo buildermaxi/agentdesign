@@ -229,7 +229,7 @@ describe("a search", () => {
     await settle();
     expect(h.asked).toContain(`${keyOf(SHOP)} files`);
     expect(h.asked).not.toContain(`${keyOf(SHOP)} identity`);
-    expect(h.asked.some((one) => one.startsWith(LAB))).toBe(false);
+    expect(h.asked.filter((one) => one.split(" ")[0] === LAB)).toEqual([]);
     expect(h.of(DEPOT)?.state).toBe("away");
   });
 
@@ -377,6 +377,27 @@ describe("what is kept of a server that is away", () => {
       null,
       hash("c"),
     ]);
+  });
+
+  test("is gone once the access ends by itself, which the server cannot say then", async () => {
+    const h = await seen();
+    h.live.set(keyOf(SHOP), AWAY);
+    clock = Date.parse(account("ann").expiresAt) - 1;
+    expect(h.names(SHOP)).toEqual(["card", "page"]);
+    clock += 1;
+    expect(await h.lists.thumbnail(SHOP, hash("a"))).toBeNull();
+    expect(h.of(SHOP)?.designs ?? []).toEqual([]);
+  });
+
+  test("a picture not drawn yet is had once the window left its place, asked of the right server", async () => {
+    const h = await seen();
+    h.live.delete(keyOf(SHOP));
+    h.asked.length = 0;
+    const drawn = await Promise.all([1, 2].map(() => h.lists.thumbnail(SHOP, hash("b"))));
+    expect(drawn.map((one) => one?.type)).toEqual(["image/png", "image/png"]);
+    // What answers there is looked at before it is given the credential.
+    expect(h.asked[0]).toBe(`${keyOf(SHOP)} identity`);
+    expect(h.asked.filter((one) => one.endsWith("identity"))).toHaveLength(1);
   });
 
   test("a thumbnail nobody listed is asked of no server", async () => {

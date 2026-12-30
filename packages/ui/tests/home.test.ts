@@ -638,6 +638,23 @@ describe("Home's toolbar and cards (#194)", () => {
     expect(available()).not.toContain("search-files");
   });
 
+  test("Search Files goes to the search of every place, with nothing in the one Home lists", async () => {
+    const h = home();
+    const may = () => h.sentOf("availability").at(-1)!.available.includes("search-files");
+    await h.report({ ...REPORT, projects: [] });
+    expect(may()).toBe(false);
+    h.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
+    await settle();
+    expect(may()).toBe(true);
+    h.deliver({ type: "menu", action: "search-files" });
+    await settle();
+    expect(h.window.document.activeElement?.closest(".od-home-search")).not.toBeNull();
+    const away = { step: "network", since: "2026-12-14T11:30:00.000Z", message: "x" } as const;
+    h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP], away }) });
+    await settle();
+    expect(may()).toBe(true);
+  });
+
   test("Search Files may run as soon as a list has files, whatever came just before it", async () => {
     const h = home();
     await h.report({ ...REPORT, projects: [] });
@@ -937,6 +954,33 @@ describe("the place of the window", () => {
     expect(h.sentOf("environment-mark").at(-1)).toMatchObject({ origin: null, label: "Laptop" });
   });
 
+  test("a name left for another field is kept, and the keys stay where they went", async () => {
+    const h = home();
+    h.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
+    await h.report();
+    const search = h.container.querySelector<HTMLInputElement>(".od-home-search input")!;
+    await pickOf(h, "design.example.com", "rename");
+    nav(h)!.querySelector<HTMLInputElement>("input")!.value = "Studio";
+    // Chromium gives the focus to nobody when a field that loses it gives it elsewhere.
+    const focused: string[] = [];
+    h.container.addEventListener("focusin", ({ target }) =>
+      focused.push(target === search ? "search" : "other"),
+    );
+    search.focus();
+    await settle();
+    expect(focused).toEqual(["search"]);
+    expect(h.sentOf("environment-mark").at(-1)).toMatchObject({ label: "Studio" });
+    expect(h.window.document.activeElement as unknown).toBe(search);
+    await h.pick("Actions for Wallet", "rename");
+    h.card("Wallet").querySelector<HTMLInputElement>("input")!.value = "Purse";
+    focused.length = 0;
+    search.focus();
+    await settle();
+    expect(focused).toEqual(["search"]);
+    expect(h.sentOf("projects-rename")).toHaveLength(1);
+    expect(h.window.document.activeElement as unknown).toBe(search);
+  });
+
   test("a narrow window has the column behind a button that says where Home is", async () => {
     const h = home();
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
@@ -1182,6 +1226,34 @@ describe("a search in every place", () => {
     h.deliver({ type: "places", report: placesOf({ servers: [SHOP] }) });
     await h.lists(list(SERVER, "5a0b", "there"), list(SERVER, "7c1d", "there"));
     expect(h.notes()).toEqual(["No file name holds “zzz”."]);
+  });
+
+  test("says of a server that answers but cannot be used just that", async () => {
+    const refused = { is: "refused", message: "It is too old." } as const;
+    const h = await searching("zzz", [SHOP, { ...LAB, state: refused }]);
+    const shop = [list(SERVER, "5a0b", "there"), list(SERVER, "7c1d", "there")];
+    await h.lists(...shop, list(LAB.origin, "9e", "away", [], null));
+    expect(h.notes().at(-1)).toBe("Lab cannot be used now: not searched.");
+    await h.lists(...shop, list(LAB.origin, "9e", "away", [listed("a")]));
+    expect(h.notes().at(-1)).toBe(
+      `Lab cannot be used now: searched as last seen, on ${timeAt(NOW - HOUR)}.`,
+    );
+  });
+
+  test("a server Home cannot reach, and that is not in the list yet, is not said to be asked", async () => {
+    const h = await searching("");
+    const away = { step: "network", since: "2026-12-14T11:30:00.000Z", message: "x" } as const;
+    const here = { origin: "https://new.example", project: "5a0b", name: null };
+    h.deliver({ type: "places", report: { ...placesOf({ away }), here } });
+    await settle();
+    const field = h.container.querySelector<HTMLInputElement>(".od-home-search input")!;
+    field.value = "zzz";
+    field.dispatchEvent(new h.window.Event("input", { bubbles: true }) as unknown as Event);
+    await h.lists({ place: null, state: "there", listed: "2026-12-14T11:00:00.000Z", designs: [] });
+    expect(h.notes()).toEqual([
+      "No file name holds “zzz” where it was searched.",
+      "new.example does not answer: not searched.",
+    ]);
   });
 
   test("shows some of what one place has, and says how many more", async () => {

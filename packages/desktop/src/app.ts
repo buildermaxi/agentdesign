@@ -252,7 +252,7 @@ export type RunningApp = {
   /** The open documents. */
   tabs: Tabs<DocumentPage, Place>;
   /** Where designs are: this machine, and the projects elsewhere the window has now. */
-  places: Pick<Places, "local" | "home" | "all" | "lists">;
+  places: Pick<Places, "local" | "home" | "all" | "lists" | "mark">;
   /** The page the window shows: the active tab's, or the window's own on Home. */
   readonly page: WebContents;
   /** The server of what the window shows. */

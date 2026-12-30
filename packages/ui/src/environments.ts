@@ -76,7 +76,7 @@ export function environmentsOf(places: PlacesReport, platform: Platform): Enviro
       label: null,
       pinned: false,
       name: hostOf(here.origin),
-      availability: away === null ? CONNECTING : AWAY,
+      availability: availabilityOf({ is: "unknown" }, away?.step),
       projects: [{ id: here.project, name: here.name ?? "A project", writes: true }],
       kept: false,
     });
@@ -94,13 +94,14 @@ function availabilityOf(state: ServerState, step: AwayStep | undefined): Availab
       return AWAY;
     default:
       if (step === "network") return AWAY;
-      if (step !== undefined) return { is: "away", text: "Cannot be used now" };
+      if (step !== undefined) return BLOCKED;
       return state.is === "in" ? AVAILABLE : CONNECTING;
   }
 }
 
 const AVAILABLE: Availability = { is: "available", text: "Available" };
 const CONNECTING: Availability = { is: "connecting", text: "Connecting…" };
+const BLOCKED: Availability = { is: "away", text: "Cannot be used now" };
 const AWAY: Availability = { is: "away", text: "Does not answer" };
 const MACHINE: Readonly<Record<PlacesReport["machine"]["state"], Availability>> = {
   there: AVAILABLE,
@@ -124,7 +125,7 @@ export type Search = {
   notes: string[];
 };
 
-type Missed = "away" | "old" | "signed-out" | "closed" | "unasked";
+type Missed = "away" | "old" | "refused" | "refused-old" | "signed-out" | "closed" | "unasked";
 type Miss = { environment: string; project: string | null; why: Missed; listed: number };
 
 /**
@@ -141,12 +142,14 @@ export function searchIn(
   const missed: Miss[] = [];
   /** Of each environment, how many places were looked at. */
   const counts = new Map<string, number>();
-  for (const { origin, name, availability, projects } of environments) {
+  for (const { origin, name, availability, projects, kept } of environments) {
     const places =
       origin === null
         ? [{ place: null, project: null }]
         : projects.map((one) => ({ place: { origin, project: one.id }, project: one.name }));
     counts.set(name, places.length);
+    // Something answers there: the column says what is wrong with it.
+    const cannot = availability.is === "refused" || availability === BLOCKED;
     if (availability.is === "signed-out") {
       missed.push({ environment: name, project: null, why: "signed-out", listed: 0 });
       continue;
@@ -157,12 +160,15 @@ export function searchIn(
       const list = lists.find((one) => isPlace(one.place, place));
       const miss = (why: Missed, listed = 0) =>
         missed.push({ environment: name, project, why, listed });
-      if (list === undefined || list.state === "asking") asking.add(name);
+      // One that is not in the person's list yet is asked by Home alone, which says it is away.
+      if (list === undefined && !kept && availability.is === "away")
+        miss(cannot ? "refused" : "away");
+      else if (list === undefined || list.state === "asking") asking.add(name);
       else if (list.state === "closed" || list.state === "unasked") miss(list.state);
-      else if (list.listed === null) miss("away");
+      else if (list.listed === null) miss(cannot ? "refused" : "away");
       else {
         const away = list.state === "away";
-        if (away) miss("old", Date.parse(list.listed));
+        if (away) miss(cannot ? "refused-old" : "old", Date.parse(list.listed));
         const title = placeTitle(name, project);
         const one = { place, title, away, designs: list.designs };
         if (isHere) found.unshift(one);
@@ -193,11 +199,22 @@ function notesOf(missed: readonly Miss[], counts: ReadonlyMap<string, number>): 
   });
 }
 
-const WHYS: readonly Missed[] = ["old", "away", "signed-out", "closed", "unasked"];
+const WHYS: readonly Missed[] = [
+  "old",
+  "refused-old",
+  "away",
+  "refused",
+  "signed-out",
+  "closed",
+  "unasked",
+];
 const NOTES: Readonly<Record<Missed, (names: string, many: boolean, listed: string) => string>> = {
   old: (names, many, listed) =>
     `${names} ${many ? "do" : "does"} not answer: searched as last seen, on ${listed}.`,
   away: (names, many) => `${names} ${many ? "do" : "does"} not answer: not searched.`,
+  refused: (names) => `${names} cannot be used now: not searched.`,
+  "refused-old": (names, _, listed) =>
+    `${names} cannot be used now: searched as last seen, on ${listed}.`,
   "signed-out": (names) => `You are signed out of ${names}: not searched.`,
   closed: (names) => `Your access does not open ${names} now: not searched.`,
   unasked: (names, many) =>

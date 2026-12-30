@@ -292,6 +292,14 @@ export function HomeView(props: HomeViewProps) {
     (same ?? root.current)?.focus();
   }, [isFirst]);
 
+  /** The field over a name goes. The keys are Home's again, unless they left it for something else. */
+  function endRename(): void {
+    const focused = root.current?.ownerDocument.activeElement ?? null;
+    const hasKeys = (focused?.closest(".od-home-rename") ?? null) !== null;
+    setRenaming(null);
+    if (hasKeys) root.current?.focus();
+  }
+
   function clearSelection(): void {
     setOther(null);
     setConfirming(null);
@@ -495,14 +503,10 @@ export function HomeView(props: HomeViewProps) {
           thumbnailUrl={props.thumbnailUrl}
           timers={props.timers}
           rename={(name) => {
-            setRenaming(null);
+            endRename();
             if (name !== project.name && !pending) files?.rename(project.path, name);
-            root.current?.focus();
           }}
-          cancelRename={() => {
-            setRenaming(null);
-            root.current?.focus();
-          }}
+          cancelRename={endRename}
         />
       ))}
     </ul>

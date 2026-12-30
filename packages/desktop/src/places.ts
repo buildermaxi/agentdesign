@@ -232,6 +232,27 @@ export function createPlaces(options: PlacesOptions): Places {
     let serves: string | null = null;
     let isLeft = false;
     let gear: Equipment;
+    /** The designs asked for before its server answered. */
+    let waiting: ((message: string | null) => void)[] = [];
+    /** Lets them go on, or says why not. */
+    const answered = (message: string | null) => {
+      for (const go of waiting) go(message);
+      waiting = [];
+    };
+    /**
+     * A design asked for opens as its server answers, or not at all: after an outage, it would come over
+     * what the person does then.
+     */
+    async function open(path: string) {
+      const { is } = place.state;
+      let message = isLeft ? LEFT : null;
+      if (state.is === "away") ({ message } = state);
+      else if (message === null && (is === "connecting" || is === "asks")) {
+        message = await new Promise<string | null>((resolve) => void waiting.push(resolve));
+      }
+      if (message !== null) return { ok: false as const, reason: "failed" as const, message };
+      return gear.requests.act("open", { path });
+    }
     /** Its link says it for as long as the window has the place. */
     const heard =
       <A extends unknown[]>(hear: (...args: A) => void) =>
@@ -241,6 +262,7 @@ export function createPlaces(options: PlacesOptions): Places {
     const told: LinkEvents = {
       onReached: heard((reached, again) => {
         state = { is: "there" };
+        answered(null);
         serves = reached.serves;
         for (const kept of opening) if (kept.place === place) opening.delete(kept);
         events.onReached(place, reached, again);
@@ -248,6 +270,7 @@ export function createPlaces(options: PlacesOptions): Places {
       onChanged: heard((list) => events.onChanged(place, list)),
       onFailed: heard((message) => {
         state = { is: "failed", message };
+        answered(null);
         events.onFailed(place, message);
       }),
       report: heard((message) => events.report(place, message)),
@@ -284,7 +307,7 @@ export function createPlaces(options: PlacesOptions): Places {
       get agents() {
         return gear.agents;
       },
-      open: (path) => gear.requests.act("open", { path }),
+      open,
       create: () => gear.requests.act("new", {}),
       leave: (document, discard) => gear.requests.leave(document, discard),
       quit: (discard) => link.quit(discard),
@@ -298,6 +321,7 @@ export function createPlaces(options: PlacesOptions): Places {
       remote,
       letGo() {
         isLeft = true;
+        answered(LEFT);
         gear.agents.close();
         void link.quit([]);
         link.drop();
@@ -338,6 +362,7 @@ export function createPlaces(options: PlacesOptions): Places {
           if (before !== null) events.withdraw(place, before);
           if (away !== null) {
             showInHome(place);
+            answered(away.message);
             events.report(place, away.message);
             // The others may do the same: Home says how each server is.
             if (before === null) void servers.lookSoon(origin);
@@ -494,5 +519,8 @@ export function createPlaces(options: PlacesOptions): Places {
     },
   };
 }
+
+/** Nobody is told: the place was left. */
+const LEFT = "Its server was left.";
 
 const hostOf = (origin: string) => new URL(origin).host;

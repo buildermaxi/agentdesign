@@ -88,11 +88,12 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   projects. What the person calls one, and whether it is pinned, is of this device (`places.json`), is told to no server and goes with
   it. A search asks every place what it has (`place-lists.ts`) only while something is typed: through its link if the window has the place,
   else by a request with no socket, a few at a time for each server. What was not searched is named with why: "no result" is never said of it. A
-  design found opens in its own place, and Home goes on listing what it did, unless its server asks who the person is or does not answer.
+  design found opens in its own place, and Home goes on listing what it did, unless its server asks who the person is or does not answer:
+  one that is away opens nothing later.
 - **What a place listed is kept in memory alone, never on the disk**, with the thumbnails Home drew: these are designs of other
   people's servers. While a server is away, Home shows them, each picture with when it was last seen; at a start with no network it has
   none, and says so. At most 64 MB of thumbnails (2 MB each) and 20,000 designs, all places together. All of it goes at sign-out, with the server, when a
-  credential or a project is refused or taken away, and when somebody else signs in; an answer on its way then is dropped. None is
+  credential or a project is refused or taken away, when the access ends by its date, and when somebody else signs in; an answer on its way then is dropped. None is
   given behind the question of a server. Only the window's own page may ask for a thumbnail by its place (`/listed/…`).
 - **What is said of a server that cannot be used is the first step that fails**, in the order they are looked at: the
   network, what is in front of the server, the server itself (`AwayStep`), the access of the person, their project

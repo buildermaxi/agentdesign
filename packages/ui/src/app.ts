@@ -93,7 +93,7 @@ import { type CopiedPlace, isOnThisMachine, RemoveServerDialog } from "./servers
 import { SettingsItem, type SettingsSectionId, SettingsView } from "./settings.tsx";
 import { HomeFrame, type HomeNavProps } from "./home-nav.tsx";
 import type { HomePlaces } from "./home-place.tsx";
-import { isPlace } from "./environments.ts";
+import { hasEnvironments, isPlace } from "./environments.ts";
 import { type HomeFiles, HomeView, type PageAccount } from "./home.tsx";
 import { followSwipes } from "./swipe.ts";
 import { PaletteItem, TabBar } from "./tabs.tsx";
@@ -713,6 +713,11 @@ export function startRenderer(options: RendererOptions): Renderer {
       if (!empty.hidden) readProjects();
     });
   }
+  /** Home searches every place: it does with nothing in the one it lists. */
+  const searchesAll = () => {
+    const places = placesReport.peek();
+    return places !== null && hasEnvironments(places);
+  };
   /** Home's search field, while it has files to search. */
   const homeSearch = () => empty.querySelector<HTMLInputElement>(".od-home-search input");
   /** Home shows while neither a document nor, in the window, another tab does. */
@@ -1299,7 +1304,9 @@ export function startRenderer(options: RendererOptions): Renderer {
         return true;
       case "search-files":
         // The list, not the field, which is drawn a moment after the list arrives.
-        return !empty.hidden && (projectsReport.peek()?.projects.length ?? 0) > 0;
+        return (
+          !empty.hidden && (searchesAll() || (projectsReport.peek()?.projects.length ?? 0) > 0)
+        );
       case "rename":
       case "move-to":
       case "save-copy":

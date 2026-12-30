@@ -78,6 +78,8 @@ type Listed = {
   /** The last thumbnail had of each design, by its path. */
   pictures: Map<string, { hash: string; seen: number }>;
   client: ReturnType<PlaceListsOptions["connect"]> | null;
+  /** The look at what answers there, before pictures alone are asked of it. */
+  looked: Promise<boolean> | null;
 };
 
 const keyOf = (at: RemotePlace | null) => (at === null ? "" : `${at.origin} ${at.project}`);
@@ -91,8 +93,8 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
   const bytes = new Map<string, Picture>();
   let held = 0;
   let searching = false;
-  /** Whose each server's are. */
-  const people = new Map<string, string>();
+  /** Whose each server's are, and until when they are let in. */
+  const people = new Map<string, { id: string; until: number }>();
 
   function of(at: RemotePlace | null): Listed {
     const key = keyOf(at);
@@ -106,6 +108,7 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       report: null,
       pictures: new Map(),
       client: null,
+      looked: null,
     };
     all.set(key, made);
     return made;
@@ -194,6 +197,18 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
 
   // --- Asking -------------------------------------------------------------------------------------
 
+  /** For the pictures of a place the window left since it was listed. `null`: it cannot be asked. */
+  async function clientOf(one: Listed): Promise<Pick<HostClient, "get"> | null> {
+    if (one.client !== null || one.at === null) return one.client;
+    const client = options.connect(one.at, options.token(one.at.origin));
+    one.looked ??= client.identity().then(({ ok }) => {
+      if (ok) one.client ??= client;
+      return ok;
+    });
+    const isThere = await one.looked.finally(() => (one.looked = null));
+    return isThere ? one.client : null;
+  }
+
   /** Asks one place. False: its server does not answer, for any of its projects. */
   async function ask(one: Listed): Promise<boolean> {
     const { at } = one;
@@ -228,6 +243,7 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       if (!people.has(at.origin)) {
         const account = await client.account();
         if (account === null) {
+          close(one);
           options.onRefused(at.origin);
           return false;
         }
@@ -312,9 +328,21 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
   }
   const isAway = (one: Listed) => placeAt(one.at)?.state.is === "away";
 
+  function forget(origin: string, project?: string): void {
+    if (project === undefined) people.delete(origin);
+    for (const one of all.values()) {
+      if (one.at?.origin !== origin) continue;
+      if (project === undefined || one.at.project === project) forgetOne(one);
+    }
+  }
+  /** An access that ends during an outage ends here: its server is not there to say so. */
+  function endExpired(): void {
+    for (const [origin, { until }] of people) if (now() >= until) forget(origin);
+  }
+
   function signedIn(origin: string, account: Account): void {
-    const other = people.get(origin) ?? account.id;
-    people.set(origin, account.id);
+    const other = people.get(origin)?.id ?? account.id;
+    people.set(origin, { id: account.id, until: Date.parse(account.expiresAt) });
     const has = new Set(account.projects.map(({ id }) => id));
     for (const one of all.values()) {
       if (one.at?.origin !== origin) continue;
@@ -344,6 +372,7 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       if (searching) onChange();
     },
     report() {
+      endExpired();
       const shown = searching ? targets().map(shownOf) : [...all.values()].filter(isAway);
       return shown.map((one): PlaceList => {
         const state = isAway(one) ? "away" : one.state;
@@ -356,6 +385,7 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       });
     },
     async thumbnail(at, hash) {
+      endExpired();
       const one = all.get(keyOf(at));
       const place = placeAt(at);
       if (one === undefined || place?.state.is === "asks") return null;
@@ -368,8 +398,8 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       }
       const isListed = one.report?.projects.some(({ thumbnail }) => thumbnail === hash) === true;
       if (!isListed || one.state !== "there" || isAway(one)) return null;
-      const client: Pick<HostClient, "get"> | null = place?.link.now?.client ?? one.client;
       try {
+        const client = place?.link.now?.client ?? (await clientOf(one));
         const given = await client?.get(thumbnailPath(hash));
         if (given?.status !== 200 || !/^image\/(png|jpeg|webp)\b/.test(given.type)) return null;
         if (!isKept(one)) return null;
@@ -382,12 +412,6 @@ export function createPlaceLists(options: PlaceListsOptions): PlaceLists {
       }
     },
     signedIn,
-    forget(origin, project) {
-      if (project === undefined) people.delete(origin);
-      for (const one of all.values()) {
-        if (one.at?.origin !== origin) continue;
-        if (project === undefined || one.at.project === project) forgetOne(one);
-      }
-    },
+    forget,
   };
 }

@@ -169,9 +169,11 @@ function EnvironmentItem(props: {
   const { origin, name, label, pinned, availability, projects } = environment;
   const [renaming, setRenaming] = useState(false);
   const root = useRef<HTMLLIElement>(null);
-  /** The field had the keys: they go back to the menu that opened it. */
+  /** The keys go back to the menu that opened the field, unless they left it for something else. */
   const close = () => {
+    const hasKeys = root.current?.contains(root.current.ownerDocument.activeElement) === true;
     setRenaming(false);
+    if (!hasKeys) return;
     root.current?.querySelector<HTMLElement>(".od-env-head .od-ui-button")?.focus();
   };
   const mark = (next: Partial<EnvironmentMark>) => go.mark(origin, { label, pinned, ...next });
