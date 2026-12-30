@@ -190,10 +190,6 @@ export type Editor = {
   readonly layerCard: HTMLElement;
   /** Keeps the card beside node `id`, whenever it is in sight; `null`: nothing is said of any. */
   showCardAt(id: NodeId | null): void;
-  /** Whether what `reveal` last showed is still what is shown: the person went nowhere since. */
-  stillRevealed(): boolean;
-  /** Shows the page, the camera and the selection of `was` again: what is left of them. */
-  showView(was: ViewState): void;
   /** Shows page `pageId`; ignored if the document has no such page. */
   showPage(pageId: PageId): void;
   /**
@@ -672,8 +668,6 @@ export function createEditor(
    * measured; `ifHidden`: only if it does not show them whole.
    */
   let revealing: Revealing | null = null;
-  /** What `Editor.reveal` last showed, and where that took the camera, once it did. */
-  let revealed: { by: Revealing; page: PageId | null; camera: Camera | null } | null = null;
   /** True from a move of the camera until it rests (`REST_MS`), and the timer that says it does. */
   let cameraMoving = false;
   let restTimer: unknown = null;
@@ -1098,11 +1092,9 @@ export function createEditor(
       const artboards = ids.map((id) => scene.artboardOf(id));
       if (artboards.some((id) => id === null || !scene.isMounted(id) || !boxes.known(id))) return;
     }
-    const asked = revealed?.by === revealing ? revealed : null;
     revealing = null;
     // A frame even when the camera stays: the canvas is busy until one finds nothing left to show.
     requestFrame();
-    if (asked !== null) asked.camera = exact;
     const measured = boxes.get();
     const bounds = unionRect(ids.flatMap((id) => measured.get(id) ?? []));
     if (bounds === null) return;
@@ -1115,7 +1107,6 @@ export function createEditor(
     const fits =
       bounds.width * exact.zoom <= room.width && bounds.height * exact.zoom <= room.height;
     moveCamera(fitRect(bounds, area, fits ? { maxZoom: exact.zoom } : {}), COMMAND_ZOOM_MS);
-    if (asked !== null) asked.camera = exact;
   }
 
   /**
@@ -3428,7 +3419,6 @@ export function createEditor(
       if (on !== page) scene.showPage(on);
       setSelection(union([], pruneSelection(doc, ids, page)));
       revealing = { ids: [...selection], ifHidden: false };
-      revealed = { by: revealing, page, camera: null };
       requestFrame();
       return true;
     },
@@ -3437,23 +3427,6 @@ export function createEditor(
       cardNode = id;
       if (id === null) layerCard.element.hidden = true;
       else requestFrame();
-    },
-    stillRevealed() {
-      if (revealed === null || revealed.page !== page) return false;
-      const { by, camera: at } = revealed;
-      // A node an agent deleted meanwhile left the selection: that is no move of the person's.
-      if (!selection.every((id) => by.ids.includes(id))) return false;
-      return at === null ? revealing === by : sameCamera(at, exact);
-    },
-    showView(was) {
-      const back = was.page !== null && Object.hasOwn(doc.pages, was.page) ? was.page : page;
-      if (back !== page && back !== null) scene.showPage(back);
-      // Every page has its camera again, but one it was never shown with.
-      for (const [id, one] of was.cameras) if (Object.hasOwn(doc.pages, id)) cameras.set(id, one);
-      const kept = back === null ? undefined : was.cameras.get(back);
-      revealing = null;
-      if (kept !== undefined && !cameraPending) moveCamera(kept, COMMAND_ZOOM_MS);
-      setSelection(union([], pruneSelection(doc, was.selection, page)));
     },
     showPage: (pageId) => scene.showPage(pageId),
     measure(id) {

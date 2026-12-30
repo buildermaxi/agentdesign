@@ -141,16 +141,16 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   memory alone, so the app asks every server when it starts. Other servers, this machine and every agent go on.
 
 ## Reviewing what agents did
-The Agents panel shows, for the design in front, each agent's changes by board and by request (`agent-review.tsx`). The
-list `work` tells them (`core/src/agent-work.ts`), from the document's own log (`document-work.ts`) and the calls (`agent-activity.ts`).
+An agent's edit applies at once, is saved, and is in the history under its author: nothing asks a person to look at it or to approve it,
+and coming back to a design moves nothing and says nothing (#138). **Edit → Undo** takes back the last change, whoever made it.
 
-- **A request is what its changes name**: the comment (`forComment`), else the transaction, else the one call. Never that they
-  were close in time.
-- **An edit, its save and a check are three things.** A change is `pending` until a save that has it ended. A check is of the
-  revision the call read, says the rules it left out or could not run, and goes at the first change its board could show, by
-  anyone. A check of a transaction's copy counts only if that very copy is applied.
-- **It is of one opening**, named by document and generation, in memory alone. It has IDs, counts and names of rules: no argument,
-  no text, no picture and no path. Whoever may read the design may read it.
+- **The canvas says who works on it, and no more**: the marks of `start_working_on_nodes` and of a write in progress, on the boards, in the
+  layers and on the tab, for the design they are in. An agent that is only connected, or at work in another design, shows nothing there.
+- **Settings → MCP has the rest, on demand** (`mcp-settings.tsx`): whether the server is on, its address, who called it and the last calls,
+  with why one failed. It is of one server at a time. One elsewhere has one address, and tells of the projects open in the app. The main
+  process sends it only to a page that shows it (`desktop/src/mcp-watches.ts`), from the lists `agents` and `work`.
+- **The list `work` tells what agents read of a design** (`core/src/agent-reads.ts`), by document and generation, in memory alone: no argument, no
+  text, no picture and no path. Whoever may read the design may read it. It has the fields an app of 0.3.0 asks for, empty.
 - **The scope of an undo is the author's**: the declared name on this machine, the access on a remote server. `undo_my_changes`
   with `preview` says whose work it would take back, and a checkpoint only says since when. For one task: `undo_comment_changes`,
   or the comment's thread, which then offers to reopen a comment still resolved and writes nothing by itself.
@@ -162,23 +162,7 @@ list `work` tells them (`core/src/agent-work.ts`), from the document's own log (
   machine shares. One elsewhere is asked for its calls before the copy is said, and what it had by then, or in its first answer after a design
   closed, is of before: where the two cannot be told apart, one more read is asked for. Nothing of it moves the canvas, is sent, or is kept.
 - **No text to copy has a token**: a snippet names the variable or the file the client reads, and `invite` prints the token once, apart.
-- A server older than the list answers 404 for it: the panel then has the calls alone, and says it cannot know a first read.
-
-### Since the person last looked
-`ui/src/away-work.ts` tells what agents did while a design was out of sight, to a person who comes back: no history to browse.
-
-- **What they last saw is the design as their view showed it in front and current**: the page visible, the design its active tab, the
-  link live, every known change applied. The page keeps it, with the drafts: one loaded again has seen nothing, and tells nothing.
-- **It counts what agents changed since and still differs from that.** Each change comes to the page with its author. Work done and
-  undone meanwhile is nothing; what they had seen and an agent took back is a change. So are the comments agents resolved or replied to.
-- **An absence ends at the last change the server had made when they came back**, not at the last the page has: it may still be on its
-  way. The list `work` says which it is, so it is asked for at each return. It also says who made changes that came all at once.
-- **What is not known is said, with no count**: another opening of a design that differs, a list as long as it may be, a comment nobody is
-  known to have resolved, a list the server lacks or does not give (asked three times). What was told before stays.
-- **It moves nothing until "Review changes"**: no focus, camera, selection or tab, and it is said aloud once. What is typed in a field is
-  kept first, and the review waits for one that is refused. "Back to my view" goes back to the view before the first step. Left
-  unanswered, it stays, and the next absence adds to it. Dismissing it forgets the summary alone, never a draft.
-- The app goes through the steps in the Agents panel. A browser has no such panel: the card itself has the steps, for a reader too.
+- A server older than the list answers 404 for it: the app then has the calls alone, and says it cannot know a first read.
 
 ## On this machine alone
 - **Whoever passes the `Host` and `Origin` checks** of the app's server or of `serve` has the rights of a program of this

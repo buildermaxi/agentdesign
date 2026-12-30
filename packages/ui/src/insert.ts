@@ -26,7 +26,7 @@ export type CanvasMessage = {
 
 /** The open document an insertion goes to: another one, or none, by the time it is ready drops it. */
 export type InsertTarget = {
-  readonly session: { readonly document: Document } & Pick<HumanSession, "opening">;
+  readonly session: { readonly document: Document } & Pick<HumanSession, "answered">;
   editor: Editor;
 };
 
@@ -202,7 +202,7 @@ export function createInserter(host: InserterHost): Inserter {
     const isOver = () => insertion !== last || host.target() !== target;
     // Only once it is in the design does its server give an image of it. While it is away, it gives none,
     // which says nothing of its library.
-    while (target.session.opening()?.unanswered !== false) {
+    while (!target.session.answered()) {
       // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
       await new Promise<void>((resolve) => host.timers.setTimeout(resolve, ANSWER_LOOK_MS));
       if (isOver()) return;

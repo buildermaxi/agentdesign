@@ -1,7 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
-  type AgentRequest,
-  type AgentsReport,
   type Author,
   type BridgeApi,
   type Document,
@@ -18,7 +16,7 @@ import type { Rect } from "../src/camera.ts";
 import { EMPTY_METRICS } from "../src/metrics.ts";
 import { createTextEditor } from "../src/text-editor.ts";
 import { manualTimers, page, settle } from "./helpers.ts";
-import { type Asked, LOCAL_DOCUMENT, localHost } from "./local-host.ts";
+import { type Asked, localHost } from "./local-host.ts";
 
 const AGENT: Author = { kind: "agent", id: "claude" };
 
@@ -1087,55 +1085,6 @@ describe("typing and the other writers", () => {
     // The typing's save, then the agent's.
     expect(t.saves()).toBe(saves + 2);
     expect(t.text("Title")).toBe("Hello typed");
-  });
-
-  test("what agents did, told in the Agents panel, leaves the typing alone (#22)", async () => {
-    const t = textOn();
-    const tell = async (revision: number) => {
-      const request: AgentRequest = {
-        agent: "claude",
-        board: t.ids.A as string,
-        key: { kind: "change", revision },
-        time: new Date(0).toISOString(),
-        revision,
-        changes: 1,
-        undone: 0,
-        saved: "saved",
-        nodeIds: [t.ids.Box as string],
-        calls: [],
-      };
-      const work = { document: LOCAL_DOCUMENT, generation: 1, revision, requests: [request] };
-      const report: AgentsReport = {
-        server: { state: "on", url: "http://x", remote: false },
-        bridge: "/b.mjs",
-        client: "codex",
-        agents: [],
-        calls: [],
-        work: [{ ...work, checks: [], failures: [], reads: [] }],
-        setup: null,
-      };
-      t.deliver({ type: "agents", report, focus: false });
-      await settle();
-    };
-    await tell(1);
-    t.doubleClick(20, 15);
-    t.key("Enter");
-    t.type("Typed ");
-    t.compose("half");
-    const layer = t.layer();
-    const saves = t.saves();
-    const caret = () => {
-      const { anchorNode, anchorOffset } = t.container.ownerDocument.getSelection()!;
-      return [anchorNode, anchorOffset];
-    };
-    const before = caret();
-    await tell(2);
-    expect(t.container.querySelector(".od-review")?.textContent).toContain("1 change · Saved");
-    expect(t.layer()).toBe(layer);
-    expect(layer?.textContent).toContain("half");
-    expect(t.container.ownerDocument.activeElement).toBe(layer);
-    expect(caret()).toEqual(before);
-    expect(t.saves()).toBe(saves);
   });
 
   test("an agent's set_text on the text being edited shows in the editor; the caret stays valid", () => {

@@ -17,8 +17,9 @@ something answered. So: connect it, start a new session, have it read, then have
 
 ## On this computer
 
-Open a design in the app, then **Agents**, at the end of the tab bar, and "Connect an agent". Pick the client and copy: the address in it is
-the one this app has now, its port included. An address in `127.0.0.1` is for the agents of this computer alone.
+In the app, press **Connect an agent…** on Home, or in **Settings → MCP**. Pick the client and copy: the address in it is
+the one this app has now, its port included. An address in `127.0.0.1` is for the agents of this computer alone. With no design open, it asks
+for the one to read first, and goes on over it once you open it.
 
 By hand, with the default port:
 
@@ -32,7 +33,7 @@ codex mcp add agentdesign --url http://127.0.0.1:7431/mcp                 # Code
 ```
 
 There is no token here: what runs on this computer is trusted. A client that takes no address launches the "stdio bridge" instead, which
-Agents gives too: [Agents that only speak stdio](#agents-that-only-speak-stdio).
+the same dialog gives too: [Agents that only speak stdio](#agents-that-only-speak-stdio).
 
 With no window, [`agentdesign serve <folder>`](on-your-computer.md#without-the-app) prints its address as it starts, and an agent connects the same way.
 
@@ -55,7 +56,7 @@ claude mcp add agentdesign -- bun run --cwd /path/to/agentdesign mcp
 ```
 
 With the [app installed on a Mac](on-your-computer.md#install-the-app-on-a-mac), there is no clone: the bridge is in the app, and needs
-[Node](https://nodejs.org) 24 or later, which the app does not install. **Agents → Connect an agent**, with "stdio bridge", has the whole
+[Node](https://nodejs.org) 24 or later, which the app does not install. **Connect an agent…**, with "stdio bridge", has the whole
 command to copy. For Claude Code:
 
 ```sh
@@ -74,16 +75,16 @@ its session.
 ## The first read
 
 A client reads its servers as a session starts: **start a new one**. Then ask it what you can check with your eyes. Once a snippet is
-copied, Agents gives this request with the name and the path of the design in front, to copy too:
+copied, the dialog gives this request with the name and the path of the design in front, to copy too:
 
 > With the agentdesign MCP server, look at the design "Checkout" (file: /home/ann/designs/Checkout.opendesign). Which board is selected
 > there, and what size is it? If none is, name its boards. Change nothing.
 
-Select a board first, and compare. Agents then shows the agent, the project, the file and the time of that read, and leaves your canvas
-where it is. What does not count, and is said as such: being listed, a call that failed, a read of another design. "Skip" ends the
+Select a board first, and compare. The dialog then shows the agent, the project, the file and the time of that read, and leaves your canvas
+where it is. Closed meanwhile, it goes on in Settings → MCP. What does not count, and is said as such: being listed, a call that failed, a read of another design. "Skip" ends the
 wait, and copying a snippet again starts it over.
 
-An agent names itself, and some go by another name than the client you picked, or by the one of an agent already at work. Agents then shows who read the design, and you
+An agent names itself, and some go by another name than the client you picked, or by the one of an agent already at work. The app then shows who read the design, and you
 say whether it is the one.
 
 ## Then a change, and back
@@ -172,8 +173,8 @@ Authorization: Bearer <token>
 Its sessions run on one machine, which T3 Code calls an environment: a server of `127.0.0.1` is looked for **there**, not where you read this. In **Settings → Tools**, pick the
 environment that has agentdesign, then "Add server":
 
-- **By address**: `http://127.0.0.1:7431/mcp`, or the port that Agents shows.
-- **By command**, which may start before the app does: the one Agents gives for "Other", as "stdio bridge".
+- **By address**: `http://127.0.0.1:7431/mcp`, or the port that Settings → MCP shows.
+- **By command**, which may start before the app does: the one "Connect an agent…" gives for "Other", as "stdio bridge".
 - **A server elsewhere**: its address, and a header `Authorization` with `Bearer ${AGENTDESIGN_TOKEN}`, or the token itself marked
   **Secret**.
 
@@ -191,16 +192,16 @@ The same, in the `settings.json` of that environment:
 ```
 
 It gives the server to the sessions that start from then on. One whose variable is not set where T3 Code runs is left out of the session, and only
-T3 Code's log says so. In Agents, pick "Other": the agent goes by the name of the program behind it, such as `codex-mcp-client`,
+T3 Code's log says so. In the app, pick "Other": the agent goes by the name of the program behind it, such as `codex-mcp-client`,
 or by none (`unnamed-agent`), and you say whether it is the one. [T3 Code's own guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/tools.md).
 
 ## Who sees what
 
 | Where | What it shows of an agent |
 |---|---|
-| The app, on this computer or on an `agentdesign serve` | Agents: how to connect one, its first read, its last calls and its changes by request |
-| The app, on a project of a server | The same, for who may read the project too. The agent has the name of its access, `claude#…`, whatever it says of itself |
-| A browser | Its changes on the canvas as they come, its marks and its comments. No Agents panel: check the first read by the answer |
+| The app, on this computer or on an `agentdesign serve` | Settings → MCP: how to connect one, its first read and its last calls. While it works on a design, that design's canvas and tab say so. Its changes are on the canvas as they come |
+| The app, on a project of a server | The same, for who may read the project too: pick the server in Settings → MCP. The agent has the name of its access, `claude#…`, whatever it says of itself |
+| A browser | Its changes on the canvas as they come, its marks and its comments, and the address to copy on Home. No list of its calls: check the first read by the answer |
 | An agent that may only read | The reading tools alone ([mcp.md](mcp.md)). Its first read counts; the change above is refused, as `read-only` |
 
 ## What is saved, and when
@@ -235,9 +236,9 @@ reads it before it goes on.
 | What happens | Why, and what to do |
 |---|---|
 | The agent has no agentdesign tool | The session is older than the configuration, or the app was closed when it started: open the app, then a new session |
-| "agentdesign is not running, or does not answer at …" | The bridge finds nothing at that address. Compare the port with the one in Agents, and give it with `--url` |
+| "agentdesign is not running, or does not answer at …" | The bridge finds nothing at that address. Compare the port with the one in Settings → MCP, and give it with `--url` |
 | Refused connection, by address | The app is closed, on another port, or on another machine than the agent: `127.0.0.1` is always the agent's own |
-| It is connected, and Agents does not list it | It talks to another agentdesign: a second one, on another port or in another environment. Copy the snippet again |
+| It is connected, and Settings → MCP does not list it | It talks to another agentdesign: a second one, on another port or in another environment. Copy the snippet again |
 | `file-required` | Several designs are open, or it is on a server, and it did not say which: nothing was done. Give it the path. The request above has it |
 | `invalid-path`, `unknown-project` | On a server: that name has no access to the project, or there is none. `agentdesign access list`, there. It works in the wrong one: name the project |
 | `project-unavailable` | The server cannot open the project, such as one whose folder is gone. Its log says why. The others go on |

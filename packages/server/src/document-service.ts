@@ -113,7 +113,7 @@ export type DocumentServiceOptions = Pick<ServedDocumentOptions, "autosaves" | "
    */
   environmentId?: string;
   savesFirst: boolean;
-  /** The agents' work in a document may differ (`ServedDocument.work`), or it was closed. */
+  /** A document changed, was saved, or was closed. */
   onWork?: (() => void) | undefined;
   /** The disk does not tell names apart by case alone (a Mac's, Windows'). */
   ignoresCase?: boolean;

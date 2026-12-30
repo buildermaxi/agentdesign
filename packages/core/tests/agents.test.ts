@@ -6,15 +6,14 @@ import {
   MAX_SETUP_CANDIDATES,
   AGENT_CLIENTS,
   type AgentCall,
-  type AgentsReport,
   connectSnippet,
   MAX_AGENT_CALLS,
   MAX_AGENT_MESSAGE_LENGTH,
   MAX_AGENT_NAME_LENGTH,
+  type McpReport,
   parseMainMessage,
   parseRendererMessage,
-  readAgentsReport,
-  readAgentsStatus,
+  readMcpReport,
   SNIPPET_FORMS,
 } from "../src/index.ts";
 
@@ -36,13 +35,13 @@ const AGENT = {
   document: WALLET,
   working: [WALLET],
 };
-const REPORT: AgentsReport = {
+const LOG = { project: null, agents: [AGENT], calls: [CALL] };
+const REPORT: McpReport = {
+  origin: null,
   server: ON,
   bridge: AT.bridge,
   client: "cursor",
-  agents: [AGENT],
-  calls: [CALL],
-  work: null,
+  logs: [LOG],
   setup: null,
 };
 
@@ -83,8 +82,8 @@ describe("a client being connected", () => {
     { missed: { kind: "failed", agent: "a" } },
     { more: true },
   ])("a report with a setup of %j is refused", (partial) => {
-    expect(readAgentsReport({ ...REPORT, setup: SETUP })).toEqual({ ...REPORT, setup: SETUP });
-    expect(readAgentsReport({ ...REPORT, setup: { ...SETUP, ...partial } })).toBeUndefined();
+    expect(readMcpReport({ ...REPORT, setup: SETUP })).toEqual({ ...REPORT, setup: SETUP });
+    expect(readMcpReport({ ...REPORT, setup: { ...SETUP, ...partial } })).toBeUndefined();
   });
 });
 
@@ -162,54 +161,76 @@ describe("connectSnippet for a server elsewhere", () => {
   });
 });
 
-describe("the agents messages", () => {
+describe("the messages of the MCP server", () => {
+  const FAR = "https://design.example.com";
   test.each([
-    { type: "agents-status", status: { server: ON, open: false } },
-    { type: "agents-status", status: { server: OFF, open: true } },
-    { type: "agents", report: null, focus: false },
-    { type: "agents", report: REPORT, focus: true },
+    { type: "mcp", report: REPORT },
     {
-      type: "agents",
+      type: "mcp",
       report: {
+        ...REPORT,
+        origin: FAR,
         server: OFF,
-        bridge: AT.bridge,
-        client: "claude-code",
-        agents: [{ ...AGENT, name: "", document: null, working: [] }],
-        calls: [
-          { ...CALL, id: 3, duration: null },
-          { ...CALL, id: 2, failure: { reason: null, message: "Tool x not found" } },
-          { ...CALL, failure: { reason: "file-required", message: "Which file?" } },
+        logs: [
+          {
+            project: "Shop",
+            agents: [{ ...AGENT, name: "", document: null, working: [] }],
+            calls: [
+              { ...CALL, id: 3, duration: null },
+              { ...CALL, id: 2, failure: { reason: null, message: "Tool x not found" } },
+              { ...CALL, failure: { reason: "file-required", message: "Which file?" } },
+            ],
+          },
+          { ...LOG, project: "Bank" },
         ],
-        work: [],
         setup: SETUP,
       },
-      focus: false,
     },
-    { type: "agents", report: { ...REPORT, setup: { ...SETUP, design: null } }, focus: false },
+    { type: "mcp", report: { ...REPORT, logs: [], setup: { ...SETUP, design: null } } },
     {
-      type: "agents",
+      type: "mcp",
       report: {
         ...REPORT,
         setup: { ...SETUP, read: READ, candidates: [READ], missed: { kind: "called", agent: "a" } },
       },
-      focus: false,
     },
+    { type: "connect-agent" },
     { type: "snippet-copied", client: "cursor", form: "stdio", ok: true },
   ])("accepts %j", (message) => {
     expect<unknown>(parseMainMessage(message)).toEqual({ ok: true, value: message });
   });
 
   test.each([
-    { type: "agents-status", status: { server: ON } },
-    { type: "agents-status", status: { server: { state: "on", url: AT.url }, open: false } },
-    { type: "agents-status", status: { server: { ...ON, remote: "no" }, open: false } },
-    { type: "agents", report: REPORT },
-    { type: "agents", report: {}, focus: false },
-    { type: "agents", report: REPORT, focus: 1 },
+    { type: "mcp", report: null },
+    { type: "mcp", report: {} },
+    { type: "mcp", report: REPORT, focus: true },
+    { type: "connect-agent", report: REPORT },
     { type: "snippet-copied", client: "emacs", form: "http", ok: true },
     { type: "snippet-copied", client: "codex", form: "http", ok: "yes" },
   ])("rejects %j", (message) => {
     expect(parseMainMessage(message).ok).toBe(false);
+  });
+
+  test("a page watches the server of what it shows, one by its origin, or none", () => {
+    for (const of of ["here", { origin: null }, { origin: FAR }, null]) {
+      const message = { type: "mcp-watch", of };
+      expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
+    }
+    for (const of of ["there", {}, { origin: `${FAR}/mcp` }, { origin: FAR, project: "x" }]) {
+      expect(parseRendererMessage({ type: "mcp-watch", of }).ok).toBe(false);
+    }
+    expect(parseRendererMessage({ type: "choose-design" }).ok).toBe(true);
+    expect(parseRendererMessage({ type: "choose-design", path: "/a" }).ok).toBe(false);
+  });
+
+  test("the address of an MCP server is copied by whose it is, never as a text", () => {
+    for (const mcp of [null, FAR]) {
+      const message = { type: "place-copy", what: { mcp } };
+      expect<unknown>(parseRendererMessage(message)).toEqual({ ok: true, value: message });
+    }
+    for (const what of [{ mcp: "rm -rf /" }, { mcp: null, origin: FAR }]) {
+      expect(parseRendererMessage({ type: "place-copy", what }).ok).toBe(false);
+    }
   });
 
   test("copy-snippet names a client and a form, never a text", () => {
@@ -229,20 +250,25 @@ describe("the agents messages", () => {
   });
 
   test.each([
-    { open: 1 },
+    { bridge: "" },
+    { client: "emacs" },
+    { origin: "design.example.com" },
     { server: null },
     { server: { state: "on" } },
+    { server: { ...ON, extra: 1 } },
+    { server: { ...ON, remote: "no" } },
     { server: { state: "off", url: AT.url } },
     { server: { ...OFF, reason: "bored" } },
     { server: { ...OFF, message: 1 } },
-  ])("a status with %j is none", (partial) => {
-    expect(readAgentsStatus({ server: ON, open: true, ...partial })).toBeUndefined();
+    { logs: null },
+    { logs: [{ ...LOG, project: 1 }] },
+    { logs: [{ ...LOG, work: [] }] },
+  ])("a report with %j is none", (partial) => {
+    expect(readMcpReport(REPORT)).toEqual(REPORT);
+    expect(readMcpReport({ ...REPORT, ...partial })).toBeUndefined();
   });
 
   test.each([
-    { bridge: "" },
-    { client: "emacs" },
-    { server: { ...ON, extra: 1 } },
     { agents: [{ ...AGENT, lastCall: "yesterday" }] },
     { agents: [{ ...AGENT, document: { name: "x", path: "" } }] },
     { agents: [{ ...AGENT, working: [null] }] },
@@ -259,8 +285,7 @@ describe("the agents messages", () => {
       ],
     },
     { calls: Array.from({ length: MAX_AGENT_CALLS + 1 }, () => CALL) },
-  ])("a report with %j is none", (partial) => {
-    expect(readAgentsReport(REPORT)).toEqual(REPORT);
-    expect(readAgentsReport({ ...REPORT, ...partial })).toBeUndefined();
+  ])("a log with %j makes no report", (partial) => {
+    expect(readMcpReport({ ...REPORT, logs: [{ ...LOG, ...partial }] })).toBeUndefined();
   });
 });

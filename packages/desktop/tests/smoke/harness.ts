@@ -483,3 +483,36 @@ export async function writeDocument(
   await writeFile(path, serializeDocument(doc));
   return doc;
 }
+
+/** Presses what is named `label` in a page, or in its dialog, once it may be. */
+export const press = (page: WebContents, label: string) =>
+  waitFor(`“${label}”`, async () =>
+    (await page.executeJavaScript(`(() => {
+      const root = document.querySelector(".od-dialog") ?? document;
+      const found = [...root.querySelectorAll("button, .od-option")].find(
+        (one) =>
+          (one.getAttribute("aria-label") ?? one.textContent) === ${JSON.stringify(label)} &&
+          one.checkVisibility() && !one.disabled,
+      );
+      found?.click();
+      return found !== undefined;
+    })()`)) === true
+      ? true
+      : undefined,
+  );
+
+/** The words of `selector` in a page, empty while it does not show. */
+export const textOf = (page: WebContents, selector: string) =>
+  page.executeJavaScript(
+    `(() => {
+      const found = document.querySelector(${JSON.stringify(selector)});
+      return found !== null && found.checkVisibility() ? found.textContent : "";
+    })()`,
+  ) as Promise<string>;
+
+/** Waits for `selector` of a page to say `text`, and gives all it says. */
+export const says = (page: WebContents, selector: string, text: string) =>
+  waitFor(`“${text}” in ${selector}`, async () => {
+    const said = await textOf(page, selector);
+    return said.includes(text) ? said : undefined;
+  });

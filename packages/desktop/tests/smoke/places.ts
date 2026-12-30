@@ -10,7 +10,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { RunningApp } from "../driver.ts";
-import { assert, assertEqual, check, menuAction, waitFor } from "./harness.ts";
+import { assert, assertEqual, check, menuAction, press, says, textOf, waitFor } from "./harness.ts";
 import { output } from "./mcp.ts";
 import { STATUS } from "./scripts.ts";
 
@@ -40,37 +40,6 @@ export type Shop = {
 };
 
 const hostOf = ({ origin }: Shop) => new URL(origin).host;
-
-/** Presses what is named `label` in the window's own page, or its dialog, once it may be. */
-const press = (page: WebContents, label: string) =>
-  waitFor(`“${label}”`, async () =>
-    (await page.executeJavaScript(`(() => {
-      const root = document.querySelector(".od-dialog") ?? document;
-      const found = [...root.querySelectorAll("button, .od-option")].find(
-        (one) =>
-          (one.getAttribute("aria-label") ?? one.textContent) === ${JSON.stringify(label)} &&
-          one.checkVisibility() && !one.disabled,
-      );
-      found?.click();
-      return found !== undefined;
-    })()`)) === true
-      ? true
-      : undefined,
-  );
-
-const textOf = (page: WebContents, selector: string) =>
-  page.executeJavaScript(
-    `(() => {
-      const found = document.querySelector(${JSON.stringify(selector)});
-      return found !== null && found.checkVisibility() ? found.textContent : "";
-    })()`,
-  ) as Promise<string>;
-
-const says = (page: WebContents, selector: string, text: string) =>
-  waitFor(`“${text}” in ${selector}`, async () => {
-    const said = await textOf(page, selector);
-    return said.includes(text) ? said : undefined;
-  });
 
 const kept = async (name: string): Promise<string> =>
   readFile(join(app.getPath("userData"), name), "utf8").catch(() => "");
@@ -260,7 +229,7 @@ export async function placesTogether(
   });
 
   await check(
-    "what agents did in each meanwhile is told in its own tab, and its own panel",
+    "what agents did in each meanwhile is there on return, and told of its own server alone",
     async () => {
       // Each was seen as it is, and neither shows as the agents work: two designs of one ID.
       await showTab(page, tabNamed("Shop"));
@@ -278,33 +247,35 @@ export async function placesTogether(
       };
       await work("claude", shop.project, path);
       await work("codex", bank.project, bankPath);
-      const reviews = async (project: string, by: string) => {
+      for (const [project, by] of [
+        ["Shop", "claude"],
+        ["Bank", "codex"],
+      ] as const) {
+        // oxlint-disable-next-line no-await-in-loop -- one window
         await showTab(page, tabNamed(project));
-        const design = running.page;
-        // A server says which access the name goes with: `claude#6a78…`.
-        const card = await says(design, ".od-away-card", " changed 1 board");
-        assert(card.includes(`${by}#`), "who did it", card);
-        await press(design, "Review changes");
-        const said = await says(design, ".od-agents .od-away-section", `Changed by ${by}`);
-        const other = by === "claude" ? "codex" : "claude";
-        assert(!said.includes(other), "whose work is told", said);
-        const list = await says(design, ".od-agents", by);
-        assert(!list.includes(other), "the agents of the panel", list);
-        await press(design, "Back to my view");
-        assertEqual(
-          running.tabs.active?.place.at?.project,
-          project === "Shop" ? shop.project : bank.project,
-          "the place in front",
-        );
-      };
-      await reviews("Shop", "claude");
-      await reviews("Bank", "codex");
+        // oxlint-disable-next-line no-await-in-loop -- one window
+        await says(running.page, ".od-canvas", `By ${by}`);
+        // oxlint-disable-next-line no-await-in-loop -- one window
+        const canvas = await textOf(running.page, ".od-canvas");
+        assert(!canvas.includes(by === "claude" ? "codex" : "claude"), "whose work it is", canvas);
+      }
+      // One address for both projects, and one log: a server says which access a name goes with
+      // (`claude#6a78…`).
+      menuAction("settings");
+      await press(page, "MCP");
+      await says(page, ".od-settings-content", `${shop.origin}/mcp`);
+      await says(page, ".od-agents-seen", "claude#");
+      const both = await says(page, ".od-agents-seen", "codex#");
+      assert(both.includes("Shop") && both.includes("Bank"), "the project of each", both);
+      menuAction("settings");
+      // Over a design of this machine, its own server, whose agent is neither.
       await showTab(page, mine);
-      assertEqual(await textOf(running.page, ".od-away"), "", "the local design");
-      menuAction("agents");
-      await waitFor("the panel to close", async () =>
-        (await textOf(running.page, ".od-agents")) === "" ? true : undefined,
-      );
+      menuAction("settings");
+      await press(page, "MCP");
+      await says(page, ".od-settings-content", "http://127.0.0.1:");
+      const here = await textOf(page, ".od-settings-content");
+      assert(!here.includes("claude#") && !here.includes("codex#"), "the agents told here", here);
+      menuAction("settings");
     },
   );
 

@@ -81,8 +81,8 @@ export function Shell({ layout, host, canvas, toolbar, isMac = false, start }: S
           </div>
         )}
       </Side>
-      {layout.agents.value || layout.thread.value ? (
-        // The panel shown there instead is not this one's, but its width is.
+      {layout.thread.value ? (
+        // The thread shown there instead is not this one's, but its width is.
         <Splitter {...right} />
       ) : (
         <Side {...right}>

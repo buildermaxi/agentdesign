@@ -372,7 +372,5 @@ export function toolbarHost(): ToolbarHost {
     arrangeable: () => "few",
     run: () => {},
     dismiss: () => {},
-    design: signal(null),
-    openAgents: null,
   };
 }

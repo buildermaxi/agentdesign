@@ -65,11 +65,11 @@ import {
 } from "./projects.ts";
 import { type PlaceList, readPlaceLists } from "./place-lists.ts";
 import {
-  type AgentsReport,
-  type AgentsStatus,
   isSetupText,
-  readAgentsReport,
-  readAgentsStatus,
+  type McpReport,
+  type McpWatch,
+  readMcpReport,
+  readMcpWatch,
   type SetupText,
 } from "./agents.ts";
 import { type AgentClient, isAgentClient, isName as isAgentName } from "./agent-fields.ts";
@@ -200,14 +200,10 @@ export type MainMessage =
    * answer to an action (Home keeps the message it shows, and waits on for the action it sent).
    */
   | { type: "projects"; report: ProjectsReport; message: string | null }
-  /** What the top bar's "Agents" item shows (#172), sent to the window's own page. */
-  | { type: "agents-status"; status: AgentsStatus }
-  /**
-   * The Agents panel (#172), shown over the page in front while it is open: sent again when a call
-   * begins or ends, and `report: null` to take it away. With `focus`, the human just opened it: it
-   * gets the keys.
-   */
-  | { type: "agents"; report: AgentsReport | null; focus: boolean }
+  /** Of the server the page watches (`mcp-watch`): sent again when a call begins or ends there. */
+  | { type: "mcp"; report: McpReport }
+  /** The page shows the design an agent being connected is to read: the dialog goes on over it. */
+  | { type: "connect-agent" }
   /** The answer to a `copy-snippet`: whether the snippet is in the clipboard. */
   | { type: "snippet-copied"; client: AgentClient; form: SetupText; ok: boolean }
   /**
@@ -370,12 +366,16 @@ export type RendererMessage =
    */
   | { type: "copy-snippet"; client: AgentClient; form: SetupText }
   /**
-   * Ends the connection of a client that the panel follows (#32): the read of call `read` is that of the
+   * Ends the connection of a client that is followed (#32): the read of call `read` is that of the
    * agent it is about, as the person says, or with `null`, it is followed no more.
    */
   | { type: "agent-setup"; agent: string | null }
-  /** The human picked the client whose snippets the Agents panel shows: the next report has it. */
+  /** The human picked the client whose snippets show: the next report has it. */
   | { type: "agents-client"; client: AgentClient }
+  /** What the page shows of an MCP server, `null` once it shows none: answered by `mcp`, then kept told. */
+  | { type: "mcp-watch"; of: McpWatch | null }
+  /** The human goes to Home for the design that the agent being connected is to read. */
+  | { type: "choose-design" }
   /**
    * What the person typed to sign in, for the `SignInAsked` of this `id`: a one-time code, the link it is
    * in, or a token. It goes no further than the main process and the server.
@@ -391,7 +391,7 @@ export type RendererMessage =
   | { type: "place-design"; place: RemotePlace | null; path: string }
   /** What the person calls an environment, and whether it is pinned; `null`: this machine. */
   | ({ type: "environment-mark"; origin: string | null } & EnvironmentMark)
-  /** Copy a text of the Servers section: the main process writes it. Answered by `place-copied`. */
+  /** Copy a text of Settings: the main process writes it. Answered by `place-copied`. */
   | { type: "place-copy"; what: PlaceText }
   /** Open the guide to a server of one's own in the system's browser. */
   | { type: "server-guide" }
@@ -470,20 +470,16 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
   if (!message.ok) return message;
   const fields = message.value;
   switch (fields.type) {
-    case "agents-status": {
-      const shape = exactKeys(fields, ["type", "status"]);
+    case "mcp": {
+      const shape = exactKeys(fields, ["type", "report"]);
       if (shape !== undefined) return shape;
-      const status = readAgentsStatus(fields.status);
-      if (status === undefined) return invalid("agents-status: `status` is not a status.");
-      return valid({ type: "agents-status", status });
+      const report = readMcpReport(fields.report);
+      if (report === undefined) return invalid("mcp: `report` is not a report.");
+      return valid({ type: "mcp", report });
     }
-    case "agents": {
-      const shape = exactKeys(fields, ["type", "report", "focus"]);
-      if (shape !== undefined) return shape;
-      const report = fields.report === null ? null : readAgentsReport(fields.report);
-      if (report === undefined) return invalid("agents: `report` is not an agents report.");
-      if (typeof fields.focus !== "boolean") return invalid("agents: `focus` must be a boolean.");
-      return valid({ type: "agents", report, focus: fields.focus });
+    case "connect-agent": {
+      const shape = exactKeys(fields, ["type"]);
+      return shape ?? valid({ type: "connect-agent" });
     }
     case "snippet-copied": {
       const shape = exactKeys(fields, ["type", "client", "form", "ok"]);
@@ -725,6 +721,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
     case "reconnect":
     case "connection-details":
     case "online":
+    case "choose-design":
     case "settings-close": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
@@ -952,6 +949,13 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       const { agent } = fields;
       if (agent !== null && !isAgentName(agent)) return invalid("agent-setup: not an agent.");
       return valid({ type: "agent-setup", agent });
+    }
+    case "mcp-watch": {
+      const shape = exactKeys(fields, ["type", "of"]);
+      if (shape !== undefined) return shape;
+      const of = fields.of === null ? null : readMcpWatch(fields.of);
+      if (of === undefined) return invalid("mcp-watch: `of` is not a server, nor null.");
+      return valid({ type: "mcp-watch", of });
     }
     case "agents-client": {
       const shape = exactKeys(fields, ["type", "client"]);

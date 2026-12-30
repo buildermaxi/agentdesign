@@ -11,20 +11,24 @@ import {
   readItems,
 } from "./agent-fields.ts";
 import { type AgentSetup, readAgentSetup } from "./agent-setup.ts";
-import { type AgentWork, readAgentWork } from "./agent-work.ts";
 import { isLibraryPath } from "./library.ts";
+import { isServerOrigin } from "./places.ts";
 import { MAX_TABS } from "./tabs.ts";
 
 /**
- * The Agents panel (#172): whether the MCP server runs, the clients that
- * called a tool since the app started, their last calls, and what to copy to connect one. The main
- * process keeps it in memory and sends it to the page in front while the panel is open.
+ * What Settings → MCP and the dialog that connects an agent show (#138): whether the MCP server runs,
+ * the clients that called a tool since it started, their last calls, and what to copy to connect one.
+ * The main process keeps it in memory and sends it to the page that shows either (`McpWatch`).
  */
 
-/** The MCP server: at `url`, `remote` when it is one elsewhere, which asks for a token; or off, `message` saying why and what to do. */
+/**
+ * The MCP server: at `url`, `remote` when it is one elsewhere, which asks for a token; off, `message` saying
+ * why and what to do; or, while it did not answer yet, `waiting`.
+ */
 export type AgentServerStatus =
   | { state: "on"; url: string; remote: boolean }
-  | { state: "off"; reason: AgentServerOffReason; message: string };
+  | { state: "off"; reason: AgentServerOffReason; message: string }
+  | { state: "waiting"; message: string };
 
 /** `port-taken`: another program holds the port, and no other is tried. */
 export type AgentServerOffReason = "port-taken" | "failed";
@@ -65,23 +69,27 @@ export type AgentsActivity = {
   calls: AgentCall[];
 };
 
-export type AgentsReport = AgentsActivity & {
+/** The same of one project. `project`: its name on a server elsewhere, `null` for this machine. */
+export type AgentsLog = AgentsActivity & { project: string | null };
+
+/**
+ * The server a page is told of, while it shows it: `here`, the one of the design it shows or of what Home
+ * lists; or one by its origin, `null` for this machine's.
+ */
+export type McpWatch = "here" | { origin: string | null };
+
+export type McpReport = {
+  /** Which server it is of: `null` for this machine's. */
+  origin: string | null;
   server: AgentServerStatus;
   /** The absolute path of the stdio bridge's script, which Node runs. */
   bridge: string;
-  /** The client whose snippets show: the window's, so it stays when the panel follows a tab. */
+  /** The client whose snippets show: the app's, so it stays from one page to the next. */
   client: AgentClient;
-  /** The agents' work by request; `null` from a server that does not tell it. */
-  work: AgentWork | null;
+  /** Of each project the app has open there: a server elsewhere tells no other. */
+  logs: AgentsLog[];
   /** The client being connected, from the copy of its snippet; `null`: none. */
   setup: AgentSetup | null;
-};
-
-/** What the top bar's "Agents" item shows. */
-export type AgentsStatus = {
-  server: AgentServerStatus;
-  /** The panel is open. */
-  open: boolean;
 };
 
 /** The most clients the app keeps: past it, those that called longest ago are forgotten. */
@@ -160,11 +168,12 @@ function shellWord(word: string): string {
   return /^[\w@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", String.raw`'\''`)}'`;
 }
 
-/** Validates what the top bar shows; `undefined` when it is not one. */
-export function readAgentsStatus(value: unknown): AgentsStatus | undefined {
-  if (!hasExactly(value, ["server", "open"]) || typeof value.open !== "boolean") return undefined;
-  const server = readServer(value.server);
-  return server === undefined ? undefined : { server, open: value.open };
+/** Validates what a page asks to be told of; `undefined` when it is not that. */
+export function readMcpWatch(value: unknown): McpWatch | undefined {
+  if (value === "here") return value;
+  if (!hasExactly(value, ["origin"])) return undefined;
+  const { origin } = value;
+  return origin === null || isServerOrigin(origin) ? { origin } : undefined;
 }
 
 /** Validates what a host tells of its agents; `undefined` when it is not that. */
@@ -176,17 +185,26 @@ export function readAgentsActivity(value: unknown): AgentsActivity | undefined {
 }
 
 /** Validates a report from the main process; `undefined` when it is not one. */
-export function readAgentsReport(value: unknown): AgentsReport | undefined {
-  if (!hasExactly(value, ["server", "bridge", "client", "agents", "calls", "work", "setup"]))
+export function readMcpReport(value: unknown): McpReport | undefined {
+  if (!hasExactly(value, ["origin", "server", "bridge", "client", "logs", "setup"])) {
     return undefined;
+  }
+  const { origin, bridge, client } = value;
   const server = readServer(value.server);
-  const activity = readAgentsActivity({ agents: value.agents, calls: value.calls });
-  const work = value.work === null ? null : readAgentWork(value.work);
+  const logs = readItems(value.logs, MAX_TABS, readLog);
   const setup = value.setup === null ? null : readAgentSetup(value.setup);
-  if (server === undefined || activity === undefined) return undefined;
-  if (work === undefined || setup === undefined) return undefined;
-  if (!isLibraryPath(value.bridge) || !isAgentClient(value.client)) return undefined;
-  return { server, bridge: value.bridge, client: value.client, ...activity, work, setup };
+  if (server === undefined || logs === undefined || setup === undefined) return undefined;
+  if (origin !== null && !isServerOrigin(origin)) return undefined;
+  if (!isLibraryPath(bridge) || !isAgentClient(client)) return undefined;
+  return { origin, server, bridge, client, logs, setup };
+}
+
+function readLog(value: unknown): AgentsLog | undefined {
+  if (!hasExactly(value, ["project", "agents", "calls"])) return undefined;
+  const { project, agents, calls } = value;
+  const activity = readAgentsActivity({ agents, calls });
+  if (activity === undefined || (project !== null && typeof project !== "string")) return undefined;
+  return { project, ...activity };
 }
 
 function readServer(value: unknown): AgentServerStatus | undefined {
@@ -195,6 +213,10 @@ function readServer(value: unknown): AgentServerStatus | undefined {
     return state === "on" && typeof url === "string" && typeof remote === "boolean"
       ? { state, url, remote }
       : undefined;
+  }
+  if (hasExactly(value, ["state", "message"])) {
+    const { state, message } = value;
+    return state === "waiting" && typeof message === "string" ? { state, message } : undefined;
   }
   if (!hasExactly(value, ["state", "reason", "message"]) || value.state !== "off") return undefined;
   const { reason, message } = value;

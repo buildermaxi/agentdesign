@@ -323,12 +323,20 @@ export function readCodeAnswer(value: unknown): CodeAnswer | undefined {
     : undefined;
 }
 
-/** What the Servers section copies: one of these commands, or the address of a server. */
-export type PlaceText = keyof typeof SERVER_COMMANDS | { origin: string };
+/**
+ * What Settings copy: one of these commands, the address of a server, or that of its MCP server, with `null`
+ * for this machine's.
+ */
+export type PlaceText = keyof typeof SERVER_COMMANDS | { origin: string } | { mcp: string | null };
 
 export function readPlaceText(value: unknown): PlaceText | undefined {
   if (value === "install" || value === "up") return value;
-  if (!isFields(value) || exactKeys(value, ["origin"]) !== undefined) return undefined;
+  if (!isFields(value)) return undefined;
+  if (exactKeys(value, ["mcp"]) === undefined) {
+    const { mcp } = value;
+    return mcp === null || isServerOrigin(mcp) ? { mcp } : undefined;
+  }
+  if (exactKeys(value, ["origin"]) !== undefined) return undefined;
   return isServerOrigin(value.origin) ? { origin: value.origin } : undefined;
 }
 

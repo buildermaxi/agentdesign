@@ -8,7 +8,6 @@ import {
   createSession,
   type Document,
   getDescendants,
-  HISTORY_LIMIT,
   type Patch,
   serializeDocument,
   type Session,
@@ -793,8 +792,6 @@ const stateOf = (session: Session) => ({
   document: structuredClone(session.document),
   text: session.serialize(),
   can: [session.canUndo, session.canRedo],
-  last: session.lastEntry,
-  standing: [...session.entriesStanding()],
 });
 
 describe("undoAuthor only looked at (`preview`)", () => {
@@ -830,68 +827,5 @@ describe("undoAuthor only looked at (`preview`)", () => {
     expect(seen).toMatchObject({ ok: false, reason: "conflict" });
     expect(stateOf(s.session)).toEqual(before);
     expect(s.undo(A)).toEqual(seen);
-  });
-});
-
-const oldestOf = (session: { entriesStanding(): ReadonlyMap<number, boolean> }) =>
-  Math.min(...session.entriesStanding().keys());
-
-describe("lastEntry and entriesStanding", () => {
-  test("follow each entry through Undo, Redo and an undo of its author's work", () => {
-    const s = startDocument();
-    expect(bench().session.lastEntry).toBe(0);
-    s.run(A, "setStyles", styles([s.n], "color", "red"));
-    const first = s.session.lastEntry;
-    s.run(B, "setStyles", styles([s.m], "color", "blue"));
-    const second = s.session.lastEntry;
-    expect(second).toBeGreaterThan(first);
-    const standing = () => {
-      const all = s.session.entriesStanding();
-      return [all.get(first), all.get(second)];
-    };
-    expect(standing()).toEqual([true, true]);
-    s.session.undo();
-    expect(standing()).toEqual([true, false]);
-    s.session.redo();
-    expect(standing()).toEqual([true, true]);
-    s.undo(A);
-    expect(standing()).toEqual([false, true]);
-    // The person takes that undo back: the agent's work stands again.
-    s.session.undo();
-    expect(standing()).toEqual([true, true]);
-    s.session.redo();
-    expect(standing()).toEqual([false, true]);
-  });
-
-  test("tell one that its own undo pushed out of the history, and that undo taken back", () => {
-    const s = startDocument();
-    s.run(A, "setStyles", styles([s.n], "color", "red"));
-    const oldest = s.session.lastEntry;
-    // As full as it gets, the agent's entry its oldest.
-    while (s.session.entriesStanding().size < HISTORY_LIMIT || oldestOf(s.session) < oldest) {
-      s.run(human, "renamePage", { pageId: s.pageId, name: `${s.session.lastEntry}` });
-    }
-    expect(oldestOf(s.session)).toBe(oldest);
-    expect(s.undo(A).ok).toBe(true);
-    expect(s.session.entriesStanding().get(oldest)).toBe(false);
-    s.session.undo();
-    expect(s.session.entriesStanding().get(oldest)).toBe(true);
-    s.session.redo();
-    expect(s.session.entriesStanding().get(oldest)).toBe(false);
-  });
-
-  test("an entry undone leaves once something else is done, and one past the limit too", () => {
-    const s = startDocument();
-    s.run(A, "setStyles", styles([s.n], "color", "red"));
-    const gone = s.session.lastEntry;
-    s.session.undo();
-    s.run(B, "setStyles", styles([s.n], "color", "blue"));
-    const old = s.session.lastEntry;
-    expect(s.session.entriesStanding().has(gone)).toBe(false);
-    for (let i = 0; i < HISTORY_LIMIT; i++) {
-      s.run(human, "renamePage", { pageId: s.pageId, name: `${i}` });
-    }
-    expect(s.session.entriesStanding().has(old)).toBe(false);
-    expect(s.session.entriesStanding().size).toBe(HISTORY_LIMIT);
   });
 });

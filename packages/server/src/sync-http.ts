@@ -1,4 +1,5 @@
 import {
+  agentReadsAnswer,
   assetHash,
   type HostResource,
   MAX_SYNC_MESSAGE_LENGTH,
@@ -191,7 +192,8 @@ export function createSyncMount(hub: SyncHub, options: SyncMountOptions): SyncMo
     caller: SyncCaller,
   ): Promise<void> {
     if (hash === null) {
-      const listed = await lists[list]?.();
+      const listed =
+        list === "work" ? await lists.work?.().then(agentReadsAnswer) : await lists[list]?.();
       if (!caller.may()) return refuse(res, 403, ACCESS_ENDED);
       return listed === undefined ? refuse(res, 404, "Nothing is here.") : giveJson(res, listed);
     }

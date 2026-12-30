@@ -27,12 +27,12 @@ import {
   Server,
   Trash2,
 } from "lucide-preact";
-import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { Button } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { Icon } from "./icon.tsx";
 import { MenuButton } from "./menu-button.tsx";
+import { PlaceCard, PlaceLine } from "./place-card.tsx";
 import { hostOf, namesOf, thisMachine, ThisMachine } from "./place-names.ts";
 import type { Option } from "./popup.tsx";
 import { timeAt } from "./time-ago.ts";
@@ -294,60 +294,6 @@ const dayOf = (time: string) =>
   new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric" }).format(
     new Date(time),
   );
-
-/** One place: its picture, its name, `children` (its line, then what is done with it), its rows. */
-function PlaceCard(props: {
-  icon: LucideIcon;
-  title: string;
-  problem?: boolean;
-  /** The person came to see it. */
-  asked?: boolean;
-  rows?: readonly ComponentChildren[];
-  children: [ComponentChildren, ...ComponentChildren[]];
-}) {
-  const [line, ...controls] = props.children;
-  const { rows = [] } = props;
-  return (
-    <section
-      class="od-settings-card od-place"
-      aria-label={props.title}
-      tabIndex={-1}
-      data-asked={props.asked === true ? "" : undefined}
-    >
-      <div class="od-place-head">
-        <span class="od-place-icon" data-problem={props.problem === true ? "" : undefined}>
-          <Icon of={props.icon} size={20} />
-        </span>
-        <div class="od-place-text">
-          <h3>{props.title}</h3>
-          {line}
-        </div>
-        <div class="od-place-controls">{controls}</div>
-      </div>
-      {rows.length === 0 ? null : <ul class="od-place-projects">{rows}</ul>}
-    </section>
-  );
-}
-
-function PlaceLine(props: {
-  icon?: LucideIcon;
-  dot?: boolean;
-  problem?: boolean;
-  title?: string | undefined;
-  children: string;
-}) {
-  return (
-    <p
-      class="od-place-line"
-      data-problem={props.problem === true ? "" : undefined}
-      title={props.title}
-    >
-      {props.icon === undefined ? null : <Icon of={props.icon} size={14} />}
-      {props.dot === true ? <span class="od-place-dot" aria-hidden="true" /> : null}
-      <span>{props.children}</span>
-    </p>
-  );
-}
 
 function InHome() {
   return (

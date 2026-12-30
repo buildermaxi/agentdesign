@@ -132,22 +132,12 @@ export type HostExecuteOptions = {
    * those that still hold in the document it is about to change: asked as the write runs.
    */
   widths?: (doc: Document) => MeasuredWidths;
-  /** For a transaction's block, its ID: who reviews the change knows it as one. */
-  transactionId?: string;
 };
 
-/** A transaction's copy of the document, after `writes` changes staged on it. */
-export type StagedMoment = { transactionId: string; writes: number };
-
-/**
- * Told what one call did to the document it reached, for who reviews the agents' work. It must not
- * throw.
- */
+/** Told what one call did to the document it reached. It must not throw. */
 export type HostWitness = {
-  /** It read the document as change `revision` left it, or a transaction's copy of it. */
-  read(at: { revision: number } | StagedMoment): void;
-  /** Change `revision` is its own, accepted. `staged`: it is that block, as it was then. */
-  changed(revision: number, staged?: StagedMoment): void;
+  /** It read the document itself: a transaction's copy of it is none. */
+  read(): void;
 };
 
 /**
@@ -160,7 +150,7 @@ export type DocumentHost = {
   /**
    * The same host for a caller whose access may end: each call asks `allowed` once its turn comes,
    * and fails with `access-ended` in place of doing anything. For a host whose calls wait.
-   * `witness` is told what they read and changed.
+   * `witness` is told what they read.
    */
   during?(allowed: () => boolean, witness?: HostWitness): DocumentHost;
   /** Runs a registered command as `author`. The host stamps the time. */

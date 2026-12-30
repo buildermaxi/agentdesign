@@ -1,9 +1,9 @@
 import {
   type AgentClient,
   type AgentRead,
+  type AgentReads,
   type AgentsActivity,
   type AgentSetup,
-  type AgentWork,
   isNameOf,
   MAX_SETUP_CANDIDATES,
   projectName,
@@ -31,7 +31,7 @@ export type AgentSetups = {
   /** The tabs changed: when the design closes, only what is read from then on is of the next one. */
   follow(): void;
   /** The lists are asked now. What it gives takes the answer; `null`: there is none. */
-  ask(): (activity: AgentsActivity | null, work: AgentWork | null) => void;
+  ask(): (activity: AgentsActivity | null, reads: AgentReads | null) => void;
   /** `agent`, which read the design, is the one, or with `null`, nothing is followed any more. */
   end(agent: string | null): void;
   /** What to show. */
@@ -40,7 +40,7 @@ export type AgentSetups = {
 
 export type AgentSetupDeps = {
   tabs(): readonly Pick<Tab, "id" | "document" | "path">[];
-  /** The tab the window shows; `null`: Home. */
+  /** The tab the window shows, or showed before Settings; `null`: Home. */
   front(): number | null;
   /** Another at each start of the server; `null` while there is none. */
   environment(): string | null;
@@ -126,14 +126,14 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
     return tab === undefined ? null : { name: projectName(tab.path), path: tab.path };
   };
 
-  function hear(of: Setup, { agents, calls }: AgentsActivity, work: AgentWork | null): void {
-    of.tells = work !== null;
+  function hear(of: Setup, { agents, calls }: AgentsActivity, told: AgentReads | null): void {
+    of.tells = told !== null;
     const design = target(of);
     const { since, client, before } = of;
     // What it has already may be of before: one more read is asked for rather than an old one offered.
     const from = (since.call ??= Math.max(
       lastOf(calls),
-      ...(work ?? []).flatMap((each) => each.reads.map(({ call }) => call)),
+      ...(told ?? []).flatMap((each) => each.reads.map(({ call }) => call)),
     ));
     const counts = (call: number, time: string) => call > from && Date.parse(time) >= since.time;
     if (of.known !== null) {
@@ -145,7 +145,7 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
       for (const { id, agent, time } of calls) if (!counts(id, time)) before.add(agent);
       of.known = null;
     }
-    const reads = (work ?? []).map((each) => ({
+    const reads = (told ?? []).map((each) => ({
       of: each.document,
       reads: each.reads.filter(({ call, time }) => counts(call, time)),
     }));
@@ -224,7 +224,7 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
     ask() {
       const [asked, since] = [setup, setup?.since];
       const environment = deps.environment();
-      return (activity, work) => {
+      return (activity, reads) => {
         if (activity === null || environment !== deps.environment()) return;
         for (const { name } of activity.agents) heard.add(name);
         last = { environment, call: lastOf(activity.calls) };
@@ -237,7 +237,7 @@ export function createAgentSetups(deps: AgentSetupDeps): AgentSetups {
           if (asked.since.call !== null) asked.since.call = 0;
           if (asked.known !== null) asked.known = 0;
         }
-        hear(asked, activity, work);
+        hear(asked, activity, reads);
       };
     },
     end(agent) {

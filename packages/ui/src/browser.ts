@@ -19,7 +19,6 @@ import {
 import { signal } from "@preact/signals";
 import { h, render } from "preact";
 import { type Renderer, type RendererOptions, startRenderer } from "./app.ts";
-import { readWork } from "./away-work.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import type { Capabilities } from "./capabilities.ts";
 import {
@@ -320,11 +319,6 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
       newSuffix,
       renderer: () => renderer,
       shown: () => tab === shown,
-      readWork: () =>
-        readWork(async (at) => {
-          const { status, text } = await get(at);
-          return { status, body: text };
-        }),
       onShow() {
         if (tab === active) show(tab);
       },
@@ -493,7 +487,6 @@ export function startBrowserView(options: BrowserViewOptions): BrowserView {
     const focus = dom.visibilityState === "hidden" ? "hidden" : true;
     for (const tab of tabs) {
       tab.following.shared.client.focus(tab === active ? focus : false);
-      tab.following.looked(tab === active && focus === true);
     }
   }
 

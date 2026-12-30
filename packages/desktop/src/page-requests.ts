@@ -1,6 +1,6 @@
 import {
   type AgentsActivity,
-  type AgentWork,
+  type AgentReads,
   type CachedFontFace,
   type ChosenImage,
   type FontAdded,
@@ -10,7 +10,7 @@ import {
   type MainMessage,
   type ProjectsReport,
   readAgentsActivity,
-  readAgentWork,
+  readAgentReads,
   readLibraryReport,
   readProjectsReport,
   type RendererMessage,
@@ -49,7 +49,7 @@ export type PageRequests = {
    * window left it for good.
    */
   agents(): Promise<AgentsActivity | null>;
-  work(): Promise<AgentWork | null>;
+  reads(): Promise<AgentReads | null>;
   fonts(): Promise<CachedFontFace[] | null>;
   /** What Home lists of it. */
   files(): Promise<ProjectsReport | null>;
@@ -338,7 +338,8 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     act,
     leave,
     agents: () => list("agents", readAgentsActivity),
-    work: () => list("work", readAgentWork),
+    // The list has the name it had when it told more of what agents did.
+    reads: () => list("work", readAgentReads),
     files: () => list("files", readProjectsReport),
     // Checked by the page, face by face.
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),

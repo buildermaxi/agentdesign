@@ -31,7 +31,6 @@ export {
   type SessionHostOptions,
   UNREF_TIMERS,
   type MemoryHostState,
-  type StagedMoment,
 } from "./host.ts";
 export {
   type FileReferences,
@@ -54,7 +53,6 @@ export {
 } from "./guide.ts";
 export { IMPORT_REWRITES, type ImportRewrite, rewriteHtml } from "./guide-import.ts";
 export {
-  type CallAbout,
   type CallObserver,
   type CallOutcome,
   type CallSubject,

@@ -1,7 +1,6 @@
 import { type Agent, connectAgent, PROFILES } from "@opendesign/mcp/testing";
 import { buildGuide, decodePng, type Renderer, SERVER_INSTRUCTIONS } from "@opendesign/mcp";
 import {
-  type AgentWork,
   getPages,
   type HostList,
   MAX_EXPORT_NODES,
@@ -559,7 +558,7 @@ describe("what an agent does", () => {
     stop();
   });
 
-  test("what it changed is told, and once it is saved", async () => {
+  test("what it read is told, as an app of before knows it too", async () => {
     const changed: HostList[] = [];
     const stop = client.listen(
       (list) => changed.push(list),
@@ -567,17 +566,21 @@ describe("what an agent does", () => {
     );
     const { path, id } = await open(await put("a"));
     const bot = await agent();
-    const saved = async () => {
-      const [work] = (await client.list("work")) as AgentWork;
-      return work?.document === id && work.requests.every((request) => request.saved === "saved");
-    };
-    await call(bot, "create_page", { name: "New", file: path });
-    await until(saved);
     // The stream may have opened since: told of the next one.
     await until(async () => {
-      await call(bot, "create_page", { name: "Next", file: path });
+      await call(bot, "get_tree", { file: path });
       return changed.includes("work");
     });
+    expect(await client.list("work")).toMatchObject([
+      {
+        document: id,
+        reads: [{ agent: "tester", tool: "get_tree" }],
+        revision: 0,
+        requests: [],
+        checks: [],
+        failures: [],
+      },
+    ]);
     stop();
   });
 
