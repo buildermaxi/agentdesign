@@ -24,6 +24,11 @@ describe("what a paste on the canvas brings", () => {
   test("an image comes before the `<img>` a browser gives with it, not before text", () => {
     const copied = { "text/html": '<meta charset="utf-8"><img src="https://a.test/a.png">' };
     expect(readPasted(clipboard(copied, [PNG]))).toEqual({ kind: "images", files: [PNG] });
+    // A comment ends at either, as in a browser.
+    for (const end of ["-->", "--!>"]) {
+      const commented = { "text/html": `<!-- a > b ${end}<img src="https://a.test/a.png">` };
+      expect([end, readPasted(clipboard(commented, [PNG])).kind]).toEqual([end, "images"]);
+    }
     const cells = { "text/html": "<table><tr><td>12</td></tr></table>", "text/plain": "12" };
     expect(readPasted(clipboard(cells, [PNG])).kind).toBe("markup");
   });
@@ -62,4 +67,14 @@ describe("what a paste on the canvas brings", () => {
     );
     expect(markupOf("<header>a</header>")).toBe("<header>a</header>");
   });
+
+  test("long HTML with parts that never close is read in a moment, and kept", () => {
+    const before = process.cpuUsage();
+    for (const open of ["<!--", "<style", "<title>", "<", "<head ", "<head>", "<meta ", "<html "]) {
+      const html = `${open.repeat(20_000)}a`;
+      expect(readPasted(clipboard({ "text/html": html }, [PNG]))).toEqual({ kind: "markup", html });
+    }
+    // CPU time in microseconds: about 70 ms alone.
+    expect(process.cpuUsage(before).user).toBeLessThan(4_000_000);
+  }, 60_000);
 });

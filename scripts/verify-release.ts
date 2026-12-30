@@ -1,8 +1,8 @@
 // `bun run verify-release <version> [--install] [--releases=<address>]`: a release as anyone gets it, once it is
-// published (#19). It fetches the installer, the checksums and both archives with no credential, looks at what
-// is in them, and follows `releases/latest` as the README does. `--install` then installs it, in a home of its own,
-// and has an agent save and look at a design: this machine must be one to try things on, as `setup-browser` may
-// use `sudo`. It publishes, changes and removes nothing. `verify-release.yml` runs it after a release.
+// published (#19). It fetches every file with no credential, looks at what is in the archives of a server, and
+// follows `releases/latest` as the README does. `--install` then installs it, in a home of its own, and has an agent
+// save and look at a design: this machine must be one to try things on, as `setup-browser` may use `sudo`. It
+// publishes, changes and removes nothing. `verify-release.yml` runs it after a release.
 // `--releases`: a mirror, as `scripts/smoke-install.sh` has.
 
 import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";
@@ -18,8 +18,15 @@ const MACHINES = { x64: 0x3e, arm64: 0xb7 } as const;
 type Arch = keyof typeof MACHINES;
 const ARCHS = Object.keys(MACHINES) as Arch[];
 const archiveOf = (arch: Arch) => `agentdesign-linux-${arch}.tar.gz`;
+/** The app for a Mac (`dmg.ts`). */
+export const imageOf = (arch: Arch) => `AgentDesign-macos-${arch}.dmg`;
+export const IMAGES: readonly string[] = ARCHS.map(imageOf);
 /** Every file of a release: `publish-release.ts` makes none public with one missing. */
-export const FILES: readonly string[] = [INSTALLER, SUMS, ...ARCHS.map(archiveOf)];
+export const FILES: readonly string[] = [INSTALLER, SUMS, ...ARCHS.map(archiveOf), ...IMAGES];
+/** Up to 0.2.0, a release had no app. */
+const hasApp = (version: string) => Bun.semver.order(version, "0.3.0") >= 0;
+export const filesOf = (version: string) =>
+  FILES.filter((name) => hasApp(version) || !IMAGES.includes(name));
 /** How long one download may take. */
 const DOWNLOAD_MS = 3 * 60_000;
 
@@ -46,7 +53,7 @@ export async function verifyRelease(options: VerifyOptions): Promise<Check[]> {
 
   const files = new Map<string, Uint8Array>();
   await Promise.all(
-    FILES.map(async (name) => {
+    filesOf(version).map(async (name) => {
       const got = await download(`${from}/${name}`, options);
       if (typeof got === "string") {
         say(
@@ -60,7 +67,8 @@ export async function verifyRelease(options: VerifyOptions): Promise<Check[]> {
   const sums = files.get(SUMS);
   const expected = readSums(sums);
   await Promise.all(
-    [INSTALLER, ...ARCHS.map(archiveOf)].map(async (name) => {
+    filesOf(version).map(async (name) => {
+      if (name === SUMS) return;
       const bytes = files.get(name);
       if (bytes === undefined) return;
       const what = `${name} is public, and the one of ${SUMS}`;
@@ -90,7 +98,11 @@ export async function verifyRelease(options: VerifyOptions): Promise<Check[]> {
 }
 
 const upload = (version: string, ...names: string[]) =>
-  `\`gh release upload v${version} ${names.join(" ")} --clobber\`, from its artifact \`release\`.`;
+  `\`gh release upload v${version} ${names.join(" ")} --clobber\`, from its ${
+    hasApp(version)
+      ? `artifacts: \`sums\` has ${SUMS}, the ones called \`release\` the rest.`
+      : "artifact `release`."
+  }`;
 
 /** `releases/latest` is what the README installs: the last stable version, and no other. */
 async function checkLatest(

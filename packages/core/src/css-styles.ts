@@ -28,6 +28,7 @@ import {
   notValidMessage,
   unsupportedPropertyMessage,
   validateDeclaration,
+  MAX_FALLBACK_DEPTH,
 } from "./css-values.ts";
 import {
   DEFAULT_MODE,
@@ -326,13 +327,19 @@ export function settleDeclarations(
  * refused, so it is not lost without a word.
  */
 function settlePrefixed(list: readonly ReadDeclaration[]): void {
+  /** By longhand: the last declaration that sets it by another name than a prefixed one. */
+  const setBy = new Map<string, ReadDeclaration>();
+  for (const each of list) {
+    if (isOtherName(each.property)) continue;
+    for (const longhand of Object.keys(each.longhands)) {
+      if (each.longhands[longhand] !== undefined) setBy.set(longhand, each);
+    }
+  }
   for (const declaration of list) {
     const { property, value, longhands } = declaration;
     if (!property.startsWith("-webkit-") || !isOtherName(property)) continue;
     const longhand = OTHER_NAMES[property];
-    const last = list.findLast(
-      (each) => !isOtherName(each.property) && each.longhands[longhand] !== undefined,
-    );
+    const last = setBy.get(longhand);
     const kept = last?.property === longhand ? last.longhands[longhand] : undefined;
     if (typeof kept !== "string" || typeof longhands[longhand] !== "string") continue;
     declaration.longhands = {};
@@ -513,9 +520,6 @@ export function isRejection(diagnostic: { reason: string }): boolean {
 /** A fallback written in place of the `var()` of an unknown token. */
 type SettledFallback = { token: string; fallback: string };
 
-/** How deep the fallbacks of unknown tokens are followed: far past what anyone writes. */
-const MAX_FALLBACK_DEPTH = 32;
-
 /**
  * `value` with the fallback of each `var(--name, fallback)` settled as CSS would read it on the
  * canvas: dropped when `--name` is a token (it has a value in every mode, and a token in use cannot
@@ -561,11 +565,14 @@ function settleFallbacks(
     }
     edits.push({ start: node.loc.start.offset, end: node.loc.end.offset, text });
   });
-  let out = value;
-  for (const { start, end, text } of edits.toReversed()) {
-    out = out.slice(0, start) + text + out.slice(end);
+  if (edits.length === 0) return value;
+  let out = "";
+  let from = 0;
+  for (const { start, end, text } of edits) {
+    out += value.slice(from, start) + text;
+    from = end;
   }
-  return edits.length === 0 ? value : cssTrim(out);
+  return cssTrim(out + value.slice(from));
 }
 
 /** A message quoting a value with tokens written in, without what separates them. */
@@ -917,6 +924,18 @@ const refuse = (reason: CssDiagnosticReason, message: string): Substitution => (
   message,
 });
 
+/** Every six or seven digits that follow each other in `value`: what no stand-in may read as. */
+function numbersIn(value: string): ReadonlySet<string> {
+  const found = new Set<string>();
+  for (const [digits] of value.matchAll(/\d{6,}/g)) {
+    for (let i = 0; i + 6 <= digits.length; i++) {
+      found.add(digits.slice(i, i + 6));
+      found.add(digits.slice(i, i + 7));
+    }
+  }
+  return found;
+}
+
 /**
  * `value` with each `var()` replaced with a stand-in, or why the shorthand cannot take them. A
  * dimension inside a part that is `0` in every mode is a length or a number, as `zero` says:
@@ -952,6 +971,7 @@ function substituteTokens(
   );
   let hasZero = false;
   let next = 919_100;
+  const taken = numbersIn(value);
   const standIns = new Map<string, string>();
   const literals: string[] = [];
   for (const { name, start } of uses) {
@@ -965,7 +985,7 @@ function substituteTokens(
           `${whole ? "takes" : "can hold"} one.`,
       );
     }
-    while (value.includes(String(next))) next++;
+    while (taken.has(String(next))) next++;
     const marker = String(next++);
     const unit = whole || type !== "dimension" ? "px" : dimensionUnit(tokens, name);
     if (unit === null) hasZero = true;

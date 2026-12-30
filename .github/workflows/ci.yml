@@ -84,6 +84,33 @@ jobs:
       - run: sudo loginctl enable-linger "$USER"
       - run: scripts/smoke-install.sh out/release
 
+  # The app for a Mac as a release has it: built, then opened from its disk image, on each processor.
+  dmg:
+    name: dmg ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, runner: macos-latest }
+          - { arch: x64, runner: macos-26-intel }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/electron
+      - run: bun run dmg 0.0.1
+      - env:
+          SCREENSHOTS: ${{ runner.temp }}/screens
+        run: bun packages/desktop/tests/installed-app.ts out/dmg/AgentDesign-macos-${{ matrix.arch }}.dmg 0.0.1
+      - if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: dmg-${{ matrix.arch }}-screen
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+
   # Not a required check of `main`: `smoke` needs a visible window that has the focus, which a hosted
   # runner may not always give. A failure still shows in red, and is to be read.
   # `smoke:serve` and `parity` stay on Linux: the server runs there, and the tolerances of `parity`
@@ -119,7 +146,7 @@ jobs:
   # `always()`: a job that is skipped counts as passed for `main`, so this one never is.
   check:
     if: always()
-    needs: [title, test, browser, install]
+    needs: [title, test, browser, install, dmg]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

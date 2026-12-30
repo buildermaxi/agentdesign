@@ -141,6 +141,8 @@ export async function build(options: {
   perf?: boolean;
   latency?: boolean;
   fixture?: boolean;
+  /** Of a release. */
+  version?: string;
   /** The folder it goes in, emptied first: `dist/` unless given. */
   into?: string;
 }): Promise<boolean> {
@@ -154,7 +156,7 @@ export async function build(options: {
     ...(options.latency === true ? LATENCY : []),
     ...(options.fixture === true ? [FIXTURE] : []),
   ];
-  if (!(await bundleAll(bundles, await sourceBuild(), { into }))) return false;
+  if (!(await bundleAll(bundles, options.version ?? (await sourceBuild()), { into }))) return false;
   const pages = ["renderer", ...(options.latency === true ? ["latency"] : [])];
   await Promise.all(pages.map((page) => copyPage(page, into)));
   // Rendered from `icon.svg` beside it.

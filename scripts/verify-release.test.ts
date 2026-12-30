@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Check, reportOf, verifyRelease } from "./verify-release.ts";
+import { type Check, filesOf, IMAGES, reportOf, verifyRelease } from "./verify-release.ts";
 
 let folder: string;
 let mirror: Bun.Server<undefined>;
@@ -68,6 +68,9 @@ async function publish(version: string, { latest = true, x64 = {} as Made } = {}
     ["install.sh", bytesOf(`# ${version}`)],
     ["agentdesign-linux-x64.tar.gz", await archive("x64", version, x64)],
     ["agentdesign-linux-arm64.tar.gz", await archive("arm64", version)],
+    ...filesOf(version)
+      .filter((name) => IMAGES.includes(name))
+      .map((name): [string, Uint8Array] => [name, bytesOf(name)]),
   ];
   const sums = release.map(([name, bytes]) => `${sha256(bytes)}  ${name}\n`).join("");
   for (const [name, bytes] of [...release, ["SHA256SUMS", bytesOf(sums)] as const]) {
@@ -100,6 +103,28 @@ test("a release that is whole passes, asked for with no credential", async () =>
   const report = reportOf("0.2.0", checks, false);
   expect(report).toContain("all is well");
   expect(report).toContain("Not run on this machine: x64, arm64.");
+});
+
+test("the app for a Mac is looked at from 0.3.0 on, as the other files are", async () => {
+  await publish("0.3.0");
+  const { checks, failed, left } = await verify("0.3.0");
+  expect([failed, left]).toEqual([[], []]);
+  for (const name of IMAGES) expect(told(checks)).toContain(`${name} is public, and the one of`);
+  files.set("/download/v0.3.0/AgentDesign-macos-x64.dmg", bytesOf("another"));
+  files.delete("/download/v0.3.0/AgentDesign-macos-arm64.dmg");
+  const { failed: wrong } = await verify("0.3.0", 1);
+  expect(wrong).toHaveLength(2);
+  expect(told(wrong)).toContain("gh release upload v0.3.0 AgentDesign-macos-arm64.dmg");
+});
+
+test("what repairs a release is where its own run left it", async () => {
+  for (const version of ["0.2.0", "0.3.0"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one server of releases
+    await publish(version);
+    files.delete(`/download/v${version}/SHA256SUMS`);
+  }
+  expect(told((await verify("0.2.0", 1)).failed)).toContain("from its artifact `release`.");
+  expect(told((await verify("0.3.0", 1)).failed)).toContain("`sums` has SHA256SUMS");
 });
 
 test("a file that is missing is asked for so many times, and what needs it is no pass", async () => {

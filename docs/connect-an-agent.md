@@ -54,7 +54,15 @@ claude mcp add agentdesign -- bun run --cwd /path/to/agentdesign mcp
 }
 ```
 
-Add `--url http://127.0.0.1:<port>/mcp` after `mcp` for another port. For a server elsewhere, `--headers <file>` gives
+With the [app installed on a Mac](on-your-computer.md#install-the-app-on-a-mac), there is no clone: the bridge is in the app, and needs
+[Node](https://nodejs.org) 24 or later, which the app does not install. **Agents → Connect an agent**, with "stdio bridge", has the whole
+command to copy. For Claude Code:
+
+```sh
+claude mcp add agentdesign -- node /Applications/AgentDesign.app/Contents/Resources/app/mcp.mjs --url http://127.0.0.1:7431/mcp
+```
+
+From a clone, add `--url http://127.0.0.1:<port>/mcp` after `mcp` for another port. For a server elsewhere, `--headers <file>` gives
 [the agent's token](#the-token-of-a-remote-project).
 
 The bridge can start before the app, and never starts it: until the app is open, it lists no tools and every call answers that agentdesign is

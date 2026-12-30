@@ -1,4 +1,5 @@
 import { generate, parse, tokenize, tokenTypes, type CssNode } from "./css-tree.js";
+import { trimOf } from "./trim.ts";
 
 /** Why a piece of CSS was not kept. */
 export type CssDiagnosticReason =
@@ -98,22 +99,28 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
   // without a trace: cut it off and report it, so nothing it swallows disappears silently.
   const comment = unclosedCommentStart(text);
   const readable = comment === null ? text : text.slice(0, comment);
-  // css-tree ends the list early after some unreadable chunks (`& a;`, `@media(`): read on from there.
+  // css-tree ends the list early after some unreadable chunks (`& a;`): read on from there.
+  const { source, endOf } = readings(readable);
+  let isCut = false;
   for (
     let start = skipCssSpace(readable, 0);
     start < readable.length;
     start = skipCssSpace(readable, start)
   ) {
-    const rest = start === 0 ? readable : readable.slice(start);
-    const ast = parseList(rest);
+    const end = endOf(start);
+    // css-tree skips a byte order mark at the start of what it is given: one after a cut is read.
+    const lead = isCut && isByteOrderMark(readable, start) ? " " : "";
+    const from = start - lead.length;
+    const rest = lead + readable.slice(start, end);
+    const ast = parseList(lead + source.slice(start, end));
     const list = ast.type === "DeclarationList" ? ast : null;
     for (const node of list?.children ?? []) {
       if (node.type === "Declaration") {
         const written = cssTrim(sourceOf(node, rest));
         const at = {
-          start: start + (node.loc?.start.offset ?? 0),
-          end: start + (node.loc?.end.offset ?? 0),
-          valueStart: start + (node.value.loc?.start.offset ?? 0),
+          start: from + (node.loc?.start.offset ?? 0),
+          end: from + (node.loc?.end.offset ?? 0),
+          valueStart: from + (node.value.loc?.start.offset ?? 0),
         };
         readDeclaration(
           node.property,
@@ -128,11 +135,12 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
       }
     }
     const consumed = list?.loc?.end.offset ?? 0;
-    if (consumed <= 0) {
+    if (consumed <= lead.length) {
       reportUnreadable(rest, result);
       break;
     }
-    start += consumed;
+    start = from + consumed;
+    isCut = start === end;
   }
   if (comment !== null) {
     const swallowed = text.slice(comment);
@@ -141,6 +149,88 @@ export function readDeclarationList(text: string, result: DeclarationSink): void
     );
   }
 }
+
+/** How many chunks of a declaration list css-tree is given at once: more than a style often has. */
+const CHUNKS_AT_ONCE = 16;
+
+/**
+ * How css-tree is given a declaration list, as it reads all it is given again after some chunks
+ * (`& a;`), and for each error: from an offset of `source`, asked in order, to a few chunks further.
+ * `source` is `text`, less what the blocks of rules hold in a long one: they are quoted, never read.
+ */
+function readings(text: string): { source: string; endOf: (start: number) => number } {
+  let count = 0;
+  for (const _ of text.matchAll(/[;}]/g)) if (++count > CHUNKS_AT_ONCE) break;
+  if (count <= CHUNKS_AT_ONCE) return { source: text, endOf: () => text.length };
+  // Skipped, as css-tree does: what follows it may start a rule.
+  const first = skipCssSpace(text, 0);
+  const { ends, rules } = chunksOf(text, isByteOrderMark(text, first) ? first + 1 : first);
+  let source = "";
+  for (const { open, end } of rules) {
+    source += text.slice(source.length, open + 1);
+    source += " ".repeat(Math.max(0, end - 1 - source.length));
+  }
+  source += text.slice(source.length);
+  let next = 0;
+  const endOf = (start: number) => {
+    while (next < ends.length && (ends[next] as number) <= start) next++;
+    return ends[next + CHUNKS_AT_ONCE - 1] ?? text.length;
+  };
+  return { source, endOf };
+}
+
+/** A block of a declaration list, from its `{` to after its `}`, or to the end when left open. */
+type Block = { open: number; end: number };
+
+/**
+ * Where each chunk of a declaration list ends, as css-tree reads it: after its `;`, or after the
+ * block of a rule (`& a { … }`) or an at-rule, given in `rules`. The first one is from `start`.
+ */
+function chunksOf(text: string, start: number): { ends: number[]; rules: Block[] } {
+  const semicolons: number[] = [];
+  const blocks: Block[] = [];
+  /** Where an at-rule may start: a lone `@` is none. */
+  const names = new Set<number>();
+  const closers: number[] = [];
+  tokenize(text, (type, open, end) => {
+    if (closers.length === 0) {
+      if (type === tokenTypes.Semicolon) semicolons.push(end);
+      if (type === tokenTypes.AtKeyword) names.add(open);
+      // Left open, it holds the rest.
+      if (type === tokenTypes.LeftCurlyBracket) blocks.push({ open, end: text.length });
+    }
+    const closer = CLOSERS.get(type);
+    if (closer !== undefined) closers.push(closer);
+    else if (type === closers.at(-1)) {
+      closers.pop();
+      const block = blocks.at(-1);
+      if (closers.length === 0 && type === tokenTypes.RightCurlyBracket && block) block.end = end;
+    }
+  });
+  const ends: number[] = [];
+  const rules: Block[] = [];
+  let semicolon = 0;
+  let block = 0;
+  for (let at = skipCssBlank(text, start); at < text.length; at = skipCssBlank(text, at)) {
+    while ((semicolons[semicolon] ?? Infinity) <= at) semicolon++;
+    while ((blocks[block]?.open ?? Infinity) < at) block++;
+    const line = semicolons[semicolon] ?? text.length;
+    const next = blocks[block];
+    // What comes before the block of a rule may hold a `;`, not what comes before an at-rule's.
+    const holds = next !== undefined && (text[at] === "&" || (names.has(at) && next.open < line));
+    if (holds) rules.push(next);
+    at = holds ? next.end : line;
+    ends.push(at);
+  }
+  return { ends, rules };
+}
+
+const CLOSERS: ReadonlyMap<number, number> = new Map([
+  [tokenTypes.Function, tokenTypes.RightParenthesis],
+  [tokenTypes.LeftParenthesis, tokenTypes.RightParenthesis],
+  [tokenTypes.LeftSquareBracket, tokenTypes.RightSquareBracket],
+  [tokenTypes.LeftCurlyBracket, tokenTypes.RightCurlyBracket],
+]);
 
 const HAS_OPENER = /[([{]/;
 const HAS_CLOSER = /[)\]}]/;
@@ -158,6 +248,8 @@ function parseList(source: string): CssNode {
   return parse(source, {
     context: "declarationList",
     parseValue: false,
+    // Quoted, never read: each error in one costs the whole of the text.
+    parseAtrulePrelude: false,
     positions: true,
     // Errors are read from the `Raw` nodes left in the tree, which carry the offending text.
     onParseError: () => {},
@@ -351,9 +443,23 @@ function skipCssSpace(text: string, index: number): number {
   return i;
 }
 
+/** As css-tree sees one, in either byte order. */
+const isByteOrderMark = (text: string, index: number) =>
+  text[index] === "\uFEFF" || text[index] === "\uFFFE";
+
+/** The first offset from `index` that is neither whitespace nor in a comment. */
+function skipCssBlank(text: string, index: number): number {
+  let i = skipCssSpace(text, index);
+  while (text.startsWith("/*", i)) {
+    const end = text.indexOf("*/", i + 2);
+    i = end === -1 ? text.length : skipCssSpace(text, end + 2);
+  }
+  return i;
+}
+
 /** CSS whitespace only: `trim` would also strip characters such as U+00A0, which CSS reads as text. */
 export function cssTrim(text: string): string {
-  return text.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
+  return trimOf(text, CSS_WHITESPACE);
 }
 
 function sourceOf(node: CssNode, text: string): string {
@@ -454,13 +560,18 @@ export function generateValue(ast: CssNode): string {
 
 /** Splits on `separator` outside parentheses, each part trimmed. */
 export function splitTop(text: string, separator: RegExp): string[] {
-  const parts = [""];
+  const parts: string[] = [];
   let depth = 0;
-  for (const character of text) {
-    if (character === "(") depth++;
-    if (character === ")") depth--;
-    if (depth === 0 && separator.test(character)) parts.push("");
-    else parts[parts.length - 1] += character;
+  let from = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if (code === 0x28) depth++;
+    else if (code === 0x29) depth--;
+    else if (depth === 0 && separator.test(text[i] as string)) {
+      parts.push(text.slice(from, i));
+      from = i + 1;
+    }
   }
+  parts.push(text.slice(from));
   return parts.map((part) => part.trim()).filter((part) => part !== "");
 }

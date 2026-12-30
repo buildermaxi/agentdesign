@@ -32,7 +32,10 @@
       "project": ["{src,tests}/**/*.ts"],
     },
     "packages/desktop": {
-      "entry": ["src/{main,preload}.ts", "tests/{*.test,driven-server,*/main,fixture/smoke}.ts"],
+      "entry": [
+        "src/{main,preload}.ts",
+        "tests/{*.test,driven-server,installed-app,*/main,fixture/smoke}.ts",
+      ],
       "project": ["{src,tests}/**/*.ts"],
     },
     "packages/ui": {

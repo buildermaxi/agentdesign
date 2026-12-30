@@ -8,11 +8,39 @@ import {
   validateDeclaration,
 } from "../src/index.ts";
 import { CSS_EXAMPLES, EXAMPLE_TOKENS } from "../src/testing.ts";
-import { cpuMs } from "./helpers.ts";
+import { cpuMs, growthRatio } from "./helpers.ts";
 
 const TOKENS = EXAMPLE_TOKENS as Tokens;
 
+const mixed = (depth: number) =>
+  `${"color-mix(in srgb, ".repeat(depth)}red${", blue)".repeat(depth)}`;
+/** More mixes in one another than a style may have. */
+const readMixes = (depth: number) => void colorKey(mixed(depth));
+
+/** A channel of `size` digits, with a unit no color takes. */
+const readDigits = (size: number) =>
+  expect(colorKey(`rgb(${"1".repeat(size)}x 1 1)`)).toBeUndefined();
+
 describe("colorKey", () => {
+  test("a long number is read in linear time", () => {
+    expect(growthRatio(readDigits, 2000, 16_000)).toBeLessThan(24);
+  }, 60_000);
+
+  test("mixes nested in one another are read in linear time", () => {
+    expect(validateDeclaration("color", mixed(150)).ok).toBe(true);
+    expect(colorKey(mixed(150))).toBe("#0000ff");
+    expect(growthRatio(readMixes, 400, 3200)).toBeLessThan(24);
+  }, 60_000);
+
+  test("a number is written as CSS writes one", () => {
+    for (const text of ["rgb(1.5 1 1)", "rgb(+1.5 1e0 1)", "rgb(1 .5 1)", "rgb(1. 1 1)"]) {
+      expect([text, colorKey(text)]).not.toEqual([text, undefined]);
+    }
+    for (const text of ["rgb(. 1 1)", "rgb(1.2.3 1 1)", "rgb(1e 1 1)"]) {
+      expect([text, colorKey(text)]).toEqual([text, undefined]);
+    }
+  });
+
   test.each([
     ["#6b655d", ["#6B655D", "rgb(107, 101, 93)", "rgb(107 101 93)", "hsl(34.3, 7%, 39.2%)"]],
     ["#cccccc", ["#ccc", "#CCCF", "rgb(204, 204, 204)", "rgb(80% 80% 80%)"]],
