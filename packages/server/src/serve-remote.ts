@@ -7,6 +7,7 @@ import {
   NOT_RUN,
   pathOf,
   refuseUpgrade,
+  remoteNotes,
   type VerifiedCaller,
 } from "@opendesign/mcp";
 import {
@@ -426,7 +427,7 @@ export async function serveRemote(
       caller,
       place: { kind: "project", id: projectId, name },
       onCall: project.onCall,
-      notes: notesFor(caller, `${address}${projectPath(projectId)}/images`),
+      notes: remoteNotes(caller, `${address}${projectPath(projectId)}/images`),
     });
   });
 
@@ -898,17 +899,4 @@ async function readMessage(req: IncomingMessage): Promise<unknown> {
 function give(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { "content-type": "application/json" });
   res.end(JSON.stringify(body));
-}
-
-/** What an agent of elsewhere is told at the connection. */
-function notesFor({ id, writes }: VerifiedCaller, images: string): string {
-  return [
-    `This server is not on your machine. You are \`${id}\` here, whatever your client calls itself: ${writes ? "your changes, claims and checkpoints are under that name" : "that is the name people see"}.`,
-    "Its designs are named `opendesign://…`: the `path` list_files gives, for `path` and `file` in every call. It takes no path, and reads no file.",
-    ...(writes
-      ? [
-          `To use an image of your machine, send its bytes, then use the \`src\` answered: \`curl --data-binary @image.png -H "Content-Type: application/octet-stream" -H "Authorization: Bearer <the token of this connection>" ${images}\`.`,
-        ]
-      : []),
-  ].join("\n");
 }

@@ -54,7 +54,7 @@ export {
 export { IMPORT_REWRITES, type ImportRewrite, rewriteHtml } from "./guide-import.ts";
 export type { CallAbout, CallObserver, CallOutcome, CallSubject, CallWatcher } from "./calls.ts";
 export { type Connection, connectionOf, FULL_CONNECTION, type Place } from "./connection.ts";
-export { SERVER_INSTRUCTIONS, serverInstructions } from "./instructions.ts";
+export { remoteNotes, SERVER_INSTRUCTIONS, serverInstructions } from "./instructions.ts";
 export { PROMPTS } from "./prompts.ts";
 export {
   createTransactions,
