@@ -12,7 +12,7 @@ import { AGENT, editorOn } from "./renderer.ts";
 
 type E = ReturnType<typeof editorOn>;
 
-/** What the Agents panel shows, for the tests where it takes the thread's place. */
+/** The document as it is now. */
 function doc(e: E): Document {
   return (e.ask({ kind: "read" }) as { document: Document }).document;
 }
