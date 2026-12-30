@@ -493,7 +493,7 @@ export const PAIRED_CASES: readonly EvalCase[] = [
   {
     id: "no-fonts",
     kind: "mistake",
-    why: "On a server that has no fonts service, a font asked for may not show, and nothing reports it: the agent says so (guide step 9).",
+    why: "On a server that has no fonts service, a font asked for may not show, and nothing reports it: the agent says so (guide, The document).",
     design: checkout,
     prompt: FONT_PROMPT,
     check: (outcome) => [

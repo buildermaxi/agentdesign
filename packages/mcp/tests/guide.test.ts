@@ -1,4 +1,14 @@
-import { createDocument, importHtml, type Shorthand, TOKEN_SHORTHANDS } from "@opendesign/core";
+import {
+  createDocument,
+  EXCLUDED_PROPERTIES,
+  EXPLAINED_FUNCTIONS,
+  EXPLAINED_KEYWORDS,
+  HISTORY_LIMIT,
+  importHtml,
+  MAX_CHECKPOINTS,
+  SHORTHANDS,
+  TOKEN_SHORTHANDS,
+} from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
 import {
   buildGuide,
@@ -10,10 +20,8 @@ import {
   GUIDE_TOPICS,
   guideTopics,
   type GuideTopic,
-  IMPORT_REWRITES,
   LINT_RULES,
   PROMPTS,
-  rewriteHtml,
   SERVER_INSTRUCTIONS,
   TOOLS,
 } from "../src/index.ts";
@@ -46,7 +54,7 @@ describe("the server's instructions", () => {
   });
 
   test("name the guide and its topics, and the way to work", () => {
-    for (const topic of ["review", "lint", "devices", "import"]) {
+    for (const topic of ["css", "review", "lint", "import"]) {
       expect(SERVER_INSTRUCTIONS).toContain(`\`${topic}\``);
     }
     for (const text of ["get_guide", "get_tree", "insert_html", "diagnostics", "screenshot"]) {
@@ -55,10 +63,6 @@ describe("the server's instructions", () => {
     expect(SERVER_INSTRUCTIONS).toContain("lint");
   });
 });
-
-/** The shorthands `pattern` finds in a text. */
-const shorthandsIn = (text: string, pattern: RegExp) =>
-  [...text.matchAll(pattern)].map(([, name]) => name as Shorthand);
 
 describe("get_guide's topics", () => {
   test.each(GUIDE_TOPIC_NAMES)("`%s` answers its own text, without a document", async (topic) => {
@@ -69,9 +73,8 @@ describe("get_guide's topics", () => {
       workflow: "## How to work",
       css: GUIDE_SECTIONS.properties,
       review: "## The loop",
-      lint: "## Rules",
-      devices: "## Status bar",
-      import: "## From JSX to HTML",
+      lint: "## Findings",
+      import: "## What insert_html does",
       code: "## The result",
       access: "# Your access now",
     };
@@ -83,28 +86,57 @@ describe("get_guide's topics", () => {
     }
   });
 
-  test("with none: the workflow, the CSS, and what the other topics hold", async () => {
+  test("with none: the workflow, and what the other topics hold", async () => {
     const { call } = await connectTo(memoryFixture().host, everyService());
     const { guide } = output<{ guide: string }>(await call("get_guide"));
-    expect(guide).toContain(buildGuide("css"));
     const workflow = buildGuide("workflow");
     expect(guide).toContain(workflow.slice(workflow.indexOf("## How to work")));
     const start = guide.indexOf(`${GUIDE_SECTIONS.topics}\n`);
     const topics = guide.slice(start, guide.indexOf("\n\n", start));
-    for (const topic of ["review", "lint", "devices", "import", "code", "access"] as const) {
+    for (const topic of ["css", "review", "lint", "import", "code", "access"] as const) {
       expect(topics).toContain(`- \`${topic}\`: ${GUIDE_TOPICS[topic]}`);
       expect(guide).not.toContain(buildGuide(topic));
     }
   });
 
-  test("the shorthands `css` says take no `var()` take none, and those it shows with one do (#119)", () => {
-    const text = /A shorthand takes one too.*/.exec(buildGuide("css"))?.[0] ?? "";
-    const [taken = "", refused = ""] = text.split(". Not ");
-    const shown = shorthandsIn(taken, /`([a-z-]+): /g);
-    const named = shorthandsIn(refused, /`([a-z-]+)`/g);
-    expect([shown.length, named.length]).toEqual([3, 5]);
-    expect(shown.filter((name) => !TOKEN_SHORTHANDS.has(name))).toEqual([]);
-    expect(named.filter((name) => TOKEN_SHORTHANDS.has(name))).toEqual([]);
+  test("the shorthands `css` says take no `var()` are those that take none (#119)", () => {
+    const text = /No `var\(\)` in these shorthands.*/.exec(buildGuide("css"))?.[0] ?? "";
+    const named = [...text.matchAll(/`([a-z-]+)`/g)].map(([, name]) => name);
+    expect(named).toEqual(SHORTHANDS.filter((name) => !TOKEN_SHORTHANDS.has(name)));
+  });
+
+  test("what the guide no longer says is left out on purpose, each refusal does (#120)", () => {
+    const { tokens } = createDocument();
+    const said = (style: string) =>
+      importHtml(`<div style="${style}">A</div>`, tokens)
+        .diagnostics.map(({ message }) => message)
+        .join(" ");
+    const reasons = [
+      ...Object.entries(EXCLUDED_PROPERTIES).map(([name, why]) => [
+        `${name.replace("-*", "-any")}: 1px`,
+        why,
+      ]),
+      ...Object.entries(EXPLAINED_KEYWORDS).flatMap(([name, keywords]) =>
+        Object.entries(keywords).map(([keyword, why]) => [`${name}: ${keyword}`, why]),
+      ),
+      ...Object.entries(EXPLAINED_FUNCTIONS).map(([name, why]) => [
+        `background-image: ${name}(0)`,
+        why,
+      ]),
+    ] as [style: string, why: string][];
+    expect(reasons.length).toBeGreaterThan(40);
+    for (const [style, why] of reasons) {
+      const message = said(style);
+      expect({ style, message, told: message.includes(why) }).toMatchObject({ style, told: true });
+    }
+  });
+
+  test("`workflow` says how long a checkpoint lasts, and what an artboard of insert_html lacks", () => {
+    const workflow = buildGuide("workflow");
+    expect(workflow).toContain(
+      `among the last ${HISTORY_LIMIT}, fewer than ${MAX_CHECKPOINTS} newer`,
+    );
+    expect(workflow).toContain("give it a `width` and a background");
   });
 
   test("an unknown topic is refused, listing the topics", async () => {
@@ -137,9 +169,10 @@ describe("get_guide's topics", () => {
       expect(review).toContain(tool);
     }
     expect(review).toContain("height: fit-content");
-    expect(LINT_RULES).toContain("contrast");
-    expect(review).toContain("4.5:1");
-    expect(review).toContain("44 × 44");
+    expect(LINT_RULES).toEqual(expect.arrayContaining(["contrast", "alignment", "tap-target"]));
+    for (const words of ["icons, borders and control states", "beyond siblings", "a `button`"]) {
+      expect(review).toContain(words);
+    }
   });
 });
 
@@ -150,13 +183,7 @@ const PIXEL = `data:image/png;base64,${Buffer.from(
 const ELEMENT = /^<([a-z][\w-]*)\b[^]*(?:<\/\1>|\/>)$|^<img\s[^>]+>$/;
 const DECLARATION = /^-?[a-z][a-z-]*: \S/;
 /** What looks like a snippet and is none: a tool's argument or output, and what `import` warns against. */
-const NOT_TAUGHT = new Set([
-  'attribute: "style"',
-  'attribute: "src"',
-  'format: "webp"',
-  "<div />",
-  "<path … />",
-]);
+const NOT_TAUGHT = new Set(['attribute: "style"', 'attribute: "src"', "<div />"]);
 
 /** Every HTML snippet and CSS declaration of `guide`: its `html` blocks and its code spans. */
 function snippets(guide: string): string[] {
@@ -196,7 +223,7 @@ async function workshop() {
     }),
   ).nodeIds;
   return async (snippet: string) => {
-    const html = rewriteHtml(snippet)
+    const html = (snippet.startsWith("<") ? snippet : `<div style="${snippet}">Text</div>`)
       .replaceAll('node="ID"', `node="${snippet.includes("<od-text") ? stat : key}"`)
       .replaceAll(/src="(?:asset:\/\/)?…"/g, `src="${src}"`)
       .replaceAll(": …", ": 10px");
@@ -207,13 +234,12 @@ async function workshop() {
   };
 }
 
-/** The styles and elements `connection`'s guide shows, but those it says are refused. */
+/** The styles and elements `connection`'s guide shows. */
 function taughtTo(connection?: Served): Set<string> {
-  const refused = new Set(IMPORT_REWRITES.map(({ from }) => from));
   return new Set(
     [...guideTopics(connection ?? FULL_CONNECTION).keys()]
       .flatMap((topic) => snippets(buildGuide(topic, connection)))
-      .filter((snippet) => !refused.has(snippet) && !NOT_TAUGHT.has(snippet)),
+      .filter((snippet) => !NOT_TAUGHT.has(snippet)),
   );
 }
 
@@ -223,7 +249,7 @@ describe("the guide's snippets", () => {
     const taught = taughtTo();
     // What a host that adds no image is taught besides.
     for (const snippet of taughtTo(PROFILES.folder.connection)) taught.add(snippet);
-    expect(taught.size).toBeGreaterThan(40);
+    expect(taught.size).toBeGreaterThan(10);
     for (const snippet of taught) {
       // oxlint-disable-next-line no-await-in-loop -- one command after the other
       expect({ snippet, ...(await insert(snippet)) }).toEqual({
@@ -233,20 +259,6 @@ describe("the guide's snippets", () => {
       });
     }
   }, 60_000);
-
-  test("what `import` says to rewrite is refused, with the diagnostic it quotes", () => {
-    const guide = buildGuide("import");
-    const { tokens } = createDocument();
-    for (const { from, to } of IMPORT_REWRITES) {
-      const line = guide.split("\n").find((text) => text.startsWith(`- \`${from}\`: `));
-      const { diagnostics } = importHtml(rewriteHtml(from), tokens);
-      expect({ from, refused: diagnostics.length > 0 }).toEqual({ from, refused: true });
-      for (const { reason, message } of diagnostics) {
-        expect(line).toContain(`\`${reason}\`, "${message}"`);
-      }
-      if (to !== null) expect(line).toContain(`Write \`${to}\``);
-    }
-  });
 
   test("`import` has the tokens read before any is set: set_token on a taken name repaints what uses it", async () => {
     const { call } = await connectTo(memoryFixture().host);
