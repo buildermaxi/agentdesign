@@ -56,13 +56,13 @@ beforeAll(async () => {
  * reading alone, so it has its own. Raise one only in a PR that says what the new text is worth.
  */
 const WRITER: ContextTotals = {
-  instructions: 2_700,
+  instructions: 3_300,
   tools: 55_600,
   defaultGuide: 34_500,
   largestTopic: 19_800,
 };
 const READER: ContextTotals = {
-  instructions: 1_550,
+  instructions: 1_850,
   tools: 20_500,
   defaultGuide: 6_500,
   largestTopic: 6_500,
@@ -78,8 +78,9 @@ function changed(name: ProfileName, change: (context: ServedContext) => void): C
   change(copy[name]);
   return sizesOfAll(copy);
 }
+/** Against what is served now, so that a text not accepted yet fails the first test alone. */
 const changesOf = (name: ProfileName, change: (context: ServedContext) => void) =>
-  contextChanges(baseline, toBaseline(changed(name, change)));
+  contextChanges(toBaseline(measured), toBaseline(changed(name, change)));
 
 test("what each client is given is what was accepted, thing by thing", () => {
   // Each line is a change: accept them with the command above, and say in the PR what they are worth.
@@ -93,14 +94,16 @@ test.each(NAMES)("`%s` stays under its ceilings", (name) => {
 
 const toolIn = (context: ServedContext, name: string) =>
   context.tools.find((one) => one.name === name)!;
-/** All that has a ceiling, longer than it for `name`. */
-const long = (name: ProfileName) =>
+/** What is served to `name`, each thing with a ceiling grown to `more` bytes past it. */
+const grown = (name: ProfileName, more: number) =>
   changed(name, (context) => {
-    const more = "x".repeat(6_000);
-    context.instructions += more;
-    toolIn(context, "screenshot").description += more;
-    context.guide.default!.text += more;
-    context.guide.access!.text += "x".repeat(20_000);
+    const [ceiling, now] = [ceilingOf(name), totalsOf(measured[name])];
+    const to = (part: keyof ContextTotals) => "x".repeat(ceiling[part] - now[part] + more);
+    context.instructions += to("instructions");
+    toolIn(context, "screenshot").description += to("tools");
+    context.guide.default!.text += to("defaultGuide");
+    const topic = context.guide.workflow!;
+    topic.text += "x".repeat(ceiling.largestTopic - Buffer.byteLength(topic.text) + more);
   });
 
 describe("an increase is caught, by its name", () => {
@@ -156,7 +159,7 @@ describe("an increase is caught, by its name", () => {
   test("in several connections at once, as one line for those that were alike", () => {
     const copy = structuredClone(served);
     for (const name of NAMES) copy[name].guide.code!.text += "!";
-    const lines = contextChanges(baseline, toBaseline(sizesOfAll(copy)));
+    const lines = contextChanges(toBaseline(measured), toBaseline(sizesOfAll(copy)));
     expect(lines).toEqual([
       expect.stringMatching(/^guide\/code: .* \(\+1\) for app, folder, remoteWriter$/),
       expect.stringMatching(/^guide\/code: .* \(\+1\) for remoteReader$/),
@@ -164,8 +167,36 @@ describe("an increase is caught, by its name", () => {
   });
 
   test("past a ceiling, even once the baseline has it", () => {
-    for (const name of NAMES) expect(over(name, totalsOf(long(name)[name]))).toEqual(PARTS);
+    for (const name of NAMES) {
+      expect(over(name, totalsOf(grown(name, 0)[name]))).toEqual([]);
+      expect(over(name, totalsOf(grown(name, 1)[name]))).toEqual(PARTS);
+    }
   });
+});
+
+test("every page of the list is asked for, and counted", async () => {
+  const { client, close } = await connectProfile("remoteReader");
+  try {
+    const all = served.remoteReader.tools;
+    const asked: unknown[] = [];
+    const paged = new Proxy(client, {
+      get(target, key) {
+        if (key !== "request") return Reflect.get(target, key).bind?.(target);
+        return async ({ params }: { params: { cursor?: string } }) => {
+          asked.push(params);
+          return params.cursor === undefined
+            ? { tools: all.slice(0, 5), nextCursor: "5" }
+            : { tools: all.slice(5) };
+        };
+      },
+    });
+    const context = await readContext(paged);
+    expect(asked).toEqual([{}, { cursor: "5" }]);
+    expect(context.pages).toBe(2);
+    expect(context.tools).toEqual(all);
+  } finally {
+    await close();
+  }
 });
 
 test("the total of the tools is that of the list as one JSON array", () => {

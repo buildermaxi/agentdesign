@@ -373,16 +373,17 @@ export async function connectProfile(name: ProfileName) {
     ...(has("files") ? { files } : {}),
     ...(connection.references ? { references: { check: () => undefined } } : {}),
   };
-  const { caller: id, place, writes } = connection;
+  const { caller: id, notes, place, writes } = connection;
   const caller = id === undefined ? undefined : { id, writes, allowed: () => true };
-  expect(connectionOf(services, caller, { place })).toEqual({
+  expect(connectionOf(services, caller, { place, notes })).toEqual({
     ...connection,
     caller: id,
-    notes: undefined,
+    notes,
   });
   const server = createMcpServer(services, {
     ...(caller === undefined ? {} : { caller }),
     ...(place === undefined ? {} : { place }),
+    ...(notes === undefined ? {} : { notes }),
   });
   const [ours, theirs] = InMemoryTransport.createLinkedPair();
   const client = new Client({ name: "test-agent", version: "1.0.0" });

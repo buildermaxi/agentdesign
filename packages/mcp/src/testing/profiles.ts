@@ -1,4 +1,5 @@
 import { type Connection, FULL_CONNECTION } from "../connection.ts";
+import { remoteNotes } from "../instructions.ts";
 import { type ToolNeed, TOOLS } from "../tools.ts";
 
 /**
@@ -22,8 +23,17 @@ const REMOTE = {
   references: true,
   services: without("fonts", "files"),
   place: { kind: "project", id: "0123456789abcdef", name: "Shop" },
-  caller: "ann/laptop",
+  caller: "claude#0123456789ab",
 } as const;
+/** With what its host adds (`serve-remote.ts`), at an address that never changes. */
+const remote = (writes: boolean): Connection => ({
+  ...REMOTE,
+  writes,
+  notes: remoteNotes(
+    { id: REMOTE.caller, writes },
+    `https://design.example.com/projects/${REMOTE.place.id}/images`,
+  ),
+});
 
 export const PROFILES: Readonly<Record<ProfileName, Profile>> = {
   app: {
@@ -44,12 +54,12 @@ export const PROFILES: Readonly<Record<ProfileName, Profile>> = {
   remoteWriter: {
     title: "Remote, write",
     what: "`agentdesign serve --remote`, with the `write` role in the project",
-    connection: { ...REMOTE, writes: true },
+    connection: remote(true),
   },
   remoteReader: {
     title: "Remote, read",
     what: "`agentdesign serve --remote`, with the `read` role in the project",
-    connection: { ...REMOTE, writes: false },
+    connection: remote(false),
   },
 };
 

@@ -1,5 +1,6 @@
 import { CLONE_TAG } from "@opendesign/core";
 import { type Connection, FULL_CONNECTION, missingServices } from "./connection.ts";
+import type { VerifiedCaller } from "./tools.ts";
 
 /**
  * What every agent that may write is told at every connection: what it must know before it reads any
@@ -46,3 +47,23 @@ export function serverInstructions(connection: Connection): string {
 
 /** What a client of the app is told. */
 export const SERVER_INSTRUCTIONS = serverInstructions(FULL_CONNECTION);
+
+/**
+ * What a remote server adds to them for `caller`: who it is there, how designs are named, and where the
+ * images of its machine go (`images`, an address). Here and not with the server, so that what every
+ * agent is given to read is counted in one place (#40).
+ */
+export function remoteNotes(
+  { id, writes }: Pick<VerifiedCaller, "id" | "writes">,
+  images: string,
+): string {
+  return [
+    `This server is not on your machine. You are \`${id}\` here, whatever your client calls itself: ${writes ? "your changes, claims and checkpoints are under that name" : "that is the name people see"}.`,
+    "Its designs are named `opendesign://…`: the `path` list_files gives, for `path` and `file` in every call. It takes no path, and reads no file.",
+    ...(writes
+      ? [
+          `To use an image of your machine, send its bytes, then use the \`src\` answered: \`curl --data-binary @image.png -H "Content-Type: application/octet-stream" -H "Authorization: Bearer <the token of this connection>" ${images}\`.`,
+        ]
+      : []),
+  ].join("\n");
+}

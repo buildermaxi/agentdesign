@@ -26,8 +26,12 @@ export async function readContext(client: Client): Promise<ServedContext> {
   let pages = 0;
   let cursor: string | undefined;
   do {
+    // Not `listTools`, which asks for every page itself and gives them as one.
     // oxlint-disable-next-line no-await-in-loop -- each page says where the next one is
-    const page = await client.listTools(cursor === undefined ? {} : { cursor });
+    const page = await client.request({
+      method: "tools/list",
+      params: cursor === undefined ? {} : { cursor },
+    });
     tools.push(...page.tools);
     pages++;
     cursor = page.nextCursor;

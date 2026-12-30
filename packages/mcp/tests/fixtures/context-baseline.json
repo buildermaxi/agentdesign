@@ -2,7 +2,7 @@
   "profiles": ["app", "folder", "remoteWriter", "remoteReader"],
   "offlineInstructions": 539,
   "bytes": {
-    "instructions": [2087, 2436, 2540, 1421],
+    "instructions": [2087, 2436, 3123, 1702],
     "tools: pages": [1, 1, 1, 1],
     "tools/insert_html": [1829, 1838, 1851, null],
     "tools/insert_html/description": [984, 993, 984, null],
@@ -404,10 +404,10 @@
     "prompts/design-review/text": [3566, 3566, 3566, 2942],
     "prompts/port-a-screen": [156, 156, 156, null],
     "prompts/port-a-screen/text": [11743, 11278, 11773, null],
-    "guide/default": [33498, 32890, 33232, 5826],
-    "guide/default/response": [67912, 66696, 67380, 11865],
-    "guide/workflow": [18830, 18418, 18564, 5330],
-    "guide/workflow/response": [38218, 37394, 37686, 10849],
+    "guide/default": [33498, 32890, 33241, 5826],
+    "guide/default/response": [67912, 66696, 67398, 11865],
+    "guide/workflow": [18830, 18418, 18573, 5330],
+    "guide/workflow/response": [38218, 37394, 37704, 10849],
     "guide/css": [13955, 13759, 13955, null],
     "guide/css/response": [28323, 27931, 28323, null],
     "guide/review": [3146, 3146, 3146, 2571],
@@ -420,7 +420,7 @@
     "guide/import/response": [23150, 22212, 23210, null],
     "guide/code": [2602, 2602, 2602, 2499],
     "guide/code/response": [5340, 5340, 5340, 5134],
-    "guide/access": [3129, 3525, 3636, 2550],
-    "guide/access/response": [6436, 7234, 7470, 5272]
+    "guide/access": [3129, 3525, 4228, 2840],
+    "guide/access/response": [6436, 7234, 8679, 5858]
   }
 }

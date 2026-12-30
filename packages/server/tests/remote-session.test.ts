@@ -2,7 +2,7 @@
 // refused later and why, and how it finds what it may do now. Who may reach what is in
 // `remote.test.ts`; what each connection is told, in `connection.test.ts` of `packages/mcp`.
 
-import { serverInstructions } from "@opendesign/mcp";
+import { remoteNotes, serverInstructions } from "@opendesign/mcp";
 import { type Agent, PROFILES, servedTools } from "@opendesign/mcp/testing";
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs/promises";
@@ -37,12 +37,18 @@ test("a writer and a reader are served what their profiles say", async () => {
     ["read", "remoteReader"],
   ] as const) {
     const { connection } = PROFILES[name];
+    const { token } = remote.token("agent", role, { shop: role });
     // oxlint-disable-next-line no-await-in-loop -- one session after the other
-    const agent = await remote.agent(remote.token("agent", role, { shop: role }).token, shop);
+    const agent = await remote.agent(token, shop);
     // oxlint-disable-next-line no-await-in-loop
     expect(await toolsOf(agent)).toEqual(servedTools(connection));
-    const [opening = ""] = serverInstructions(connection).split("\n");
-    expect(agent.client.getInstructions()).toStartWith(opening);
+    // Whole, but for who and where: what is counted of a profile is what an agent gets.
+    const told = agent.client.getInstructions() ?? "";
+    const caller = /You are `([^`]+)` here/.exec(told)?.[1] ?? "";
+    expect(caller).toStartWith(`${role}#`);
+    const images = `${remote.url}/projects/${shop}/images`;
+    const notes = remoteNotes({ id: caller, writes: connection.writes }, images);
+    expect(told).toBe(serverInstructions({ ...connection, caller, notes }));
     // oxlint-disable-next-line no-await-in-loop
     const guide = await access(agent);
     expect(guide).toContain(agent.client.getInstructions() as string);
