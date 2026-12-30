@@ -35,10 +35,10 @@ const RTT_MS = 150;
 const STEP_MS = 5;
 const AGENT: Author = { kind: "agent", id: "claude" };
 
-const opened: Window[] = [];
-afterEach(async () => {
-  // oxlint-disable-next-line no-await-in-loop -- one page per test, two at most
-  for (const window of opened.splice(0)) await window.happyDOM.abort();
+const started: Renderer[] = [];
+afterEach(() => {
+  // Ends the text being edited: ProseMirror looks at its page 20 ms after a focus, and it closes now.
+  for (const renderer of started.splice(0)) renderer.leave();
   // ProseMirror reads `window` and `document` as globals: they are the test's page, for the test.
   Reflect.deleteProperty(globalThis, "window");
   Reflect.deleteProperty(globalThis, "document");
@@ -165,7 +165,6 @@ function hands(window: Window, container: HTMLElement) {
 async function remote() {
   const { window, container } = page();
   window.happyDOM.setURL(`http://127.0.0.1:7431/#${encodeURIComponent(PATH)}`);
-  opened.push(window);
   const start = sample();
   const clock = manualTimers();
   let time = 0;
@@ -189,6 +188,7 @@ async function remote() {
     suffix: "view01",
     editor: { ...geometry(() => view.document), timers },
   });
+  started.push(view.renderer);
   const pass = (ms: number) => {
     for (let passed = 0; passed < ms; passed += STEP_MS) {
       time += STEP_MS;
@@ -280,8 +280,7 @@ const canvasOf = (container: Element) =>
   }));
 /** A canvas that never showed anything else than `doc`. */
 function drawn(doc: Document): HTMLElement {
-  const { window, container } = page();
-  opened.push(window);
+  const { container } = page();
   createScene(container, doc);
   return container;
 }
@@ -384,7 +383,6 @@ describe("nothing waits for the network", () => {
 /** The same design with nothing between the hand and the document: what every other view must equal. */
 function local() {
   const { window, container } = page();
-  opened.push(window);
   const start = sample();
   const clock = manualTimers();
   const host = localHost(() => renderer, { now: () => 0, timers: clock.timers, suffix: "view011" });
@@ -396,6 +394,7 @@ function local() {
     editor: { ...geometry(() => doc), timers: clock.timers },
     bridge: { send: () => {}, onMessage: () => {} },
   });
+  started.push(renderer);
   const parsed = openDocument(start.text);
   if (!parsed.ok) throw new Error(parsed.message);
   doc = parsed.document;

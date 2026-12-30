@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { page, sceneOn, settle } from "./helpers.ts";
 import { editorOn } from "./renderer.ts";
 
@@ -11,20 +11,20 @@ const KINDS = {
   "an editor": () => editorOn().window,
 };
 
-for (const [kind, open] of Object.entries(KINDS)) {
+describe.each(Object.entries(KINDS))("%s leaves the memory once its test ended", (_kind, open) => {
   const pages: WeakRef<object>[] = [];
 
-  test(`${kind} is there for its test`, async () => {
+  test("and is opened", async () => {
     for (let i = 0; i < PAGES; i++) pages.push(new WeakRef(open()));
     await settle();
     expect(pages).toHaveLength(PAGES);
   });
 
-  test(`${kind} leaves the memory once its test ended`, async () => {
+  afterAll(async () => {
     await settle();
     Bun.gc(true);
     const left = pages.filter((one) => one.deref() !== undefined).length;
     // The collector may take a value still on the stack for a page in use: one or two, never most of them.
     expect(left).toBeLessThan(PAGES / 2);
   });
-}
+});

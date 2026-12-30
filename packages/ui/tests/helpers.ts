@@ -39,7 +39,8 @@ async function closePages(): Promise<void> {
 /**
  * A fresh happy-dom page, closed once its test ended: happy-dom keeps each page that is not, with all
  * that it shows, for as long as the process lives (#130). Its elements are typed as the DOM's: the scene
- * only uses the DOM API.
+ * only uses the DOM API. Not for a test that runs with others at once (`--concurrent`): Bun refuses it the
+ * end of its own.
  */
 export function page(): { window: Window; container: HTMLElement } {
   const window = new Window();

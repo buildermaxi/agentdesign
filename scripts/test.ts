@@ -164,5 +164,6 @@ if (import.meta.main) {
     console.error(`\nbun test did not run ${notRun.length} test files:`);
     for (const file of notRun) console.error(`  ${file}`);
   }
-  process.exit(exitCode);
+  // Not `process.exit`: a slow reader has not taken all that was printed yet.
+  process.exitCode = exitCode;
 }

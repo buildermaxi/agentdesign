@@ -129,4 +129,22 @@ describe("a <group>", () => {
     expect(exitCode).not.toBe(0);
     expect(killed).toEqual([]);
   }, 60_000);
+
+  test("loses nothing of what it prints when its reader is slow", async () => {
+    const alone = await mkdtemp(join(tmpdir(), "opendesign-run-"));
+    await Bun.write(join(alone, "scripts/test.ts"), Bun.file(join(import.meta.dir, "test.ts")));
+    await Bun.write(
+      join(alone, "says.test.ts"),
+      `import { test } from "bun:test";
+test("says much", () => { console.error("line\\n".repeat(200_000) + "the last"); throw 1; });`,
+    );
+    // `sh` between the two: a pipe of `Bun.spawn` is read at once, however late one asks for what it has.
+    const slow = `{ "$0" scripts/test.ts 2>&1 >/dev/null; echo "exit $?"; } | { sleep 1; cat; }`;
+    const child = Bun.spawn(["sh", "-c", slow, process.execPath], { cwd: alone });
+    const said = await new Response(child.stdout).text();
+    await rm(alone, { recursive: true });
+    expect(said.split("\n").filter((line) => line === "line")).toHaveLength(200_000);
+    expect(said).toContain("1 fail");
+    expect(said).toEndWith("exit 1\n");
+  }, 60_000);
 });
