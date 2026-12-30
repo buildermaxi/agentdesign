@@ -259,9 +259,54 @@ describe("what is told", () => {
     expect(a.say()).toBeNull();
     a.lag(false);
     a.rename(CLAUDE, a.pay, "Pay 2");
+    await settle();
     expect(a.say()).toBe("claude changed 2 boards.");
-    // Each change came with its author: there is nothing to ask.
-    expect(a.asked).toBe(0);
+  });
+
+  test("what was done before they were back and comes after, and not what is done after", async () => {
+    const a = away();
+    a.hide();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    // The server has made two more: a board, and an answer to a comment.
+    a.answer(async () => a.list({ revision: 13 }));
+    await a.back();
+    expect(a.say()).toBeNull();
+    a.rename(CLAUDE, a.pay, "Pay 2");
+    expect(a.say()).toBeNull();
+    a.reply(CLAUDE, a.comments[0], "Which blue?");
+    expect(a.say()).toBe("claude changed 2 boards and replied to 1 comment.");
+    a.rename(CLAUDE, a.done, "Seen");
+    expect(a.steps()).not.toContain(`board ${a.done}`);
+    expect(a.asked).toBe(1);
+
+    // The answer comes after what was done once they were back.
+    const b = away();
+    b.hide();
+    b.rename(CLAUDE, b.cart, "Cart 2");
+    const answer = Promise.withResolvers<WorkAnswer>();
+    b.answer(() => answer.promise);
+    const then = b.list();
+    await b.back();
+    b.rename(CLAUDE, b.pay, "Seen");
+    b.reply(CLAUDE, b.comments[0], "Seen");
+    b.resolve(CLAUDE, b.comments[1]);
+    expect(b.say()).toBeNull();
+    answer.resolve(then);
+    await settle();
+    expect(b.say()).toBe("claude changed 1 board.");
+  });
+
+  test.each([
+    ["has no list", null],
+    ["fails to give it", undefined],
+  ])("what comes until the server answers, if it %s", async (_, answer) => {
+    const a = away();
+    a.answer(async () => answer);
+    a.hide();
+    const back = a.back();
+    a.rename(CLAUDE, a.cart, "Cart 2");
+    await back;
+    expect(a.say()).toBe("claude changed 1 board.");
   });
 
   test("an answer to a comment, which may be a question, and one resolved with it is told once", async () => {
@@ -347,6 +392,16 @@ describe("a history that is not whole", () => {
     a.reopen();
     await a.back();
     expect(a.say()).toContain("Its history is incomplete");
+  });
+
+  test("what the server knows of its new opening is there to be seen", async () => {
+    const a = away();
+    a.cut();
+    a.reopen((doc) => void (doc.nodes[a.cart]!.name = "Other"), "e2");
+    a.request("claude", a.cart, { revision: 1 });
+    await a.back();
+    expect(a.say()).toContain("Its history is incomplete");
+    expect(a.steps()).toEqual([`board ${a.cart}`]);
   });
 
   test("a file read again in front of the person is nothing they missed", async () => {

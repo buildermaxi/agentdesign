@@ -1119,6 +1119,7 @@ describe("what agents did in a design behind another tab", () => {
     v.agent("card", "setNodeProps", { nodeIds: [v.designs.card!.board], name: "Checkout" });
     expect(v.query(".od-away-card")).toBeNull();
     await v.click(tabOf("card"));
+    await settle();
     const card = () => v.query(".od-away-card")?.textContent;
     const press = async (words: string) => {
       const buttons = [...v.container.querySelectorAll<HTMLElement>(".od-away-card button")];

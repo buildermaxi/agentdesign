@@ -29,10 +29,11 @@ import type { ViewState } from "./editor.ts";
  * shows nothing to them, whatever comes meanwhile. It is kept by the page, with the drafts: a page
  * loaded again has seen nothing yet, and tells nothing.
  *
- * What was done is what agents changed meanwhile that differs from what the person last saw. Each change
- * comes with its author. After too many to be kept one by one, the text is read again: who made them is then
- * what the server tells the Agents panel (`AgentWork`). What neither knows is said to be missing, with
- * no count.
+ * What was done is what agents changed meanwhile that differs from what the person last saw. "Meanwhile" ends
+ * at the last change the server had made when they came back, which it is asked for: the last ones may still
+ * be on their way, and what comes after those, the person sees as it comes. Each change comes with its
+ * author. After too many to be kept one by one, the text is read again: who made them is then what the
+ * server tells the Agents panel (`AgentWork`). What neither knows is said to be missing, with no count.
  */
 export type Away = {
   readonly work: ReadonlySignal<AwayWork | null>;
@@ -112,9 +113,15 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
   let changedBy = new Map<string, Set<string>>();
   /** Who resolved each comment, `null` for a person. */
   let resolvedBy = new Map<CommentId, string | null>();
-  /** Changes came all at once, with no author. `lost`: of an opening nobody can tell of any more. */
+  /** Agents' replies that came once they were back. */
+  let seenReplies = new Set<string>();
+  /** Changes came all at once, with no author. `lost`: some of an opening nobody can tell of any more. */
   let skipped = false;
   let lost = false;
+  /** What came since they are back, until it is known whether it was made before. */
+  let late: SyncChange[] = [];
+  /** What the server told, while `until`, the last change it had made by then, is still to come. */
+  let told: { list: AgentWork | null; until: number } | null = null;
   /** Each question asked, so that an answer to a former one is ignored. */
   let asking = 0;
   let timer: unknown = null;
@@ -128,10 +135,14 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
     asking++;
     if (timer !== null) timers.clearTimeout(timer);
     timer = null;
+    told = null;
   }
 
   function leave(): void {
     stopAsking();
+    // Whether they saw it is not known: better told twice than never.
+    for (const change of late) record(change);
+    late = [];
     // Said once: the card that is still there when they are back is not news.
     said.value = "";
     // Gone again before it was told: it is still to be, from the first leaving.
@@ -140,6 +151,7 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
     onlyReread = isReread();
     changedBy = new Map();
     resolvedBy = new Map();
+    seenReplies = new Set();
     skipped = lost = false;
   }
 
@@ -149,11 +161,55 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
       left = null;
       return;
     }
-    // What comes from now on, they see as it comes: it is not in what they missed.
+    ask(WORK_TRIES);
+  }
+
+  /** Tells it once the design holds all that was done before they were back. */
+  function conclude(): void {
+    if (told === null || left === null || last === null || last.revision < told.until) return;
+    const { list, until } = told;
+    told = null;
+    for (const change of late) {
+      if (change.revision <= until) record(change);
+      else watched(change);
+    }
+    late = [];
+    // Nothing at all came: a large design is not gone through for it.
+    if (!skipped && isSameOpening(left.scope, last.scope) && left.revision === last.revision) {
+      left = null;
+      return;
+    }
     const missed = differences(left.document, last.document);
     const found = { missed, steps: ownSteps(missed), whole: !lost };
-    if (skipped && !missed.isEmpty) ask(found, WORK_TRIES);
-    else tell(found);
+    tell(skipped && !missed.isEmpty ? withWork(found, list) : found);
+  }
+
+  /** A change they missed. */
+  function record({ author, patches }: SyncChange): void {
+    if (author.kind === "agent") {
+      for (const id of nodesIn(patches)) {
+        const by = changedBy.get(id) ?? new Set();
+        // Again, it is the last one.
+        by.delete(author.id);
+        changedBy.delete(id);
+        changedBy.set(id, by.add(author.id));
+      }
+    }
+    for (const { id, changes } of summarizeChanges(patches).comments) {
+      if (changes.includes("resolved")) {
+        resolvedBy.set(id, author.kind === "agent" ? author.id : null);
+      } else if (changes.includes("reopened")) resolvedBy.delete(id);
+    }
+  }
+
+  /** A change they saw as it came: what it did to a comment is no news. */
+  function watched({ patches }: SyncChange): void {
+    for (const { id, changes } of summarizeChanges(patches).comments) {
+      if (changes.includes("resolved")) resolvedBy.set(id, null);
+    }
+    for (const { path } of patches) {
+      if (path[0] === "comments" && path[2] === "replies") seenReplies.add(String(path[3]));
+    }
   }
 
   type Found = { missed: Differences; steps: AwayStep[]; whole: boolean };
@@ -174,17 +230,24 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
     return steps;
   }
 
-  function ask(found: Found, tries: number): void {
+  /** Asks the server how far it had come, and what it knows of the changes that came all at once. */
+  function ask(tries: number): void {
     const own = ++asking;
     let isOver = false;
-    const answered = (told: WorkAnswer) => {
+    const answered = (answer: WorkAnswer) => {
       if (isOver || own !== asking) return;
       isOver = true;
       stopAsking();
-      if (told !== undefined || tries === 1) return tell(withWork(found, told ?? null));
+      // With no answer, only changes that came all at once are worth asking again for.
+      if (answer !== undefined || tries === 1 || !skipped) {
+        const list = answer ?? null;
+        // Not told: all that came until now may have been made before.
+        told = { list, until: ownWork(list)?.revision ?? last!.revision };
+        return conclude();
+      }
       timer = timers.setTimeout(() => {
         timer = null;
-        ask(found, tries - 1);
+        ask(tries - 1);
       }, WORK_AGAIN_MS);
     };
     // A link may hold and give nothing.
@@ -192,13 +255,19 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
     read().then(answered, () => answered(undefined));
   }
 
-  /** With what the server tells of the changes that came all at once. */
-  function withWork({ missed, steps, whole }: Found, told: AgentWork | null): Found {
-    const { scope, revision } = left!;
+  /** What `list` has of the opening the page follows. */
+  function ownWork(list: AgentWork | null): AgentWork[number] | undefined {
     const now = last!.scope;
-    const own = told?.find(
+    return list?.find(
       ({ document, generation }) => document === now.document && generation === now.generation,
     );
+  }
+
+  /** With what the server tells of the changes that came all at once. */
+  function withWork({ missed, steps, whole }: Found, list: AgentWork | null): Found {
+    const { scope, revision } = left!;
+    const now = last!.scope;
+    const own = ownWork(list);
     const requests = own?.requests ?? [];
     const since = isSameOpening(scope, now) ? revision : 0;
     // Of one partly undone, only the total is told: the board says whether something of it is left.
@@ -209,8 +278,8 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
       ({ board, undone }) => undone > 0 && !standing.some((one) => one.board === board),
     );
     const isListed =
-      told !== null &&
-      (own !== undefined || told.length < MAX_WORK_DOCUMENTS) &&
+      list !== null &&
+      (own !== undefined || list.length < MAX_WORK_DOCUMENTS) &&
       // Past the limit, the first ones were forgotten: some may have been of these.
       !(requests.length === MAX_WORK_REQUESTS && requests.at(-1)!.revision > since);
     return {
@@ -226,7 +295,7 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
   function tell({ missed, steps, whole }: Found): void {
     const was = left!.document;
     left = null;
-    const comments = commentSteps(was, last!.document, resolvedBy);
+    const comments = commentSteps(was, last!.document, resolvedBy, seenReplies);
     const fresh = merged([...steps, ...comments.steps]);
     const before = work.peek();
     const isWhole = whole && comments.whole;
@@ -271,32 +340,24 @@ export function createAway({ client, inFront, read, timers }: AwayOptions): Away
       if (now) comeBack();
       else leave();
     },
-    changed({ revision, author, patches }) {
-      if (last !== null) last.revision = revision;
-      // In front of them, or once they are back and only the server is still to answer.
-      if (left === null || looking) return;
-      if (author.kind === "agent") {
-        for (const id of nodesIn(patches)) {
-          const by = changedBy.get(id) ?? new Set();
-          // Again, it is the last one.
-          by.delete(author.id);
-          changedBy.delete(id);
-          changedBy.set(id, by.add(author.id));
-        }
-      }
-      for (const { id, changes } of summarizeChanges(patches).comments) {
-        if (changes.includes("resolved")) {
-          resolvedBy.set(id, author.kind === "agent" ? author.id : null);
-        } else if (changes.includes("reopened")) resolvedBy.delete(id);
-      }
+    changed(change) {
+      if (last !== null) last.revision = change.revision;
+      // In front of them.
+      if (left === null) return;
+      if (looking) late.push(change);
+      else record(change);
+      conclude();
     },
     reset() {
       const { document, scope, revision } = client();
       if (document === null || scope === null) return;
       if (left !== null) {
-        if (last !== null && isSameOpening(last.scope, scope)) skipped = true;
-        // Of another opening, what is known is whether the design is as it was.
-        else lost ||= !differences(left.document, document).isEmpty;
+        const isAnother = last === null || !isSameOpening(last.scope, scope);
+        // Of the former opening, what is known is whether the design is as it was.
+        const isLost = isAnother && !differences(left.document, document).isEmpty;
+        lost ||= isLost;
+        // Some may be of the new one, which its server tells.
+        skipped ||= isLost || !isAnother;
       }
       last = { document, scope, revision };
     },
@@ -399,6 +460,7 @@ function commentSteps(
   was: Document,
   now: Document,
   resolvedBy: ReadonlyMap<CommentId, string | null>,
+  seenReplies: ReadonlySet<string>,
 ): { steps: AwayStep[]; whole: boolean } {
   const steps: AwayStep[] = [];
   let whole = true;
@@ -411,7 +473,8 @@ function commentSteps(
       else if (by !== null) steps.push({ ...step, did: "resolved", agents: [by] });
     }
     for (const [reply, { author }] of Object.entries(replies)) {
-      if (author.kind !== "agent" || Object.hasOwn(before?.replies ?? {}, reply)) continue;
+      if (author.kind !== "agent" || seenReplies.has(reply)) continue;
+      if (Object.hasOwn(before?.replies ?? {}, reply)) continue;
       steps.push({ ...step, did: "replied", agents: [author.id] });
     }
   }
