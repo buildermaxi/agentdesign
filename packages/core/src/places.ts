@@ -2,8 +2,8 @@ import { CODE_LENGTH, type InvitationView, readCode, readInvitationView } from "
 import { exactKeys, isFields, readList } from "./message-fields.ts";
 
 /**
- * Where a window works: this machine, or one project of a server elsewhere. The app keeps the
- * servers of the person, and shows each with what was last found there.
+ * Where designs are: this machine, or one project of a server elsewhere. A window has tabs of several at
+ * once (#108). The app keeps the servers of the person, and shows each with what was last found there.
  */
 export type RemotePlace = {
   /** `https://design.example.com`. */
@@ -37,7 +37,7 @@ export type ServerEntry = {
 };
 
 /**
- * What a window needs to work on a server elsewhere, in the order it is looked at: the first that
+ * What an app needs to work on a server elsewhere, in the order it is looked at: the first that
  * fails is what is said, as nothing past it is known. The access of the person and their project come
  * after, and are asked for (`SignInAsked`); then each design, which its own view follows.
  * `network`: nothing answers. `edge`: another sign-in page is in front of the server.
@@ -48,14 +48,10 @@ export type AwayStep = "network" | "edge" | "server";
 export type PlaceAway = { step: AwayStep; since: string; message: string };
 
 export type PlacesReport = {
-  /** Where the window is; `null`: on this machine. */
+  /** The place whose designs Home lists; `null`: this machine. */
   here: (RemotePlace & { name: string | null }) | null;
-  /** Why the server the window is on cannot be used now; `null` while it can. */
+  /** Why the server of that place cannot be used now; `null` while it can. */
   away: PlaceAway | null;
-  /** The window's own server ends with it: the agents connected to this machine stop. */
-  ends: boolean;
-  /** The window is going to another place. */
-  leaving: boolean;
   /**
    * What lets the person in is kept for the next start: the system has a safe place for it. `null`:
    * it was not asked yet, as there is nothing to keep.
@@ -134,16 +130,15 @@ function readServerEntry(value: unknown): ServerEntry | undefined {
 }
 
 export function readPlacesReport(value: unknown): PlacesReport | undefined {
-  const keys = ["here", "away", "ends", "leaving", "keeps", "servers"];
+  const keys = ["here", "away", "keeps", "servers"];
   if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
-  const { ends, leaving, keeps } = value;
+  const { keeps } = value;
   const here = value.here === null ? null : readHere(value.here);
   const away = value.away === null ? null : readAway(value.away);
   const servers = readList(value.servers, MAX_SERVERS, readServerEntry);
   if (here === undefined || away === undefined || servers === undefined) return undefined;
-  if (typeof ends !== "boolean" || typeof leaving !== "boolean") return undefined;
   if (keeps !== null && typeof keeps !== "boolean") return undefined;
-  return { here, away, ends, leaving, keeps, servers };
+  return { here, away, keeps, servers };
 }
 
 function readHere(value: unknown): PlacesReport["here"] | undefined {

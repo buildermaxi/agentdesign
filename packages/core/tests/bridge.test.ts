@@ -73,8 +73,6 @@ const INVITATION = {
 const PLACES = {
   here: { origin: SERVER, project: "5a0b", name: "Shop" },
   away: null,
-  ends: false,
-  leaving: false,
   keeps: true,
   servers: [
     {
@@ -84,6 +82,15 @@ const PLACES = {
       busy: false,
     },
   ],
+};
+
+/** What is asked of the person for one place. */
+const ASKED = {
+  id: 2,
+  origin: "https://design.example.com",
+  place: "design.example.com",
+  message: null,
+  busy: false,
 };
 
 describe("parseMainMessage", () => {
@@ -215,7 +222,9 @@ describe("parseMainMessage", () => {
     { type: "document", path: "/a", extra: 1 },
     { type: "sign-in" },
     { type: "sign-in", ask: {} },
-    { type: "sign-in", ask: { place: "design.example.com", message: 1, busy: false } },
+    { type: "sign-in", ask: { ...ASKED, message: 1 } },
+    { type: "sign-in", ask: { ...ASKED, id: 0 } },
+    { type: "sign-in", ask: { ...ASKED, origin: "file:///a" } },
     { type: "account" },
     { type: "account", account: { name: "Ann", project: "Shop" } },
     { type: "settings" },
@@ -392,8 +401,8 @@ describe("parseRendererMessage", () => {
     { type: "projects-rename", path: "/a/b.opendesign", name: "c" },
     { type: "projects-trash", paths: ["/a/b.opendesign", "/a/c.opendesign"] },
     { type: "projects-forget", paths: [] },
-    { type: "sign-in", token: "od_person_abc" },
-    { type: "sign-out" },
+    { type: "sign-in", id: 2, token: "od_person_abc" },
+    { type: "sign-out", origin: "https://design.example.com" },
     { type: "place-open", place: null },
     { type: "place-open", place: { origin: SERVER, project: "5a0b" } },
     { type: "place-open", place: { origin: "http://localhost:8080", project: "5a0b" } },
@@ -418,10 +427,14 @@ describe("parseRendererMessage", () => {
     { type: "load", generation: 1, fileName: "a", text: "" },
     { type: "ready", extra: 1 },
     { type: "sign-in" },
-    { type: "sign-in", token: 1 },
-    { type: "sign-in", token: "x".repeat(MAX_TOKEN_LENGTH + 1) },
-    { type: "sign-in", token: "x", place: "https://a.example" },
-    { type: "sign-out", token: "x" },
+    { type: "sign-in", id: 2, token: 1 },
+    { type: "sign-in", id: 2, token: "x".repeat(MAX_TOKEN_LENGTH + 1) },
+    // Which place it is for is never guessed.
+    { type: "sign-in", token: "x" },
+    { type: "sign-in", id: "2", token: "x" },
+    { type: "sign-in", id: 2, token: "x", place: "https://a.example" },
+    { type: "sign-out" },
+    { type: "sign-out", origin: "design.example.com" },
     { type: "place-open" },
     { type: "place-open", place: { origin: SERVER } },
     { type: "place-open", place: { origin: SERVER, project: "../mcp" } },
@@ -549,7 +562,8 @@ function holes(length: number): unknown[] {
 
 test.each([
   { type: "sign-in", ask: null },
-  { type: "sign-in", ask: { place: "design.example.com", message: null, busy: true } },
+  { type: "status-gone", message: null },
+  { type: "sign-in", ask: { ...ASKED, busy: true } },
   { type: "account", account: { name: "Ann", project: "Shop", writes: false } },
   { type: "account", account: null },
   { type: "places", report: PLACES },

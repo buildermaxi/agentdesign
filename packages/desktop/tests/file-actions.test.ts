@@ -2,21 +2,27 @@ import type { ExportRequest } from "@opendesign/core";
 import type { ActionFailure, HostAction } from "@opendesign/server";
 import { describe, expect, test } from "bun:test";
 import { createFileActions, type RunAction } from "../src/file-actions.ts";
-import type { Tab } from "../src/tabs.ts";
+import type { Tab, TabPlace } from "../src/tabs.ts";
 
 const failed = (message: string): ActionFailure => ({ ok: false, reason: "failed", message });
 
 /** One tab, on `/d/a.opendesign`; each answer of `answers` is given once, else the action works. */
 function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
-  const tab: Tab = {
+  const asked: [string, unknown][] = [];
+  const act = (async (action, input) => {
+    asked.push([action, input]);
+    return answers[action]?.shift() ?? { ok: true, path: "/d/a.opendesign", missing: [] };
+  }) as RunAction;
+  const place = { requests: { act } } as TabPlace & { requests: { act: RunAction } };
+  const tab: Tab<unknown, typeof place> = {
     id: 1,
+    place,
     document: "doc",
     path: "/d/a.opendesign",
     unsaved: false,
     agents: [],
     page: null,
   };
-  const asked: [string, unknown][] = [];
   const opened: string[] = [];
   const suggestions: string[] = [];
   let status: string | null = null;
@@ -36,15 +42,14 @@ function harness(answers: Partial<Record<HostAction, unknown[]>> = {}) {
         active: tab,
         list: () => [tab],
         settled: async () => person.lost,
-        open: async (path) => {
+      },
+      local: {
+        act,
+        async open(path) {
           opened.push(path);
           return true;
         },
       },
-      act: (async (action, input) => {
-        asked.push([action, input]);
-        return answers[action]?.shift() ?? { ok: true, path: "/d/a.opendesign", missing: [] };
-      }) as RunAction,
       choosePath: async (suggested, title) => {
         suggestions.push(`${title}: ${suggested}`);
         return person.picked;

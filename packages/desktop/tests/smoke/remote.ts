@@ -7,7 +7,7 @@ import { commentsInOrder, openDocument } from "@opendesign/core";
 import { connectAgent } from "@opendesign/mcp/testing";
 import { app, Menu, powerMonitor, BrowserWindow, type WebContents } from "electron";
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { AppOptions } from "../../src/app.ts";
@@ -25,7 +25,7 @@ import {
 import { firstReadElsewhere } from "./agents.ts";
 import { click, enter, key } from "./input.ts";
 import { output } from "./mcp.ts";
-import { type Shop, startOnAdded, startOnLast, switchPlaces } from "./places.ts";
+import { placesTogether, type Shop, startOnAdded, startOnLast } from "./places.ts";
 import { NEXT_FRAMES, NODE_RECTS, SCENE_IMAGES, SNAPSHOT, STATUS } from "./scripts.ts";
 
 /** What the first run leaves for the second. */
@@ -129,9 +129,9 @@ export function prepareRemote(place: RemotePlace): string {
   return project;
 }
 
-const agentOf = (place: RemotePlace, project: string) =>
-  connectAgent(`${place.origin}/projects/${project}/mcp`, "claude", {
-    authorization: `Bearer ${tokenOf(place, "claude").token}`,
+const agentOf = (place: RemotePlace, project: string, name = "claude") =>
+  connectAgent(`${place.origin}/projects/${project}/mcp`, name, {
+    authorization: `Bearer ${tokenOf(place, name).token}`,
   });
 
 /** A page of Chromium on the server, with a cookie jar that outlives the window. */
@@ -242,25 +242,26 @@ async function renamePage(page: WebContents, name: string): Promise<void> {
   await key(page, "Return");
 }
 
-/** No server and no design of this machine: what the window would have made, had it gone there. */
-async function nothingHere(running: RunningApp, own: string): Promise<void> {
-  let started = true;
-  try {
-    void running.process;
-  } catch {
-    started = false;
-  }
-  assert(!started, "the window started a server of its own");
+/**
+ * No design of this machine, and no image: what the window would have made, had something gone astray. Its
+ * server is there, on a library that stays empty.
+ */
+async function nothingHere(own: string): Promise<void> {
   const made = existsSync(own) ? await readdir(own, { recursive: true }) : [];
   assertEqual(
-    made.filter((name) => /\.opendesign$|projects\.json$|^assets/.test(name)),
+    made.filter((name) =>
+      /\.opendesign$|projects\.json$|^assets\/(?!(index|usage)\.json$)/.test(name),
+    ),
     [],
     "what was written on this machine",
   );
 }
 
 async function designOf(folder: string) {
-  const opened = openDocument(await readFile(join(shopOf(folder), "card.opendesign"), "utf8"));
+  return designAt(join(shopOf(folder), "card.opendesign"));
+}
+async function designAt(file: string) {
+  const opened = openDocument(await readFile(file, "utf8"));
   assert(opened.ok, "the design on the server does not open", opened);
   return opened.document;
 }
@@ -320,7 +321,7 @@ export async function leaveRemote(
       false,
       "a local file",
     );
-    await nothingHere(running, own);
+    await nothingHere(own);
   });
 
   await check("an agent's first read is one made after the copy, and the person says whose", () =>
@@ -378,7 +379,7 @@ export async function leaveRemote(
       const images = (await page.executeJavaScript(SCENE_IMAGES)) as { loaded: boolean }[];
       return images.length === 1 && images[0]?.loaded === true ? true : undefined;
     });
-    await nothingHere(running, own);
+    await nothingHere(own);
   });
 
   await check("both closed, an agent goes on in the design, and sees it", async () => {
@@ -433,7 +434,7 @@ export async function returnToRemote(
     "a server that does not answer is waited for, and nothing goes elsewhere",
     async () => {
       await away();
-      await nothingHere(running, own);
+      await nothingHere(own);
     },
   );
 
@@ -503,7 +504,7 @@ export async function returnToRemote(
       assertEqual(await server?.stop(), 0, "how the server ended");
       await away();
       assertEqual(await running.openPath(path.replace("card", "other")), false, "another design");
-      await nothingHere(running, own);
+      await nothingHere(own);
       assertEqual(await designOf(folder), before, "the design");
       await renamePage(running.page, "Typed while it was away");
       server = await startRemote(place);
@@ -536,11 +537,23 @@ export async function returnToRemote(
       );
       await renamePage(running.page, "Signed in again");
       await savedPage(folder, "Signed in again");
-      await nothingHere(running, own);
+      await nothingHere(own);
     },
   );
 
-  await switchPlaces(running, shopFor(place, { project, path }), own);
+  await placesTogether(
+    running,
+    {
+      ...shopFor(place, { project, path }),
+      async stop() {
+        assertEqual(await server?.stop(), 0, "how the server ended");
+      },
+      async start() {
+        server = await startRemote(place);
+      },
+    },
+    own,
+  );
   assertEqual(await server?.stop(), 0, "how the server ended");
 }
 
@@ -549,11 +562,35 @@ function shopFor(place: RemotePlace, { project, path }: Pick<Left, "project" | "
     origin: place.origin,
     project,
     path,
+    file: join(shopOf(place.folder), "card.opendesign"),
     rename: renamePage,
     saved: (name) => savedPage(place.folder, name),
+    pages: async (file) =>
+      Object.values(
+        (await designAt(file ?? join(shopOf(place.folder), "card.opendesign"))).pages,
+      ).map(({ name }) => name),
+    addBank() {
+      const folder = join(place.folder, "bank");
+      mkdirSync(folder, { recursive: true });
+      // A copied file keeps the ID of its document.
+      copyFileSync(join(shopOf(place.folder), "card.opendesign"), join(folder, "card.opendesign"));
+      const said = access(place, "project", "add", "Bank", folder);
+      const bank = /\(([0-9a-f]{16})\)/.exec(said)?.[1];
+      assert(bank !== undefined, "no project was added", said);
+      access(place, "grant", "Ann", "Bank", "write");
+      access(place, "agent", "add", "codex");
+      access(place, "grant", "codex", "Bank", "write");
+      return { project: bank, file: join(folder, "card.opendesign") };
+    },
+    agent: (name, id) => agentOf(place, id, name),
+    signIn: (page) => signIn(page, hostOf(place), invite(place)),
     invite: () => invite(place),
     endAccess() {
-      const devices = [...access(place, "list").matchAll(/device ([0-9a-f]{16}), the app/g)];
+      // One that ended already is not ended again.
+      const lines = access(place, "list")
+        .split("\n")
+        .filter((line) => !line.includes("revoked on"));
+      const devices = [...lines.join("\n").matchAll(/device ([0-9a-f]{16}), the app/g)];
       assert(devices.length > 0, "the app is no device of Ann's");
       for (const [, device = ""] of devices) access(place, "revoke", device);
     },

@@ -14,8 +14,11 @@ import {
   startApp as start,
 } from "../src/app.ts";
 import { TO_MAIN, TO_RENDERER } from "../src/channels.ts";
-import type { Tab } from "../src/tabs.ts";
+import type { Place } from "../src/places.ts";
+import type { PlaceTabs, Tab } from "../src/tabs.ts";
 import type { Inside, InsideAnswer, InsideRequest } from "./driven-server.ts";
+
+type OpenTab = Tab<DocumentPage, Place>;
 
 /** The document of a tab, on both sides. */
 export type Controller = {
@@ -35,16 +38,20 @@ export type Controller = {
     requestReached(request: OutstandingRequest): Promise<void>;
   };
 };
-export type DrivenTab = Tab<DocumentPage> & { controller: Controller };
+export type DrivenTab = OpenTab & { controller: Controller };
 
 export type RunningApp = Omit<StartedApp, "tabs"> & {
-  tabs: Omit<StartedApp["tabs"], "list" | "active" | "open"> & {
-    list(): readonly DrivenTab[];
-    readonly active: DrivenTab | null;
-    at(path: string): DrivenTab | undefined;
-    /** Opens it, and waits until its page shows it. */
-    open(path: string): Promise<boolean>;
-  };
+  /** Those of every place; what is asked of a server is asked of this machine's. */
+  tabs: Omit<StartedApp["tabs"], "list" | "active" | "of"> &
+    Omit<PlaceTabs, "open" | "inUse"> & {
+      list(): readonly DrivenTab[];
+      readonly active: DrivenTab | null;
+      at(path: string): DrivenTab | undefined;
+      /** Opens a file of this machine, and waits until its page shows it. */
+      open(path: string): Promise<boolean>;
+    };
+  /** Opens a file of this machine, or by its reference, a design of the project Home lists. */
+  openPath(path: string): Promise<boolean>;
   /** The document in front: `path` is `null` on Home, where nothing else may be asked. */
   readonly controller: Controller;
   /** Where the agents reach the app. */
@@ -53,7 +60,7 @@ export type RunningApp = Omit<StartedApp, "tabs"> & {
   /** The server's process, another once it was started again. */
   readonly process: UtilityProcess;
   /** Waits until the page of the tab shows what the server has, and the server what the page has. */
-  agree(tab?: Tab<DocumentPage>): Promise<void>;
+  agree(tab?: OpenTab): Promise<void>;
 };
 
 /** What went through the main process between a page and the server. */
@@ -97,6 +104,9 @@ function watchPages(): void {
     contents.send = (channel, ...args: unknown[]) => {
       send(channel, ...args);
       const [message] = args as [{ type?: unknown; text?: unknown }];
+      if (channel === TO_RENDERER && message?.type === "link-closed") {
+        Object.assign(trafficOf(contents), { live: false, unanswered: new Set() });
+      }
       if (channel !== TO_RENDERER || message?.type !== "link-text") return;
       const seen = trafficOf(contents);
       const said = JSON.parse(String(message.text)) as {
@@ -151,7 +161,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if ("error" in given) asker?.reject(new Error(given.error));
         else asker?.resolve(given.value);
       });
-      // The window went to a server elsewhere, or starts another: nothing is asked of one that ended.
+      // The window starts another: nothing is asked of one that ended.
       child.once("exit", () => {
         if (server === child) server = null;
       });
@@ -173,7 +183,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         }),
   });
 
-  async function agree(tab: Tab<DocumentPage> | null = running.tabs.active): Promise<void> {
+  async function agree(tab: OpenTab | null = running.tabs.active): Promise<void> {
     if (tab === null) return;
     const { contents } = tab.page;
     const seen = trafficOf(contents);
@@ -187,15 +197,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     await answered(contents);
     await until("the server's answers", () => went() || seen.unanswered.size === 0);
     // A server that was joined is another program: only what it says is known of it.
-    if (server === null) return;
+    if (server === null || tab.place.link.remote) return;
     const revision = await inside.revision(tab.path);
     await until(`change ${revision} to reach its page`, () => went() || seen.revision >= revision);
     await answered(contents);
     if (went()) await agree(tab);
   }
 
-  function controllerOf(tab: Tab<DocumentPage> | null): Controller {
-    const there = (): Tab<DocumentPage> => {
+  function controllerOf(tab: OpenTab | null): Controller {
+    const there = (): OpenTab => {
       if (tab === null) throw new Error("Home shows: no document is in front.");
       return tab;
     };
@@ -244,8 +254,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     };
   }
 
-  const driven = new WeakMap<Tab<DocumentPage>, DrivenTab>();
-  const drivenTab = (tab: Tab<DocumentPage>): DrivenTab => {
+  const driven = new WeakMap<OpenTab, DrivenTab>();
+  const drivenTab = (tab: OpenTab): DrivenTab => {
     const known = driven.get(tab);
     if (known !== undefined) return known;
     // What the tab says of itself changes: read through it.
@@ -256,17 +266,21 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     return made;
   };
   const { tabs } = running;
+  const local = running.places.local.tabs;
   const front = () => (tabs.active === null ? null : drivenTab(tabs.active));
 
   return {
     window: running.window,
+    places: running.places,
     get link() {
       return running.link;
     },
     renderer: running.renderer,
     exportBundle: running.exportBundle,
     async openPath(path) {
-      if (!(await running.openPath(path))) return false;
+      const isElsewhere = path.startsWith("opendesign://");
+      const { home } = running.places;
+      if (!(await (isElsewhere ? home.tabs.open(path) : running.openPath(path)))) return false;
       await agree();
       return true;
     },
@@ -278,10 +292,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       return server;
     },
     tabs: {
-      create: tabs.create,
-      agentOpened: tabs.agentOpened,
-      closed: tabs.closed,
-      reopen: tabs.reopen,
+      create: local.create,
+      agentOpened: local.agentOpened,
+      closed: local.closed,
+      reopen: local.reopen,
       close: tabs.close,
       activate: tabs.activate,
       activateAt: tabs.activateAt,
@@ -290,8 +304,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       prepareToQuit: tabs.prepareToQuit,
       leaveAll: tabs.leaveAll,
       settled: tabs.settled,
-      settle: tabs.settle,
-      resume: tabs.resume,
+      settle: local.settle,
+      resume: local.resume,
       list: () => tabs.list().map(drivenTab),
       get active() {
         return front();
@@ -301,7 +315,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return tab === undefined ? undefined : drivenTab(tab);
       },
       async open(path) {
-        if (!(await tabs.open(path))) return false;
+        if (!(await local.open(path))) return false;
         await agree();
         return true;
       },

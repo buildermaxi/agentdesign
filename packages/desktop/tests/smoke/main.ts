@@ -35,14 +35,12 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { COPY_MCP_URL_ITEM } from "../../src/app.ts";
-import {
-  CONTENT_SECURITY_POLICY,
-  DOCUMENT_URL,
-  RENDERER_ORIGIN,
-} from "../../src/renderer-protocol.ts";
+import { CONTENT_SECURITY_POLICY } from "../../src/renderer-protocol.ts";
 import { type RunningApp, startApp } from "../driver.ts";
 import { runEntry } from "../entry.ts";
 import {
+  DOCUMENT_URL,
+  LOCAL_ORIGIN,
   actualSize,
   AGENT,
   assert,
@@ -537,7 +535,7 @@ async function run(): Promise<void> {
       const { webRequest } = contents.session;
       webRequest.onBeforeRequest((details, callback) => {
         const file = new URL(details.url).pathname.split("/").at(-1);
-        if (!details.url.startsWith(`${RENDERER_ORIGIN}/`) || file === hash) {
+        if (!details.url.startsWith(`${LOCAL_ORIGIN}/`) || file === hash) {
           requests.push(details.url);
         }
         callback({});
@@ -573,7 +571,7 @@ async function run(): Promise<void> {
         // URL), which answers 404 for an image it does not hold: no network request.
         const made = [...new Set(requests)];
         assert(
-          made.length === 1 && made[0]?.startsWith(`${RENDERER_ORIGIN}/sync/`) === true,
+          made.length === 1 && made[0]?.startsWith(`${LOCAL_ORIGIN}/sync/`) === true,
           "requests made",
           made,
         );

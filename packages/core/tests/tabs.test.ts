@@ -16,10 +16,18 @@ const TAB: TabEntry = {
   id: 1,
   name: "Poster",
   path: "/a/Poster.opendesign",
+  source: null,
   unsaved: false,
   agents: [],
 };
-const REPORT = { tabs: [TAB, { ...TAB, id: 2 }], active: 2, windowButtons: true };
+/** One of the same name in a project of a server. */
+const SHOP = { origin: "https://design.example.com", project: "5a0b", name: "Shop" };
+const REPORT = {
+  tabs: [TAB, { ...TAB, id: 2, source: SHOP }],
+  active: 2,
+  makes: { source: SHOP },
+  windowButtons: true,
+};
 const tabs = (report: unknown) => parseMainMessage({ type: "tabs", report });
 
 describe("the tabs the main process tells the bar", () => {
@@ -28,7 +36,7 @@ describe("the tabs the main process tells the bar", () => {
     expect<unknown>(parsed).toEqual({ ok: true, value: { type: "tabs", report: REPORT } });
     if (parsed.ok && parsed.value.type === "tabs") expect(parsed.value.report).not.toBe(REPORT);
     expect(tabs({ ...REPORT, active: null }).ok).toBe(true);
-    expect(tabs({ tabs: [], active: null, windowButtons: false }).ok).toBe(true);
+    expect(tabs({ tabs: [], active: null, makes: null, windowButtons: false }).ok).toBe(true);
     const many = Array.from({ length: MAX_TABS }, (_, i) => ({ ...TAB, id: i + 1 }));
     expect(tabs({ ...REPORT, tabs: many }).ok).toBe(true);
     expect(tabs({ ...REPORT, tabs: [...many, { ...TAB, id: 1000 }] }).ok).toBe(false);
@@ -39,6 +47,9 @@ describe("the tabs the main process tells the bar", () => {
     { report: [] },
     { report: { ...REPORT, extra: 1 } },
     { report: { tabs: REPORT.tabs, active: 2 } },
+    { report: { ...REPORT, makes: undefined } },
+    { report: { ...REPORT, makes: {} } },
+    { report: { ...REPORT, makes: { source: { ...SHOP, origin: "file:///a" } } } },
     { report: { ...REPORT, windowButtons: 1 } },
     // The tab shown is one of the list, and an ID names one tab.
     { report: { ...REPORT, active: 3 } },
@@ -55,6 +66,10 @@ describe("the tabs the main process tells the bar", () => {
     { path: null },
     { path: "a".repeat(MAX_LIBRARY_PATH_LENGTH + 1) },
     { unsaved: "no" },
+    { source: undefined },
+    { source: "Shop" },
+    { source: { ...SHOP, name: 1 } },
+    { source: { ...SHOP, project: "../7c1d" } },
     { agents: "claude" },
     { agents: [1] },
     { agents: Array.from({ length: MAX_TAB_AGENTS + 1 }, () => "a") },
@@ -85,7 +100,7 @@ describe("the tabs the main process tells the bar", () => {
     { type: "tab-name", id: null },
     { type: "tab-name", id: 1, name: "a" },
     { type: "status-gone" },
-    { type: "status-gone", message: null },
+    { type: "status-gone", message: 1 },
   ])("rejects %j", (message) => {
     expect(parseMainMessage(message).ok).toBe(false);
   });

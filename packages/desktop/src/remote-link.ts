@@ -17,7 +17,7 @@ import {
 import type { Reached, ServerLink } from "./server-link.ts";
 
 /**
- * The project of a server elsewhere that a window works in. It is this one or none: a
+ * One project of a server elsewhere that a window has designs of. It is this one or none: a
  * server that does not answer, or no longer lets the person in, is waited for, and nothing asked
  * meanwhile goes anywhere else, least of all to a server of this machine.
  */
@@ -27,11 +27,14 @@ export type RemoteLinkOptions = {
   tokens: TokenStore;
   /** Signs in with a one-time code: what it gives is then in `tokens`. */
   enter(code: string): Promise<CodeAnswer>;
-  /** Asks the person to sign in, `null` once it is no longer asked. */
+  /**
+   * Asks the person to sign in, `null` once the server let in the one whose designs are open: whatever it
+   * does meanwhile, or does not answer, is said in the question, which hides them.
+   */
   ask(asked: { message: string | null; busy: boolean } | null): void;
   /** Who is signed in, once known. */
   onAccount(signedIn: { account: Account; project: string; writes: boolean }): void;
-  /** The server cannot be used, and why, or it can again (`null`). */
+  /** The server cannot be used, and why, or it can again (`null`). Never while it asks. */
   onAway(away: PlaceAway | null): void;
   onReached(reached: Reached, again: boolean): void;
   onChanged(list: HostList): void;
@@ -94,7 +97,7 @@ async function look(server: RemoteClient): Promise<Found> {
 export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   const { address, tokens, retryMs = RETRY_MS } = options;
   let token: string | null = null;
-  /** Whose window it is, once one signed in: what it holds is theirs. */
+  /** Whose designs are open from here, once one signed in: what their pages hold is theirs. */
   let person: string | null = null;
   let now: Reached | null = null;
   const first = Promise.withResolvers<Reached | null>();
@@ -117,6 +120,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   let client = connect();
 
   function say(step: AwayStep, message: string): void {
+    if (asking) return ask(message);
     if (said?.message === message && said.step === step) return;
     // Another reason on the way back is still the same absence.
     said = { step, since: said?.since ?? new Date().toISOString(), message };
@@ -216,8 +220,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     // Signed in from Settings meanwhile, or the window goes.
     if (now !== null || ending) return;
     if (answer.is === "in") {
-      asking = false;
-      options.ask(null);
+      // Asked until the look that says whose it is: it may be another person's.
       token = tokens.read();
       failures = 0;
       return again(0);
@@ -228,7 +231,10 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
 
   function whyNot({ identity, account }: Extract<Found, { is: "there" }>): string | null {
     if (person !== null && account.id !== person) {
-      return `This window is another person's: close it, and start it again to be ${account.name}.`;
+      return (
+        `The designs open here are another person's: close them, and open this project again to be ` +
+        `${account.name}.`
+      );
     }
     const why = incompatibility(identity);
     if (why !== undefined) return `The server cannot be used: ${why}`;
@@ -307,6 +313,6 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       first.resolve(null);
       return { ok: true };
     },
-    drop: () => undefined,
+    drop: () => void (now = null),
   };
 }

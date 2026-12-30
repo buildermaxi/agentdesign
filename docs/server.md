@@ -70,19 +70,26 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - **The host asks `SyncCaller.may` again** before each message, each way. It is always yes on this machine alone.
 
 ## The app and its server
-- **The window joins or starts.** It asks before it joins an `agentdesign serve` found on the MCP's port. Otherwise it starts
-  its own server, which agents cannot reach when the port is taken. It never joins another window's, which ends with it.
-- **A window on a project elsewhere** (`remote-link.ts`) has that one or none: nothing meant for it may go to a
-  server of this machine, and no path of this machine is sent to it.
-- **The window's place changes without a restart** (`places.ts`): a credential the system cannot keep is in memory alone.
-  Every tab is let go of first, and a file that cannot be saved stops it. What a former link still says is ignored, so
-  each action takes the link once and keeps it to its end.
+- **The window has several places at once** (`places.ts`): this machine, and each project of a server elsewhere that has a tab
+  or that Home lists. A place has its own link, state, tabs, requests and agents, and nothing gives "the place that shows now" to
+  what does work: a tab has one place for its whole life, so a late answer reaches that place or nothing. An ID names one place
+  only, never used again. A place with no tab, no opening under way and not in Home is let go of: what it still says is ignored.
+- **This machine's server runs from the start of the window to its end**, whatever shows, and its agents with it. The window
+  asks before it joins an `agentdesign serve` found on the MCP's port, once something of this machine is wanted. Otherwise it
+  starts its own, which agents cannot reach when the port is taken. It never joins another window's, which ends with it.
+- **A place elsewhere** (`remote-link.ts`) has its own server or none: nothing meant for it may go to another server or to this
+  machine, and no path of this machine is sent to it.
+- **An agent of this machine is told nothing of a design elsewhere**: while one shows, no local document is the active one, as
+  when Home shows.
+- **What one place lacks stops that place alone.** An outage is said on its own tabs. When its access is asked again, its designs are
+  hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them. Signing out or removing a server closes its tabs alone; one that cannot be
+  saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
 - **What is said of a server that cannot be used is the first step that fails**, in the order they are looked at: the
   network, what is in front of the server, the server itself (`AwayStep`), the access of the person, their project
   (`SignInAsked`), then the text of each design, which its view says (`SyncStatus`). With it, since when, and one thing to
   do; never a credential, a path or what a design holds.
-- **Each link is made again by one owner**, later and later up to a limit: a view its socket (`sync-client.ts`), the window the server
-  it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
+- **Each link is made again by one owner**, later and later up to a limit: a view its socket (`sync-client.ts`), each place the
+  server it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
   credential refused ends that until somebody signs in: nothing is asked with it again. A machine that wakes, or a network that is back,
   starts again at once on new connections, as the old ones may be dead and not say so.
 - **A server's token goes to its own origin only, and to agentdesign alone.** Each link, sign-in, code and look of Settings first asks
@@ -92,16 +99,17 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   and leaves out of its `--headers` file the two of Cloudflare Access. Known limits: this is asked at each start and link, not at each
   request, so a page put in front meanwhile may get those of a link that is open (one call of the bridge, but each one while the page answers 404 or 429);
   a page in front of some other addresses alone is not looked for; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
-  back, and it is in no log or message. `--join`, then a file on the command line, come before the last place, and are not
-  written as it.
+  back, and it is in no log or message. `--join` says what Home lists, before the last place, and is not
+  written as it. A file on the command line opens on this machine, whatever Home lists.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.
 - **The app's server cannot draw or reach the desktop**: it asks the window's process over a private channel
   (`app-channel.ts`) for captures, thumbnails, the Trash, a tab for what an agent opened, which stays behind: only the
   person changes what the window shows. A joined server asks nothing of the window.
 - **The app's pages have the preload, so they are only ever the app's own files.** A server's answers reach them as JSON,
   pictures and fonts, any other type refused (`renderer-protocol.ts`), and its sockets over the IPC. Never load a page
-  from a server, nor let the CSP reach one. A page asks for its own document alone, but nothing enforces that: the CSP
-  and the sanitizing keep a design from running code, and tabs are no boundary between two designs.
+  from a server, nor let the CSP reach one. The pages of a place have an origin of their own (`app://place-<id>`), which is what
+  says whose image, font or socket is asked for: a page cannot name another place's. Within a place, a page asks for its own
+  document alone, but nothing enforces that: the CSP and the sanitizing keep a design from running code.
 - **Actions on files** (`host-protocol.ts`: rename, move, export…) are for programs, never for a browser's page. A server
   offers those it has: a remote project has only `open` and `new`.
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so

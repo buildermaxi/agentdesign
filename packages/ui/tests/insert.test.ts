@@ -340,6 +340,42 @@ describe("a paste on the canvas", () => {
     ]);
   });
 
+  test("an image of another project's library, which this one lacks, is said once it is in", async () => {
+    const e = editorOn({}, { images: [ASSET] });
+    const before = documentOf(e);
+    const lost = `<img src="${OTHER}"><div style="background-image: url(${OTHER})">x</div>`;
+    await paste(e, { "text/html": `<div><img src="${ASSET}">${lost}</div>` });
+    expect(asked(e)).toEqual([]);
+    const images = added(e, before).filter((node) => node.type === "Image");
+    expect(images).toMatchObject([{ src: ASSET }, { src: OTHER }]);
+    expect(message(e)).toEqual({
+      title: "Pasted with changes",
+      lines: ["An image is not in the library of this design's project: its place is empty."],
+    });
+    await paste(e, { "text/html": `<div><img src="${ASSET}"></div>` });
+    expect(message(e)).toBeNull();
+  });
+
+  test("an image is not said to be missing while the server has not answered about the paste", async () => {
+    const link = { away: true };
+    const images: string[] = [];
+    const e = editorOn({}, { images, link });
+    await paste(e, { "text/html": `<img src="${ASSET}">` });
+    expect(message(e)).toBeNull();
+    // It comes back, with the image: it never lacked it.
+    link.away = false;
+    images.push(ASSET);
+    e.advance(1000);
+    await settle();
+    expect(message(e)).toBeNull();
+    link.away = true;
+    await paste(e, { "text/html": `<img src="${OTHER}">` });
+    link.away = false;
+    e.advance(1000);
+    await settle();
+    expect(message(e)?.lines).toHaveLength(1);
+  });
+
   test("what the selected frame cannot hold goes after it", async () => {
     const e = editorOn({ Line: { x: 60, y: 60, width: 30, height: 30 } });
     const line = e.run("createNode", { parent: e.ids.A, type: "Frame", tag: "p", name: "Line" });

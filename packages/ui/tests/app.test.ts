@@ -37,6 +37,16 @@ function renderer(now: () => number = () => 0, overrides: Partial<RendererOption
   return { container, sent, deliver, status, ask, host, handle };
 }
 
+/** A tab on a design named `card` of a project. */
+const tab = (id: number, project: string, name: string) => ({
+  id,
+  name: "card",
+  path: `opendesign://${project}/d/card.opendesign`,
+  source: { origin: "https://design.example.com", project, name },
+  unsaved: false,
+  agents: [],
+});
+
 describe("renderer fonts", () => {
   test("sends the installed fonts after `ready`, and registers the faces its document uses", async () => {
     const { container } = page();
@@ -180,7 +190,13 @@ describe("renderer", () => {
 
   test("asks for the code of a server elsewhere, then says who signed in and to what", async () => {
     const r = renderer();
-    const ask = { place: "design.example.com", message: null, busy: false };
+    const ask = {
+      id: 2,
+      origin: "https://design.example.com",
+      place: "design.example.com",
+      message: null,
+      busy: false,
+    };
     r.deliver({ type: "sign-in", ask });
     await settle();
     const gate = () => r.container.querySelector(".od-gate");
@@ -197,7 +213,7 @@ describe("renderer", () => {
     const here = { origin, project: "5a0b", name: "Shop" };
     r.deliver({
       type: "places",
-      report: { here, away: null, ends: false, leaving: false, keeps: true, servers: [] },
+      report: { here, away: null, keeps: true, servers: [] },
     });
     // It says what the code is for, once it is whole, and of the last one typed alone.
     await type("4hn8-0vc5");
@@ -238,7 +254,7 @@ describe("renderer", () => {
     expect(field.type).toBe("password");
     expect(gate()?.textContent).not.toContain("as Ann");
     gate()!.querySelector("button")!.click();
-    expect(r.sent.at(-1)).toEqual({ type: "sign-in", token: "od_person_abc" });
+    expect(r.sent.at(-1)).toEqual({ type: "sign-in", id: 2, token: "od_person_abc" });
     r.deliver({ type: "sign-in", ask: { ...ask, message: "It is not one." } });
     await settle();
     expect(gate()?.textContent).toContain("It is not one.");
@@ -260,11 +276,72 @@ describe("renderer", () => {
     expect(makes()).toBeGreaterThan(0);
     // Who may only read is offered nothing the server would refuse.
     r.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: false } });
+    const none = { tabs: [], active: null, makes: null, windowButtons: false };
+    r.deliver({ type: "tabs", report: none });
     await settle();
     expect(makes()).toBe(0);
     const out = [...home.querySelectorAll("button")].find((one) => one.textContent === "Sign out");
     out!.click();
-    expect(r.sent.at(-1)).toEqual({ type: "sign-out" });
+    expect(r.sent.at(-1)).toEqual({ type: "sign-out", origin: here.origin });
+  });
+
+  test("the tabs stay in use beside the question, and what was typed is for one place alone", async () => {
+    const r = renderer();
+    const view = r.container.ownerDocument.defaultView as unknown as {
+      Event: typeof Event;
+      KeyboardEvent: typeof KeyboardEvent;
+    };
+    r.deliver({
+      type: "tabs",
+      report: {
+        tabs: [tab(1, "5a0b", "Shop"), tab(2, "7c1d", "Bank")],
+        active: 1,
+        makes: null,
+        windowButtons: false,
+      },
+    });
+    const ask = {
+      id: 2,
+      origin: "https://design.example.com",
+      place: "design.example.com",
+      message: null,
+      busy: false,
+    };
+    r.deliver({ type: "sign-in", ask });
+    await settle();
+    const field = () => r.container.querySelector<HTMLInputElement>(".od-gate-field")!;
+    const bank = [...r.container.querySelectorAll<HTMLElement>(".od-tab-name")].at(-1)!;
+    expect([bank.closest("[inert]"), field().closest("[inert]")]).toEqual([null, null]);
+    expect(r.container.querySelector(".od-empty")!.closest("[inert]")).not.toBeNull();
+    // Its keys are its own, and those of nothing else pass.
+    const heard: string[] = [];
+    r.container.addEventListener("keydown", (event) => void heard.push(event.key));
+    const press = (target: Element, key: string) =>
+      target.dispatchEvent(new view.KeyboardEvent("keydown", { key, bubbles: true }));
+    bank.focus();
+    press(bank, "Enter");
+    press(r.container.querySelector(".od-empty")!, "x");
+    expect(heard).toEqual(["Enter"]);
+    bank.click();
+    expect(r.sent.at(-1)).toEqual({ type: "tab-activate", id: 2 });
+    // The window runs what is its own: closing that tab, going Home, Settings.
+    const available = r.sent.findLast((message) => message.type === "availability")?.available;
+    expect(available).toEqual(expect.arrayContaining(["close", "home", "settings", "open"]));
+    for (const id of ["command-palette", "image-library", "zoom-in"]) {
+      expect(available).not.toContain(id as never);
+    }
+    field().value = "od_shop";
+    field().dispatchEvent(new view.Event("input", { bubbles: true }));
+    await settle();
+    r.deliver({ type: "sign-in", ask: { ...ask, id: 3 } });
+    await settle();
+    expect(field().value).toBe("");
+    // One who is in the bar as it goes stays there.
+    bank.focus();
+    r.deliver({ type: "sign-in", ask: null });
+    await settle();
+    expect(r.container.querySelector(".od-gate")).toBeNull();
+    expect(r.container.ownerDocument.activeElement).toBe(bank);
   });
 
   test("a document left is gone; status messages are shown; invalid messages are ignored", async () => {

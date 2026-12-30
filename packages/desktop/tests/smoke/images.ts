@@ -10,9 +10,10 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { RENDER_PARTITION } from "../../src/render-window.ts";
-import { DOCUMENT_URL, RENDERER_ORIGIN } from "../../src/renderer-protocol.ts";
 import type { RunningApp } from "../driver.ts";
 import {
+  DOCUMENT_URL,
+  LOCAL_ORIGIN,
   actualSize,
   assert,
   assertEqual,
@@ -70,7 +71,7 @@ export async function imageChecks(
         const rendererRequests: string[] = [];
         const { webRequest } = contents.session;
         webRequest.onBeforeRequest((details, callback) => {
-          if (!details.url.startsWith(`${RENDERER_ORIGIN}/`)) rendererRequests.push(details.url);
+          if (!details.url.startsWith(`${LOCAL_ORIGIN}/`)) rendererRequests.push(details.url);
           callback({});
         });
         const agent = await connect(server.url, "image-agent");
@@ -198,7 +199,7 @@ export async function imageChecks(
         // The refused navigation did not make the main process give up on the page.
         await execute(running, "createPage", { name: "After the probes" });
         // Nor does one to another page of the renderer's own origin, refused too.
-        await contents.executeJavaScript(`location.href = "${RENDERER_ORIGIN}/other.html"; 0`);
+        await contents.executeJavaScript(`location.href = "${LOCAL_ORIGIN}/other.html"; 0`);
         await new Promise((resolve) => setTimeout(resolve, 500));
         assertEqual(contents.getURL(), DOCUMENT_URL, "the page's URL, same origin");
         await execute(running, "createPage", { name: "After a same-origin navigation" });

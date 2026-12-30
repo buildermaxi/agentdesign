@@ -31,9 +31,10 @@ import type { ServerLink } from "./server-link.ts";
 import type { Left } from "./tabs.ts";
 
 /**
- * What the pages ask of the server that no view does (#268): Home's list and its files, the Library
- * screen, images and fonts. The dialogs are the window's; the rest is the server's to do, or to
- * refuse: one that was joined has only its folder. A page is always answered: it waits for it.
+ * What the pages of one place ask of its server that no view does (#268): Home's list and its files, the
+ * Library screen, images and fonts. The dialogs are the window's; the rest is the server's to do, or to
+ * refuse: one that was joined has only its folder. A page is always answered: it waits for it. There is no
+ * way from here to the server of another place (#108).
  */
 export type PageRequests = {
   act: RunAction;
@@ -45,7 +46,7 @@ export type PageRequests = {
   leave(document: string, discard: number | null): Promise<Left>;
   /**
    * One of the server's lists, or `null` when it has none, or none that makes sense, or once the
-   * window left it: an answer that comes late is not about the next server.
+   * window left it for good.
    */
   agents(): Promise<AgentsActivity | null>;
   work(): Promise<AgentWork | null>;
@@ -54,15 +55,16 @@ export type PageRequests = {
   receive(message: RendererMessage, answer: Answer): boolean;
   /** Sends Home its list, after what it asked before. */
   listHome(): void;
-  /** The window goes to another server: nothing of the former one reaches Home any more. */
-  forget(): void;
 };
 type Answer = (message: MainMessage) => void;
 type Link = Pick<ServerLink, "reach" | "now" | "joined" | "remote">;
 
 export type PageRequestsOptions = {
-  /** That of the place the window is in: another one, once it went elsewhere. */
-  link(): Link;
+  link: Link;
+  /** The project it is on a server elsewhere: only its designs are asked of it. `null`: this machine. */
+  project: string | null;
+  /** The window left the place for good: nothing of it is told any more. */
+  isLeft(): boolean;
   /** Picks an image file. `null`: nothing was picked. */
   pickImageFile(): Promise<string | null>;
   /** Picks another folder for new files. `null`: none. */
@@ -71,14 +73,14 @@ export type PageRequestsOptions = {
   reveal(path: string): void;
   /** Opens a design or a bundle in a tab. */
   openPath(path: string): void;
-  /** Reaches Home. */
+  /** Reaches Home, while it lists the designs of this place. */
   home: Answer;
   /** Shows a failure on what the window shows. */
   report(message: string): void;
 };
 
-/** Of what was asked of a server the window left since. */
-const LEFT = "The window went to another place.";
+/** Of what was asked of a place the window left since. */
+const LEFT = "Its place was left.";
 /** Said until the server is back. */
 export const NO_ANSWER = "agentdesign's server does not answer.";
 /** `what` it is about, as in "This server does not …". */
@@ -86,7 +88,8 @@ const absent = (what: string, remote: boolean) =>
   remote
     ? `The server of these designs does not ${what} for this app.`
     : `The server this window joined does not ${what}: do it in a window with a server of its own.`;
-const NOT_THERE = "These designs are on a server of another machine: it opens no file of this one.";
+const NOT_THERE = "These designs are on a server of another machine: it opens no file but its own.";
+const NOT_HERE = "This design is on a server: open it from Home, once its project shows there.";
 
 /** All that a server of another machine is asked to do. */
 const REMOTE: ReadonlySet<HostAction> = new Set(["open", "new"]);
@@ -116,26 +119,24 @@ const chosen = (added: HostImage | ActionFailure): ChosenImage =>
     : { ok: false, reason: "failed", message: added.message };
 
 export function createPageRequests(options: PageRequestsOptions): PageRequests {
-  const { home, report } = options;
+  const { link, isLeft, home, report } = options;
   let homeQueue: Promise<unknown> = Promise.resolve();
   let libraryQueue: Promise<unknown> = Promise.resolve();
   /** The last list Home was given: only its files are shown in the file manager. */
   let listed: ProjectsReport | null = null;
-  /** The window is no longer on the server of `link`: what is asked of that one goes to no other. */
-  const isLeft = (link: Link) => options.link() !== link;
 
-  /** `link`: the server it is asked of, wherever the window goes meanwhile. */
   async function act<A extends HostAction>(
     action: A,
     input: ActionInput<A>,
-    link: Link = options.link(),
   ): Promise<ActionOutput<A> | ActionFailure> {
     const reached = await link.reach();
     if (reached === null) return failure(NO_ANSWER);
+    const names = action === "open" ? (input as ActionInput<"open">).path : null;
+    if (!link.remote && names !== null && isReference(names)) return failure(NOT_HERE);
     if (link.remote) {
       // Not even its name goes there.
-      const names = action === "open" ? (input as ActionInput<"open">).path : null;
-      if (action === "extract" || (names !== null && !isReference(names))) {
+      const own = `${REFERENCE}${options.project}/`;
+      if (action === "extract" || (names !== null && !names.startsWith(own))) {
         return failure(NOT_THERE);
       }
       // The input of the others may name a file of this machine.
@@ -152,60 +153,48 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   }
 
   async function leave(document: string, discard: number | null): Promise<Left> {
-    if (options.link().joined) return { ok: true };
+    if (link.joined) return { ok: true };
     const left = await act("leave", { document, discard });
     if (left.ok) return left;
     const change = "change" in left && left.change !== undefined ? left.change : null;
     return { ok: false, message: left.message, change };
   }
 
-  async function list<T>(
-    name: HostList,
-    read: (value: unknown) => T | undefined,
-    link: Link = options.link(),
-  ) {
+  async function list<T>(name: HostList, read: (value: unknown) => T | undefined) {
     const reached = await link.reach();
     const value = await reached?.client.list(name).catch(() => null);
-    return isLeft(link) ? null : (read(value) ?? null);
+    return isLeft() ? null : (read(value) ?? null);
   }
 
   /**
-   * Does `work` after what is in `queue`, unless the window left the server it was for. One that
-   * fails keeps none of the next from running.
+   * Does `work` after what is in `queue`, unless the window left the place. One that fails keeps none of
+   * the next from running.
    */
-  function after(queue: Promise<unknown>, work: (link: Link) => Promise<void>): Promise<unknown> {
-    const link = options.link();
+  function after(queue: Promise<unknown>, work: () => Promise<void>): Promise<unknown> {
     return queue
-      .then(() => (isLeft(link) ? undefined : work(link)))
+      .then(() => (isLeft() ? undefined : work()))
       .catch((error: unknown) => {
-        if (!isLeft(link)) report(detail(error));
+        if (!isLeft()) report(detail(error));
       });
   }
 
   // --- Home ---------------------------------------------------------------------------------------
 
-  async function sendProjects(link: Link, message: string | null): Promise<void> {
-    const projects = await list("files", readProjectsReport, link);
-    if (isLeft(link)) return;
+  async function sendProjects(message: string | null): Promise<void> {
+    const projects = await list("files", readProjectsReport);
+    if (isLeft()) return;
     if (projects !== null) listed = projects;
     if (listed === null) return report(NO_ANSWER);
     home({ type: "projects", report: listed, message });
   }
 
-  async function answerProjects(link: Link, message: Projects): Promise<void> {
+  async function answerProjects(message: Projects): Promise<void> {
     switch (message.type) {
       case "projects-read":
         // Always answered: a document opening may fail, and Home must not wait for a list.
-        return sendProjects(link, null);
+        return sendProjects(null);
       case "projects-open":
-        if (!isOpenablePath(message.path)) {
-          return sendProjects(
-            link,
-            `${basename(message.path)} is not an agentdesign file or bundle.`,
-          );
-        }
-        // Not waited for: a bundle may ask where to extract, and the queue would wait for it.
-        return options.openPath(message.path);
+        return sendProjects(`${basename(message.path)} is not an agentdesign file or bundle.`);
       case "projects-reveal":
         if (listed?.projects.some(({ path }) => path === message.path) === true) {
           options.reveal(message.path);
@@ -213,46 +202,46 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         return;
       case "projects-folder": {
         const picked = await options.chooseFolder(listed?.folder ?? "");
-        if (picked === null || isLeft(link)) return;
-        const changed = await act("folder", { path: picked }, link);
-        if (!changed.ok && !isLeft(link)) report(changed.message);
-        return sendProjects(link, null);
+        if (picked === null || isLeft()) return;
+        const changed = await act("folder", { path: picked });
+        if (!changed.ok && !isLeft()) report(changed.message);
+        return sendProjects(null);
       }
       case "projects-duplicate":
-        return sendProjects(link, (await act("duplicate", { path: message.path }, link)).message);
+        return sendProjects((await act("duplicate", { path: message.path })).message);
       case "projects-forget":
-        return sendProjects(link, (await act("forget", { paths: message.paths }, link)).message);
+        return sendProjects((await act("forget", { paths: message.paths })).message);
       case "projects-rename": {
         const { path, name } = message;
-        return sendProjects(link, (await act("rename-file", { path, name }, link)).message);
+        return sendProjects((await act("rename-file", { path, name })).message);
       }
       case "projects-trash":
-        return sendProjects(link, (await act("trash", { paths: message.paths }, link)).message);
+        return sendProjects((await act("trash", { paths: message.paths })).message);
     }
   }
 
   // --- The Library screen -------------------------------------------------------------------------
 
-  async function answerLibrary(link: Link, message: Library, answer: Answer): Promise<void> {
+  async function answerLibrary(message: Library, answer: Answer): Promise<void> {
     const show = (library: LibraryReport, said: string | null) => {
-      if (!isLeft(link)) answer({ type: "library", report: library, message: said });
+      if (!isLeft()) answer({ type: "library", report: library, message: said });
     };
     if (message.type !== "library-read") {
       const done =
         message.type === "library-delete"
-          ? await act("delete-images", { hashes: message.hashes, forget: message.forget }, link)
-          : await act("empty-library", { hashes: message.hashes }, link);
+          ? await act("delete-images", { hashes: message.hashes, forget: message.forget })
+          : await act("empty-library", { hashes: message.hashes });
       if ("report" in done) return show(done.report, done.message);
-      if (isLeft(link)) return;
+      if (isLeft()) return;
       // An outcome all the same: the window's confirmation waits for one.
       const why = `The image library failed: ${done.message}`;
       report(why);
-      const now = await list("library", readLibraryReport, link);
+      const now = await list("library", readLibraryReport);
       if (now !== null) show(now, why);
       return;
     }
-    const now = await list("library", readLibraryReport, link);
-    if (isLeft(link)) return;
+    const now = await list("library", readLibraryReport);
+    if (isLeft()) return;
     if (now === null) report("The image library could not be read.");
     else show(now, null);
   }
@@ -260,7 +249,6 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   // --- Images and fonts ---------------------------------------------------------------------------
 
   async function chooseImage(): Promise<ChosenImage> {
-    const link = options.link();
     let path: string | null;
     try {
       path = await options.pickImageFile();
@@ -271,20 +259,20 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     if (link.remote) {
       const { size } = await fs.stat(path);
       if (size > MAX_IMAGE_BYTES) return chosen(failure("The image is too large."));
-      return addImage(new Uint8Array(await fs.readFile(path)), link);
+      return addImage(new Uint8Array(await fs.readFile(path)));
     }
-    return chosen(await act("add-image", { path }, link));
+    return chosen(await act("add-image", { path }));
   }
 
-  async function addImage(bytes: Uint8Array, link = options.link()): Promise<ChosenImage> {
+  async function addImage(bytes: Uint8Array): Promise<ChosenImage> {
     const reached = await link.reach();
-    if (isLeft(link)) return chosen(failure(LEFT));
+    if (isLeft()) return chosen(failure(LEFT));
     const added = await reached?.client.addImage(bytes).catch(() => null);
     return chosen(added ?? { ok: false, message: NO_ANSWER });
   }
 
   /** An image in the text of its address goes to a server elsewhere as any other. */
-  async function sendImage(source: string, link: Link): Promise<ResolvedImage> {
+  async function sendImage(source: string): Promise<ResolvedImage> {
     if (!/^data:image\//i.test(source)) {
       return { ok: false, message: absent("download images", true) };
     }
@@ -292,20 +280,19 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
       .then((read) => read.arrayBuffer())
       .catch(() => null);
     if (bytes === null) return { ok: false, message: "It is no image." };
-    const added = await addImage(new Uint8Array(bytes), link);
+    const added = await addImage(new Uint8Array(bytes));
     return added.ok ? { ok: true, src: added.src } : { ok: false, message: added.message };
   }
 
   async function resolveImages(sources: string[]): Promise<ResolvedImage[]> {
-    const link = options.link();
     if (link.remote) {
       const added: ResolvedImage[] = [];
       // The server takes few at a time.
       // oxlint-disable-next-line no-await-in-loop -- one after the other
-      for (const source of sources) added.push(await sendImage(source, link));
+      for (const source of sources) added.push(await sendImage(source));
       return added;
     }
-    const added = await act("add-images", { sources }, link);
+    const added = await act("add-images", { sources });
     return "images" in added
       ? added.images
       : sources.map(() => ({ ok: false, message: added.message }));
@@ -324,17 +311,16 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     // Checked by the page, face by face.
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),
     listHome() {
-      homeQueue = after(homeQueue, (link) => sendProjects(link, null));
-    },
-    forget() {
-      listed = null;
-      // The next server waits for nothing of this one.
-      [homeQueue, libraryQueue] = [Promise.resolve(), Promise.resolve()];
+      homeQueue = after(homeQueue, () => sendProjects(null));
     },
     receive(message, answer) {
       switch (message.type) {
-        case "projects-read":
         case "projects-open":
+          // Now, not after what the queue waits for: what the person looks at next comes after it.
+          if (isOpenablePath(message.path)) options.openPath(message.path);
+          else homeQueue = after(homeQueue, () => answerProjects(message));
+          return true;
+        case "projects-read":
         case "projects-rename":
         case "projects-duplicate":
         case "projects-reveal":
@@ -342,12 +328,12 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         case "projects-forget":
         case "projects-folder":
           // One at a time: each outcome reaches Home in order.
-          homeQueue = after(homeQueue, (link) => answerProjects(link, message));
+          homeQueue = after(homeQueue, () => answerProjects(message));
           return true;
         case "library-read":
         case "library-delete":
         case "library-empty":
-          libraryQueue = after(libraryQueue, (link) => answerLibrary(link, message, answer));
+          libraryQueue = after(libraryQueue, () => answerLibrary(message, answer));
           return true;
         case "choose-image":
         case "add-image": {
@@ -395,7 +381,8 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
 const detail = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** A design of a server elsewhere: `opendesign://<project>/<document>/<file name>`. */
-const isReference = (path: string) => path.startsWith("opendesign://");
+const REFERENCE = "opendesign://";
+const isReference = (path: string) => path.startsWith(REFERENCE);
 
 /** A design or a bundle, by its name: what Home opens from a card or a drop. */
 function isOpenablePath(path: string): boolean {

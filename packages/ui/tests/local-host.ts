@@ -55,7 +55,12 @@ export type Asked =
  */
 export function localHost(
   renderer: () => Renderer,
-  { now, timers, suffix = "r" }: { now(): number; timers?: Timers; suffix?: string },
+  {
+    now,
+    timers,
+    suffix = "r",
+    link,
+  }: { now(): number; timers?: Timers; suffix?: string; link?: { away: boolean } | undefined },
 ) {
   let session: ReturnType<typeof createSession> | null = null;
   let generation = 0;
@@ -147,7 +152,7 @@ export function localHost(
         document: LOCAL_DOCUMENT,
         generation: 1,
         revision: made,
-        unanswered: own.gesture !== null,
+        unanswered: own.gesture !== null || link?.away === true,
       }),
     };
   }

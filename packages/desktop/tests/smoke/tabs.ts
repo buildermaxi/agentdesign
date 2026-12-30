@@ -6,9 +6,9 @@ import { type Document, getPages, serializeDocument, TAB_BAR_HEIGHT } from "@ope
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
 import { Menu, webContents, WebContentsView, type WebContents } from "electron";
-import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
 import type { RunningApp } from "../driver.ts";
 import {
+  DOCUMENT_URL,
   assert,
   assertEqual,
   type CameraState,

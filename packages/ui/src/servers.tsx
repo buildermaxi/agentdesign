@@ -15,6 +15,7 @@ import {
   Ellipsis,
   File,
   Laptop,
+  LayoutGrid,
   type LucideIcon,
   Plus,
   RefreshCw,
@@ -37,7 +38,7 @@ export type ServersProps = {
   /** The projects folder of this machine, where it is known. */
   folder: ReadonlySignal<{ label: string; path: string } | null>;
   copied: ReadonlySignal<CopiedPlace | null>;
-  /** Goes to a project, or to this machine with `null`. */
+  /** Lists the designs of a project in Home, or of this machine with `null`. */
   open(place: RemotePlace | null): void;
   copy(what: PlaceText): void;
   look(origin: string): void;
@@ -49,12 +50,12 @@ export type ServersProps = {
   readGuide(): void;
 };
 
-/** The window is on this machine, and not on a server it could not name. */
+/** Home lists this machine, and not a server it could not name. */
 export const isOnThisMachine = (places: PlacesReport | null) =>
   places === null || (places.here === null && places.away === null);
 
 /**
- * The places a window works in: this machine, and the projects the person was given on each server.
+ * The places a window opens designs from: this machine, and the projects the person was given on each server.
  * The main process looks at the servers while this shows, and does what is asked of them.
  */
 export function Servers(props: ServersProps) {
@@ -70,13 +71,9 @@ export function Servers(props: ServersProps) {
           {folder?.label ?? "The designs in your projects folder"}
         </PlaceLine>
         {isOnThisMachine(places) ? (
-          <InThisWindow />
+          <InHome />
         ) : (
-          <Button
-            aria-label={`Open ${thisMachine(platform)}`}
-            disabled={places.leaving}
-            onClick={() => props.open(null)}
-          >
+          <Button aria-label={`Open ${thisMachine(platform)}`} onClick={() => props.open(null)}>
             Open
           </Button>
         )}
@@ -97,7 +94,7 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
   const { origin, projects, state, busy } = server;
   const host = hostOf(origin);
   const here = report.here?.origin === origin ? report.here.project : null;
-  // With a problem, there is nothing to open: only where the window is still says so.
+  // With a problem, there is nothing to open: only what Home lists still says so.
   const listed = state.is === "in" || state.is === "unknown" ? projects : [];
   const shown = listed.length > 0 ? listed : projects.filter(({ id }) => id === here);
   return (
@@ -112,11 +109,10 @@ function ServerCard(props: ServersProps & { server: ServerEntry; report: PlacesR
           </span>
           <span class="od-place-rights">{writes ? "Can edit" : "View only"}</span>
           {id === here ? (
-            <InThisWindow />
+            <InHome />
           ) : (
             <Button
               aria-label={`Open ${name}, on ${host}`}
-              disabled={report.leaving}
               onClick={() => props.open({ origin, project: id })}
             >
               Open
@@ -243,11 +239,11 @@ function PlaceLine(props: {
   );
 }
 
-function InThisWindow() {
+function InHome() {
   return (
     <span class="od-place-here">
       <Icon of={Check} size={16} />
-      In this window
+      In Home
     </span>
   );
 }
@@ -308,56 +304,12 @@ function Command(props: ServersProps & { what: "install" | "up"; label: string }
 
 // --- What is asked first ----------------------------------------------------------------------------
 
-/** What ends on this machine when its window goes to `project`. */
-export function OpenPlaceDialog(props: {
-  project: string;
-  /** The names of the designs open. */
-  open: readonly string[];
-  /** The agents of this machine lose their server with the window. */
-  ends: boolean;
-  platform: Platform;
-  confirm(): void;
-  close(): void;
-}) {
-  const { project, open, platform } = props;
-  const machine = thisMachine(platform);
-  return (
-    <Dialog
-      title={`Open ${project} here?`}
-      icon={Server}
-      width={460}
-      buttons={
-        <>
-          <Button onClick={props.close}>Cancel</Button>
-          <Button variant="primary" onClick={props.confirm}>
-            Open {project}
-          </Button>
-        </>
-      }
-      close={props.close}
-    >
-      <ul class="od-dialog-points">
-        {open.length === 0 ? null : (
-          <Point icon={File}>
-            {open.length === 1
-              ? `${open[0]} closes in this window. It is saved on ${machine}.`
-              : `${namesOf(open)} close in this window. They are saved on ${machine}.`}
-          </Point>
-        )}
-        {props.ends ? (
-          <Point icon={Laptop}>
-            {`Agents connected to ${machine} stop until you open it again.`}
-          </Point>
-        ) : null}
-      </ul>
-    </Dialog>
-  );
-}
-
 export function RemoveServerDialog(props: {
   origin: string;
-  /** The window is on it. */
+  /** Home lists one of its projects. */
   here: boolean;
+  /** The names of its designs that are open. */
+  open: readonly string[];
   platform: Platform;
   confirm(): void;
   close(): void;
@@ -383,8 +335,15 @@ export function RemoveServerDialog(props: {
         <Point icon={Laptop}>
           {`${ThisMachine(props.platform)} forgets its address and your access.`}
         </Point>
+        {props.open.length === 0 ? null : (
+          <Point icon={File}>
+            {props.open.length === 1
+              ? `${props.open[0]} closes in this window.`
+              : `${namesOf(props.open)} close in this window.`}
+          </Point>
+        )}
         {props.here ? (
-          <Point icon={File}>{`This window goes back to the designs of ${machine}.`}</Point>
+          <Point icon={LayoutGrid}>{`Home goes back to the designs of ${machine}.`}</Point>
         ) : null}
         <Point icon={Server}>The designs stay on the server, for you and everyone else.</Point>
       </ul>

@@ -77,7 +77,12 @@ export function serverProblem({ server }: AgentsStatus): string | null {
 }
 
 /** The top bar's item: a dot for the server, and what is wrong with it in words. */
-export function AgentsItem(props: { status: ReadonlySignal<AgentsStatus | null>; toggle(): void }) {
+export function AgentsItem(props: {
+  status: ReadonlySignal<AgentsStatus | null>;
+  /** What shows is behind a question: the panel is not to be had. */
+  disabled: ReadonlySignal<boolean>;
+  toggle(): void;
+}) {
   const status = props.status.value;
   if (status === null) return null;
   const problem = serverProblem(status);
@@ -86,6 +91,7 @@ export function AgentsItem(props: { status: ReadonlySignal<AgentsStatus | null>;
     <button
       type="button"
       class="od-agents-item"
+      disabled={props.disabled.value}
       aria-expanded={status.open}
       title={server.state === "on" ? `MCP server on at ${server.url}` : server.message}
       onClick={props.toggle}

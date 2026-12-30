@@ -17,7 +17,7 @@ import type { Option } from "./popup.tsx";
 import { isOnThisMachine } from "./servers.tsx";
 import { timeAt } from "./time-ago.ts";
 
-/** Where Home's window may go, in the app: a page in a browser is one place. */
+/** The places Home may list, in the app: a page in a browser is one place. */
 export type HomePlaces = {
   open(place: RemotePlace | null): void;
   /** Shows the servers of the Settings. */
@@ -28,7 +28,7 @@ export type HomePlaces = {
 
 const valueOf = (place: RemotePlace) => `${place.origin}/projects/${place.project}`;
 
-/** The place the window is in, under Home's title: it opens the menu of the others. */
+/** The place Home lists, under its title: it opens the menu of the others. */
 export function PlaceMenu(props: {
   places: PlacesReport;
   /** Its designs, once listed. */
@@ -38,12 +38,10 @@ export function PlaceMenu(props: {
   chooseFolder(): void;
 }) {
   const { places, report, platform, go } = props;
-  const { here, leaving } = places;
+  const { here } = places;
   const local = isOnThisMachine(places);
   const others = new Map<string, RemotePlace>();
-  const options: Option[] = [
-    { value: "this", label: ThisMachine(platform), icon: Laptop, disabled: leaving },
-  ];
+  const options: Option[] = [{ value: "this", label: ThisMachine(platform), icon: Laptop }];
   if (local) {
     options.push({ value: "folder", label: "Change the projects folder…", icon: FolderOpen });
   }
@@ -56,7 +54,6 @@ export function PlaceMenu(props: {
         value: valueOf(place),
         label: name,
         icon: Folder,
-        disabled: leaving,
         ...(writes ? {} : { hint: "View only" }),
         ...(index === 0 ? { group: hostOf(origin), starts } : {}),
       });
@@ -101,7 +98,7 @@ export function PlaceMenu(props: {
 /** In the place of Home's cards while its server cannot be used. */
 export function ServerAway(props: {
   places: PlacesReport;
-  /** There are designs open. */
+  /** There are designs of it open. */
   open: boolean;
   platform: Platform;
   go: HomePlaces;
@@ -133,11 +130,7 @@ export function ServerAway(props: {
       </p>
       <p class="od-home-away-since">Since {timeAt(Date.parse(away.since))}</p>
       <div class="od-home-buttons">
-        <Button
-          variant={repair === null ? "primary" : "normal"}
-          disabled={places.leaving}
-          onClick={() => go.open(null)}
-        >
+        <Button variant={repair === null ? "primary" : "normal"} onClick={() => go.open(null)}>
           Work on {machine}
         </Button>
         {repair === null ? null : (

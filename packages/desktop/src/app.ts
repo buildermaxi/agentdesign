@@ -1,10 +1,7 @@
 import {
   BUILD_VERSION,
   type AgentClient,
-  type AgentsActivity,
-  type AgentWork,
   type AgentServerStatus,
-  type CachedFontFace,
   connectSnippet,
   EXPORT_EXTENSIONS,
   type ExportFormat,
@@ -13,7 +10,6 @@ import {
   type ExportRequest,
   type InstalledFonts,
   type HostList,
-  MAIN_ACTIONS,
   type MainActionId,
   parseRendererMessage,
   type GivenCode,
@@ -26,6 +22,7 @@ import {
   SERVER_COMMANDS,
   type SetupText,
   TAB_BAR_HEIGHT,
+  type TabSource,
   type TabsReport,
   WINDOW_COLORS,
 } from "@opendesign/core";
@@ -68,17 +65,23 @@ import { lstat } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { TO_MAIN, TO_RENDERER } from "./channels.ts";
 import { createCloseGate } from "./close-gate.ts";
-import { createAgentSetups } from "./agent-setup.ts";
 import { createCredentials } from "./credentials.ts";
 import { createFileActions, type FileActions } from "./file-actions.ts";
-import { createLatestReport } from "./latest-report.ts";
 import { menuActions, menuTemplate } from "./menu.ts";
 import { createNextPage } from "./next-page.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
-import { createPageRequests, NO_ANSWER, type PageRequests } from "./page-requests.ts";
+import { createPageRequests, NO_ANSWER } from "./page-requests.ts";
+import { createPlaceAgents } from "./place-agents.ts";
 import { createPlacesStore } from "./places-store.ts";
-import { createPlaces, type LinkEvents } from "./places.ts";
+import {
+  createPlaces,
+  type Equipment,
+  type LinkEvents,
+  type Place,
+  type Places,
+  type PlaceState,
+} from "./places.ts";
 import {
   createRenderWindow,
   RENDER_PARTITION,
@@ -86,7 +89,8 @@ import {
   type RenderWindow,
 } from "./render-window.ts";
 import {
-  DOCUMENT_URL,
+  documentUrl,
+  placeOrigin,
   RENDERER_ORIGIN,
   RENDERER_URL,
   rendererHandler,
@@ -105,9 +109,6 @@ export const GRANTED_PERMISSION = "local-fonts";
 /** How long the tab bar waits to show that a save or a working mark began or ended. */
 const TABS_REPORT_MS = 100;
 
-/** How long the Agents panel waits to show that a call began or ended: one report for a burst. */
-const AGENTS_REPORT_MS = 100;
-
 /** How long Home waits to list its files again: one list for a burst of thumbnails. */
 const HOME_LIST_MS = 250;
 
@@ -123,8 +124,8 @@ export type AppOptions = {
   /** The file to open at launch, or `null`. */
   file: string | null;
   /**
-   * The address of a server to join instead of starting one: `--join`. One of this machine, or a
-   * project of one elsewhere. It is where the window starts, whatever it was on last.
+   * `--join`: the address of a server of this machine to join instead of starting one, or a project of
+   * one elsewhere, which Home then lists first, whatever it listed last.
    */
   join?: string | null;
   /** Keeps the tokens of the servers elsewhere: the system's keeper of secrets unless given (tests). */
@@ -221,6 +222,10 @@ const IMAGE_FILTERS = [
 
 /** A page of the renderer: the window's own, or an open document's. */
 type Page = {
+  /** Where all that is asked in it goes: that of its document, or what Home lists for the window's own. */
+  readonly place: Place;
+  /** Its own: only the page loaded from there is heard. */
+  origin: string;
   contents: WebContents;
   channel: PageChannel;
   links: PageLinks;
@@ -242,14 +247,16 @@ export type RunningApp = {
   /** Its own page shows the tab bar and Home. */
   window: BrowserWindow;
   /** The open documents. */
-  tabs: Tabs<DocumentPage>;
+  tabs: Tabs<DocumentPage, Place>;
+  /** Where designs are: this machine, and the projects elsewhere the window has now. */
+  places: Pick<Places, "local" | "home" | "all">;
   /** The page the window shows: the active tab's, or the window's own on Home. */
   readonly page: WebContents;
-  /** The server its documents are on: another once the window goes to another place. */
+  /** The server of what the window shows. */
   readonly link: ServerLink;
   /** The hidden render window that `screenshot` captures in. */
   renderer: RenderWindow;
-  /** Opens a design, or a bundle (extracted next to it first), as File › Open does. */
+  /** Opens a design of this machine, or a bundle (extracted next to it first), as File › Open does. */
   openPath(path: string): Promise<boolean>;
   /** Export Bundle: the open design and its images, to where `chooseBundlePath` says. */
   exportBundle(): Promise<void>;
@@ -302,7 +309,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   protocol.handle(
     SCHEME,
-    rendererHandler(join(options.distDir, "renderer"), () => places.link.now?.client ?? null),
+    rendererHandler(join(options.distDir, "renderer"), (id) => {
+      const place = id === null ? places.home : places.byId(id);
+      return place?.link.now?.client ?? null;
+    }),
   );
   const defaultSession = session.defaultSession;
   // Every permission is refused but one: the window's own page may list the installed fonts.
@@ -358,19 +368,20 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   let menu: MenuControl | undefined;
   /** The pages the main process listens to, by what sends their messages. */
   const openPages = new Map<WebContents, { page: Page; receive: Receive }>();
-  /** What every page is told, those made later too. */
-  const told: { notice: string | null; fonts: CachedFontFace[]; unavailable: MainActionId[] } = {
-    notice: null,
-    fonts: [],
-    unavailable: [],
-  };
+  /** What cannot run on what shows: every page is told, those made later too. */
+  let unavailable: MainActionId[] = [];
   type Receive = (message: RendererMessage) => void;
 
   /**
    * Starts listening to the page `contents`. `reload` loads it again after a crash, if it is to be. `own`:
    * what of its messages is not every page's.
    */
-  function addPage(contents: WebContents, reload: () => void, own: Receive): Page {
+  function addPage(
+    of: Pick<Page, "place" | "origin" | "contents">,
+    reload: () => void,
+    own: Receive,
+  ): Page {
+    const { contents } = of;
     const channel = createPageChannel(
       (message) => {
         if (contents.isDestroyed() || contents.isCrashed()) return false;
@@ -380,19 +391,27 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       options.settleTimeoutMs === undefined ? {} : { timeoutMs: options.settleTimeoutMs },
     );
     const links = createPageLinks({
-      open: (events) => places.link.now?.client.open(events) ?? null,
+      open: (events) => page.place.link.now?.client.open(events) ?? null,
       send: channel.send,
     });
-    const page: Page = { contents, channel, links, available: new Set() };
+    const page: Page = {
+      // The window's own page has that of Home as it is then.
+      get place() {
+        return of.place;
+      },
+      origin: of.origin,
+      contents,
+      channel,
+      links,
+      available: new Set(),
+    };
     openPages.set(contents, { page, receive: own });
     contents.once("destroyed", () => {
       openPages.delete(contents);
       channel.gone();
       links.close();
     });
-    channel.tell({ type: "notice", message: told.notice });
-    channel.tell({ type: "fonts", faces: told.fonts });
-    channel.tell({ type: "unavailable", actions: told.unavailable });
+    channel.tell({ type: "unavailable", actions: unavailable });
     guardPage(contents, reload, () => {
       channel.gone();
       links.close();
@@ -402,6 +421,16 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   function tellEveryPage(message: Parameters<PageChannel["tell"]>[0]): void {
     for (const { page } of openPages.values()) page.channel.tell(message);
+  }
+
+  /** The pages of a place, one that waits for its tab included, and the window's own while Home lists it. */
+  const pagesOf = (place: Place): Page[] =>
+    [...openPages.values()].flatMap(({ page }) => (page.place === place ? [page] : []));
+
+  /** What lasts of a place, for a page of it. */
+  function tellPlace(page: Page): void {
+    page.channel.tell({ type: "notice", message: page.place.notice });
+    page.channel.tell({ type: "fonts", faces: page.place.fonts });
   }
 
   /** What any page may say. */
@@ -419,15 +448,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
           message.lost === null ? null : { message: message.lost, last: message.last },
         );
       case "run-action":
-        return menu?.run(message.action);
+        // Chosen on a page that no longer shows, it was for what that one showed.
+        if (page === windowPage || page === shownPage()) menu?.run(message.action);
+        return;
       case "availability":
         page.available = new Set(message.available);
         if (page === keysPage()) menu?.setAvailable(page.available);
         return;
       case "copy-snippet":
-        return void copySnippet(message.client, message.form, page.channel);
+        return void copySnippet(message.client, message.form, page);
       case "agent-setup":
-        setups.end(message.agent);
+        page.place.agents.setups.end(message.agent);
         return sendAgents(shownPage());
       case "agents-client":
         agentsClient = message.client;
@@ -438,12 +469,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   }
 
   ipcMain.on(TO_MAIN, (event, message: unknown) => {
-    // Only the app's own pages, loaded from the renderer's origin, may talk to the main process.
+    // Only the app's own pages, each loaded from its origin, may talk to the main process.
     const frame = event.senderFrame;
     if (frame === null || frame.parent !== null) return;
-    if (!frame.url.startsWith(`${RENDERER_ORIGIN}/`)) return;
-    const page = openPages.get(event.sender);
-    if (page !== undefined) receive(page, message);
+    const from = openPages.get(event.sender);
+    if (from?.page.origin === undefined || !frame.url.startsWith(`${from.page.origin}/`)) return;
+    receive(from, message);
   });
 
   /** The area below the tab bar, where a document's page shows. */
@@ -457,7 +488,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     });
   }
 
-  const nextPage = createNextPage<LoadingPage>({
+  const nextPage = createNextPage<LoadingPage, Place>({
     load: loadDocumentPage,
     timers: {
       setTimeout: (run, ms) => setTimeout(run, ms),
@@ -467,8 +498,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   // A page outlives its window until it is closed.
   window.once("closed", () => nextPage.close());
 
-  /** A page of a document, which starts to load. */
-  function loadDocumentPage(): LoadingPage {
+  /** A page of a document of `place`, which starts to load. */
+  function loadDocumentPage(place: Place): LoadingPage {
     // It loads behind what the person is doing (Home, a design as an agent opens another): it takes the
     // keys once it shows (`focusShown`), never by loading.
     const view = new WebContentsView({
@@ -480,7 +511,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     layOut(view);
     let at = "";
     let onState: ((state: TabState) => void) | null = null;
-    const load = () => void contents.loadURL(DOCUMENT_URL).catch(() => undefined);
+    const load = () => void contents.loadURL(documentUrl(place.id)).catch(() => undefined);
     /**
      * After a crash. Chromium gives the keys to a page as it starts to load again, hidden or not, and what the
      * person was typing elsewhere would end there: only one out of the window cannot take them (#104).
@@ -493,7 +524,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       load();
       window.contentView.addChildView(view);
     };
-    const page: Page = addPage(contents, reload, (message) => {
+    const of = { place, origin: placeOrigin(place.id), contents };
+    const page: Page = addPage(of, reload, (message) => {
       switch (message.type) {
         case "ready":
           // A page loaded again shows no panel.
@@ -525,11 +557,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         case "library-read":
         case "library-delete":
         case "library-empty":
-          requests.receive(message, page.channel.send);
+          place.requests.receive(message, page.channel.send);
           return;
         default:
       }
     });
+    tellPlace(page);
     load();
     return {
       page: Object.assign(page, { view }),
@@ -575,20 +608,39 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** The page of a document's tab. Shown by `onShow`. */
   function createDocumentPage(
-    _id: number,
-    path: string,
-    behind: boolean,
+    { place, path }: { place: Place; path: string },
+    byAgent: boolean,
     onState: (state: TabState) => void,
   ): TabPage<DocumentPage> {
     // An agent's file leaves the page that waits to what the person opens.
-    const { page, shows, destroy } = behind ? loadDocumentPage() : nextPage.take();
+    const { page, shows, destroy } = byAgent ? loadDocumentPage(place) : nextPage.take(place);
     shows(path, onState);
-    const { settle, release, report, withdraw } = page.channel;
-    return { page, settle, release, report, withdraw, destroy };
+    const { settle, release } = page.channel;
+    // What is said of a design behind a question to sign in shows beside that one.
+    const seen = () => (tabs.active?.page === page && asking !== null ? [windowPage] : []);
+    return {
+      page,
+      settle,
+      release,
+      report(message) {
+        for (const { channel } of [page, ...seen()]) channel.report(message);
+      },
+      withdraw(message) {
+        for (const { channel } of [page, windowPage]) channel.withdraw(message);
+      },
+      destroy,
+    };
   }
 
   const reloadWindow = () => void windowContents.loadURL(RENDERER_URL).catch(() => undefined);
-  const windowPage = addPage(windowContents, reloadWindow, (message) => {
+  const own = {
+    get place() {
+      return places.home;
+    },
+    origin: RENDERER_ORIGIN,
+    contents: windowContents,
+  };
+  const windowPage: Page = addPage(own, reloadWindow, (message) => {
     switch (message.type) {
       case "ready":
         // A page loaded again has no field left. It took the keys as it loaded, and cannot be out of the window
@@ -601,15 +653,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         return sendAgents(windowPage);
       case "installed-fonts":
         installed = message.result;
-        return places.link.installedFonts(message.result);
+        // The servers elsewhere have their own.
+        return places.local.link.installedFonts(message.result);
       case "sign-in":
-        return places.signIn(message.token);
+        return places.signIn(message.id, message.token);
       case "sign-out":
-        return void places.signOut();
+        return void places.signOut(message.origin);
       case "place-open":
-        return void places.goTo(message.place).then((there) => {
-          if (there) leaveSettings();
-        });
+        leaveSettings();
+        // Home lists it already: it shows all the same.
+        places.goTo(message.place);
+        return void tabs.activate(null);
       case "place-copy":
         return void copyPlace(message.what);
       case "server-guide":
@@ -653,15 +707,51 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         if (message.name !== null) void fileActions.rename(message.id, message.name);
         return;
       default:
-        requests.receive(message, windowPage.channel.send);
+        places.home.requests.receive(message, windowPage.channel.send);
     }
   });
-  const shownPage = (): Page => tabs.active?.page ?? windowPage;
+  /** Where what the window shows is: the place of the tab in front, or what Home lists. */
+  const front = (): Place => tabs.active?.place ?? places.home;
+  /**
+   * What the place in front asks of the person, in the place of its design: the tabs of that place are
+   * closed to who is no longer let in, and those of the others go on.
+   */
+  function askedInFront(): Extract<PlaceState, { is: "asks" }> | null {
+    // Settings show whatever is asked: one may sign in there too.
+    if (settingsOver !== null) return null;
+    const { state } = front();
+    return state.is === "asks" ? state : null;
+  }
+  const shownPage = (): Page =>
+    askedInFront() === null ? (tabs.active?.page ?? windowPage) : windowPage;
   /** The tab whose name is edited in the bar: the window's own page has the keys until it ends. */
   let editedTab: number | null = null;
   /** The page the keys go to, and the menu's actions with them. */
   const keysPage = (): Page => (editedTab === null ? shownPage() : windowPage);
   const status = (message: string) => shownPage().channel.report(message);
+
+  /**
+   * Tells `message` of a place: on what shows if it is of this one, else on each of its pages, for when
+   * they show. Never on another's.
+   */
+  function reportOf(place: Place, message: string): void {
+    const { state } = place;
+    // Home says itself that a server is away, with what to do about it.
+    const isOnHome = state.is === "away" && state.message === message;
+    const shown = shownPage();
+    for (const page of shown.place === place ? [shown] : pagesOf(place)) {
+      if (page !== windowPage || !isOnHome) page.channel.report(message);
+    }
+  }
+
+  /** The same of what the person did there: with no page of it left, on what shows, with where it was. */
+  function tellOf(place: Place, message: string): void {
+    const hasPage = windowPage.place === place || tabs.list().some((tab) => tab.place === place);
+    if (hasPage) return reportOf(place, message);
+    const source = sourceOf(place);
+    const machine = platform === "mac" ? "This Mac" : "This computer";
+    status(`${source === null ? machine : sourceText(source)}: ${message}`);
+  }
 
   // --- Settings -----------------------------------------------------------------------------------
 
@@ -680,10 +770,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (settingsOver !== null) return closeSettings();
     if (editedTab !== null) endTabEdit();
     const tab = tabs.active?.id ?? null;
+    settingsOver = { tab };
     // A document's page would hide it.
     tabs.activate(null);
-    settingsOver = { tab };
     tellSettings();
+    showAsked();
     places.servers.watch(true);
     focusShown();
   }
@@ -693,6 +784,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (settingsOver === null) return;
     settingsOver = null;
     tellSettings();
+    showAsked();
     places.servers.watch(false);
   }
 
@@ -708,9 +800,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const shownHistory = createShownHistory<number | "home" | "settings">(
     (step) => typeof step === "string" || tabs.list().some(({ id }) => id === step),
   );
-  /** Adds what the window shows. Asked to sign in, it shows something else for a moment. */
+  /**
+   * Adds what the window shows. Home is one step whatever it lists: that is chosen in it, and Back changes
+   * no choice. A design behind the question of its server is one too, as its tab is still in front.
+   */
   function addShown(): void {
-    if (signingIn || window.isDestroyed()) return;
+    if (window.isDestroyed()) return;
     shownHistory.shows(settingsOver === null ? (tabs.active?.id ?? "home") : "settings");
     sendUnavailable();
   }
@@ -734,7 +829,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** A swipe runs what its menu item would, when it would. */
   function swiped(to: "back" | "forward"): void {
-    if (keysPage().available.has(to) && !told.unavailable.includes(to)) menu?.run(to);
+    if (keysPage().available.has(to) && !unavailable.includes(to)) menu?.run(to);
   }
   // Three fingers, anywhere in the window. Left is Back, as Chromium has it for its own windows.
   window.on("swipe", (_event, direction) => {
@@ -744,46 +839,60 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   // --- The server ---------------------------------------------------------------------------------
 
-  const pageAt = (path: string) => tabs.list().find((tab) => tab.path === path)?.page;
   const trashItem = options.trashItem ?? ((path: string) => shell.trashItem(path));
-  /** The tab that showed before the person was asked to sign in. */
-  let beforeSignIn: number | null = null;
-  let signingIn = false;
-  /** The window no longer asks: what it shows now, which may be another thing than before, is a step. */
-  function endSignIn(): void {
-    signingIn = false;
-    noteShown();
-  }
-  function askSignIn(place: string, asked: { message: string | null; busy: boolean } | null): void {
+
+  /** The place asking in front of the design in front, `null` while none is. */
+  let asking: Place | null = null;
+  /** Shows what the place in front asks of the person, or the design again once it no longer does. */
+  function showAsked(): void {
     if (window.isDestroyed()) return;
-    if (asked !== null && !signingIn) {
-      signingIn = true;
-      // The window's own page asks, and a document's page would hide it.
-      beforeSignIn = tabs.active?.id ?? null;
-      tabs.activate(null);
-      sendUnavailable();
-    }
-    windowPage.channel.tell({ type: "sign-in", ask: asked && { place, ...asked } });
-    if (asked !== null || !signingIn) return;
-    endSignIn();
+    const asked = askedInFront();
+    const place = asked === null ? null : front();
+    const at = place?.at ?? null;
+    windowPage.channel.tell({
+      type: "sign-in",
+      ask:
+        asked === null || place === null || at === null
+          ? null
+          : {
+              id: place.id,
+              origin: at.origin,
+              place: new URL(at.origin).host,
+              message: asked.message,
+              busy: asked.busy,
+            },
+    });
+    if (place === asking) return;
+    asking = place;
+    const page = tabs.active?.page ?? null;
+    // The window's own page asks, and a document's page would hide it.
+    page?.view.setVisible(place === null);
+    if (place !== null) {
+      if (editedTab !== null) endTabEdit();
+      page?.channel.send({ type: "background" });
+      if (page !== null) hideAgents(page);
+    } else if (agentsOpen) sendAgents(shownPage());
+    reportTabs();
     sendUnavailable();
-    if (beforeSignIn !== null) tabs.activate(beforeSignIn);
+    focusShown();
+    menu?.setAvailable(keysPage().available);
   }
 
-  // Whichever page it was shown on: another may be in front since.
-  function takeAway(message: string): void {
-    for (const { page } of openPages.values()) page.channel.withdraw(message);
+  // Whichever page of the place it was shown on: another may be in front since.
+  function takeAway(place: Place, message: string): void {
+    for (const page of pagesOf(place)) page.channel.withdraw(message);
   }
-  /** The installed fonts, for the server of each place in turn. */
+  /** The installed fonts, for this machine's server. */
   let installed: InstalledFonts | null = null;
-  function onFailed(message: string): void {
-    told.notice = message;
-    tellEveryPage({ type: "notice", message });
-    sendAgentsStatus();
-    sendUnavailable();
+  function onFailed(place: Place, message: string): void {
+    place.notice = message;
+    for (const page of pagesOf(place)) tellPlace(page);
+    placesChanged();
   }
 
-  const startLink = (events: LinkEvents, first: boolean): ServerLink => {
+  /** Something of this machine is wanted: whether to join the server that is there is worth asking. */
+  const wanted = Promise.withResolvers<void>();
+  const startLink = (place: Place, events: LinkEvents): ServerLink => {
     const link = createServerLink({
       settings: {
         version: BUILD_VERSION,
@@ -799,12 +908,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         renderer,
         shrink: async (png) => shrinkThumbnail(png),
         trash: trashItem,
-        agentOpened: (document) => tabs.agentOpened(document),
-        settle: (document) => tabs.settle(document),
-        resume: (document) => tabs.resume(document),
-        closed: (document, message) => tabs.closed(document, message),
-        // On the page of that design if it is open, else on the one in front.
-        report: (message, path) => (pageAt(path) ?? shownPage()).channel.report(message),
+        agentOpened: (document) => place.tabs.agentOpened(document),
+        settle: (document) => place.tabs.settle(document),
+        resume: (document) => place.tabs.resume(document),
+        closed: (document, message) => place.tabs.closed(document, message),
+        report(message, path) {
+          const tab = tabs.list().find((one) => one.place === place && one.path === path);
+          if (tab === undefined) reportOf(place, message);
+          else tab.page.channel.report(message);
+        },
       },
       spawn() {
         const child =
@@ -823,15 +935,19 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
           kill: () => void child.kill(),
         };
       },
-      join: first ? localJoin : null,
-      askToJoin: options.askToJoin ?? ((identity, origin) => askToJoin(window, identity, origin)),
+      join: localJoin,
+      async askToJoin(identity, origin) {
+        // Whoever came for a project elsewhere is asked nothing about this machine before they go to it.
+        await wanted.promise;
+        return options.askToJoin?.(identity, origin) ?? askToJoin(window, identity, origin);
+      },
       ...events,
     });
     if (installed !== null) link.installedFonts(installed);
     return link;
   };
 
-  // --- The place the window is in -----------------------------------------------------------------
+  // --- The places the window has ------------------------------------------------------------------
 
   const credentials = createCredentials({
     tokens: data("servers.json"),
@@ -842,14 +958,42 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const asked = options.join ?? null;
   const localJoin = asked !== null && isLocalAddress(asked) ? asked : null;
 
-  /** The project the window starts on, or why it is none; `null`: this machine. */
+  /** The project Home lists first, or why it is none; `null`: this machine. */
   function firstPlace(): RemoteAddress | string | null {
     if (localJoin !== null) return null;
     if (asked !== null) return readRemoteAddress(asked);
-    // The file asked for is on this machine.
     const { last } = placesStore;
-    return options.file !== null || last === null ? null : remoteAddress(last.origin, last.project);
+    return last === null ? null : remoteAddress(last.origin, last.project);
   }
+
+  const chooseProjectsFolder =
+    options.chooseProjectsFolder ??
+    (async (current: string) => {
+      const chosen = await dialog.showOpenDialog(window, {
+        defaultPath: current,
+        properties: ["openDirectory", "createDirectory"],
+      });
+      return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+    });
+  const pickImageFile =
+    options.pickImageFile ??
+    (async () => {
+      const chosen = await dialog.showOpenDialog(window, {
+        filters: IMAGE_FILTERS,
+        properties: ["openFile"],
+      });
+      return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
+    });
+
+  // Before the places: each is given its own part of them.
+  const tabs: Tabs<DocumentPage, Place> = createTabs<DocumentPage, Place>({
+    places: () => places.all(),
+    prepare: nextPage.prepare,
+    createPage: createDocumentPage,
+    onShow: showTab,
+    onChange: tabsChanged,
+    report: status,
+  });
 
   const places = createPlaces({
     store: placesStore,
@@ -859,55 +1003,94 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     first: firstPlace(),
     local: startLink,
     remote: createRemoteLink,
+    equip,
     events: {
       onReached,
       onChanged,
       onFailed,
-      report(message) {
-        // Home says it itself, with what to do about it.
-        if (places.away === null || tabs.active !== null) status(message);
-      },
+      report: reportOf,
+      tell: tellOf,
       withdraw: takeAway,
     },
-    ask: askSignIn,
-    onAccount: (account) => windowPage.channel.tell({ type: "account", account }),
-    leave: () => tabs.leaveAll(),
-    onArrived,
+    leave: (left) => tabs.leaveAll(left),
+    say: status,
+    onHome,
     onChange: placesChanged,
   });
+  if (places.home === places.local || options.file !== null) wanted.resolve();
 
+  /** What the window has for each place: each of these asks its server, and no other. */
+  function equip(place: Place): Equipment {
+    const requests = createPageRequests({
+      link: place.link,
+      project: place.at?.project ?? null,
+      isLeft: () => place.isLeft,
+      pickImageFile,
+      chooseFolder: chooseProjectsFolder,
+      reveal: (path) => shell.showItemInFolder(path),
+      openPath: (path) => void (place.link.remote ? place.tabs.open(path) : openPath(path)),
+      home(message) {
+        if (!window.isDestroyed() && places.home === place) windowPage.channel.send(message);
+      },
+      report: place.report,
+    });
+    const itsTabs = () => tabs.list().filter((tab) => tab.place === place);
+    const agents = createPlaceAgents({
+      requests,
+      setup: {
+        tabs: itsTabs,
+        front: () => (front() === place ? (tabs.active?.id ?? null) : null),
+        environment: () => place.link.now?.environment ?? null,
+        place() {
+          const { remote, now } = place.link;
+          const serves = now?.serves ?? null;
+          if (serves === null) return { project: "This computer", remote };
+          const project = remote ? `${serves}, on ${new URL(now!.client.address).host}` : serves;
+          return { project, remote };
+        },
+        now: () => Date.now(),
+      },
+      isShown: () => agentsOpen && shownPage().place === place,
+      onReport: () => sendAgents(shownPage()),
+    });
+    return { requests, agents, tabs: tabs.of(place) };
+  }
+
+  /** Something of the places changed: their servers, how one is, or who is signed in there. */
   function placesChanged(): void {
     if (window.isDestroyed()) return;
     windowPage.channel.tell({ type: "places", report: places.report() });
+    tellAccount();
+    showAsked();
+    reportTabs();
     sendUnavailable();
     sendAgentsStatus();
+    if (menuOf !== menuFor(front())) buildMenu();
   }
 
-  function onArrived(): void {
+  let accountTold = "";
+  function tellAccount(): void {
+    const { account } = places.home;
+    if (JSON.stringify(account) === accountTold) return;
+    accountTold = JSON.stringify(account);
+    windowPage.channel.tell({ type: "account", account });
+  }
+
+  function onHome(place: Place): void {
+    if (place === places.local) wanted.resolve();
     if (window.isDestroyed()) return;
-    told.notice = null;
-    told.fonts = [];
-    activity = { agents: [], calls: [] };
-    work = null;
-    // It was for the server of the place before.
-    setups.end(null);
-    agentsReports.forget();
-    tellEveryPage({ type: "notice", message: null });
-    tellEveryPage({ type: "fonts", faces: [] });
-    endSignIn();
-    beforeSignIn = null;
-    windowPage.channel.tell({ type: "sign-in", ask: null });
-    windowPage.channel.tell({ type: "account", account: null });
-    requests.forget();
-    buildMenu();
-    placesChanged();
-    requests.listHome();
-    sendAgents(shownPage());
+    // What Home said was of the other.
+    windowPage.channel.send({ type: "status-gone", message: null });
+    tellPlace(windowPage);
+    if (tabs.active !== null) return;
+    nextPage.homeShows(place);
+    place.requests.listHome();
+    hideAgents(windowPage);
+    sendAgents(windowPage);
   }
 
   const onWake = () => {
-    if (!places.link.remote) return;
-    for (const { page } of openPages.values()) page.links.cut();
+    for (const { page } of openPages.values()) if (page.place.link.remote) page.links.cut();
     places.wake();
   };
   powerMonitor.on("resume", onWake);
@@ -930,122 +1113,96 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     windowPage.channel.send({ type: "place-copied", what, ok });
   }
 
-  /** The files the window opened are opened again on a server that is another one. */
-  async function openAgain(): Promise<void> {
-    await tabs.reopen();
+  /** The files open of a place are opened again on a server that is another one. */
+  async function openAgain(place: Place): Promise<void> {
+    await place.tabs.reopen();
+    const its = tabs.list().filter((tab) => tab.place === place);
     // A page the server let go of, its person signed out, goes on.
-    if (places.link.remote)
-      for (const { path, page } of tabs.list()) page.channel.tell({ type: "document", path });
-    places.link.shown(tabs.active?.document ?? null);
+    if (place.link.remote)
+      for (const { path, page } of its) page.channel.tell({ type: "document", path });
+    tellShown();
   }
 
-  function onReached({ owned, agents, client }: Reached, again: boolean): void {
+  /** Each server is told which of its own designs the person looks at: none while another's shows. */
+  function tellShown(): void {
+    for (const place of places.all()) {
+      place.link.shown(tabs.active?.place === place ? tabs.active.document : null);
+    }
+  }
+
+  function onReached(place: Place, { owned, agents, client }: Reached, again: boolean): void {
     if (window.isDestroyed()) return;
-    if (!agents.on) told.notice = agents.message;
-    else if (owned) told.notice = null;
+    if (!agents.on) place.notice = agents.message;
+    // Home says whose project it is.
+    else if (owned || place.link.remote) place.notice = null;
     else {
-      told.notice =
+      place.notice =
         `This window is on the agentdesign server at ${client.address}, which goes on once the ` +
         "window closes.";
-      // Home says whose project it is.
-      if (places.link.remote) told.notice = null;
     }
-    tellEveryPage({ type: "notice", message: told.notice });
+    for (const page of pagesOf(place)) tellPlace(page);
     if (again) {
-      takeAway(NO_ANSWER);
-      void openAgain();
-      if (tabs.active === null) requests.listHome();
+      takeAway(place, NO_ANSWER);
+      void openAgain(place);
+      listShownHome(place);
     }
-    buildMenu();
     placesChanged();
-    onChanged("fonts");
-    onChanged("agents");
+    onChanged(place, "fonts");
+    onChanged(place, "agents");
   }
 
-  let homeTimer: ReturnType<typeof setTimeout> | undefined;
-  function onChanged(list: HostList): void {
-    if (list === "agents" || list === "work") reportAgentsSoon();
-    else if (list === "fonts") void refreshFonts();
-    else if (list === "files") {
-      homeTimer ??= setTimeout(() => {
-        homeTimer = undefined;
-        // Only while Home is what the window shows: a document hides it.
-        if (tabs.active === null && !window.isDestroyed()) requests.listHome();
-      }, HOME_LIST_MS);
+  /** Lists the files of `place` again, if Home shows them: a document hides it. */
+  function listShownHome(place: Place): void {
+    if (tabs.active === null && places.home === place) place.requests.listHome();
+  }
+
+  const homeTimers = new Map<Place, ReturnType<typeof setTimeout>>();
+  function onChanged(place: Place, list: HostList): void {
+    if (list === "agents" || list === "work") place.agents.askSoon();
+    else if (list === "fonts") void refreshFonts(place);
+    else if (list === "files" && !homeTimers.has(place)) {
+      const look = () => {
+        homeTimers.delete(place);
+        if (!window.isDestroyed()) listShownHome(place);
+      };
+      homeTimers.set(place, setTimeout(look, HOME_LIST_MS));
     }
   }
 
-  async function refreshFonts(): Promise<void> {
-    const faces = await requests.fonts();
+  async function refreshFonts(place: Place): Promise<void> {
+    const faces = await place.requests.fonts();
     if (faces === null) return;
-    told.fonts = faces;
-    tellEveryPage({ type: "fonts", faces });
+    place.fonts = faces;
+    for (const page of pagesOf(place)) tellPlace(page);
   }
-
-  const chooseProjectsFolder =
-    options.chooseProjectsFolder ??
-    (async (current: string) => {
-      const chosen = await dialog.showOpenDialog(window, {
-        defaultPath: current,
-        properties: ["openDirectory", "createDirectory"],
-      });
-      return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
-    });
-  const pickImageFile =
-    options.pickImageFile ??
-    (async () => {
-      const chosen = await dialog.showOpenDialog(window, {
-        filters: IMAGE_FILTERS,
-        properties: ["openFile"],
-      });
-      return chosen.canceled ? null : (chosen.filePaths[0] ?? null);
-    });
-  const requests: PageRequests = createPageRequests({
-    link: () => places.link,
-    pickImageFile,
-    chooseFolder: chooseProjectsFolder,
-    reveal: (path) => shell.showItemInFolder(path),
-    openPath: (path) => void openPath(path),
-    home: (message) => {
-      if (!window.isDestroyed()) windowPage.channel.send(message);
-    },
-    report: status,
-  });
 
   // --- Tabs ---------------------------------------------------------------------------------------
 
-  const tabs: Tabs<DocumentPage> = createTabs<DocumentPage>({
-    prepare: nextPage.prepare,
-    createPage: createDocumentPage,
-    open: (path) => requests.act("open", { path }),
-    create: () => requests.act("new", {}),
-    leave: requests.leave,
-    quit: (discard) => places.link.quit(discard),
-    onShow: showTab,
-    onChange: tabsChanged,
-    report: status,
-  });
-
-  function showTab(shown: Tab<DocumentPage> | null, left: Tab<DocumentPage> | null): void {
+  type OpenTab = Tab<DocumentPage, Place>;
+  function showTab(shown: OpenTab | null, left: OpenTab | null): void {
     if (window.isDestroyed()) return;
     noteShown();
-    places.link.shown(shown?.document ?? null);
-    nextPage.homeShows(shown === null);
+    tellShown();
+    nextPage.homeShows(shown === null ? places.home : null);
     if (shown !== null) leaveSettings();
-    shown?.page.view.setVisible(true);
+    // Its place may ask who the person is first.
+    asking = askedInFront() === null ? null : front();
+    if (asking === null) shown?.page.view.setVisible(true);
     if (left !== null) {
       left.page.view.setVisible(false);
       left.page.channel.send({ type: "background" });
     }
     window.setTitle(titleOf(shown));
     if (agentsOpen) {
-      // One panel, whatever the window shows: it follows to the page in front.
+      // One panel, whatever the window shows: it follows to the page in front, and is of its place.
       hideAgents(left === null ? windowPage : left.page);
       sendAgents(shownPage());
+      shownPage().place.agents.askSoon();
     }
+    placesChanged();
     focusShown();
-    // Home shows, listed afresh. The window that leaves its server asks it for nothing more.
-    if (shown === null && !places.leaving) requests.listHome();
+    // Home shows, listed afresh.
+    if (shown === null) places.home.requests.listHome();
     menu?.setAvailable(keysPage().available);
   }
 
@@ -1054,7 +1211,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
    * (one the person opened just before) does not take them away.
    */
   function editTabName(id: number): void {
-    if (!tabs.list().some((tab) => tab.id === id) || window.isDestroyed()) return;
+    const tab = tabs.list().find((one) => one.id === id);
+    // The file of a server elsewhere keeps its name here.
+    if (tab === undefined || tab.place.link.remote || window.isDestroyed()) return;
+    if (askedInFront() !== null) return;
     editedTab = id;
     window.webContents.focus();
     windowPage.channel.send({ type: "tab-name", id });
@@ -1100,14 +1260,16 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     tabsTimer = undefined;
     if (window.isDestroyed()) return;
     const report: TabsReport = {
-      tabs: tabs.list().map(({ id, path, unsaved, agents }) => ({
+      tabs: tabs.list().map(({ id, place, path, unsaved, agents }) => ({
         id,
         name: projectName(path),
         path,
+        source: sourceOf(place),
         unsaved,
         agents: [...agents],
       })),
       active: tabs.active?.id ?? null,
+      makes: makesIn(front()) && askedInFront() === null ? { source: sourceOf(front()) } : null,
       windowButtons: platform === "mac" && !window.isFullScreen(),
     };
     const text = JSON.stringify(report);
@@ -1121,95 +1283,67 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function tabsChanged(): void {
     if (editedTab !== null && !tabs.list().some((tab) => tab.id === editedTab)) endTabEdit();
     if (!window.isDestroyed()) window.setTitle(titleOf(tabs.active));
+    // One that closed may have been the last of its place.
+    places.sweep();
     const bar = JSON.stringify([tabs.active?.id, tabs.list().map(({ id, path }) => [id, path])]);
     // A save lasts some milliseconds: only one that goes on shows in the bar, which never flickers.
     if (bar === barSent) tabsTimer ??= setTimeout(reportTabs, TABS_REPORT_MS);
     else reportTabs();
     barSent = bar;
     sendUnavailable();
-    setups.follow();
-    // Who works in a document shows in the panel too, and a tab closed takes its marks with it.
-    reportAgentsSoon();
+    for (const { agents } of places.all()) {
+      agents.setups.follow();
+      // Who works in a document shows in the panel too, and a tab closed takes its marks with it.
+      agents.askSoon();
+    }
   }
 
   /** What only the main process knows: the palette shows these dimmed, the menu disables them. */
   function sendUnavailable(): void {
     const count = tabs.list().length;
-    const unavailable: MainActionId[] =
-      places.link.now === null || places.link.now.agents.on ? [] : ["copy-mcp-url"];
-    if (count === 0) unavailable.push("next-tab", "previous-tab");
-    if (shownHistory.next(-1) === null) unavailable.push("back");
-    if (shownHistory.next(1) === null) unavailable.push("forward");
+    const place = front();
+    const off: MainActionId[] =
+      place.link.now === null || place.link.now.agents.on ? [] : ["copy-mcp-url"];
+    if (count === 0) off.push("next-tab", "previous-tab");
+    if (shownHistory.next(-1) === null) off.push("back");
+    if (shownHistory.next(1) === null) off.push("forward");
     // Home is the first.
-    unavailable.push(...TAB_ACTIONS.slice(count + 1));
-    if (places.link.remote) unavailable.push(...FILE_ACTIONS);
-    if (signingIn) unavailable.splice(0, Infinity, ...MAIN_ACTIONS.filter((id) => !EDIT.has(id)));
-    if (unavailable.join() === told.unavailable.join()) return;
-    told.unavailable = unavailable;
+    off.push(...TAB_ACTIONS.slice(count + 1));
+    if (place.link.remote) off.push(...FILE_ACTIONS);
+    if (!makesIn(place)) off.push("new");
+    // A design is behind what is asked: only the window's own actions run.
+    if (askedInFront() !== null) off.push("new", "agents", "copy-mcp-url");
+    if (off.join() === unavailable.join()) return;
+    unavailable = off;
     tellEveryPage({ type: "unavailable", actions: unavailable });
     menu?.setAvailable(keysPage().available);
   }
 
   // --- The Agents panel (#172): in front of what the window shows, over each page in turn ---------
 
-  let activity: AgentsActivity = { agents: [], calls: [] };
-  /** `null`: the server does not tell it, or not now. What it said before may no longer hold. */
-  let work: AgentWork | null = null;
   let agentsOpen = false;
-  const agentsReports = createLatestReport();
   /** The client the panel's snippets are for. */
   let agentsClient: AgentClient = "claude-code";
-  /** The client being connected, whatever shows (#32). */
-  const setups = createAgentSetups({
-    tabs: () => tabs.list(),
-    front: () => tabs.active?.id ?? null,
-    environment: () => places.link.now?.environment ?? null,
-    place() {
-      const { now, remote } = places.link;
-      const serves = now?.serves ?? null;
-      if (serves === null) return { project: "This computer", remote };
-      const project = remote ? `${serves}, on ${new URL(now!.client.address).host}` : serves;
-      return { project, remote };
-    },
-    now: () => Date.now(),
-    activity: () => requests.agents(),
-  });
-  let agentsTimer: ReturnType<typeof setTimeout> | undefined;
   /** The absolute path of the stdio bridge (`scripts/build.ts`). */
   const bridge = resolve(options.distDir, "mcp.mjs");
-
-  function serverStatus(): AgentServerStatus {
-    const agents = places.link.now?.agents;
-    if (agents === undefined) {
-      const message =
-        told.notice ??
-        places.away?.message ??
-        (places.link.remote
-          ? "The server does not answer now."
-          : "agentdesign's server is starting.");
-      return { state: "off", reason: "failed", message };
-    }
-    return agents.on
-      ? { state: "on", url: agents.url }
-      : { state: "off", reason: agents.reason, message: agents.message };
-  }
 
   /** Sends the top bar what its Agents item shows. */
   function sendAgentsStatus(): void {
     // At its start, it says nothing until there is something to say.
-    const silent = told.notice === null && places.away === null && !places.link.remote;
-    if (places.link.now === null && silent) return;
+    const place = front();
+    if (place.link.now === null && place.state.is === "connecting" && !place.link.remote) return;
     windowPage.channel.send({
       type: "agents-status",
-      status: { server: serverStatus(), open: agentsOpen },
+      status: { server: serverStatus(place), open: agentsOpen },
     });
   }
 
   /** Sends `page` the panel's content, if it is open and `page` is the one in front. */
   function sendAgents(page: Page, focus = false): void {
-    if (!agentsOpen || page !== shownPage()) return;
+    if (!agentsOpen || page !== shownPage() || askedInFront() !== null) return;
+    const { setups, activity, work } = page.place.agents;
     const setup = setups.report();
-    const about = { server: serverStatus(), bridge, client: agentsClient, setup };
+    const about = { server: serverStatus(page.place), bridge, client: agentsClient, setup };
     const report = { ...about, ...activity, work };
     page.channel.send({ type: "agents", report, focus });
   }
@@ -1228,29 +1362,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     else {
       hideAgents(shownPage());
       // Opened again, it starts from what there is then: what was done meanwhile is not news.
-      work = null;
-      agentsReports.forget();
+      for (const { agents } of places.all()) agents.forget();
     }
     sendAgentsStatus();
-    reportAgentsSoon();
-  }
-
-  function reportAgentsSoon(): void {
-    if (!agentsOpen && !setups.active) return;
-    agentsTimer ??= setTimeout(async () => {
-      agentsTimer = undefined;
-      const isLatest = agentsReports.ask();
-      const tellSetup = setups.ask();
-      // The calls first: the work names none the list lacks, unless it was made since.
-      const calls = await requests.agents();
-      const latest = await requests.work();
-      if (!isLatest()) return;
-      tellSetup(calls, latest);
-      if (!agentsOpen) return;
-      activity = calls ?? activity;
-      work = latest;
-      if (!window.isDestroyed()) sendAgents(shownPage());
-    }, AGENTS_REPORT_MS);
+    front().agents.askSoon();
   }
 
   /**
@@ -1260,11 +1375,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   async function copySnippet(
     client: AgentClient,
     form: SetupText,
-    channel: PageChannel,
+    { place, channel }: Page,
   ): Promise<void> {
+    const { setups } = place.agents;
     let ok = false;
     try {
-      const agents = places.link.now?.agents;
+      const agents = place.link.now?.agents;
       const design = setups.report()?.design ?? null;
       const text =
         form === "request"
@@ -1284,7 +1400,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     channel.send({ type: "snippet-copied", client, form, ok });
     if (!isFollowed) return;
     sendAgents(shownPage());
-    reportAgentsSoon();
+    place.agents.askSoon();
   }
 
   // --- Files --------------------------------------------------------------------------------------
@@ -1305,7 +1421,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   const design = [{ name: "agentdesign", extensions: ["opendesign"] }];
   const fileActions: FileActions = createFileActions({
     tabs,
-    act: requests.act,
+    local: {
+      act: places.local.requests.act,
+      open: (path) => places.local.tabs.open(path),
+    },
     isThere: (path) =>
       lstat(path).then(
         () => true,
@@ -1346,14 +1465,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     chooseDesignPath:
       options.chooseDesignPath ??
       ((suggested) => saveDialog(suggested, design, { properties: ["createDirectory"] })),
-    report(message) {
+    report(message, tab) {
       // On the page that shows it: another may be in front once it goes.
-      const { channel } = shownPage();
+      const { channel } = tab?.page ?? shownPage();
       channel.report(message);
       return () => channel.withdraw(message);
     },
   });
-  const openPath = (path: string) => fileActions.open(path);
+  function openPath(path: string): Promise<boolean> {
+    wanted.resolve();
+    return fileActions.open(path);
+  }
 
   /** Runs an action of the page that has the keys. */
   function toRenderer(action: RendererActionId): void {
@@ -1363,14 +1485,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     keysPage().channel.send({ type: "menu", action });
   }
 
+  /** What of the menu's text is of the place in front. */
+  let menuOf = "";
   function buildMenu(): void {
-    menu = setUpMenu(platform, window, tabs, () => places.link, {
+    menuOf = menuFor(front());
+    menu = setUpMenu(platform, window, tabs, () => front().link, {
       toRenderer,
-      unavailable: () => told.unavailable,
+      unavailable: () => unavailable,
       openPath,
       exportBundle: () => fileActions.exportBundle(),
       askExport: () => tabs.active?.page.channel.send({ type: "export-ask" }),
-      newFile: () => void tabs.create(),
+      newFile: () => void front().tabs.create(),
       rename() {
         if (tabs.active !== null) editTabName(tabs.active.id);
       },
@@ -1382,7 +1507,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       saveCopy: () => void fileActions.saveCopy(),
       // On Home, only a text field can undo (the palette's), as the field over a tab's name: the
       // page's own.
-      edited: () => (editedTab === null ? (tabs.active?.page ?? null) : null),
+      edited() {
+        const isHidden = editedTab !== null || askedInFront() !== null;
+        return isHidden ? null : (tabs.active?.page ?? null);
+      },
     });
     menu.setAvailable(keysPage().available);
   }
@@ -1393,16 +1521,19 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   closeWhenSaved(window, tabs, renderer);
 
   if (options.file !== null) void openPath(options.file);
-  await Promise.all([places.start(), window.loadURL(RENDERER_URL)]);
-  if (!window.isDestroyed()) nextPage.homeShows(tabs.active === null);
+  const started = places.start();
+  // One who came for a project elsewhere does not wait for this machine's server.
+  await Promise.all([places.home === places.local ? started : null, window.loadURL(RENDERER_URL)]);
+  if (!window.isDestroyed()) nextPage.homeShows(tabs.active === null ? places.home : null);
   return {
     window,
     tabs,
     get page() {
       return shownPage().contents;
     },
+    places,
     get link() {
-      return places.link;
+      return front().link;
     },
     renderer,
     openPath,
@@ -1448,9 +1579,41 @@ async function askToJoin(
 }
 
 /** The window's title, the tab shown being `tab` (`null`: Home). */
-function titleOf(tab: Tab | null): string {
-  return tab === null ? "agentdesign" : `${basename(tab.path)} — agentdesign`;
+function titleOf(tab: Tab<unknown, Place> | null): string {
+  if (tab === null) return "agentdesign";
+  const source = sourceOf(tab.place);
+  const of = source === null ? "" : ` — ${sourceText(source)}`;
+  return `${basename(tab.path)}${of} — agentdesign`;
 }
+
+/** Where the designs of a place are, as its tabs say it; `null`: on this machine. */
+const sourceOf = ({ at, name }: Place): TabSource | null =>
+  at === null ? null : { ...at, name: name ?? "A project" };
+
+const sourceText = ({ name, origin }: TabSource) => `${name}, on ${new URL(origin).host}`;
+
+/** Whether New makes a file there. */
+const makesIn = ({ link, at, account }: Place): boolean =>
+  !link.remote || (at !== null && account?.writes === true);
+
+/** What the panel and the bar say of the server of a place. */
+function serverStatus({ link, state, notice }: Place): AgentServerStatus {
+  const agents = link.now?.agents;
+  if (agents === undefined) {
+    const said = state.is === "away" || state.is === "failed" ? state.message : null;
+    const message =
+      notice ??
+      said ??
+      (link.remote ? "The server does not answer now." : "agentdesign's server is starting.");
+    return { state: "off", reason: "failed", message };
+  }
+  return agents.on
+    ? { state: "on", url: agents.url }
+    : { state: "off", reason: agents.reason, message: agents.message };
+}
+
+/** What of the menu's text is of a place. */
+const menuFor = ({ link }: Place) => JSON.stringify(link.now?.agents ?? null);
 
 /** The window's color in the system's appearance now. */
 function windowColor(): string {
@@ -1519,7 +1682,7 @@ function shrinkThumbnail(png: Uint8Array): Uint8Array | null {
 function setUpMenu(
   platform: Platform,
   window: BrowserWindow,
-  tabs: Tabs<DocumentPage>,
+  tabs: Tabs<DocumentPage, Place>,
   link: () => ServerLink,
   files: {
     toRenderer(action: RendererActionId): void;
@@ -1621,7 +1784,9 @@ function setUpMenu(
     ),
   );
   return {
-    run: (action) => main[action](),
+    run(action) {
+      if (!files.unavailable().includes(action)) main[action]();
+    },
     setAvailable(available) {
       const menu = Menu.getApplicationMenu();
       const unavailable = new Set<RunnableActionId>(files.unavailable());
@@ -1633,18 +1798,14 @@ function setUpMenu(
   };
 }
 
-/** What is done to files of this machine: a server elsewhere has none of them. */
+/** What is done to the file of the design in front: not to one of a server elsewhere. */
 const FILE_ACTIONS: readonly MainActionId[] = [
-  "open",
   "rename",
   "move-to",
   "save-copy",
   "export",
   "export-bundle",
 ];
-/** What a field takes, even one that asks to sign in. */
-const EDIT: ReadonlySet<MainActionId> = new Set(["undo", "redo"]);
-
 /** The actions that show a tab, by its position in the bar: Home is the first. */
 const TAB_ACTIONS: readonly MainActionId[] = [
   "tab-1",
@@ -1673,7 +1834,7 @@ type MenuControl = {
  */
 function closeWhenSaved(
   window: BrowserWindow,
-  tabs: Tabs<DocumentPage>,
+  tabs: Tabs<DocumentPage, Place>,
   renderer: RenderWindow,
 ): void {
   const closeAfter = createCloseGate(async () => {

@@ -120,8 +120,8 @@ export const MAX_RESOLVED_IMAGES = 1000;
 export type MainMessage =
   /** An error to show in the window's status area. */
   | { type: "status"; message: string }
-  /** Takes that message away, unless the window shows another one since (#168). */
-  | { type: "status-gone"; message: string }
+  /** Takes that message away, unless the window shows another one since (#168); `null`: any. */
+  | { type: "status-gone"; message: string | null }
   /**
    * A lasting message about the app rather than the open document (the MCP server could not
    * start, say), or `null` to remove it. Opening or closing a document leaves it in place.
@@ -205,18 +205,18 @@ export type MainMessage =
   /** The answer to a `copy-snippet`: whether the snippet is in the clipboard. */
   | { type: "snippet-copied"; client: AgentClient; form: SetupText; ok: boolean }
   /**
-   * The window's designs are on a server where one signs in (#270), and the person has to: at `place`,
-   * `message` saying why. `ask`: `null` once they did. Answered by `sign-in`s.
+   * What shows is on a server where one signs in (#270), and the person has to: at `place`, `message`
+   * saying why. `ask`: `null` once they did, or while something else shows. Answered by `sign-in`s.
    */
   | { type: "sign-in"; ask: SignInAsked | null }
   /** The Settings screen shows, in the place of the rest, or no longer does (`null`). */
   | { type: "settings"; settings: AppSettings | null }
   /**
-   * Who signed in, to which project, and whether they may change it. `null`: the window went back to
-   * this machine, where nobody does.
+   * Who signed in, to the project Home lists, and whether they may change it. `null`: Home lists the
+   * designs of this machine, where nobody does.
    */
   | { type: "account"; account: SignedInAs | null }
-  /** Where the window is, and the servers it may go to: sent when any of it changes. */
+  /** What Home lists, and the servers it may list the designs of: sent when any of it changes. */
   | { type: "places"; report: PlacesReport }
   /** Answers the `server-code` of the same `ask`. */
   | { type: "server-code"; ask: number; answer: CodeAnswer }
@@ -226,6 +226,11 @@ export type MainMessage =
 export type SignedInAs = { name: string; project: string; writes: boolean };
 
 export type SignInAsked = {
+  /** Names the place that asks: what is typed for one goes to no other. */
+  id: number;
+  /** Its server: `https://design.example.com`. */
+  origin: string;
+  /** The same, as a person knows it. */
   place: string;
   message: string | null;
   /** The token given last is being looked at. */
@@ -356,13 +361,13 @@ export type RendererMessage =
   /** The human picked the client whose snippets the Agents panel shows: the next report has it. */
   | { type: "agents-client"; client: AgentClient }
   /**
-   * What the person typed to sign in where the window is: a one-time code, the link it is in, or a
-   * token. It goes no further than the main process and the server.
+   * What the person typed to sign in, for the `SignInAsked` of this `id`: a one-time code, the link it is
+   * in, or a token. It goes no further than the main process and the server.
    */
-  | { type: "sign-in"; token: string }
-  /** Go back to this machine, and forget the token. */
-  | { type: "sign-out" }
-  /** Go to a project of a server elsewhere, or to this machine with `null`. */
+  | { type: "sign-in"; id: number; token: string }
+  /** Close all that is open of this server, and forget the token. */
+  | { type: "sign-out"; origin: string }
+  /** Home lists a project of a server elsewhere, or this machine with `null`: no tab closes. */
   | { type: "place-open"; place: RemotePlace | null }
   /** Copy a text of the Servers section: the main process writes it. Answered by `place-copied`. */
   | { type: "place-copy"; what: PlaceText }
@@ -385,12 +390,15 @@ export const MAX_TOKEN_LENGTH = 1024;
 function readSignInAsked(value: unknown): SignInAsked | undefined {
   if (typeof value !== "object" || value === null) return undefined;
   const fields = value as Record<string, unknown>;
-  if (exactKeys(fields, ["place", "message", "busy"]) !== undefined) return undefined;
-  const { place, message, busy } = fields;
+  if (exactKeys(fields, ["id", "origin", "place", "message", "busy"]) !== undefined) {
+    return undefined;
+  }
+  const { id, origin, place, message, busy } = fields;
+  if (!isId(id) || !isServerOrigin(origin)) return undefined;
   if (typeof place !== "string" || !isTextOrNull(message) || typeof busy !== "boolean") {
     return undefined;
   }
-  return { place, message, busy };
+  return { id, origin, place, message, busy };
 }
 
 function readSignedInAs(value: unknown): SignedInAs | undefined {
@@ -537,13 +545,18 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
     }
-    case "status-gone":
+    case "status-gone": {
+      const shape = exactKeys(fields, ["type", "message"]);
+      if (shape !== undefined) return shape;
+      if (fields.message !== null && typeof fields.message !== "string")
+        return invalid("status-gone: `message` must be a string or null.");
+      return valid({ type: "status-gone", message: fields.message });
+    }
     case "status": {
       const shape = exactKeys(fields, ["type", "message"]);
       if (shape !== undefined) return shape;
-      if (typeof fields.message !== "string")
-        return invalid(`${fields.type}: \`message\` must be a string.`);
-      return valid({ type: fields.type, message: fields.message });
+      if (typeof fields.message !== "string") return invalid("status: `message` must be a string.");
+      return valid({ type: "status", message: fields.message });
     }
     case "notice": {
       const shape = exactKeys(fields, ["type", "message"]);
@@ -651,8 +664,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
   const fields = message.value;
   switch (fields.type) {
     case "ready":
-    case "settings-close":
-    case "sign-out": {
+    case "settings-close": {
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: fields.type });
     }
@@ -888,13 +900,14 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       return valid({ type: "agents-client", client });
     }
     case "sign-in": {
-      const shape = exactKeys(fields, ["type", "token"]);
+      const shape = exactKeys(fields, ["type", "id", "token"]);
       if (shape !== undefined) return shape;
-      const { token } = fields;
+      const { id, token } = fields;
+      if (!isId(id)) return invalid("sign-in: `id` must be a positive integer.");
       if (typeof token !== "string" || token.length > MAX_TOKEN_LENGTH) {
         return invalid("sign-in: `token` is not a token.");
       }
-      return valid({ type: "sign-in", token });
+      return valid({ type: "sign-in", id, token });
     }
     case "place-open": {
       const shape = exactKeys(fields, ["type", "place"]);
@@ -914,6 +927,7 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       const shape = exactKeys(fields, ["type"]);
       return shape ?? valid({ type: "server-guide" });
     }
+    case "sign-out":
     case "server-look":
     case "server-remove": {
       const shape = exactKeys(fields, ["type", "origin"]);

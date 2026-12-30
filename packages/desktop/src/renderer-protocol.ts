@@ -8,8 +8,14 @@ export const SCHEME = "app";
 export const RENDERER_ORIGIN = `${SCHEME}://renderer`;
 /** The window's own page: the tab bar, and Home below it. */
 export const RENDERER_URL = `${RENDERER_ORIGIN}/index.html`;
-/** The page of an open document, one per tab: the same files, told apart by this query. */
-export const DOCUMENT_URL = `${RENDERER_URL}?document`;
+/**
+ * The pages of the open documents have the same files, told apart by this query, from an origin of their
+ * own for each place (#108): what a page asks for goes to its place, and its policy lets it name no
+ * other. The number of a place is never another's.
+ */
+export const placeOrigin = (place: number) => `${SCHEME}://place-${place}`;
+export const documentUrl = (place: number) => `${placeOrigin(place)}/index.html?document`;
+const PLACE_HOST = /^place-([1-9]\d{0,14})$/;
 
 /**
  * The renderer's Content Security Policy. Served as a header with every renderer file. What it
@@ -40,18 +46,22 @@ const HEADERS = {
 const answer = (status: number, message: string) =>
   new Response(message, { status, headers: { ...HEADERS, "content-type": "text/plain" } });
 
-/** The files of `rendererDir`, and what the server the window reaches says to a `GET` of a view. */
+/** The files of `rendererDir`, and what the server of a page's place says to a `GET` of a view. */
 export function rendererHandler(
   rendererDir: string,
-  /** `null` while there is none. */
-  server: () => Pick<HostClient, "get"> | null,
+  /** That of the place, or of what Home lists (`null`), for the window's own page. `null`: there is none. */
+  server: (place: number | null) => Pick<HostClient, "get"> | null,
 ): (request: Request) => Promise<Response> {
   return async (request) => {
     const url = new URL(request.url);
-    if (`${url.protocol}//${url.host}` !== RENDERER_ORIGIN) return answer(404, "Not found");
+    const own = `${url.protocol}//${url.host}` === RENDERER_ORIGIN;
+    const place = Number(PLACE_HOST.exec(url.host)?.[1] ?? 0);
+    if (!own && (url.protocol !== `${SCHEME}:` || place === 0)) return answer(404, "Not found");
     const target = `${url.pathname}${url.search}`;
     if (parseSyncResource(target) !== undefined || parseHostResource(target) !== undefined) {
-      return request.method === "GET" ? passOn(target, server()) : answer(405, "Only GET");
+      return request.method === "GET"
+        ? passOn(target, server(own ? null : place))
+        : answer(405, "Only GET");
     }
     let path: string;
     try {

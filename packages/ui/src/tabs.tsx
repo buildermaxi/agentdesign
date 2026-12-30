@@ -7,10 +7,11 @@ import {
   type TabsReport,
 } from "@opendesign/core";
 import type { ReadonlySignal } from "@preact/signals";
-import { File, LayoutGrid, Plus, X } from "lucide-preact";
+import { File, LayoutGrid, Plus, Server, X } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Icon } from "./icon.tsx";
+import { hostOf, ThisMachine } from "./place-names.ts";
 import { RenameField } from "./rename-field.tsx";
 
 /**
@@ -22,13 +23,14 @@ export type TabBarProps = {
   report: ReadonlySignal<TabsReport | null>;
   /** Settings are in the place of what every tab shows: none is the one shown. */
   covered?: ReadonlySignal<boolean>;
+  platform: Platform;
   /** The bar is the window's title bar (a Mac): it moves the window where nothing is. */
   isMac: boolean;
   activate(id: number | null): void;
   close(id: number): void;
   /** Puts tab `id` at `index` among the documents' tabs. */
   move(id: number, index: number): void;
-  /** Creates a file and opens it in a tab; none where no file can be made. */
+  /** Creates a file where the report says (`makes`) and opens it in a tab; none in a page of a browser. */
   newFile?: (() => void) | undefined;
   /** The tab whose name is a field, or `null`. */
   editing: ReadonlySignal<number | null>;
@@ -61,6 +63,42 @@ export function withMoved(tabs: readonly TabEntry[], id: number, index: number):
   return tabs.filter((tab) => tab !== moved).toSpliced(index, 0, moved);
 }
 
+/** Where a tab's design is: `short` in the bar, `full` where there is room, and for a screen reader. */
+export type SourceNames = { short: string; full: string };
+
+/**
+ * What tells the tabs apart by their source (#108), by ID. A design of this machine says nothing of it
+ * unless one of the same name is open from elsewhere. Two servers may have projects of one name, and one
+ * server too.
+ */
+export function sourceNames(
+  tabs: readonly TabEntry[],
+  platform: Platform,
+): ReadonlyMap<number, SourceNames> {
+  const names = new Map<number, SourceNames>();
+  for (const { id, name, source } of tabs) {
+    if (source === null) {
+      const isAlone = tabs.every((other) => other.name !== name || other.source === null);
+      if (!isAlone) names.set(id, { short: ThisMachine(platform), full: ThisMachine(platform) });
+      continue;
+    }
+    const host = hostOf(source.origin);
+    const others = tabs.flatMap(({ source: other }) =>
+      other?.name === source.name &&
+      (other.origin !== source.origin || other.project !== source.project)
+        ? [other]
+        : [],
+    );
+    const isSameServer = others.some(({ origin }) => origin === source.origin);
+    const project = isSameServer ? `${source.name} (${source.project.slice(0, 6)})` : source.name;
+    names.set(id, {
+      short: others.length === 0 || isSameServer ? project : `${project}, ${host}`,
+      full: `${project}, on ${host}`,
+    });
+  }
+  return names;
+}
+
 export function TabBar(props: TabBarProps) {
   const report = props.report.value;
   const tabs = report?.tabs ?? [];
@@ -68,6 +106,9 @@ export function TabBar(props: TabBarProps) {
   const active = report?.active ?? null;
   const home = active === null && !covered;
   const editing = props.editing.value;
+  const sources = sourceNames(tabs, props.platform);
+  const made = report?.makes?.source ?? null;
+  const newLabel = made === null ? "New file" : `New file in ${made.name}`;
   const list = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   /** A drag that just ended: the click it sends picks no tab. */
@@ -154,75 +195,81 @@ export function TabBar(props: TabBarProps) {
           if (event.deltaX === 0) event.currentTarget.scrollLeft += event.deltaY;
         }}
       >
-        {shown.map((tab) => (
-          <div
-            key={tab.id}
-            class="od-tab"
-            data-tab={tab.id}
-            data-active={tab.id === active}
-            data-dragging={dragging?.id === tab.id ? "" : undefined}
-            title={tab.path}
-            onPointerDown={(event) => onPointerDown(event, tab.id)}
-            onMouseDown={(event) => {
-              // The middle button closes: it does not start scrolling.
-              if (event.button === 1) event.preventDefault();
-            }}
-            onAuxClick={(event) => {
-              if (event.button === 1) props.close(tab.id);
-            }}
-          >
-            {tab.id === editing ? (
-              // The middle button pastes in the field: it does not close the tab.
-              <span
-                class="od-tab-rename"
-                onMouseDown={(event) => event.stopPropagation()}
-                onAuxClick={(event) => event.stopPropagation()}
-              >
-                <Icon of={File} size={TAB_ICON_PX} />
-                <RenameField
-                  name={tab.name}
-                  onDone={(name) => props.rename(tab.id, name)}
-                  onCancel={() => props.rename(tab.id, null)}
-                />
-              </span>
-            ) : (
+        {shown.map((tab) => {
+          const source = sources.get(tab.id);
+          const named = source === undefined ? tab.name : `${tab.name}, ${source.full}`;
+          return (
+            <div
+              key={tab.id}
+              class="od-tab"
+              data-tab={tab.id}
+              data-active={tab.id === active}
+              data-dragging={dragging?.id === tab.id ? "" : undefined}
+              title={tab.source === null ? tab.path : named}
+              onPointerDown={(event) => onPointerDown(event, tab.id)}
+              onMouseDown={(event) => {
+                // The middle button closes: it does not start scrolling.
+                if (event.button === 1) event.preventDefault();
+              }}
+              onAuxClick={(event) => {
+                if (event.button === 1) props.close(tab.id);
+              }}
+            >
+              {tab.id === editing ? (
+                // The middle button pastes in the field: it does not close the tab.
+                <span
+                  class="od-tab-rename"
+                  onMouseDown={(event) => event.stopPropagation()}
+                  onAuxClick={(event) => event.stopPropagation()}
+                >
+                  <Icon of={File} size={TAB_ICON_PX} />
+                  <RenameField
+                    name={tab.name}
+                    onDone={(name) => props.rename(tab.id, name)}
+                    onCancel={() => props.rename(tab.id, null)}
+                  />
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  class="od-tab-name"
+                  aria-current={tab.id === active ? "page" : undefined}
+                  aria-label={source === undefined ? undefined : named}
+                  onClick={() => pick(tab.id)}
+                  onDblClick={() => props.edit?.(tab.id)}
+                >
+                  <Icon of={tab.source === null ? File : Server} size={TAB_ICON_PX} />
+                  <span class="od-tab-label">{tab.name}</span>
+                  {source === undefined ? null : <span class="od-tab-source">{source.short}</span>}
+                </button>
+              )}
+              {tab.agents.length === 0 ? null : (
+                <span class="od-tab-agents" role="img" {...labelled(working(tab.agents))} />
+              )}
+              {tab.unsaved ? (
+                <span class="od-tab-unsaved" role="img" {...labelled("Not saved yet")} />
+              ) : null}
               <button
                 type="button"
-                class="od-tab-name"
-                aria-current={tab.id === active ? "page" : undefined}
-                onClick={() => pick(tab.id)}
-                onDblClick={() => props.edit?.(tab.id)}
+                class="od-tab-close"
+                aria-label={`Close ${named}`}
+                title="Close"
+                // A press on it never drags the tab.
+                onPointerDown={(event) => event.stopPropagation()}
+                onClick={() => props.close(tab.id)}
               >
-                <Icon of={File} size={TAB_ICON_PX} />
-                <span class="od-tab-label">{tab.name}</span>
+                <Icon of={X} />
               </button>
-            )}
-            {tab.agents.length === 0 ? null : (
-              <span class="od-tab-agents" role="img" {...labelled(working(tab.agents))} />
-            )}
-            {tab.unsaved ? (
-              <span class="od-tab-unsaved" role="img" {...labelled("Not saved yet")} />
-            ) : null}
-            <button
-              type="button"
-              class="od-tab-close"
-              aria-label={`Close ${tab.name}`}
-              title="Close"
-              // A press on it never drags the tab.
-              onPointerDown={(event) => event.stopPropagation()}
-              onClick={() => props.close(tab.id)}
-            >
-              <Icon of={X} />
-            </button>
-          </div>
-        ))}
+            </div>
+          );
+        })}
       </div>
-      {props.newFile === undefined ? null : (
+      {props.newFile === undefined || report?.makes === null ? null : (
         <button
           type="button"
           class="od-tab-new"
-          aria-label="New file"
-          title="New file"
+          aria-label={newLabel}
+          title={newLabel}
           onClick={props.newFile}
         >
           <Icon of={Plus} />
@@ -234,13 +281,19 @@ export function TabBar(props: TabBarProps) {
 }
 
 /** Opens the command palette, as its shortcut does, which it shows. */
-export function PaletteItem(props: { platform: Platform; open(): void }) {
+export function PaletteItem(props: {
+  platform: Platform;
+  /** What shows is behind a question: none of its actions runs. */
+  disabled: ReadonlySignal<boolean>;
+  open(): void;
+}) {
   const { title, shortcuts } = actionById("command-palette");
   const [keys] = shortcuts[props.platform];
   return (
     <button
       type="button"
       class="od-bar-item"
+      disabled={props.disabled.value}
       aria-label={title}
       title={title}
       // The page keeps its focus: an action chosen runs where the person was.

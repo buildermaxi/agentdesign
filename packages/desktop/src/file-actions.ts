@@ -16,11 +16,11 @@ import {
   type HostAction,
 } from "@opendesign/server";
 import { basename, dirname, join } from "node:path";
-import type { Tab, Tabs } from "./tabs.ts";
+import type { Tab, TabPlace, Tabs } from "./tabs.ts";
 
 /**
  * Rename, Move to…, Save a Copy… (#168), Export… (#5) and Export Bundle… (#71): what the human does with the file
- * of an open document, which stays open meanwhile. The server does it, where the dialog says.
+ * of an open document, which stays open meanwhile. The server of its place does it, where the dialog says.
  */
 export type FileActions = {
   /** Renames the tab's file to `name` plus `.opendesign`, in its folder, never over another. */
@@ -40,7 +40,7 @@ export type FileActions = {
    */
   exportNodes(id: number, request: ExportRequest): Promise<ExportOutcome>;
   /**
-   * Opens a design in a tab. A bundle is extracted next to it first, its images into the library;
+   * Opens a design of this machine in a tab. A bundle is extracted next to it first, its images into the library;
    * where the save dialog says when that place is taken.
    */
   open(path: string): Promise<boolean>;
@@ -52,9 +52,14 @@ export type RunAction = <A extends HostAction>(
   input: ActionInput<A>,
 ) => Promise<ActionOutput<A> | ActionFailure>;
 
-export type FileActionsDeps = {
-  tabs: Pick<Tabs, "active" | "list" | "settled" | "open">;
-  act: RunAction;
+/** A place whose server is asked for what is done with a file. */
+type Files = TabPlace & { requests: { act: RunAction } };
+type Open = Tab<unknown, Files>;
+
+export type FileActionsDeps<T extends Open = Open> = {
+  tabs: { readonly active: T | null; list(): readonly T[] } & Pick<Tabs, "settled">;
+  /** This machine, which has the files of the disk. */
+  local: { act: RunAction; open(path: string): Promise<boolean> };
   /** The save dialog, `suggested` first; it asks before a file is replaced. `null`: canceled. */
   choosePath(suggested: string, title: string): Promise<string | null>;
   /** The bundle's save dialog, `suggested` first. `null`: canceled. */
@@ -68,22 +73,22 @@ export type FileActionsDeps = {
   /** Whether something is at `path`, be it a link that leads nowhere. */
   isThere(path: string): Promise<boolean>;
   isBundle(path: string): boolean;
-  /** Shows `message` in the window. Gives what takes it away, if it still shows. */
-  report(message: string): () => void;
+  /** Shows `message` on the page of `tab`, or on what shows. Gives what takes it away, if it still shows. */
+  report(message: string, tab?: T): () => void;
 };
 
-export function createFileActions(deps: FileActionsDeps): FileActions {
-  const { tabs, act } = deps;
+export function createFileActions<T extends Open>(deps: FileActionsDeps<T>): FileActions {
+  const { tabs, local } = deps;
   /** Takes away the last failure shown: the next outcome does. */
   let withdraw: (() => void) | null = null;
-  function outcome(problem: string | null): void {
+  function outcome(tab: T, problem: string | null): void {
     withdraw?.();
-    withdraw = problem === null ? null : deps.report(problem);
+    withdraw = problem === null ? null : deps.report(problem, tab);
   }
 
   /** Does `run` once what the person is typing in the page is in the document. */
   async function withLastChanges<R>(
-    tab: Tab,
+    tab: T,
     run: () => Promise<R | ActionFailure>,
   ): Promise<R | { ok: false; message: string }> {
     const lost = await tabs.settled(tab.id);
@@ -95,8 +100,8 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
       const tab = tabs.list().find((open) => open.id === id);
       if (tab === undefined) return;
       const from = basename(tab.path);
-      const renamed = await act("rename", { document: tab.document, name });
-      outcome(renamed.ok ? null : `Could not rename ${from}: ${renamed.message}`);
+      const renamed = await tab.place.requests.act("rename", { document: tab.document, name });
+      outcome(tab, renamed.ok ? null : `Could not rename ${from}: ${renamed.message}`);
     },
 
     async moveTo() {
@@ -106,8 +111,8 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
       const picked = await deps.choosePath(tab.path, "Move to");
       if (picked === null) return;
       const { path: to, replace } = designPath(picked);
-      const moved = await act("move", { document: tab.document, to, replace });
-      outcome(moved.ok ? null : `Could not move ${from}: ${moved.message}`);
+      const moved = await tab.place.requests.act("move", { document: tab.document, to, replace });
+      outcome(tab, moved.ok ? null : `Could not move ${from}: ${moved.message}`);
     },
 
     async saveCopy() {
@@ -118,33 +123,36 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
       if (picked === null) return;
       const { path: to, replace } = designPath(picked);
       const copied = await withLastChanges(tab, () =>
-        act("copy", { document: tab.document, to, replace }),
+        tab.place.requests.act("copy", { document: tab.document, to, replace }),
       );
-      outcome(copied.ok ? null : `Could not copy ${basename(tab.path)}: ${copied.message}`);
+      outcome(tab, copied.ok ? null : `Could not copy ${basename(tab.path)}: ${copied.message}`);
     },
 
     async exportBundle() {
       const tab = tabs.active;
       if (tab === null) return;
       // Before the dialog: what cannot be exported is said at once.
-      const saved = await withLastChanges(tab, () => act("save", { document: tab.document }));
-      if (!saved.ok) return outcome(`Could not export a bundle: ${saved.message}`);
+      const saved = await withLastChanges(tab, () =>
+        tab.place.requests.act("save", { document: tab.document }),
+      );
+      if (!saved.ok) return outcome(tab, `Could not export a bundle: ${saved.message}`);
       const to = await deps.chooseBundlePath(bundlePathFor(tab.path));
       if (to === null) return;
       const exported = await withLastChanges(tab, () =>
-        act("export", { document: tab.document, to }),
+        tab.place.requests.act("export", { document: tab.document, to }),
       );
       if (!exported.ok) {
-        outcome(`Could not export a bundle: ${exported.message}`);
+        outcome(tab, `Could not export a bundle: ${exported.message}`);
       } else if (exported.missing.length > 0) {
         const count = exported.missing.length;
         const hashes = exported.missing.map((hash) => hash.slice(0, 12)).join(", ");
         outcome(
+          tab,
           `Exported ${basename(exported.path)} without ${count} image${count === 1 ? "" : "s"} ` +
             `the library does not hold (${hashes}): the design shows them as missing.`,
         );
       } else {
-        outcome(null);
+        outcome(tab, null);
       }
     },
 
@@ -155,7 +163,7 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
       const ids = nodes.map((node) => node.id);
       const write = (to: string, names: string[], replace: boolean) =>
         withLastChanges(tab, () =>
-          act("export-nodes", {
+          tab.place.requests.act("export-nodes", {
             document: tab.document,
             nodes: ids,
             to,
@@ -191,12 +199,12 @@ export function createFileActions(deps: FileActionsDeps): FileActions {
     },
 
     async open(path) {
-      if (!deps.isBundle(path)) return tabs.open(path);
+      if (!deps.isBundle(path)) return local.open(path);
       let to: string | null = null;
       for (;;) {
         // oxlint-disable-next-line no-await-in-loop -- one place is asked for once the last is taken
-        const extracted = await act("extract", { bundle: path, to });
-        if (extracted.ok) return tabs.open(extracted.path);
+        const extracted = await local.act("extract", { bundle: path, to });
+        if (extracted.ok) return local.open(extracted.path);
         if (!("suggested" in extracted)) {
           deps.report(`Could not open the bundle ${basename(path)}: ${extracted.message}`);
           return false;

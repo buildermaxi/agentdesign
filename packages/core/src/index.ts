@@ -492,6 +492,7 @@ export {
   parseMainMessage,
   parseRendererMessage,
   type RendererMessage,
+  type SignedInAs,
   type SignInAsked,
   type ResolvedImage,
   type RunnableActionId,
@@ -684,6 +685,7 @@ export {
   MAX_TABS,
   TAB_BAR_HEIGHT,
   type TabEntry,
+  type TabSource,
   type TabsReport,
   WINDOW_COLORS,
 } from "./tabs.ts";

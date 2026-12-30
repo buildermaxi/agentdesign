@@ -10,18 +10,19 @@ type Loading = {
 /**
  * The page of the next tab, told no document yet. A page is a process of its own, which takes longer to
  * start than a small design to be read and drawn (#9): one waits while Home shows, where designs are
- * opened from. There is never more than one, and none stays behind a document, as each takes memory.
+ * opened from. There is never more than one, and none stays behind a document, as each takes memory. It is
+ * of one place (#108), whose origin it loads from: a tab of another never takes it.
  */
-export type NextPage<P> = {
+export type NextPage<P, K> = {
   /**
-   * A tab may open soon: its page loads meanwhile if none waits. The function given says that it did,
-   * or will not.
+   * A tab of `place` may open soon: its page loads meanwhile if none waits. The function given says that
+   * it did, or will not.
    */
-  prepare(): () => void;
-  /** The page of a new tab, which is no longer the next one. */
-  take(): P;
-  /** What the window shows: Home, or a document. */
-  homeShows(shows: boolean): void;
+  prepare(place: K): () => void;
+  /** The page of a new tab of `place`, which is no longer the next one. */
+  take(place: K): P;
+  /** What the window shows: Home, listing `place`, or a document (`null`). */
+  homeShows(place: K | null): void;
   /** The window is gone. */
   close(): void;
 };
@@ -29,30 +30,32 @@ export type NextPage<P> = {
 /** How long Home shows before a page is loaded for what is opened from it: Home itself comes first. */
 export const HOME_REST_MS = 300;
 
-export function createNextPage<P extends Loading>({
+export function createNextPage<P extends Loading, K>({
   load,
   timers,
 }: {
-  /** Makes a page, which starts to load. */
-  load(): P;
+  /** Makes a page of `place`, which starts to load. */
+  load(place: K): P;
   timers: Timers;
-}): NextPage<P> {
-  let next: P | null = null;
+}): NextPage<P, K> {
+  let next: { page: P; place: K } | null = null;
   /** The openings under way that may need it. */
   let opening = 0;
-  let home = false;
+  /** What Home lists, while it shows. */
+  let home: K | null = null;
   let closed = false;
   let rest: unknown;
 
   function drop(): void {
-    next?.destroy();
+    next?.page.destroy();
     next = null;
   }
 
-  /** The one that waits, or another: one that waited long may have lost its process. */
-  function current(): P {
-    if (next?.isCrashed() === true) drop();
-    return (next ??= load());
+  /** The one that waits, or another: it may be of another place, or have lost its process as it waited. */
+  function current(place: K): P {
+    if (next !== null && (next.place !== place || next.page.isCrashed())) drop();
+    next ??= { page: load(place), place };
+    return next.page;
   }
 
   function endRest(): void {
@@ -61,28 +64,30 @@ export function createNextPage<P extends Loading>({
   }
 
   return {
-    prepare() {
+    prepare(place) {
       opening++;
-      current();
+      current(place);
       return () => {
-        if (--opening === 0 && !home) drop();
+        if (--opening > 0) return;
+        if (home === null) drop();
+        else if (next !== null && next.place !== home) current(home);
       };
     },
-    take() {
-      const page = current();
+    take(place) {
+      const page = current(place);
       next = null;
       return page;
     },
-    homeShows(shows) {
+    homeShows(place) {
       if (closed) return;
-      home = shows;
+      home = place;
       endRest();
-      if (shows) rest = timers.setTimeout(() => void current(), HOME_REST_MS);
-      else if (opening === 0) drop();
+      if (place !== null) rest = timers.setTimeout(() => void current(place), HOME_REST_MS);
+      if (opening === 0 && next !== null && next.place !== place) drop();
     },
     close() {
       closed = true;
-      home = false;
+      home = null;
       endRest();
       drop();
     },

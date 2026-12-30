@@ -4,10 +4,11 @@ import {
   type MainMessage,
   type RendererMessage,
   type TabEntry,
+  type TabSource,
   type TabsReport,
 } from "@opendesign/core";
 import { startRenderer } from "../src/app.ts";
-import { withMoved } from "../src/tabs.tsx";
+import { sourceNames, withMoved } from "../src/tabs.tsx";
 import { page, settle } from "./helpers.ts";
 import { localHost } from "./local-host.ts";
 
@@ -15,12 +16,35 @@ const tab = (id: number, name: string, partial: Partial<TabEntry> = {}): TabEntr
   id,
   name,
   path: `/p/${name}.opendesign`,
+  source: null,
   unsaved: false,
   agents: [],
   ...partial,
 });
+const SHOP: TabSource = {
+  origin: "https://design.example.com",
+  project: "5a0b",
+  name: "Shop",
+};
 const TABS = [tab(1, "a"), tab(2, "b"), tab(3, "c")];
 const ids = (id: number, index: number) => withMoved(TABS, id, index).map((item) => item.id);
+
+/** Where a tab says its design is. */
+const said = (one: Element) => ({
+  shown: one.querySelector(".od-tab-source")?.textContent,
+  name: one.querySelector(".od-tab-name")!.getAttribute("aria-label"),
+  close: one.querySelector(".od-tab-close")!.getAttribute("aria-label"),
+  title: (one as HTMLElement).title,
+});
+
+/** What the bar shows of designs of these projects. */
+const shortNames = (...sources: TabSource[]) =>
+  [
+    ...sourceNames(
+      sources.map((source, index) => tab(index + 1, `d${index}`, { source })),
+      "mac",
+    ).values(),
+  ].map(({ short }) => short);
 
 /** A page of the window on a fake bridge: the window's own, or a document's. */
 function opened(kind: "window" | "document" = "window") {
@@ -47,7 +71,7 @@ function opened(kind: "window" | "document" = "window") {
   const report = async (partial: Partial<TabsReport> = {}) => {
     deliver({
       type: "tabs",
-      report: { tabs: TABS, active: 2, windowButtons: false, ...partial },
+      report: { tabs: TABS, active: 2, makes: { source: null }, windowButtons: false, ...partial },
     });
     await settle();
   };
@@ -108,6 +132,51 @@ describe("the tab bar", () => {
     expect(t.entry("b").querySelector("[aria-current=page]")).not.toBe(null);
     expect(t.entry("a").dataset.active).toBe("false");
     expect(t.entry("a").title).toBe("/p/a.opendesign");
+  });
+
+  test("where a design is shows after its name, and is said with it", async () => {
+    const t = opened();
+    await t.report({
+      tabs: [tab(1, "card"), tab(2, "card", { source: SHOP }), tab(3, "other")],
+    });
+    const [mine, shop, other] = [...t.container.querySelectorAll<HTMLElement>("[data-tab]")];
+    // Alone of its name, a design of this machine would say nothing: as `other`.
+    expect(said(mine!)).toEqual({
+      shown: "This computer",
+      name: "card, This computer",
+      close: "Close card, This computer",
+      title: "/p/card.opendesign",
+    });
+    expect(said(shop!)).toEqual({
+      shown: "Shop",
+      name: "card, Shop, on design.example.com",
+      close: "Close card, Shop, on design.example.com",
+      title: "card, Shop, on design.example.com",
+    });
+    expect(said(other!)).toMatchObject({ shown: undefined, name: null, close: "Close other" });
+  });
+
+  test("two projects of one name are told apart, on two servers or on one", () => {
+    const elsewhere = { ...SHOP, origin: "https://studio.example.net" };
+    expect(shortNames(SHOP, SHOP)).toEqual(["Shop", "Shop"]);
+    expect(shortNames(SHOP, { ...SHOP, project: "7c1d", name: "Bank" })).toEqual(["Shop", "Bank"]);
+    // The project may even have one ID there.
+    expect(shortNames(SHOP, elsewhere)).toEqual([
+      "Shop, design.example.com",
+      "Shop, studio.example.net",
+    ]);
+    expect(shortNames(SHOP, { ...SHOP, project: "7c1d" })).toEqual(["Shop (5a0b)", "Shop (7c1d)"]);
+  });
+
+  test("New says where it makes a file, and is not there where one only views", async () => {
+    const t = opened();
+    const make = () => t.container.querySelector<HTMLElement>(".od-tab-new");
+    await t.report();
+    expect(make()?.getAttribute("aria-label")).toBe("New file");
+    await t.report({ makes: { source: SHOP } });
+    expect(make()?.getAttribute("aria-label")).toBe("New file in Shop");
+    await t.report({ makes: null });
+    expect(make()).toBeNull();
   });
 
   test("a dot while a change is not saved, a mark naming the agents at work", async () => {

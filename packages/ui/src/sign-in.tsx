@@ -177,8 +177,11 @@ export type Gate = {
   hide(): void;
 };
 
-/** What stands before the page in `container`: nothing until it is shown. */
-export function createGate(container: HTMLElement): Gate {
+/**
+ * What stands before what is in `container`: nothing until it is shown. `beside`: what stays in use
+ * meanwhile, out of it, with its keys.
+ */
+export function createGate(container: HTMLElement, beside?: HTMLElement): Gate {
   const dom = container.ownerDocument;
   const root = dom.createElement("div");
   root.className = "od-gate";
@@ -192,7 +195,10 @@ export function createGate(container: HTMLElement): Gate {
     root.addEventListener(type, (event) => event.stopPropagation());
   }
   const keys = (event: KeyboardEvent) => {
-    if (!root.contains(event.target as Node | null)) event.stopImmediatePropagation();
+    const target = event.target as Node | null;
+    if (!root.contains(target) && beside?.contains(target) !== true) {
+      event.stopImmediatePropagation();
+    }
   };
   return {
     get shown() {
@@ -211,12 +217,15 @@ export function createGate(container: HTMLElement): Gate {
     },
     hide() {
       if (!root.isConnected) return;
+      // Someone who went elsewhere meanwhile stays there.
+      const now = dom.activeElement;
+      const isHere = now === null || now === dom.body || root.contains(now);
       render(null, root);
       root.remove();
       dom.defaultView?.removeEventListener("keydown", keys, true);
       for (const element of behind) element.removeAttribute("inert");
       behind = [];
-      (focused as HTMLElement | null)?.focus?.();
+      if (isHere) (focused as HTMLElement | null)?.focus?.();
     },
   };
 }

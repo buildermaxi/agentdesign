@@ -11,7 +11,7 @@ export const SHOP: ServerEntry = {
   busy: false,
 };
 
-/** The window on this machine, or in the project `here` of `SHOP`. */
+/** Home lists this machine, or the project `here` of `SHOP`. */
 export function placesOf({
   here = null,
   ...rest
@@ -20,8 +20,6 @@ export function placesOf({
   return {
     here: project ? { origin: SHOP.origin, project: project.id, name: project.name } : null,
     away: null,
-    ends: false,
-    leaving: false,
     keeps: true,
     servers: [],
     ...rest,

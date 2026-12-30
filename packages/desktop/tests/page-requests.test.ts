@@ -59,7 +59,9 @@ function harness(
     remote,
   };
   const requests = createPageRequests({
-    link: () => link,
+    link,
+    project: remote ? "5a0b" : null,
+    isLeft: () => false,
     pickImageFile: async () => server.picked,
     chooseFolder: async () => server.picked,
     reveal: (path) => void revealed.push(path),
@@ -117,6 +119,14 @@ describe("Home", () => {
     }
     expect(h.opened).toEqual(["/d/a.opendesign", "/d/a.opendesign.zip"]);
     expect(said(h.home).at(-1)).toBe("a.opendesign is not an agentdesign file or bundle.");
+  });
+
+  test("opens a design at once, while its list is still read", () => {
+    const h = harness();
+    h.requests.listHome();
+    void h.ask({ type: "projects-open", path: "/d/a.opendesign" });
+    // What the person looks at next is after it, however slow the list.
+    expect(h.opened).toEqual(["/d/a.opendesign"]);
   });
 
   test("a list that makes no sense keeps the last; with none, the person is told", async () => {
@@ -217,12 +227,12 @@ describe("a server elsewhere", () => {
     expect(await h.requests.act("open", { path: "/home/me/card.opendesign" })).toEqual({
       ok: false,
       reason: "failed",
-      message: "These designs are on a server of another machine: it opens no file of this one.",
+      message: "These designs are on a server of another machine: it opens no file but its own.",
     });
     const bundle = "/home/me/card.opendesign.zip";
     expect(await h.requests.act("extract", { bundle, to: null })).toMatchObject({
       ok: false,
-      message: expect.stringContaining("it opens no file of this one"),
+      message: expect.stringContaining("it opens no file but its own"),
     });
     for (const [action, input] of [
       ["copy", { document: "d1", to: "/home/me/copy.opendesign", replace: false }],
@@ -233,6 +243,20 @@ describe("a server elsewhere", () => {
       expect(await h.requests.act(action, input as never)).toMatchObject({ ok: false });
     }
     expect(h.asked).toEqual([["open", { path: PATH }]]);
+  });
+
+  test("is asked for no design of another project, nor this machine for one of a server", async () => {
+    const h = harness({ open: { ok: true } }, true, true, true);
+    for (const path of ["opendesign://7c1d/d1/card.opendesign", "opendesign://5a0b7/d1/card"]) {
+      // oxlint-disable-next-line no-await-in-loop -- one after the other
+      expect(await h.requests.act("open", { path })).toMatchObject({ ok: false });
+    }
+    const local = harness({ open: { ok: true } });
+    expect(await local.requests.act("open", { path: PATH })).toMatchObject({
+      ok: false,
+      message: expect.stringContaining("open it from Home"),
+    });
+    expect([h.asked, local.asked]).toEqual([[], []]);
   });
 
   test("is sent a picked image, not its path, and one that is text in an address", async () => {
@@ -266,12 +290,13 @@ async function until(done: () => boolean): Promise<void> {
   }
 }
 
-/** Two servers, the window on the first: `go` takes it to the second. */
+/** Two places, each with its requests: `leave` leaves the first for good. */
 function places(first: Partial<HostClient>, reaches: Promise<unknown> | null = null) {
   const asked: string[] = [];
   const home: MainMessage[] = [];
   const page: MainMessage[] = [];
   const reports: string[] = [];
+  let left = false;
   const make = (name: string, own: object, reach: Promise<unknown> | null) => {
     const client = {
       act: async (action: string) => void asked.push(`${name} ${action}`),
@@ -286,41 +311,45 @@ function places(first: Partial<HostClient>, reaches: Promise<unknown> | null = n
       ...own,
     };
     const reached = { client, owned: false } as unknown as Reached;
-    return {
-      reach: () => (reach ?? Promise.resolve(reached)) as Promise<Reached | null>,
-      now: reached,
-      joined: true,
-      remote: true,
-    };
+    const requests = createPageRequests({
+      link: {
+        reach: () => (reach ?? Promise.resolve(reached)) as Promise<Reached | null>,
+        now: reached,
+        joined: true,
+        remote: true,
+      },
+      project: "5a0b",
+      isLeft: () => name === "one" && left,
+      pickImageFile: async () => null,
+      chooseFolder: async () => null,
+      reveal: () => undefined,
+      openPath: () => undefined,
+      home: (message) => void home.push(message),
+      report: (message) => void reports.push(message),
+    });
+    const ask = (message: RendererMessage) =>
+      requests.receive(message, (answer) => void page.push(answer));
+    return { requests, ask };
   };
-  const [one, two] = [make("one", first, reaches), make("two", {}, null)];
-  let link = one;
-  const requests = createPageRequests({
-    link: () => link,
-    pickImageFile: async () => null,
-    chooseFolder: async () => null,
-    reveal: () => undefined,
-    openPath: () => undefined,
-    home: (message) => void home.push(message),
-    report: (message) => void reports.push(message),
-  });
-  const ask = (message: RendererMessage) =>
-    requests.receive(message, (answer) => void page.push(answer));
-  const go = () => {
-    link = two;
-    requests.forget();
+  return {
+    one: make("one", first, reaches),
+    two: make("two", {}, null),
+    asked,
+    home,
+    page,
+    reports,
+    leave: () => void (left = true),
   };
-  return { requests, asked, home, page, reports, ask, go };
 }
 
-describe("a window that goes to another place", () => {
-  test("sends the images left of a paste to neither place", async () => {
+describe("a place that was left", () => {
+  test("sends the images left of a paste to no server", async () => {
     const first = Promise.withResolvers<unknown>();
     const h = places({ addImage: () => first.promise as never });
     const source = `data:image/png;base64,${btoa("png")}`;
-    h.ask({ type: "resolve-images", id: 1, sources: [source, source] });
+    h.one.ask({ type: "resolve-images", id: 1, sources: [source, source] });
     await Bun.sleep(5);
-    h.go();
+    h.leave();
     first.resolve({ ok: true, src: "asset://1", width: 1, height: 1 });
     await Bun.sleep(5);
     expect(h.asked).toEqual([]);
@@ -330,50 +359,50 @@ describe("a window that goes to another place", () => {
         id: 1,
         results: [
           { ok: true, src: "asset://1" },
-          { ok: false, message: "The window went to another place." },
+          { ok: false, message: "Its place was left." },
         ],
       },
     ]);
   });
 
-  test("shows the next Home and Library whatever the former server was asked", async () => {
+  test("keeps no other from showing its Home and Library", async () => {
     const h = places({}, new Promise(() => undefined));
-    h.requests.listHome();
-    h.ask({ type: "projects-trash", paths: ["/d/a.opendesign"] });
-    h.ask({ type: "library-read" });
+    h.one.requests.listHome();
+    h.one.ask({ type: "projects-trash", paths: ["/d/a.opendesign"] });
+    h.one.ask({ type: "library-read" });
     await Bun.sleep(1);
-    h.go();
-    h.requests.listHome();
-    h.ask({ type: "library-read" });
+    h.leave();
+    h.two.requests.listHome();
+    h.two.ask({ type: "library-read" });
     await Bun.sleep(5);
     expect(h.home).toMatchObject([{ type: "projects", report: { folder: "two" } }]);
     // What was asked of the former goes to no other.
     expect(h.asked).toEqual(["two files", "two library"]);
   });
 
-  test("hears no failure of the former server, nor what was waiting for it", async () => {
+  test("is told of no failure, nor of what was waiting for its server", async () => {
     const former = Promise.withResolvers<unknown>();
     const h = places({}, former.promise);
-    h.requests.listHome();
-    h.ask({ type: "projects-trash", paths: ["/d/a.opendesign"] });
-    h.ask({ type: "library-read" });
+    h.one.requests.listHome();
+    h.one.ask({ type: "projects-trash", paths: ["/d/a.opendesign"] });
+    h.one.ask({ type: "library-read" });
     await Bun.sleep(1);
-    h.go();
+    h.leave();
     former.resolve(null);
     await Bun.sleep(5);
     expect([h.asked, h.home, h.reports]).toEqual([[], [], []]);
   });
 
-  test("is given no font and no agent of the former server", async () => {
+  test("has no font and no agent any more", async () => {
     const former = Promise.withResolvers<unknown>();
     const list = async (name: string) => {
       await former.promise;
       return name === "fonts" ? [] : { agents: [], calls: [] };
     };
     const h = places({ list } as Partial<HostClient>);
-    const answers = [h.requests.fonts(), h.requests.agents()];
+    const answers = [h.one.requests.fonts(), h.one.requests.agents()];
     await Bun.sleep(1);
-    h.go();
+    h.leave();
     former.resolve(null);
     expect(await Promise.all(answers)).toEqual([null, null]);
   });
