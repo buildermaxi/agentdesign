@@ -1,5 +1,6 @@
 import type { Document, NodeId } from "./document.ts";
 import type { Author } from "./session.ts";
+import { trimOf } from "./trim.ts";
 
 /** A comment's ID, from the same generator as pages and nodes. */
 export type CommentId = string;
@@ -26,6 +27,9 @@ export type Comment = {
 /** The longest comment or reply, in UTF-16 code units. */
 export const MAX_COMMENT_LENGTH = 5000;
 
+/** What is taken off both ends of a comment, its line breaks being `\n`. */
+const BLANK: ReadonlySet<string> = new Set([" ", "\t", "\n"]);
+
 export type CommentTextResult = { ok: true; text: string } | { ok: false; message: string };
 
 /**
@@ -35,7 +39,7 @@ export type CommentTextResult = { ok: true; text: string } | { ok: false; messag
  */
 export function readCommentText(value: unknown): CommentTextResult {
   if (typeof value !== "string") return { ok: false, message: "`text` must be a string." };
-  const text = value.replaceAll(/\r\n?/g, "\n").replace(/^[ \t\n]+|[ \t\n]+$/g, "");
+  const text = trimOf(value.replaceAll(/\r\n?/g, "\n"), BLANK);
   if (text === "") return { ok: false, message: "`text` must not be empty." };
   if (text.length > MAX_COMMENT_LENGTH) {
     return { ok: false, message: `\`text\` must be at most ${MAX_COMMENT_LENGTH} characters.` };

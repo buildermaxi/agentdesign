@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseDeclarationList, type CssDiagnostic } from "../src/index.ts";
+import { growthRatio } from "./helpers.ts";
 
 /** Deterministic PRNG (mulberry32), so the random-input test is reproducible. */
 function seededRandom(seed: number): () => number {
@@ -19,6 +20,12 @@ function syntaxErrorOf(text: string): CssDiagnostic {
   expect(diagnostic.reason).toBe("syntax-error");
   return diagnostic;
 }
+
+/** One with `length` tabs inside. */
+const readSpaced = (length: number) => {
+  const { declarations } = parseDeclarationList(`color: a${"\t".repeat(length)}b`);
+  expect(declarations).toHaveLength(1);
+};
 
 describe("parseDeclarationList", () => {
   test("keeps declarations in reading order", () => {
@@ -242,4 +249,17 @@ describe("parseDeclarationList", () => {
       for (const diagnostic of result.diagnostics) expect(diagnostic.reason).toBe("syntax-error");
     }
   });
+
+  test("only the whitespace of CSS is taken off a value", () => {
+    expect(
+      parseDeclarationList("--a:\f\r\n\t \u00a0b \u00a0\t \n\r\f; --c: d").declarations,
+    ).toEqual([
+      { property: "--a", value: "\u00a0b \u00a0", important: false },
+      { property: "--c", value: "d", important: false },
+    ]);
+  });
+
+  test("a value with a long run of whitespace inside is read in linear time", () => {
+    expect(growthRatio(readSpaced, 1000, 8000)).toBeLessThan(24);
+  }, 60_000);
 });

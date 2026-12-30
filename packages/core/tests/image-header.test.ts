@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { IMAGE_TYPES, readImageHeader } from "../src/index.ts";
+import { IMAGE_TYPES, isSvgSource, readImageHeader } from "../src/index.ts";
+import { growthRatio } from "./helpers.ts";
 
 const IMAGES = join(import.meta.dir, "fixtures/images");
 const fixture = (name: string) => new Uint8Array(readFileSync(join(IMAGES, name)));
@@ -211,4 +212,40 @@ describe("readImageHeader", () => {
       expect(() => readImageHeader(new Uint8Array([...prefix, ...tail]))).not.toThrow();
     }
   });
+});
+
+const source = (text: string) => isSvgSource(bytes(text));
+/** Comments that open one after the other, and no `<svg>`. */
+const readComments = (count: number) => void source(`<!--${"--><!--".repeat(count)}`);
+
+describe("isSvgSource", () => {
+  test("an `<svg>` is found after what may come before it", () => {
+    for (const text of [
+      "<svg>",
+      '\ufeff \n<SVG viewBox="0 0 1 1">',
+      '<?xml version="1.0"?>\n<svg>',
+      '<?xml version="1.0"?><!-- a > b --> <!---->\n<!DOCTYPE svg PUBLIC "a" "b">\n<!-- c --><svg\n>',
+    ]) {
+      expect([text, source(text)]).toEqual([text, true]);
+    }
+    for (const text of [
+      "",
+      "svg",
+      "<svgx>",
+      "<html><svg>",
+      "a <svg>",
+      "<!-- <svg>",
+      "<!-- <svg> -->",
+      "<!-- a --> b --><svg>",
+      "<!doctype svg",
+      `<!--${" ".repeat(1024)}--><svg>`,
+    ]) {
+      expect([text, source(text)]).toEqual([text, false]);
+    }
+  });
+
+  test("comments that lead to no `<svg>` are read in linear time", () => {
+    // Twice as many: about twice as long.
+    expect(growthRatio(readComments, 7, 14)).toBeLessThan(8);
+  }, 60_000);
 });

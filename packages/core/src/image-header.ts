@@ -299,9 +299,20 @@ function avifSize(read: Reader): [number, number] | null {
   return best;
 }
 
-/** Text that opens with an `<svg` element, after an optional BOM, XML declaration, doctype or comments. */
+/**
+ * Text that opens with an `<svg` element, after an optional BOM, XML declaration, doctype or comments.
+ * Each of these ends at the first place it can, so what comes before the element is read once.
+ */
 export function isSvgSource(bytes: Uint8Array): boolean {
   // A UTF-8 byte order mark, read as Latin-1.
-  const head = ascii(bytes, 0, 1024).replace(/^\xEF\xBB\xBF/, "");
-  return /^\s*(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*|<!doctype[^>]*>\s*)*<svg[\s>]/i.test(head);
+  let rest = ascii(bytes, 0, 1024)
+    .replace(/^\xEF\xBB\xBF/, "")
+    .trimStart();
+  for (;;) {
+    if (/^<svg[\s>]/i.test(rest)) return true;
+    const close = rest.startsWith("<!--") ? "-->" : /^<(?:\?xml|!doctype)/i.test(rest) ? ">" : null;
+    const end = close === null ? -1 : rest.indexOf(close, "<!--".length);
+    if (close === null || end === -1) return false;
+    rest = rest.slice(end + close.length).trimStart();
+  }
 }

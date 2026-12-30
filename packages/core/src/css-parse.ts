@@ -1,4 +1,5 @@
 import { generate, parse, tokenize, tokenTypes, type CssNode } from "./css-tree.js";
+import { trimOf } from "./trim.ts";
 
 /** Why a piece of CSS was not kept. */
 export type CssDiagnosticReason =
@@ -353,7 +354,7 @@ function skipCssSpace(text: string, index: number): number {
 
 /** CSS whitespace only: `trim` would also strip characters such as U+00A0, which CSS reads as text. */
 export function cssTrim(text: string): string {
-  return text.replace(/^[ \t\n\r\f]+|[ \t\n\r\f]+$/g, "");
+  return trimOf(text, CSS_WHITESPACE);
 }
 
 function sourceOf(node: CssNode, text: string): string {
