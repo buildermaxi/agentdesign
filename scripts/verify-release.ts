@@ -1,7 +1,8 @@
 // `bun run verify-release <version> [--install] [--releases=<address>]`: a release as anyone gets it, once it is
-// published (#19). It fetches every file with no credential, looks at what is in the archives of a server, and follows `releases/latest` as the README does. `--install` then installs it, in a home of its own,
-// and has an agent save and look at a design: this machine must be one to try things on, as `setup-browser` may
-// use `sudo`. It publishes, changes and removes nothing. `verify-release.yml` runs it after a release.
+// published (#19). It fetches every file with no credential, looks at what is in the archives of a server, and
+// follows `releases/latest` as the README does. `--install` then installs it, in a home of its own, and has an agent
+// save and look at a design: this machine must be one to try things on, as `setup-browser` may use `sudo`. It
+// publishes, changes and removes nothing. `verify-release.yml` runs it after a release.
 // `--releases`: a mirror, as `scripts/smoke-install.sh` has.
 
 import { appendFile, mkdir, mkdtemp, rm } from "node:fs/promises";

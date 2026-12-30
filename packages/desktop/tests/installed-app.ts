@@ -148,9 +148,17 @@ try {
     equal(identity.version, version, "the version of its server");
     const known = must("lsappinfo", "info", "-only", "name", about("CFBundleIdentifier"));
     equal(/"([^"]+)"$/.exec(known)?.[1], "AgentDesign", "its name to macOS");
-    const dock = output("osascript", "-e", DOCK).text;
-    console.log(`  --  the Dock has: ${dock}`);
-    console.log(output("lsappinfo", "info", about("CFBundleIdentifier")).text);
+    // To find out: whether the Dock of a runner shows any app that runs, Apple's own as well.
+    const look = async (name: string) => {
+      await Bun.sleep(4000);
+      console.log(`  --  ${name}: ${output("osascript", "-e", DOCK).text}`);
+      output("screencapture", "-x", join(process.env.SCREENSHOTS ?? tmpdir(), `${name}.png`));
+    };
+    await mkdir(process.env.SCREENSHOTS ?? tmpdir(), { recursive: true });
+    output("open", "-a", "Calculator");
+    await look("dock-with-calculator");
+    output("killall", "Dock");
+    await look("dock-restarted");
     await design(version);
   });
 
