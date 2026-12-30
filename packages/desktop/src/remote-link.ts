@@ -1,10 +1,11 @@
 import {
+  type AccessLost,
   type Account,
-  type AwayStep,
   type CodeAnswer,
   type HostList,
   readCodeFor,
   type PlaceAway,
+  type Timers,
 } from "@opendesign/core";
 import {
   createRemoteClient,
@@ -29,17 +30,24 @@ export type RemoteLinkOptions = {
   enter(code: string): Promise<CodeAnswer>;
   /**
    * Asks the person to sign in, `null` once the server let in the one whose designs are open: whatever it
-   * does meanwhile, or does not answer, is said in the question, which hides them.
+   * does meanwhile, or does not answer, is said in the question, which hides them. `why`: what became of
+   * the access they had.
    */
-  ask(asked: { message: string | null; busy: boolean } | null): void;
+  ask(asked: { message: string | null; busy: boolean; why?: AccessLost } | null): void;
   /** Who is signed in, once known. */
   onAccount(signedIn: { account: Account; project: string; writes: boolean }): void;
   /** The server cannot be used, and why, or it can again (`null`). Never while it asks. */
   onAway(away: PlaceAway | null): void;
   onReached(reached: Reached, again: boolean): void;
   onChanged(list: HostList): void;
-  /** Tests give shorter ones. */
+  /** The server was there until now. */
+  onLost?(): void;
+  /** `nextTry` or `trying` changed. */
+  onTry?(): void;
+  /** Tests give shorter ones, or a clock of their own. */
   retryMs?: number;
+  timers?: Timers;
+  now?: () => number;
 };
 
 /** Keeps the token of the person, for the next start. */
@@ -53,8 +61,19 @@ export type TokenStore = {
 export type RemoteLink = ServerLink & {
   /** The person typed a code, the link it is in, or a token. */
   signIn(typed: string): Promise<void>;
-  /** Looks at the server now, with what is kept for it: the person changed that, or cannot wait. */
+  /**
+   * Looks at the server now, with what is kept for it: the person changed that, or cannot wait. Ends a
+   * `pause`.
+   */
   tryNow(): void;
+  /**
+   * Looks at the server no more until `tryNow`, a sign-in or an access found by another way. What is there
+   * already goes on, and a look on its way says nothing.
+   */
+  pause(): void;
+  /** When it is looked at again by itself: `null` while it is being, or will not be. */
+  readonly nextTry: number | null;
+  readonly trying: boolean;
   /**
    * The machine slept: no connection made before can be trusted, though none says that it is dead.
    * The server is looked at again on new ones, from the first step.
@@ -69,6 +88,13 @@ const TOKEN = /^od_/;
 const RETRY_MS = 1000;
 const MAX_RETRY_MS = 30_000;
 
+const NO_ACCESS =
+  "You have no access to this project now, or it is no longer there. The owner of the server can give it back.";
+
+/** What a question says of a server that cannot be used. */
+const plain = ({ outage, message }: Omit<PlaceAway, "since">) =>
+  outage === true ? "The server does not answer now. It is asked again by itself." : message;
+
 const noop = () => {};
 
 /** What a look at the server found. */
@@ -76,6 +102,20 @@ type Found =
   | { is: "there"; identity: HostIdentity; account: Account }
   | { is: "nobody" }
   | ({ is: "refused" } & Omit<NotThere, "ok">);
+
+/** What to say of a server that cannot be used, and which step it is of. */
+export function awayOf({
+  reason,
+  reached,
+  message,
+}: Omit<NotThere, "ok">): Omit<PlaceAway, "since"> {
+  if (reason !== "nothing") return { step: reason === "elsewhere" ? "edge" : "server", message };
+  return {
+    step: reached === true ? "server" : "network",
+    message: `${message} It is asked again.`,
+    outage: true,
+  };
+}
 
 async function look(server: RemoteClient): Promise<Found> {
   const there = await server.identity();
@@ -95,7 +135,11 @@ async function look(server: RemoteClient): Promise<Found> {
 }
 
 export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
-  const { address, tokens, retryMs = RETRY_MS } = options;
+  const { address, tokens, retryMs = RETRY_MS, now: clock = () => Date.now() } = options;
+  const timers: Timers = options.timers ?? {
+    setTimeout: (run, ms) => setTimeout(run, ms),
+    clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+  };
   let token: string | null = null;
   /** Whose designs are open from here, once one signed in: what their pages hold is theirs. */
   let person: string | null = null;
@@ -104,8 +148,20 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   let reachedOnce = false;
   let ending = false;
   let asking = false;
+  /**
+   * What became of the access of the person whose designs are open, until they are let in again: whatever
+   * the server does next is said in the question, never as an outage, which would show the designs.
+   */
+  let lost: AccessLost | undefined;
+  /** Why the last sign-in typed failed: it stays said until there is another, whatever a look finds. */
+  let refusal: string | null = null;
   let stopListening = noop;
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let retry: unknown = null;
+  let nextTry: number | null = null;
+  let trying = false;
+  let paused = false;
+  /** Counts the looks, for one that a pause ended to say nothing. */
+  let looks = 0;
   let failures = 0;
   /** How many tokens typed are being looked at: the last one says what comes next. */
   let signing = 0;
@@ -119,13 +175,14 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     typeof address === "string" ? null : createRemoteClient(address, () => token);
   let client = connect();
 
-  function say(step: AwayStep, message: string): void {
-    if (asking) return ask(message);
-    if (said?.message === message && said.step === step) return;
+  function say(away: Omit<PlaceAway, "since">): void {
+    if (asking || lost !== undefined) return ask(plain(away));
+    if (said?.message === away.message && said.step === away.step) return;
     // Another reason on the way back is still the same absence.
-    said = { step, since: said?.since ?? new Date().toISOString(), message };
+    said = { ...away, since: said?.since ?? new Date(clock()).toISOString() };
     options.onAway(said);
   }
+  const sayUnusable = (message: string) => say({ step: "server", message });
   function sayNothing(): void {
     if (said === null) return;
     said = null;
@@ -136,15 +193,19 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     // One word about it at a time.
     sayNothing();
     asking = true;
-    options.ask({ message, busy });
+    options.ask({ message, busy, ...(lost === undefined ? {} : { why: lost }) });
   }
 
   function up(server: RemoteClient, { identity, account }: Extract<Found, { is: "there" }>): void {
     person = account.id;
     failures = 0;
+    stopTrying();
+    paused = false;
+    lost = undefined;
     sayNothing();
     if (asking) options.ask(null);
     asking = false;
+    refusal = null;
     const own = typeof address === "string" ? null : address.project;
     const writes = account.projects.find(({ id }) => id === own)?.writes === true;
     options.onAccount({ account, project: identity.folder, writes });
@@ -161,6 +222,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       if (now !== reached || ending) return;
       // Its views make their own links again: only the rest waits for this one.
       now = null;
+      options.onLost?.();
       again(0);
     });
     const before = reachedOnce;
@@ -169,9 +231,22 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     options.onReached(reached, before);
   }
 
+  function stopTrying(): void {
+    timers.clearTimeout(retry);
+    retry = nextTry = null;
+    trying = false;
+  }
+
   function again(ms: number): void {
-    clearTimeout(retry);
-    retry = setTimeout(() => void lookAgain(), ms);
+    stopTrying();
+    if (paused) return options.onTry?.();
+    nextTry = clock() + ms;
+    retry = timers.setTimeout(() => {
+      retry = nextTry = null;
+      void lookAgain();
+    }, ms);
+    // One that comes at once is told of as it begins.
+    if (ms > 0) options.onTry?.();
   }
 
   async function lookAgain(): Promise<void> {
@@ -179,14 +254,23 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     if (server === null) return;
     const used = token;
     const before = codes;
+    const own = ++looks;
+    trying = true;
+    options.onTry?.();
     const found = await look(server);
+    if (own !== looks) return;
+    trying = false;
     // Another token or a code was typed meanwhile, the machine slept, or the window goes.
     if (ending || server !== client || used !== token || before !== codes || now !== null) return;
     if (found.is === "there") {
-      const why = whyNot(found);
-      if (why === null) return up(server, found);
-      say("server", why);
+      if (isAnother(found)) ask(notTheirs(found));
+      else {
+        const why = whyNot(found);
+        if (why === null) return up(server, found);
+        sayUnusable(why);
+      }
     } else if (found.is === "nobody") {
+      if (used !== null) lost = "ended";
       // Another access was given in Settings while the window went on with the one that ends.
       const given = tokens.read();
       if (given !== null && given !== used) {
@@ -198,14 +282,9 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       return ask(used === null ? null : "Your access ended: sign in again to go on.");
     } else if (found.reason === "no-access") {
       // It may be given back: it is looked at again, and another token may be typed.
-      ask(`${found.message} The owner of the server gives the access.`);
-    } else {
-      const { reason, reached, message } = found;
-      if (reason === "nothing") {
-        say(reached === true ? "server" : "network", `${message} It is asked again.`);
-      } else if (reason === "elsewhere") say("edge", message);
-      else say("server", message);
-    }
+      lost = "removed";
+      ask(refusal);
+    } else say(awayOf(found));
     again(Math.min(retryMs * 2 ** failures, MAX_RETRY_MS));
     failures = Math.min(failures + 1, 10);
   }
@@ -213,9 +292,9 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   /** Signs in with a code, then goes on as at a start: it is used, whatever the server says next. */
   async function enter(typed: string): Promise<void> {
     const read = readCodeFor(origin, typed);
-    if (!read.ok) return ask(read.message);
+    if (!read.ok) return ask((refusal = read.message));
     codes++;
-    clearTimeout(retry);
+    stopTrying();
     ask(null, true);
     const answer = await options.enter(read.value);
     // Signed in from Settings meanwhile, or the window goes.
@@ -226,17 +305,18 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       failures = 0;
       return again(0);
     }
-    if (answer.is === "refused") ask(answer.message);
+    if (answer.is === "refused") ask((refusal = answer.message));
     if (token !== null) again(retryMs);
   }
 
-  function whyNot({ identity, account }: Extract<Found, { is: "there" }>): string | null {
-    if (person !== null && account.id !== person) {
-      return (
-        `The designs open here are another person's: close them, and open this project again to be ` +
-        `${account.name}.`
-      );
-    }
+  type There = Extract<Found, { is: "there" }>;
+  /** The designs open are not those of who the server lets in: a question hides them. */
+  const isAnother = ({ account }: There) => person !== null && account.id !== person;
+  const notTheirs = ({ account }: There) =>
+    `The designs open here are another person's: close them, and open this project again to be ` +
+    `${account.name}.`;
+
+  function whyNot({ identity }: There): string | null {
     const why = incompatibility(identity);
     if (why !== undefined) return `The server cannot be used: ${why}`;
     return identity.kind === "project" ? null : "The server is not one for other machines.";
@@ -254,7 +334,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     async start() {
       if (client === null) {
         first.resolve(null);
-        return say("server", address as string);
+        return sayUnusable(address as string);
       }
       token = tokens.read();
       if (token === null) return ask(null);
@@ -263,8 +343,9 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     async signIn(typed) {
       const server = client;
       if (server === null || now !== null || ending) return;
+      refusal = null;
       if (!TOKEN.test(typed)) return enter(typed);
-      clearTimeout(retry);
+      stopTrying();
       const former = token;
       ask(null, true);
       token = typed;
@@ -274,7 +355,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
       if (ending || token !== typed) return;
       const refuse = (message: string) => {
         token = former;
-        ask(message);
+        ask((refusal = message));
         if (former !== null) again(retryMs);
       };
       if (found.is === "nobody") {
@@ -283,17 +364,32 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
             "can give you another.",
         );
       }
-      if (found.is === "refused") return refuse(found.message);
-      const why = whyNot(found);
+      if (found.is === "refused") {
+        return refuse(found.reason === "no-access" ? NO_ACCESS : plain(awayOf(found)));
+      }
+      const why = isAnother(found) ? notTheirs(found) : whyNot(found);
       if (why !== null) return refuse(why);
       tokens.keep(typed);
       up(server, found);
     },
     tryNow() {
+      // One that still lives is waited for again too, once it goes.
+      paused = false;
       if (client === null || now !== null || ending) return;
       token = tokens.read() ?? token;
       failures = 0;
       if (token !== null) again(0);
+    },
+    pause() {
+      paused = true;
+      looks++;
+      stopTrying();
+    },
+    get nextTry() {
+      return nextTry;
+    },
+    get trying() {
+      return trying;
     },
     wake() {
       client = connect();
@@ -309,7 +405,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     installedFonts: () => undefined,
     async quit() {
       ending = true;
-      clearTimeout(retry);
+      stopTrying();
       stopListening();
       first.resolve(null);
       return { ok: true };

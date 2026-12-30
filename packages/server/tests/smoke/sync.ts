@@ -72,7 +72,8 @@ test("a view follows an agent, writes, and lives through a crash of the server",
     },
     document: { path: file },
     features: ["write", "presence"],
-    onStatus: ({ state }) => statuses.push(state),
+    onStatus: (status) =>
+      statuses.push(status.state === "connecting" && status.linked ? "linked" : status.state),
   });
   const name = () => client.document?.pages[pageId]?.name;
   const same = async () =>
@@ -96,7 +97,8 @@ test("a view follows an agent, writes, and lives through a crash of the server",
   expect(name()).toBe("Person");
   expect(await client.execute("renamePage", { pageId, name: "Again" })).toMatchObject({ ok: true });
   expect(await same()).toBe(true);
-  expect(statuses).toEqual(["live", "connecting", "live"]);
+  // `linked`: the server is there, and its text on the way.
+  expect(statuses).toEqual(["linked", "live", "connecting", "linked", "live"]);
 
   // A view that stays holds the server no longer than its writes.
   await agent.close();

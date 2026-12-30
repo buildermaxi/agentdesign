@@ -22,6 +22,11 @@ export type Invitations = {
   look(given: GivenCode): Promise<CodeAnswer>;
   /** Signs in with it. Nothing is kept of one that is refused. */
   use(given: GivenCode): Promise<CodeAnswer>;
+  /**
+   * The person signs out of the server at `origin`, or forgets it: a code of it that is being used signs
+   * nobody in, whenever the server takes it.
+   */
+  leave(origin: string): void;
 };
 
 const refused = (of: CodePart, message: string): CodeAnswer => ({ is: "refused", of, message });
@@ -34,6 +39,8 @@ export function createInvitations(options: InvitationsOptions): Invitations {
    * its answer was lost, it gives the access it gave.
    */
   let last: (GivenCode & { client: Client }) | null = null;
+  /** How many times each server was left. */
+  const leaves = new Map<string, number>();
 
   /** `undefined`: it is for no address. */
   function clientOf({ origin, code }: GivenCode): Client | undefined {
@@ -66,11 +73,13 @@ export function createInvitations(options: InvitationsOptions): Invitations {
     async use(given) {
       const { origin, code } = given;
       const listed = options.isListed(origin);
+      const before = leaves.get(origin);
       const full = listed ? null : options.full();
       if (full !== null) return refused("address", full);
       const client = clientOf(given);
       if (client === undefined) return NO_SERVER;
       const got = await client.accept();
+      if (leaves.get(origin) !== before) return LEFT;
       if (!got.ok) return whyNot(got);
       if (last?.origin === origin && last.code === code) last = null;
       // Taken out of the list meanwhile, it does not come back.
@@ -81,7 +90,18 @@ export function createInvitations(options: InvitationsOptions): Invitations {
       options.onEntered(origin, got.account);
       return { is: "in" };
     },
+    leave(origin) {
+      leaves.set(origin, (leaves.get(origin) ?? 0) + 1);
+      // Sent again, it would have the access it gave.
+      if (last?.origin === origin) last = null;
+    },
   };
 }
+
+const LEFT = refused(
+  "code",
+  "You signed out of this server while the code was being used, so it signed nobody in. It works once: ask " +
+    "the owner of the server for another.",
+);
 
 const NO_SERVER = refused("address", "This is not the address of a server.");

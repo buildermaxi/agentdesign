@@ -818,7 +818,7 @@ describe("the place of the window", () => {
     await h.click(h.card("Wallet"));
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await settle();
-    expect(h.cards()).toEqual([]);
+    expect(h.cards().length).toBe(0);
     expect(h.root()?.textContent).toContain("Reading your projects…");
     expect(h.container.querySelector("h1")?.textContent).toBe("Shop");
     h.deliver({ type: "account", account: { name: "Ann", project: "Shop", writes: true } });
@@ -863,6 +863,15 @@ describe("the place of the window", () => {
     ]);
     await h.click(h.button("Work on this computer")!);
     expect(h.sentOf("place-open")).toEqual([{ type: "place-open", place: null }]);
+    // Paused, it is no outage: nothing says that it does not answer, nor that it is asked.
+    const paused = { ...SHOP, link: { ...SHOP.link, paused: since } };
+    h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [paused], away }) });
+    await settle();
+    expect(text()).toContain("Reconnecting is paused");
+    expect(text()).not.toContain("does not answer");
+    expect(text()).not.toContain("automatically");
+    await h.click(h.button("Resume")!);
+    expect(h.sentOf("server-look")).toHaveLength(2);
     h.deliver({
       type: "places",
       report: placesOf({
@@ -885,7 +894,7 @@ describe("the place of the window", () => {
     expect(text()).toContain("Another sign-in page is in front of the server");
     expect(text()).toContain("Something asks for its own sign-in.");
     await h.click(h.button("Try now")!);
-    expect(h.sentOf("server-look")).toHaveLength(2);
+    expect(h.sentOf("server-look")).toHaveLength(3);
     h.deliver({ type: "places", report: placesOf({ here: "5a0b", servers: [SHOP] }) });
     await h.report();
     expect(h.cards()).toHaveLength(4);

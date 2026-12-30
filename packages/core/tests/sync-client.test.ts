@@ -453,8 +453,13 @@ describe("the link", () => {
     socket().events.closed();
     pass(250);
     expect(sockets).toHaveLength(count + 1);
-    // The first says that the first try failed.
-    expect(statuses.map(({ state }) => state)).toEqual(["connecting", "live", "connecting"]);
+    // The first says that the first try failed, the next that a server is there.
+    expect(statuses).toEqual([
+      { state: "connecting", stuck: "link" },
+      { state: "connecting", linked: true },
+      { state: "live" },
+      { state: "connecting", stuck: "link" },
+    ]);
   });
 
   test("silent for too long is dead", async () => {
@@ -562,7 +567,12 @@ describe("the link", () => {
     tell(WELCOME);
     // Told once, however many times it fails the same way.
     await reads.pop()?.answer(502, "");
-    expect(statuses).toHaveLength(2);
+    expect(statuses).toEqual([
+      { state: "connecting", stuck: "link" },
+      // The server is there: only the text is awaited.
+      { state: "connecting", linked: true },
+      { state: "connecting", stuck: "text" },
+    ]);
     pass(1_000);
     await join();
   });

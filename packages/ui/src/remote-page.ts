@@ -162,7 +162,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
         // Nobody is let in until someone signs in: asking again is no use.
         shown?.pause();
         paused = shown !== null;
-        return askToken(person === null ? null : "Your session ended. Sign in again to go on.");
+        return askToken(person === null ? null : "Your session ended.");
       case "elsewhere":
         askingToken = false;
         gate.show(
@@ -201,6 +201,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
         key: given,
         place,
         message,
+        why: person === null ? undefined : "ended",
         busy,
         signIn: (typed) => void signIn(typed),
         code: given,

@@ -9,6 +9,7 @@ export const SHOP: ServerEntry = {
   ],
   state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
   busy: false,
+  link: { lastSeen: null, problem: null, nextTry: null, paused: null },
 };
 
 /** Home lists this machine, or the project `here` of `SHOP`. */
