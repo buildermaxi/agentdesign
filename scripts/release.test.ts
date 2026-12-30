@@ -23,7 +23,9 @@ import {
 } from "./release-notes.ts";
 import { update } from "./release-pr.ts";
 import { readTitle } from "./titles.ts";
-import { FILES, sha256 } from "./verify-release.ts";
+import { filesOf, IMAGES, sha256 } from "./verify-release.ts";
+
+const FILES = filesOf("0.3.0");
 
 let folder: string;
 let root: string;
@@ -80,6 +82,9 @@ class GitHub {
   /** One that is made, but whose answer is lost, and whether GitHub answers nothing after it. */
   lost: string | undefined;
   silent = false;
+  /** Whether it lists the draft after it was made public. */
+  stale = false;
+  failure = "GitHub: 502";
 
   run: Run = async (command) => {
     if (command[0] !== "gh") return runIn(root)(command);
@@ -92,7 +97,7 @@ class GitHub {
         ? `${method} ${path.replace("repos/{owner}/{repo}/", "")}`
         : args.slice(0, 3).join(" ");
     if (this.failing !== undefined && change.startsWith(this.failing))
-      throw new Error("GitHub: 502");
+      throw new Error(this.failure);
     this.changes.push(change);
     if (change.startsWith("release create")) await this.#draft(args);
     const id = Number(/^\w+ releases\/(\d+)$/.exec(change)?.[1]);
@@ -111,7 +116,11 @@ class GitHub {
     if (this.silent && this.changes.some((each) => each.startsWith("PATCH"))) {
       throw new Error("no answer");
     }
-    if (path.endsWith("/releases")) return JSON.stringify([this.releases]);
+    if (path.endsWith("/releases")) {
+      const old = (each: GitHubRelease) =>
+        this.stale && each.tag_name === "v0.3.0" ? { ...each, draft: true } : each;
+      return JSON.stringify([this.releases.map(old)]);
+    }
     if (path.endsWith("/pulls") || path.includes("/pulls?")) return JSON.stringify(this.pulls);
     if (path.includes("/check-runs")) return JSON.stringify({ check_runs: this.checks });
     const [, tag = ""] = /(?:tags|commits)\/(v[\d.]+)$/.exec(path) ?? [];
@@ -409,8 +418,10 @@ const rejection = async (promise: Promise<unknown>): Promise<string> =>
 async function built(): Promise<string> {
   const to = join(folder, "built");
   await mkdir(to, { recursive: true });
-  const names = FILES.filter((name) => name !== "SHA256SUMS");
-  await Promise.all(names.map((name) => Bun.write(join(to, name), `the bytes of ${name}`)));
+  const all = FILES.filter((name) => name !== "SHA256SUMS");
+  await Promise.all(all.map((name) => Bun.write(join(to, name), `the bytes of ${name}`)));
+  // The images come from other machines, which `SHA256SUMS` was not written on.
+  const names = all.filter((name) => !IMAGES.includes(name));
   const sums = names.map(
     (name) => `${sha256(new TextEncoder().encode(`the bytes of ${name}`))}  ${name}\n`,
   );
@@ -486,14 +497,43 @@ test("when the answer to the last step is lost, it says what is so, or that it d
   github.lost = "PATCH";
   expect(await publish(github.run, asked, { dry: false, waitMs: 0 })).toBe("v0.3.0 is public.");
 
-  const other = new GitHub();
-  await git("tag", "-d", "v0.3.0");
-  Object.assign(other, { lost: "PATCH", silent: true });
-  const error = await publish(other.run, asked, { dry: false, waitMs: 0 }).catch((e: Error) => e);
-  const said = repair(asked, error as Error);
-  expect(said).toContain("may be public");
-  expect(said).not.toContain("`latest` is still");
   expect(repair(asked, new Error("502"))).toContain("`latest` is still");
+});
+
+test.each<[string, (github: GitHub) => void]>([
+  ["GitHub says nothing more", (it) => Object.assign(it, { lost: "PATCH", silent: true })],
+  // Seen by the review of #127: made public, and listed as a draft for a while.
+  ["it still lists the draft", (it) => Object.assign(it, { lost: "PATCH", stale: true })],
+  ["the step may not have been done", (it) => (it.failing = "PATCH")],
+])("when the answer is lost and %s, it says that it may be public, or not", async (_, breaks) => {
+  const github = new GitHub();
+  const asked = { version: "0.3.0", commit: await release("0.3.0"), folder: await built() };
+  breaks(github);
+  const error = await publish(github.run, asked, { dry: false, waitMs: 0 }).catch((e: Error) => e);
+  const said = repair(asked, error as Error);
+  expect(said).toContain("0.3.0 may be public, or not");
+  expect(said).not.toContain("`latest` is still");
+});
+
+test("when GitHub refuses the last step, it is not public, and it says so", async () => {
+  const github = new GitHub();
+  const asked = { version: "0.3.0", commit: await release("0.3.0"), folder: await built() };
+  Object.assign(github, { failing: "PATCH", failure: "gh: Resource not accessible (HTTP 403)" });
+  const error = await publish(github.run, asked, { dry: false, waitMs: 0 }).catch((e: Error) => e);
+  expect(repair(asked, error as Error)).toContain("0.3.0 was not published");
+});
+
+test("the app's images are among the files whose hashes are compared, and in `SHA256SUMS`", async () => {
+  const github = new GitHub();
+  const asked = { version: "0.3.0", commit: await release("0.3.0"), folder: await built() };
+  const [image = ""] = IMAGES;
+  github.uploaded = (a) => [a.name === image ? { ...a, digest: "sha256:0" } : a];
+  expect(await rejection(publish(github.run, asked, { dry: false, waitMs: 0 }))).toContain(image);
+  expect(lastPublished(github.releases)).toBe("0.2.0");
+  const sums = await Bun.file(join(asked.folder, "SHA256SUMS")).text();
+  for (const name of IMAGES) expect(sums.split(`  ${name}\n`)).toHaveLength(2);
+  await rm(join(asked.folder, image));
+  expect(await rejection(publish(github.run, asked, { dry: false, waitMs: 0 }))).toContain(image);
 });
 
 test("what was not built whole is not uploaded", async () => {

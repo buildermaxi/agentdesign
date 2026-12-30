@@ -281,7 +281,8 @@ const data = (name: string) => join(app.getPath("userData"), name);
  * renderer's scheme, which Electron only accepts then.
  */
 export async function startApp(options: AppOptions): Promise<RunningApp> {
-  // Before anything reads them. The name is also that of the keychain's entry on a Mac.
+  // Before anything reads them. On a Mac, Electron takes the name of the keychain's entry from it as it gets
+  // ready: another one would leave the sign-ins that are kept unread.
   app.setName("agentdesign");
   app.setPath("userData", options.dataDir ?? join(app.getPath("appData"), APP_DATA));
   // Each is standard, so its pages have an origin of their own: what they load is `'self'`. The
@@ -292,6 +293,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   ]);
   app.enableSandbox();
   await app.whenReady();
+  // What a person reads in the menus. The Dock and the menu bar have the bundle's (`scripts/dmg.ts`).
+  if (process.platform === "darwin") app.setName("AgentDesign");
   const settings = createSettingsStore(data("settings.json"));
   // The window's pages and its own color follow it, as they follow the system.
   nativeTheme.themeSource = settings.now.appearance;

@@ -20,6 +20,7 @@
     "build": "bun scripts/build.ts",
     "build:serve": "bun scripts/build.ts --serve",
     "release": "bun scripts/release.ts",
+    "dmg": "bun scripts/dmg.ts",
     "release-pr": "bun scripts/release-pr.ts",
     "verify-release": "bun scripts/verify-release.ts",
     "dev": "bun scripts/dev.ts",
