@@ -958,6 +958,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   const trashItem = options.trashItem ?? ((path: string) => shell.trashItem(path));
 
+  /** Tells the page of a design whether it is the one the window shows, in sight or not. */
+  const tellInFront = (page: Page) =>
+    page.channel.tell({ type: "in-front", is: page === shownPage() });
+
   /** The place asking in front of the design in front, `null` while none is. */
   let asking: Place | null = null;
   /** Shows what the place in front asks of the person, or the design again once it no longer does. */
@@ -991,6 +995,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       page?.channel.send({ type: "background" });
       if (page !== null) hideAgents(page);
     } else if (agentsOpen) sendAgents(shownPage());
+    if (page !== null) tellInFront(page);
     reportTabs();
     sendUnavailable();
     focusShown();
@@ -1247,12 +1252,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** The files open of a place are opened again on a server that is another one. */
   async function openAgain(place: Place): Promise<void> {
-    await place.tabs.reopen();
+    // Not once the slowest is open: an agent may ask of the one in front meanwhile.
+    await place.tabs.reopen(tellShown);
     const its = tabs.list().filter((tab) => tab.place === place);
     // A page the server let go of, its person signed out, goes on.
     if (place.link.remote)
       for (const { path, page } of its) page.channel.tell({ type: "document", path });
-    tellShown();
   }
 
   /** Each server is told which of its own designs the person looks at: none while another's shows. */
@@ -1324,7 +1329,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (left !== null) {
       left.page.view.setVisible(false);
       left.page.channel.send({ type: "background" });
+      tellInFront(left.page);
     }
+    if (shown !== null) tellInFront(shown.page);
     window.setTitle(titleOf(shown, sourceText));
     if (agentsOpen) {
       // One panel, whatever the window shows: it follows to the page in front, and is of its place.

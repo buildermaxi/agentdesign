@@ -94,6 +94,7 @@ async function opened({ open = true, state = true } = {}) {
   }
   if (open) {
     deliver({ type: "document", path: PATH });
+    deliver({ type: "in-front", is: true });
     await pass();
   }
   const shownIn = (selector: string) => {
@@ -630,18 +631,52 @@ describe("before a page closes", () => {
   });
 });
 
-test("the page looks at its document while its window is in front of it", async () => {
-  const p = await opened();
-  const focused = () =>
-    p
-      .of("link-text")
-      .map(({ text }) => JSON.parse(text) as { type: string; focused?: boolean })
-      .findLast(({ type }) => type === "focus" || type === "hello");
-  expect(focused()).toBeDefined();
-  p.deliver({ type: "background" });
-  expect(focused()).toMatchObject({ type: "focus", focused: false });
-  p.window.dispatchEvent(new p.window.Event("focus"));
-  expect(focused()).toMatchObject({ type: "focus", focused: true });
+type Opened = Awaited<ReturnType<typeof opened>>;
+/** What the server was told last of who looks at the design. */
+const focused = (p: Opened) =>
+  p
+    .of("link-text")
+    .map(({ text }) => JSON.parse(text) as { type: string; focused?: boolean | "hidden" })
+    .findLast(({ type }) => type === "focus" || type === "hello")?.focused;
+/** Chromium hides the page, or shows it again: its tab is behind, or the window is covered. */
+function becomes(p: Opened, state: "hidden" | "visible"): void {
+  const { document } = p.window;
+  Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
+  document.dispatchEvent(new p.window.Event("visibilitychange"));
+}
+
+describe("what the server is told of who looks at the design", () => {
+  test("a window covered hides the design in front, and another tab takes its place", async () => {
+    const p = await opened();
+    expect(focused(p)).toBe(true);
+    becomes(p, "hidden");
+    expect(focused(p)).toBe("hidden");
+    becomes(p, "visible");
+    expect(focused(p)).toBe(true);
+    p.deliver({ type: "in-front", is: false });
+    becomes(p, "hidden");
+    expect(focused(p)).toBe(false);
+    // In front again while the window is covered: Chromium says nothing more.
+    p.deliver({ type: "in-front", is: true });
+    expect(focused(p)).toBe("hidden");
+  });
+
+  test("a page behind is not looked at, though Chromium has it for visible as it loads", async () => {
+    const p = await opened({ open: false });
+    p.deliver({ type: "document", path: PATH });
+    await p.pass();
+    expect(focused(p)).toBe(false);
+    p.window.dispatchEvent(new p.window.Event("focus"));
+    expect(focused(p)).toBe(false);
+  });
+
+  test("back on the window, its design is the one looked at again", async () => {
+    const p = await opened();
+    const count = p.of("link-text").length;
+    p.window.dispatchEvent(new p.window.Event("focus"));
+    expect(p.of("link-text")).toHaveLength(count + 1);
+    expect(focused(p)).toBe(true);
+  });
 });
 
 /** The link is cut, the agent changes two boards of another page and resolves a comment, and it is back. */
@@ -726,7 +761,7 @@ describe("what agents did while the person was away", () => {
 
   test("is said whole when they are back before the last changes are", async () => {
     const p = await opened();
-    p.deliver({ type: "background" });
+    p.deliver({ type: "in-front", is: false });
     const { pageId } = p.agentDoes("createPage", { name: "Behind" }, null);
     const { nodeId } = p.agentDoes("createArtboard", {
       pageId,
@@ -737,7 +772,7 @@ describe("what agents did while the person was away", () => {
     p.agentDoes("setNodeProps", { nodeIds: [nodeId], name: "Behind 2" }, nodeId);
     // The server has them, and the page has heard of none.
     expect(p.following().shared.client.revision).toBe(0);
-    p.window.dispatchEvent(new p.window.Event("focus"));
+    p.deliver({ type: "in-front", is: true });
     await settle();
     expect(card(p)).toBeNull();
     await p.pass();

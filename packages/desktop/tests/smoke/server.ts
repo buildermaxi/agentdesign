@@ -330,6 +330,59 @@ export async function joinedChecks(
   });
 
   await check(
+    "with the window hidden, an agent has the design the person last had in front (#149)",
+    async () => {
+      const { tabs, window } = running;
+      const beside = join(folder, "beside.opendesign");
+      await copyFile(fixture, beside);
+      assert(await running.openPath(beside), "open failed");
+      const agent = await connect(`${now.client.address}/mcp`, "asks-of-this");
+      /** The design the agent is told of, or why none. */
+      const told = async () => {
+        const answer = await agent.call("get_selection");
+        return answer.isError === true ? failure(answer) : output(answer).file;
+      };
+      const tells = (what: string, wanted: string) =>
+        waitFor(what, async () => ((await told()) === wanted ? true : undefined));
+      try {
+        await tells("the design in front, the window shown", beside);
+        window.hide();
+        await waitFor("the page to be hidden", async () =>
+          (await contents.executeJavaScript(`document.visibilityState`)) === "hidden"
+            ? true
+            : undefined,
+        );
+        // Said by the page after that it is hidden: once the server has it, it has both.
+        await contents.executeJavaScript(`(() => {
+          const field = document.querySelector('[aria-label="Page name"]');
+          field.focus();
+          field.value = "Hidden";
+          field.dispatchEvent(new Event("input", { bubbles: true }));
+          field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+        })()`);
+        await waitFor("what the page said last", async () =>
+          (await pagesOnDisk(beside)).includes("Hidden") ? true : undefined,
+        );
+        assertEqual(await told(), beside, "the design in front, the window hidden");
+
+        const [first, second] = tabs.list();
+        assert(first !== undefined && second !== undefined, "two designs are not open");
+        tabs.activate(first.id);
+        await tells("the other tab, shown meanwhile", path);
+        tabs.activate(null);
+        await tells("Home, shown meanwhile", "no-document-open");
+        tabs.activate(second.id);
+        await tells("a design again, after Home", beside);
+        assert(await tabs.close(second.id), "close was refused");
+        await tells("the design left in front by one closed meanwhile", path);
+      } finally {
+        await agent.close();
+        window.show();
+      }
+    },
+  );
+
+  await check(
     "that server stopped is waited for, and no longer said to be once it is back",
     async () => {
       const status = async () => (await snapshot(running)).status ?? "";
