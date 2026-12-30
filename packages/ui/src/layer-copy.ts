@@ -266,7 +266,7 @@ export function createCopier(host: CopierHost): Copier {
   };
 }
 
-const isUnanswered = (session: HumanSession) => session.opening()?.unanswered !== false;
+const isUnanswered = (session: HumanSession) => !session.answered();
 
 /** All of `nodes`, with where they are and what they hold: another one once any of it changed. */
 function contentOf(doc: Document, nodes: readonly NodeId[]): string {

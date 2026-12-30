@@ -235,14 +235,6 @@ export type Session = {
   ): BlockResult;
   readonly canUndo: boolean;
   readonly canRedo: boolean;
-  /** The number of the last entry of the history, which has the change just made: `0` with none. */
-  readonly lastEntry: number;
-  /**
-   * Whether what each entry changed stands: `false` for one undone, by Undo or by an undo of its
-   * author's or its comment's work. An entry that left the history is not there: whether past its
-   * limit or, undone, once something else was done, what was last said of it holds for good.
-   */
-  entriesStanding(): ReadonlyMap<number, boolean>;
   /**
    * Opens a gesture by `author` (a drag, a resize, a nudge): every command it runs is applied to
    * the document at once, and the history only learns of them when the gesture ends. Throws if a
@@ -945,21 +937,6 @@ export function createSession(options: SessionOptions): Session {
     },
     get canRedo() {
       return redoStack.length > 0;
-    },
-    get lastEntry() {
-      return undoStack.at(-1)?.seq ?? 0;
-    },
-    entriesStanding() {
-      const standing = new Map(undoStack.map(({ seq }) => [seq, true]));
-      for (const { seq } of redoStack) standing.set(seq, false);
-      // An undo may have pushed what it undid out of the history: it says so of it all the same.
-      for (const { inverts } of redoStack) {
-        for (const { seq } of inverts ?? []) if (!standing.has(seq)) standing.set(seq, true);
-      }
-      for (const { inverts } of undoStack) {
-        for (const { seq } of inverts ?? []) standing.set(seq, false);
-      }
-      return standing;
     },
     beginGesture({ author, time }) {
       if (!isAuthor(author)) throw new TypeError("beginGesture: `author` is not a valid Author.");

@@ -130,7 +130,7 @@ For Cursor (`~/.cursor/mcp.json`), and others that take a JSON configuration:
 { "mcpServers": { "agentdesign": { "type": "http", "url": "http://127.0.0.1:7431/mcp" } } }
 ```
 
-The app has these to copy too, with its own address: **Agents**, at the top right, then **Connect an agent**.
+The app has these to copy too, with its own address: **Connect an agent…** on Home, or in **Settings → MCP**.
 
 **2. Start a new session of the agent**, in that same folder, and ask it:
 

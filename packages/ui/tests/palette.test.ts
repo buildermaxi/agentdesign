@@ -254,7 +254,6 @@ describe("availability", () => {
       "next-tab",
       "previous-tab",
       ...([1, 2, 3, 4, 5, 6, 7, 8, 9] as const).map((n) => `tab-${n}` as const),
-      "agents",
       "copy-mcp-url",
       // The image library is the app's, not the document's (#71).
       "image-library",

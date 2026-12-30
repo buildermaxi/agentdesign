@@ -48,7 +48,6 @@ const NATIVE: ReadonlySet<string> = new Set([
   "export-bundle",
   "delete-unused-images",
   "empty-image-library",
-  "agents",
   "settings",
   // A browser has its own, with their keys: each design shown is in its history.
   "back",

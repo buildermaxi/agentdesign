@@ -3,7 +3,6 @@ import {
   environmentName,
   BUILD_VERSION,
   type AgentClient,
-  type AgentServerStatus,
   connectSnippet,
   EXPORT_EXTENSIONS,
   type ExportFormat,
@@ -27,6 +26,7 @@ import {
   type TabSource,
   type TabsReport,
   WINDOW_COLORS,
+  type McpWatch,
 } from "@opendesign/core";
 import { DEFAULT_PORT } from "@opendesign/mcp";
 import {
@@ -74,6 +74,7 @@ import { menuActions, menuTemplate } from "./menu.ts";
 import { createNextPage } from "./next-page.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
+import { createMcpWatches } from "./mcp-watches.ts";
 import { createPageRequests, NO_ANSWER, PAUSED } from "./page-requests.ts";
 import { createPlaceAgents } from "./place-agents.ts";
 import { createPlacesStore } from "./places-store.ts";
@@ -481,6 +482,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     const message = parsed.value;
     switch (message.type) {
       case "ready":
+        // Loaded again, it shows none.
+        mcp.watch(page, null);
         page.channel.ready();
         return own(message);
       case "settled":
@@ -510,12 +513,16 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
           .then((html) => page.channel.send({ type: "layers-whole", id: message.id, html }));
       case "copy-snippet":
         return void copySnippet(message.client, message.form, page);
+      case "mcp-watch":
+        return watchMcp(page, message.of);
       case "agent-setup":
-        page.place.agents.setups.end(message.agent);
-        return sendAgents(shownPage());
+        mcp.placeOf(page)?.agents.setups.end(message.agent);
+        return sendMcp();
       case "agents-client":
         agentsClient = message.client;
-        return sendAgents(shownPage());
+        return sendMcp();
+      case "choose-design":
+        return chooseDesign(page);
       default:
         return own(message);
     }
@@ -581,8 +588,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     const page: Page = addPage(of, reload, (message) => {
       switch (message.type) {
         case "ready":
-          // A page loaded again shows no panel.
-          return sendAgents(page);
+          if (connectsOver === page) page.channel.send({ type: "connect-agent" });
+          return;
         case "link-open":
         case "link-text":
         case "link-close":
@@ -711,9 +718,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         reportTabs();
         // Its search field is empty, and it was told nothing.
         [searches, listsSent] = [false, ""];
-        watchPlaces();
-        sendAgentsStatus();
-        return sendAgents(windowPage);
+        return watchPlaces();
       case "installed-fonts":
         installed = message.result;
         // The servers elsewhere have their own.
@@ -835,6 +840,9 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** The Settings screen, while it shows: the window's own page has it, over the tab to go back to. */
   let settingsOver: { tab: number | null } | null = null;
+  /** The tab in front, or the one Settings are over. */
+  const tabUnder = (): OpenTab | null =>
+    tabs.active ?? tabs.list().find(({ id }) => id === settingsOver?.tab) ?? null;
   function tellSettings(server?: string): void {
     noteShown();
     windowPage.channel.tell({
@@ -859,6 +867,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (editedTab !== null) endTabEdit();
     const tab = tabs.active?.id ?? null;
     settingsOver = { tab };
+    choosing = false;
     // A document's page would hide it.
     tabs.activate(null);
     tellSettings(server);
@@ -873,6 +882,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function leaveSettings(): void {
     if (settingsOver === null) return;
     settingsOver = null;
+    // Before the page says it: what it showed there is not what connects an agent over Home.
+    mcp.watch(windowPage, null);
     tellSettings();
     showAsked();
     watchPlaces();
@@ -989,8 +1000,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (place !== null) {
       if (editedTab !== null) endTabEdit();
       page?.channel.send({ type: "background" });
-      if (page !== null) hideAgents(page);
-    } else if (agentsOpen) sendAgents(shownPage());
+    }
     reportTabs();
     sendUnavailable();
     focusShown();
@@ -1160,7 +1170,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       requests,
       setup: {
         tabs: itsTabs,
-        front: () => (front() === place ? (tabs.active?.id ?? null) : null),
+        front() {
+          const tab = tabUnder();
+          return tab?.place === place ? tab.id : null;
+        },
         environment: () => place.link.now?.environment ?? null,
         place() {
           const { remote, now } = place.link;
@@ -1173,8 +1186,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         },
         now: () => Date.now(),
       },
-      isShown: () => agentsOpen && shownPage().place === place,
-      onReport: () => sendAgents(shownPage()),
+      isShown: () => mcp.tellsOf(shownPage(), place),
+      onReport: sendMcp,
     });
     return { requests, agents, tabs: tabs.of(place) };
   }
@@ -1182,6 +1195,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   /** Something of the places changed: their servers, how one is, or who is signed in there. */
   function placesChanged(): void {
     if (window.isDestroyed()) return;
+    for (const { state, agents } of places.all()) if (state.is === "asks") agents.forget();
     // One that is away shows what it had, from the first moment it does.
     if (places.home.state.is === "away") tellLists();
     else sendLists();
@@ -1191,7 +1205,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     showAsked();
     reportTabs();
     sendUnavailable();
-    sendAgentsStatus();
+    sendMcp();
     if (menuOf !== menuFor(front())) buildMenu();
   }
 
@@ -1212,8 +1226,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (tabs.active !== null) return;
     nextPage.homeShows(place);
     place.requests.listHome();
-    hideAgents(windowPage);
-    sendAgents(windowPage);
   }
 
   const onWake = () => {
@@ -1234,14 +1246,13 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   }
 
   async function copyPlace(what: PlaceText): Promise<void> {
-    const text = typeof what === "string" ? SERVER_COMMANDS[what] : what.origin;
-    const ok = await clipboard.writeText(text).then(
-      () => true,
-      (error: unknown) => {
-        console.error("Could not copy the text:", error);
-        return false;
-      },
-    );
+    const text =
+      typeof what === "string"
+        ? SERVER_COMMANDS[what]
+        : "origin" in what
+          ? what.origin
+          : mcp.addressOf(what.mcp);
+    const ok = text !== null && (await copyText(text));
     windowPage.channel.send({ type: "place-copied", what, ok });
   }
 
@@ -1317,7 +1328,10 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     noteShown();
     tellShown();
     nextPage.homeShows(shown === null ? places.home : null);
-    if (shown !== null) leaveSettings();
+    if (shown !== null) {
+      goOnConnecting(shown);
+      leaveSettings();
+    }
     // Its place may ask who the person is first.
     asking = askedInFront() === null ? null : front();
     if (asking === null) shown?.page.view.setVisible(true);
@@ -1326,12 +1340,8 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       left.page.channel.send({ type: "background" });
     }
     window.setTitle(titleOf(shown, sourceText));
-    if (agentsOpen) {
-      // One panel, whatever the window shows: it follows to the page in front, and is of its place.
-      hideAgents(left === null ? windowPage : left.page);
-      sendAgents(shownPage());
-      shownPage().place.agents.askSoon();
-    }
+    // The dialog of a page may have been left open: what it says is of now.
+    for (const { agents } of places.all()) agents.askSoon();
     placesChanged();
     focusShown();
     // Home shows, listed afresh.
@@ -1427,7 +1437,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     sendUnavailable();
     for (const { agents } of places.all()) {
       agents.setups.follow();
-      // Who works in a document shows in the panel too, and a tab closed takes its marks with it.
+      // Who works in a document shows in Settings too, and a tab closed takes its marks with it.
       agents.askSoon();
     }
   }
@@ -1446,95 +1456,85 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     if (place.link.remote) off.push(...FILE_ACTIONS);
     if (!makesIn(place)) off.push("new");
     // A design is behind what is asked: only the window's own actions run.
-    if (askedInFront() !== null) off.push("new", "agents", "copy-mcp-url");
+    if (askedInFront() !== null) off.push("new", "copy-mcp-url");
     if (off.join() === unavailable.join()) return;
     unavailable = off;
     tellEveryPage({ type: "unavailable", actions: unavailable });
     menu?.setAvailable(keysPage().available);
   }
 
-  // --- The Agents panel (#172): in front of what the window shows, over each page in turn ---------
+  // --- The MCP servers, in Settings and in what connects an agent (#138) --------------------------
 
-  let agentsOpen = false;
-  /** The client the panel's snippets are for. */
+  /** The client whose snippets show. */
   let agentsClient: AgentClient = "claude-code";
   /** The absolute path of the stdio bridge (`scripts/build.ts`). */
   const bridge = resolve(options.distDir, "mcp.mjs");
+  const mcp = createMcpWatches<Page>({
+    places,
+    here: (page) => (page === windowPage ? tabUnder()?.place : undefined) ?? page.place,
+    bridge,
+    client: () => agentsClient,
+  });
 
-  /** Sends the top bar what its Agents item shows. */
-  function sendAgentsStatus(): void {
-    // At its start, it says nothing until there is something to say.
-    const place = front();
-    if (place.link.now === null && place.state.is === "connecting" && !place.link.remote) return;
-    windowPage.channel.send({
-      type: "agents-status",
-      status: { server: serverStatus(place), open: agentsOpen },
-    });
+  /** Tells the page in front what it shows of an MCP server, if it does. */
+  function sendMcp(): void {
+    const report = mcp.report(shownPage());
+    if (report !== null) shownPage().channel.send({ type: "mcp", report });
   }
 
-  /** Sends `page` the panel's content, if it is open and `page` is the one in front. */
-  function sendAgents(page: Page, focus = false): void {
-    if (!agentsOpen || page !== shownPage() || askedInFront() !== null) return;
-    const { setups, activity, work } = page.place.agents;
-    const setup = setups.report();
-    const about = { server: serverStatus(page.place), bridge, client: agentsClient, setup };
-    const report = { ...about, ...activity, work };
-    page.channel.send({ type: "agents", report, focus });
+  function watchMcp(page: Page, of: McpWatch | null): void {
+    if (connectsOver === page) connectsOver = null;
+    mcp.watch(page, of);
+    // Picked by the person: whether to join the server that is there is worth asking.
+    if (of !== null && of !== "here" && of.origin === null) wanted.resolve();
+    sendMcp();
+    for (const { agents } of places.all()) agents.askSoon();
   }
 
-  function hideAgents({ channel }: Page): void {
-    channel.send({ type: "agents", report: null, focus: false });
+  /** The person went to Home for the design that an agent being connected is to read. */
+  let choosing = false;
+  /** The page of that design, until it shows what connects the agent. */
+  let connectsOver: Page | null = null;
+
+  function chooseDesign(page: Page): void {
+    const place = mcp.placeOf(page);
+    leaveSettings();
+    if (place !== null) places.goTo(place.at);
+    void tabs.activate(null);
+    choosing = true;
   }
 
-  /** Opens the panel, or closes it. */
-  function toggleAgents(): void {
-    // The name being edited in the bar is left first: its field has the keys.
-    if (editedTab !== null) endTabEdit();
-    agentsOpen = !agentsOpen;
-    focusShown();
-    if (agentsOpen) sendAgents(shownPage(), true);
-    else {
-      hideAgents(shownPage());
-      // Opened again, it starts from what there is then: what was done meanwhile is not news.
-      for (const { agents } of places.all()) agents.forget();
-    }
-    sendAgentsStatus();
-    front().agents.askSoon();
+  /** What connects an agent goes from Home on to the design it is to read, once that one shows. */
+  function goOnConnecting({ place, page }: OpenTab): void {
+    const isOverHome = settingsOver === null && mcp.isWatching(windowPage);
+    const goesOn = (choosing || isOverHome) && place.agents.setups.active;
+    choosing = false;
+    if (!goesOn) return;
+    connectsOver = page;
+    page.channel.send({ type: "connect-agent" });
   }
 
   /**
-   * Copies the snippet that connects `client`, as the panel shows it, or what to ask it first, and
-   * answers its page. With the snippet, its connection is followed.
+   * Copies the snippet that connects `client`, as the page shows it, or what to ask it first, and answers
+   * the page. With the snippet, its connection is followed, where the app has something open.
    */
-  async function copySnippet(
-    client: AgentClient,
-    form: SetupText,
-    { place, channel }: Page,
-  ): Promise<void> {
-    const { setups } = place.agents;
-    let ok = false;
-    try {
-      const agents = place.link.now?.agents;
-      const design = setups.report()?.design ?? null;
-      const text =
-        form === "request"
-          ? design && firstRequest(design)
-          : agents?.on === true
-            ? connectSnippet(client, form, { url: agents.url, bridge, remote: place.link.remote })
-            : null;
-      if (text !== null) {
-        await clipboard.writeText(text);
-        ok = true;
-      }
-    } catch (error) {
-      console.error("Could not copy the snippet:", error);
-    }
+  async function copySnippet(client: AgentClient, form: SetupText, page: Page): Promise<void> {
+    const server = mcp.report(page)?.server;
+    const design = mcp.placeOf(page)?.agents.setups.report()?.design ?? null;
+    const text =
+      form === "request"
+        ? design && firstRequest(design)
+        : server?.state === "on"
+          ? connectSnippet(client, form, { ...server, bridge })
+          : null;
+    const ok = text !== null && (await copyText(text));
     const isFollowed = ok && form !== "request";
-    if (isFollowed) await setups.begin(client);
-    channel.send({ type: "snippet-copied", client, form, ok });
+    const place = isFollowed ? mcp.startIn(page) : null;
+    await place?.agents.setups.begin(client);
+    page.channel.send({ type: "snippet-copied", client, form, ok });
     if (!isFollowed) return;
-    sendAgents(shownPage());
-    place.agents.askSoon();
+    sendMcp();
+    place?.agents.askSoon();
   }
 
   // --- Files --------------------------------------------------------------------------------------
@@ -1633,7 +1633,6 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       rename() {
         if (tabs.active !== null) editTabName(tabs.active.id);
       },
-      agents: toggleAgents,
       settings: toggleSettings,
       goThrough,
       leaveSettings,
@@ -1673,6 +1672,17 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     openPath,
     exportBundle: () => fileActions.exportBundle(),
   };
+}
+
+/** Puts `text` in the clipboard; whether it is there. */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await clipboard.writeText(text);
+    return true;
+  } catch (error) {
+    console.error("Could not copy the text:", error);
+    return false;
+  }
 }
 
 const SERVER_GUIDE = "https://github.com/buildermaxi/agentdesign/blob/main/docs/remote-access.md";
@@ -1730,27 +1740,6 @@ const sourceOf = ({ at, name }: Place): TabSource | null =>
 /** Whether New makes a file there. */
 const makesIn = ({ link, at, account }: Place): boolean =>
   !link.remote || (at !== null && account?.writes === true);
-
-/** What the panel and the bar say of the server of a place. */
-function serverStatus({ link, state, notice }: Place): AgentServerStatus {
-  const agents = link.now?.agents;
-  if (agents === undefined) {
-    const said =
-      state.is === "away" || state.is === "failed"
-        ? state.message
-        : state.is === "paused"
-          ? PAUSED
-          : null;
-    const message =
-      notice ??
-      said ??
-      (link.remote ? "The server does not answer now." : "agentdesign's server is starting.");
-    return { state: "off", reason: "failed", message };
-  }
-  return agents.on
-    ? { state: "on", url: agents.url, remote: link.remote }
-    : { state: "off", reason: agents.reason, message: agents.message };
-}
 
 /** What of the menu's text is of a place. */
 const menuFor = ({ link }: Place) => JSON.stringify(link.now?.agents ?? null);
@@ -1834,8 +1823,6 @@ function setUpMenu(
     askExport(): void;
     newFile(): void;
     rename(): void;
-    /** Opens the Agents panel, or closes it. */
-    agents(): void;
     /** Shows Settings, or leaves it. */
     settings(): void;
     /** Takes Settings away, for a tab. */
@@ -1899,7 +1886,6 @@ function setUpMenu(
     "tab-7": () => showTab(() => void tabs.activateAt(7)),
     "tab-8": () => showTab(() => void tabs.activateAt(8)),
     "tab-9": () => showTab(() => void tabs.activateAt(9)),
-    agents: () => files.agents(),
     settings: () => files.settings(),
     "copy-mcp-url": () => {
       const agents = link().now?.agents;

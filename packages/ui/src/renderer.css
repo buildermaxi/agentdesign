@@ -74,7 +74,6 @@ body::before,
 .od-empty,
 .od-settings-area,
 .od-library-area,
-.od-agents-area,
 .od-panel,
 .od-splitter,
 .od-thread-area,
@@ -442,8 +441,7 @@ body::before {
 .od-tab-home:focus-visible,
 .od-tab-close:focus-visible,
 .od-tab-new:focus-visible,
-.od-bar-item:focus-visible,
-.od-agents-item:focus-visible {
+.od-bar-item:focus-visible {
   outline: 2px solid var(--od-ui-accent);
   outline-offset: -2px;
 }
@@ -489,8 +487,7 @@ body::before {
   -webkit-app-region: no-drag;
 }
 
-.od-bar-item:disabled,
-.od-agents-item:disabled {
+.od-bar-item:disabled {
   opacity: 0.5;
 }
 
@@ -508,8 +505,7 @@ body::before {
   margin-left: auto;
 }
 
-.od-bar-item,
-.od-agents-item {
+.od-bar-item {
   box-sizing: border-box;
   display: flex;
   gap: 8px;
@@ -526,17 +522,7 @@ body::before {
   -webkit-app-region: no-drag;
 }
 
-.od-agents-item {
-  color: var(--od-ui-text);
-  font-weight: 600;
-}
-
-.od-agents-item .od-icon {
-  color: var(--od-ui-icon);
-}
-
-.od-bar-item:hover,
-.od-agents-item:hover {
+.od-bar-item:hover {
   background: var(--od-ui-control-hover);
   color: var(--od-ui-text);
 }
@@ -551,10 +537,6 @@ body::before {
 .od-settings-item[aria-pressed="true"] {
   background: var(--od-ui-accent-soft);
   color: var(--od-ui-accent-text);
-}
-
-.od-agents-item[aria-expanded="true"] {
-  background: var(--od-ui-accent-soft);
 }
 
 /* The agents' mark (`agent-mark.tsx`): two pointers, filled, the one behind lighter. */
@@ -592,26 +574,6 @@ body::before {
 .od-avatar[data-kind="human"] {
   background: var(--od-ui-control-hover);
   color: var(--od-ui-text-secondary);
-}
-
-.od-agents-problem {
-  color: var(--od-ui-danger);
-  font-weight: 500;
-}
-
-/* The MCP server: a full dot while it is on, a ring while it is off. */
-.od-agents-dot {
-  box-sizing: border-box;
-  flex: none;
-  width: 8px;
-  height: 8px;
-  border: 2px solid var(--od-ui-danger);
-  border-radius: 4px;
-}
-
-.od-agents-dot[data-state="on"] {
-  border-color: var(--od-ui-online);
-  background: var(--od-ui-online);
 }
 
 .od-tab-agents,
@@ -1030,7 +992,6 @@ body::before {
 .od-status[hidden],
 .od-notice[hidden],
 .od-library-area[hidden],
-.od-agents-area[hidden],
 .od-thread-area[hidden],
 .od-empty[hidden],
 .od-settings-area[hidden],
@@ -1412,8 +1373,7 @@ body::before {
   line-height: 1.4;
 }
 
-/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), or what agents did meanwhile
-   (`away-card.tsx`), above its bars. */
+/* Where the canvas says something about a drop or a paste (`toolbar.tsx`), above its bars. */
 .od-canvas-message-area {
   position: absolute;
   right: 2px;
@@ -1431,20 +1391,6 @@ body::before {
   display: flex;
   justify-content: center;
   max-width: 100%;
-}
-
-/* What agents did since the person last saw the design (`away-card.tsx`). */
-.od-away-card {
-  box-sizing: border-box;
-  width: 440px;
-  max-width: 100%;
-  padding: 10px 12px 12px;
-  border: 1px solid var(--od-ui-border);
-  border-radius: 14px;
-  background: var(--od-ui-surface);
-  box-shadow: 0 8px 24px var(--od-ui-shadow);
-  color: var(--od-ui-text);
-  pointer-events: auto;
 }
 
 /* The choice between the person's change and what is there: beside the layer, or in the bar over all. */
@@ -1515,50 +1461,6 @@ body::before {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.od-away-section {
-  padding: 14px 16px 16px;
-  border-top: 1px solid var(--od-ui-border-soft);
-}
-
-.od-away-head {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 24px;
-}
-
-.od-away-head h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.od-away-head .od-ui-button {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-}
-
-.od-away p {
-  margin: 4px 0 0;
-  overflow-wrap: anywhere;
-}
-
-.od-away-what {
-  font-weight: 500;
-}
-
-.od-away-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.od-away-actions:not(:empty) {
-  margin-top: 10px;
 }
 
 /* A message in a card, with its details and a button to close it (`message-box.tsx`). */
@@ -2311,7 +2213,6 @@ body::before {
 }
 
 /* What takes the place of the right panel, over it, at its width. */
-.od-agents-area,
 .od-thread-area {
   position: absolute;
   top: 14px;
@@ -2321,13 +2222,7 @@ body::before {
   max-width: calc(100% - 28px);
 }
 
-/* Over the Library screen too. */
-.od-agents-area {
-  z-index: 6;
-}
-
-.od-comment-panel,
-.od-agents {
+.od-comment-panel {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
@@ -2346,8 +2241,7 @@ body::before {
   user-select: text;
 }
 
-.od-comment-head,
-.od-agents-title {
+.od-comment-head {
   box-sizing: border-box;
   display: flex;
   flex: none;
@@ -2359,8 +2253,7 @@ body::before {
   user-select: none;
 }
 
-.od-comment-head h2,
-.od-agents-title h2 {
+.od-comment-head h2 {
   flex: 1;
   margin: 0;
   font-size: 14px;
@@ -5256,21 +5149,40 @@ body::before {
   margin: 0;
 }
 
-/* The Agents panel (#172). Its box is that of a comment's thread, above. */
-.od-agents-content {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  scrollbar-width: thin;
+/* What agents called, in Settings → MCP (`mcp-settings.tsx`), and what connects one more. */
+.od-mcp-address > span {
+  color: var(--od-ui-text-muted);
+}
+
+.od-mcp-address > code {
+  font:
+    12px ui-monospace,
+    monospace;
+  user-select: text;
+}
+
+.od-mcp-section {
+  margin-top: 26px;
+}
+
+.od-mcp-section > h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  min-height: 32px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.od-mcp-section > h3 > .od-ui-button {
+  margin-left: -8px;
+  font-weight: 600;
 }
 
 .od-agents-note {
   margin: 0;
   color: var(--od-ui-text-muted);
-}
-
-.od-agents-content > .od-agents-note {
-  padding: 18px 16px;
 }
 
 .od-agents-seen,
@@ -5280,15 +5192,19 @@ body::before {
   list-style: none;
 }
 
-.od-agents-seen {
-  padding: 10px 0;
+.od-agents-calls {
+  padding: 16px 16px 0;
 }
 
 .od-agents-row {
   display: flex;
-  gap: 10px;
+  gap: 12px;
   align-items: center;
-  padding: 9px 16px;
+  padding: 10px 16px;
+}
+
+.od-agents-row + .od-agents-row {
+  border-top: 1px solid var(--od-ui-border-soft);
 }
 
 .od-agents-who {
@@ -5316,119 +5232,19 @@ body::before {
 .od-agents-row time {
   color: var(--od-ui-text-muted);
   font-size: 12px;
+  font-weight: 400;
 }
 
 .od-agents-detail[data-working] {
   color: var(--od-ui-accent-text);
 }
 
+.od-agents-detail[data-problem] {
+  color: var(--od-ui-danger);
+}
+
 .od-agents-row time {
   flex: none;
-}
-
-/* What agents changed in the design shown, by board, for the person to review. */
-.od-review {
-  /* What it says aloud alone is placed in it, so that it scrolls with the panel, not the page. */
-  position: relative;
-  padding: 18px 16px 8px;
-  border-top: 1px solid var(--od-ui-border-soft);
-}
-
-.od-review h3 {
-  margin: 0 0 12px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.od-review ul {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.od-review-group {
-  margin: 0 0 12px;
-  padding: 12px;
-  border: 1px solid var(--od-ui-border-soft);
-  border-radius: 9px;
-}
-
-.od-review-group h4 {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  justify-content: space-between;
-  margin: 0 0 10px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.od-review-group h4 > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.od-review-group h4 > .od-agents-detail {
-  font-weight: 400;
-}
-
-.od-review-group p {
-  margin: 0;
-}
-
-.od-review-request + .od-review-request {
-  margin-top: 12px;
-}
-
-.od-review-title {
-  display: -webkit-box;
-  overflow: hidden;
-  font-weight: 500;
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.od-review-request [data-state="failed"] {
-  color: var(--od-ui-danger);
-}
-
-.od-review-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 8px 0;
-}
-
-.od-review-checks {
-  margin-top: 12px;
-}
-
-.od-review-check {
-  display: flex;
-  gap: 8px;
-  padding: 3px 0;
-}
-
-.od-review-check .od-agents-detail {
-  display: block;
-  overflow-wrap: anywhere;
-}
-
-.od-review-check[data-state="found"] .od-agents-state {
-  color: var(--od-ui-danger);
-}
-
-.od-agents-activity {
-  padding: 18px 16px;
-  border-top: 1px solid var(--od-ui-border-soft);
-}
-
-.od-agents-activity h3 {
-  margin: 0 0 14px;
-  font-size: 13px;
-  font-weight: 600;
 }
 
 /* A call under the one after it, along a line. */
@@ -5520,40 +5336,24 @@ body::before {
   -webkit-line-clamp: 4;
 }
 
-.od-agents-foot {
-  display: flex;
-  flex: none;
-  flex-direction: column;
-  gap: 16px;
-  padding: 15px 16px;
-  border-top: 1px solid var(--od-ui-border-soft);
-}
-
-.od-agents-foot > .od-ui-button {
-  width: 100%;
-}
-
-.od-agents-server {
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.od-agents-online {
+.od-connect-online {
   display: flex;
   gap: 8px;
   align-items: center;
   font-weight: 500;
 }
 
-.od-agents-url {
-  display: block;
-  margin-top: 4px;
-  color: var(--od-ui-text-muted);
-  font-size: 12px;
-  user-select: text;
+.od-connect-online > .od-place-dot {
+  align-self: center;
+  margin-top: 0;
 }
 
-.od-agents-off {
+.od-connect-off {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.od-connect-off[data-problem] {
   padding: 10px 12px;
   border-radius: 9px;
   background: var(--od-ui-notice-surface);
@@ -5617,7 +5417,7 @@ body::before {
   white-space: pre-wrap;
 }
 
-/* The agent being connected, in the dialog and in the panel (`agent-setup.tsx`). */
+/* The agent being connected, in the dialog and in Settings (`agent-setup.tsx`). */
 .od-setup {
   display: flex;
   flex-direction: column;
@@ -5627,8 +5427,8 @@ body::before {
   border-radius: 10px;
 }
 
-.od-agents-content > .od-setup {
-  margin: 14px 16px 4px;
+.od-settings-content .od-setup {
+  margin-top: 15px;
 }
 
 .od-setup[data-state="done"] {

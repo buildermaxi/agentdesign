@@ -351,8 +351,6 @@ type ToolContext = {
   author: Author;
   /** `VerifiedCaller.allowed`, for what does not go through `host`. */
   allowed: (() => boolean) | undefined;
-  /** As `allowed`: told what the call changes. */
-  witness: HostWitness | undefined;
   /** Aborted when the client goes away before the answer: a long wait ends then. */
   signal: AbortSignal | undefined;
   /**
@@ -623,7 +621,6 @@ function defineTool<S extends z.ZodObject>(definition: {
             connection,
             author,
             allowed: caller?.allowed,
-            witness,
             signal,
             reached: reach,
           };
@@ -675,7 +672,7 @@ function hostFor(host: DocumentHost, forComment: string): DocumentHost {
 }
 
 /**
- * `host`, which tells `witness` what is done, and writes for `caller` only while its access lasts: a
+ * `host`, which tells `witness` what is read, and writes for `caller` only while its access lasts: a
  * tool may write long after it was called, once its images are downloaded, or once its turn came
  * (`DocumentHost.during`).
  */
@@ -2753,15 +2750,9 @@ export const TOOLS: readonly ToolDefinition[] = [
       forComment: FOR_COMMENT_ARG,
     }),
     run: async ({ transactionId, forComment }, context) => {
-      const { transactions, author, allowed, witness } = context;
+      const { transactions, author, allowed } = context;
       if (transactions === undefined) return noTransactions();
-      const committed = await transactions.commit(
-        transactionId,
-        author,
-        forComment,
-        allowed,
-        witness,
-      );
+      const committed = await transactions.commit(transactionId, author, forComment, allowed);
       if (!committed.ok) return transactionOutcome(committed);
       const { alreadyCommitted, diff, path } = committed;
       const output = { alreadyCommitted, diff: describeDiff(diff) };

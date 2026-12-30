@@ -443,14 +443,6 @@ export const ACTIONS = [
   showTab(9),
   // MCP
   {
-    id: "agents",
-    title: "Agents Panel",
-    kind: "main",
-    scope: "global",
-    shortcuts: all(),
-    menu: { menu: "MCP", group: 0 },
-  },
-  {
     id: "copy-mcp-url",
     title: "Copy MCP URL",
     kind: "main",

@@ -1,6 +1,6 @@
 import {
   type AgentsActivity,
-  type AgentWork,
+  type AgentReads,
   type CachedFontFace,
   type LibraryReport,
   type ProjectsReport,
@@ -27,8 +27,8 @@ export type HostLists = {
   font: Library["font"];
   /** The agents that called this server, and their last calls. */
   agents(): Promise<AgentsActivity>;
-  /** What they changed and checked in the open documents. */
-  work(): Promise<AgentWork>;
+  /** What they last read of the open documents: `agentReadsAnswer` is what is answered. */
+  work(): Promise<AgentReads>;
 };
 
 export type HostListsOptions = {

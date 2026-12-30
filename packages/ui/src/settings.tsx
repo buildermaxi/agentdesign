@@ -8,11 +8,12 @@ import {
   shortcutLabel,
 } from "@opendesign/core";
 import type { ReadonlySignal, Signal } from "@preact/signals";
-import { type LucideIcon, Server, Settings, SlidersHorizontal } from "lucide-preact";
+import { type LucideIcon, Plug, Server, Settings, SlidersHorizontal } from "lucide-preact";
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef } from "preact/hooks";
 import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
+import { McpServerPicker, McpSettings, type McpSettingsProps } from "./mcp-settings.tsx";
 import { folderLabel, thisMachine } from "./place-names.ts";
 import { Segmented } from "./segmented.tsx";
 import { AddServer, isOnThisMachine, Servers, type ServersProps } from "./servers.tsx";
@@ -35,12 +36,14 @@ export type SettingsViewProps = {
   chooseFolder(): void;
   showShortcuts(): void;
   servers: Omit<ServersProps, "platform">;
+  mcp: Omit<McpSettingsProps, "platform">;
 };
 
-export type SettingsSectionId = "general" | "servers";
+export type SettingsSectionId = "general" | "servers" | "mcp";
 const SECTIONS: readonly { id: SettingsSectionId; label: string; icon: LucideIcon }[] = [
   { id: "general", label: "General", icon: SlidersHorizontal },
   { id: "servers", label: "Servers", icon: Server },
+  { id: "mcp", label: "MCP", icon: Plug },
 ];
 
 const LOOKS: readonly { value: Appearance; label: string }[] = [
@@ -56,6 +59,7 @@ export function SettingsView(props: SettingsViewProps) {
     (asked ?? root.current)?.focus();
   }, []);
   const section = props.section.value;
+  const mcp = { ...props.mcp, platform: props.platform };
   return (
     <div class="od-settings" ref={root} tabIndex={-1} aria-label="Settings">
       <nav class="od-settings-nav" aria-label="Settings">
@@ -76,6 +80,14 @@ export function SettingsView(props: SettingsViewProps) {
       <main class="od-settings-content">
         {section === "general" ? (
           <General {...props} />
+        ) : section === "mcp" ? (
+          <SettingsSection
+            title="MCP"
+            about="How agents reach your designs, and what they called."
+            action={<McpServerPicker {...mcp} />}
+          >
+            <McpSettings {...mcp} />
+          </SettingsSection>
         ) : (
           <SettingsSection
             title="Servers"

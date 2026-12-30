@@ -82,11 +82,13 @@ export type HomeViewProps = {
   account: ReadonlySignal<PageAccount | null>;
   /** Where the window is, in the app, and where it may go. */
   places?: PlacesOfHome;
+  /** Opens what connects an agent to the server of what Home lists; `null` where the page cannot. */
+  connectAgent: (() => void) | null;
   /** What acts on the files; `null` where the page only shows them (a browser, #266). */
   files: HomeFiles | null;
   /** The address of a thumbnail, by its hash. */
   thumbnailUrl(hash: string): string;
-  /** Copies the address agents connect to: shown with no design, where there is no Agents panel. */
+  /** Copies the address agents connect to: shown with no design, where the page cannot set one up. */
   copyMcpUrl(): void;
 };
 
@@ -125,15 +127,13 @@ export type HomeFiles = {
   newFile(): void;
   openPicker(): void;
   chooseFolder(): void;
-  /** Opens the Agents panel. */
-  connectAgent(): void;
   /** The path of a dropped file, `""` when it has none. */
   pathForFile(file: File): string;
   /** Shows `text` as Home's message (a drop refused), until an action's answer replaces it. */
   say(text: string): void;
 };
 
-/** The one line on connecting an agent, before the button that opens the Agents panel (#172). */
+/** The one line on connecting an agent, before the button that does (#172). */
 export const CONNECT_AGENT =
   "An agent can design here too: connect Claude Code, Codex, Cursor or any MCP client.";
 
@@ -253,6 +253,12 @@ export function HomeView(props: HomeViewProps) {
   /** The search is in every place, once there is more than one. */
   const searchesAll = places !== null && hasEnvironments(places);
   const isSearching = searchesAll && query.trim() !== "";
+  const { connectAgent } = props;
+  // With no design yet, what to begin with says it below.
+  const connect =
+    connectAgent === null || away || report === null || projects.length === 0 ? null : (
+      <Button onClick={connectAgent}>Connect an agent…</Button>
+    );
   const kept =
     away && here !== null
       ? lists.find((one) => one.listed !== null && isPlace(one.place, here))
@@ -612,6 +618,7 @@ export function HomeView(props: HomeViewProps) {
         </div>
         {account === null ? null : (
           <div class="od-home-buttons">
+            {connect}
             {account.showProjects === undefined ? null : (
               <Button onClick={account.showProjects}>All projects</Button>
             )}
@@ -625,6 +632,7 @@ export function HomeView(props: HomeViewProps) {
         )}
         {files === null ? null : (
           <div class="od-home-buttons">
+            {connect}
             <Button icon={FolderOpen} onClick={files.openPicker}>
               Open file
             </Button>
@@ -718,7 +726,11 @@ export function HomeView(props: HomeViewProps) {
           <h2>No designs yet</h2>
           <p>{NO_DESIGNS_SERVED}</p>
           <div class="od-home-buttons">
-            <Button onClick={props.copyMcpUrl}>Copy MCP URL</Button>
+            {connectAgent === null ? (
+              <Button onClick={props.copyMcpUrl}>Copy MCP URL</Button>
+            ) : (
+              <Button onClick={connectAgent}>Connect an agent…</Button>
+            )}
           </div>
         </section>
       ) : projects.length === 0 && files !== null ? (
@@ -734,10 +746,14 @@ export function HomeView(props: HomeViewProps) {
             </Button>
             <Button onClick={files.openPicker}>Open file</Button>
           </div>
-          <p class="od-home-note">{CONNECT_AGENT}</p>
-          <div class="od-home-buttons">
-            <Button onClick={files.connectAgent}>Connect an agent…</Button>
-          </div>
+          {connectAgent === null ? null : (
+            <>
+              <p class="od-home-note">{CONNECT_AGENT}</p>
+              <div class="od-home-buttons">
+                <Button onClick={connectAgent}>Connect an agent…</Button>
+              </div>
+            </>
+          )}
         </section>
       ) : (
         <>

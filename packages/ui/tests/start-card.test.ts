@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { type Document, getChildren } from "@opendesign/core";
 import { settle } from "./helpers.ts";
+import { MCP } from "./mcp.ts";
 import { editorOn } from "./renderer.ts";
 
 const card = (e: ReturnType<typeof editorOn>) =>
@@ -33,13 +34,21 @@ test("an empty page says how to begin, and goes with its first node, whoever add
   expect(card(e)).toBeNull();
 });
 
-test("its first way takes the artboard tool, its last one asks for the Agents panel", async () => {
+test("its first way takes the artboard tool, its last one connects an agent", async () => {
   const e = await emptied();
   ways(e)[2]!.click();
   await settle();
-  expect(e.sent.filter(({ type }) => type === "run-action")).toEqual([
-    { type: "run-action", action: "agents" },
-  ]);
+  // At once: nothing opens behind it.
+  const watches = () => e.sent.filter(({ type }) => type === "mcp-watch");
+  expect(watches()).toEqual([{ type: "mcp-watch", of: "here" }]);
+  e.deliver({ type: "mcp", report: MCP });
+  await settle();
+  const dialog = () => e.container.querySelector<HTMLElement>('[role="dialog"]');
+  expect(dialog()?.textContent).toContain("claude mcp add");
+  dialog()!.querySelector<HTMLElement>("[data-autofocus]")!.click();
+  await settle();
+  expect(dialog()).toBeNull();
+  expect(watches().at(-1)).toEqual({ type: "mcp-watch", of: null });
   ways(e)[0]!.click();
   await settle();
   const pressed = e.container.querySelector('.od-toolbar [aria-pressed="true"]');

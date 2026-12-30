@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-  type AgentsReport,
   type BridgeApi,
   type ListedDesign,
   listedThumbnailPath,
@@ -18,6 +17,7 @@ import { folderLabel } from "../src/place-names.ts";
 import { timeAgo, timeAt } from "../src/time-ago.ts";
 import { placesOf, SHOP } from "./places.ts";
 import { page, settle } from "./helpers.ts";
+import { MCP } from "./mcp.ts";
 import { localHost } from "./local-host.ts";
 
 const NOW = Date.parse("2026-12-14T12:00:00.000Z");
@@ -328,27 +328,24 @@ describe("the Home screen", () => {
     expect(h.button("New file")).toBeDefined();
     expect(h.button("Open file")).toBeDefined();
     await h.click(h.button("Connect an agent…")!);
-    expect(h.sentOf("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
-    // The panel's report has what the dialog shows. Open already, it stays.
-    const report = {
-      server: { state: "on" as const, url: "http://x", remote: false },
-      bridge: "/b.mjs",
-      client: "codex" as const,
-      agents: [],
-      calls: [],
-      work: null,
-      setup: null,
-    };
-    h.deliver({ type: "agents", report, focus: true });
+    const watched = () => h.sentOf("mcp-watch").map(({ of }) => of);
+    expect(watched()).toEqual(["here"]);
+    h.deliver({ type: "mcp", report: { ...MCP, client: "codex" } });
     await settle();
     const dialog = () => h.container.querySelector('[role="dialog"]');
     expect(dialog()?.textContent).toContain("codex mcp add");
     h.container.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]')!.click();
     await settle();
     expect(dialog()).toBeNull();
+    expect(watched()).toEqual(["here", null]);
+    expect(h.sentOf("run-action")).toEqual([]);
+  });
+
+  test("an agent is connected from a Home with designs too", async () => {
+    const h = home();
+    await h.report();
     await h.click(h.button("Connect an agent…")!);
-    expect(dialog()).not.toBeNull();
-    expect(h.sentOf("run-action")).toHaveLength(1);
+    expect(h.sentOf("mcp-watch")).toEqual([{ type: "mcp-watch", of: "here" }]);
   });
 
   test.each([
@@ -375,11 +372,7 @@ describe("the Home screen", () => {
   });
 
   test("the first file, an agent's say, leaves the keys on what does the same (#94)", async () => {
-    for (const [pressed, then] of [
-      ["New file", "New file"],
-      ["Open file", "Open file"],
-      ["Connect an agent…", null],
-    ] as const) {
+    for (const pressed of ["New file", "Open file", "Connect an agent…"]) {
       const h = home();
       /* oxlint-disable no-await-in-loop -- one Home after the other */
       await h.report({ ...REPORT, projects: [] });
@@ -389,7 +382,7 @@ describe("the Home screen", () => {
       /* oxlint-enable no-await-in-loop */
       expect(h.container.querySelector(".od-home-first")).toBeNull();
       const { activeElement } = h.container.ownerDocument;
-      expect(activeElement).toBe(then === null ? h.root() : (h.button(then) ?? null));
+      expect(activeElement).toBe(h.button(pressed) ?? null);
     }
     // Elsewhere, the keys stay where they are.
     const h = home();
@@ -743,31 +736,6 @@ describe("helpers", () => {
     expect(timeAgo(at(24 * HOUR), NOW)).toBe("yesterday");
     expect(timeAgo(at(9 * 24 * HOUR), NOW)).toBe("9 days ago");
     expect(timeAgo("2026-01-02T00:00:00.000Z", NOW)).toBe("on 2026-01-02");
-  });
-
-  test("has the keys again once the Agents panel that had them closes (#172)", async () => {
-    const h = home();
-    await h.report();
-    const panel = {
-      server: { state: "on", url: "http://127.0.0.1:1/mcp", remote: false },
-      bridge: "/mcp.mjs",
-      client: "codex",
-      agents: [],
-      calls: [],
-      work: null,
-      setup: null,
-    } as const satisfies AgentsReport;
-    const focused = () => h.container.ownerDocument.activeElement;
-    h.deliver({ type: "agents", report: panel, focus: true });
-    expect(focused()?.className).toBe("od-agents");
-    h.deliver({ type: "agents", report: null, focus: false });
-    expect(focused()).toBe(h.root());
-    // The keys were elsewhere: they stay there.
-    const search = h.container.querySelector<HTMLInputElement>(".od-home-search input")!;
-    h.deliver({ type: "agents", report: panel, focus: false });
-    search.focus();
-    h.deliver({ type: "agents", report: null, focus: false });
-    expect(focused()).toBe(search);
   });
 
   test("timeAgo says yesterday of the day before only, whatever the hour", () => {

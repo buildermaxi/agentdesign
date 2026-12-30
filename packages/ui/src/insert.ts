@@ -38,7 +38,7 @@ export type CanvasMessage = {
 export type InsertTarget = {
   /** The same when the document is shown again, after another one. */
   readonly generation: number;
-  readonly session: { readonly document: Document } & Pick<HumanSession, "opening">;
+  readonly session: { readonly document: Document } & Pick<HumanSession, "answered">;
   editor: Editor;
 };
 
@@ -279,7 +279,7 @@ export function createInserter(host: InserterHost): Inserter {
    * away, it gives none, which says nothing of its library. False once it is `isOver`.
    */
   async function answered(target: InsertTarget, isOver: () => boolean): Promise<boolean> {
-    while (target.session.opening()?.unanswered !== false) {
+    while (!target.session.answered()) {
       // oxlint-disable-next-line no-await-in-loop -- looked at again a moment later
       await pause();
       if (isOver()) return false;

@@ -1,7 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/server";
-import { DEFAULT_MODE, MAX_WORK_NODES } from "@opendesign/core";
-import { type CallCheck, checkOf } from "./checks.ts";
-import { ID_ARGUMENTS, type OpenDocument } from "./documents.ts";
+import { DEFAULT_MODE } from "@opendesign/core";
+import type { OpenDocument } from "./documents.ts";
 import type { HostWitness } from "./host.ts";
 import { callerName, isReadTool, type VerifiedCaller } from "./tools.ts";
 
@@ -15,27 +14,17 @@ export type CallOutcome = { ok: true } | { ok: false; reason: string | null; mes
  */
 export type CallSubject = OpenDocument | string;
 
-/**
- * What a call was for, once it ended: the IDs its arguments name, as the client gave them (they may
- * name nothing), and what it checked.
- */
-export type CallAbout = {
-  commentId: string | null;
-  transactionId: string | null;
-  ids: readonly string[];
-  check: CallCheck | null;
-  /** It read the design, if it reached one, for the agent to know something of it. */
-  reads: boolean;
-};
-
 /** What is told about one tool call, while it runs and once it ended. */
 export type CallWatcher = {
   /** The call is about this. */
   reached(on: CallSubject): void;
-  /** Told what it reads and changes there. */
+  /** Told what it reads there. */
   witness?: HostWitness;
-  /** Once, when the call is answered. */
-  ended(outcome: CallOutcome, about: CallAbout): void;
+  /**
+   * Once, when the call is answered. `reads`: what it answered told the agent something of the design, if
+   * it reached one.
+   */
+  ended(outcome: CallOutcome, reads: boolean): void;
 };
 
 /**
@@ -81,35 +70,17 @@ export async function watchCall<Result extends Record<string, unknown>>(
   params: Record<string, unknown> | undefined,
   run: (watcher: CallWatcher) => Promise<Result>,
 ): Promise<Result> {
-  const { name: tool, arguments: args } = params ?? {};
+  const tool = params?.name;
   const watcher = observer({ tool: typeof tool === "string" ? tool : "", agent });
   try {
     const result = await run(watcher);
-    watcher.ended(outcomeOf(result), {
-      ...aboutOf(args, checkOf(tool, args, result)),
-      reads: readsDesign(tool, result),
-    });
+    watcher.ended(outcomeOf(result), readsDesign(tool, result));
     return result;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    watcher.ended({ ok: false, reason: null, message }, aboutOf(args));
+    watcher.ended({ ok: false, reason: null, message }, false);
     throw error;
   }
-}
-
-/** What a call with `args` was for. They are the client's own: it may have been refused for them. */
-function aboutOf(args: unknown, check?: CallCheck): CallAbout {
-  const given =
-    typeof args === "object" && args !== null && !Array.isArray(args)
-      ? (args as Record<string, unknown>)
-      : {};
-  return {
-    commentId: idOf(given.forComment ?? given.commentId),
-    transactionId: idOf(given.transactionId),
-    ids: idsAt(given).slice(0, MAX_WORK_NODES),
-    check: check ?? null,
-    reads: false,
-  };
 }
 
 /** The list or the text some reading tools answer with: empty, it says nothing of the design. */
@@ -135,19 +106,6 @@ export function readsDesign(tool: unknown, result: Record<string, unknown>): boo
   if (field === undefined) return true;
   const found = (result.structuredContent as Record<string, unknown> | undefined)?.[field];
   return (Array.isArray(found) || typeof found === "string") && found.length > 0;
-}
-
-const idOf = (value: unknown) => (typeof value === "string" ? value : null);
-
-/** As `idsIn`, no deeper than a list's entries: nothing checked how deep these arguments go. */
-function idsAt(args: Record<string, unknown>, deeper = true): string[] {
-  return Object.entries(args).flatMap(([name, value]) =>
-    (Array.isArray(value) ? (value as unknown[]) : [value]).flatMap((each) => {
-      if (typeof each === "string") return ID_ARGUMENTS.has(name) ? [each] : [];
-      const nested = deeper && typeof each === "object" && each !== null && !Array.isArray(each);
-      return nested ? idsAt(each as Record<string, unknown>, false) : [];
-    }),
-  );
 }
 
 /** What a call's result says: a tool's failure is `{ error }`, the SDK's is text alone. */
