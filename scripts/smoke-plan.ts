@@ -15,6 +15,7 @@ export const MAIN_GROUPS = [
   "mcp",
   "comments",
   "tabs",
+  "background",
   "agents",
   "files",
   "images",

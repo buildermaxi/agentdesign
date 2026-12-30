@@ -272,6 +272,13 @@ export async function drawn(running: RunningApp): Promise<true> {
   return true;
 }
 
+/** Goes to the tab of the file at `path`, as a person does: what an agent opens stays behind (#94). */
+export async function goTo({ tabs, agree }: RunningApp, path: string): Promise<void> {
+  const tab = tabs.at(path);
+  assert(tab !== undefined && tabs.activate(tab.id), `${path} has no tab`);
+  await agree(tab);
+}
+
 /** Closes every tab but the one shown. */
 export async function closeOthers({ tabs }: RunningApp): Promise<boolean> {
   const others = tabs.list().filter((tab) => tab !== tabs.active);

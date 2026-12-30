@@ -11,6 +11,7 @@ import {
   assertEqual,
   check,
   closeAll,
+  goTo,
   menuAction,
   openedDocument,
   typed,
@@ -194,7 +195,8 @@ export async function fileChecks(running: RunningApp, folder: string): Promise<v
           "already-exists",
           "a name taken",
         );
-        assert(await tabs.close(tabs.active?.id ?? 0), "close was refused");
+        assertEqual(tabs.active, tab, "the tab shown once the agent created one");
+        assert(await tabs.close(tabs.at(created.path)?.id ?? 0), "close was refused");
       } finally {
         await agent.close();
       }
@@ -330,6 +332,7 @@ export async function fileChecks(running: RunningApp, folder: string): Promise<v
           { path: at("Chosen") },
           "the path of the file opened again",
         );
+        await goTo(running, at("Chosen"));
         const pages = Object.values((await openedDocument(running)).pages).map(({ name }) => name);
         assertEqual(pages, ["Page 1", "By its old path"], "the pages of the file renamed");
       } finally {

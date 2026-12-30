@@ -7,6 +7,8 @@ const [A, B, C] = ["/a.opendesign", "/b.opendesign", "/c.opendesign"];
 
 type FakePage = {
   path: string;
+  /** It was made for a tab that does not show. */
+  behind: boolean;
   /** What it would lose now. */
   lost: string | null;
   /** The last change it has alone. */
@@ -24,6 +26,7 @@ function harness() {
   const unsaved = new Map<string, { change: number | null; message: string }>();
   const reports: string[] = [];
   const shown: (string | null)[] = [];
+  const counts = { changes: 0 };
   const quits: (readonly Discarded[])[] = [];
   const server = {
     quit: { ok: true } as QuitOutcome,
@@ -50,9 +53,10 @@ function harness() {
       loading.ever++;
       return () => void loading.now--;
     },
-    createPage(_id, path, onState) {
+    createPage(_id, path, behind, onState) {
       const page: FakePage = {
         path,
+        behind,
         lost: null,
         last: null,
         held: false,
@@ -92,7 +96,7 @@ function harness() {
       return server.quit;
     },
     onShow: (tab) => void shown.push(tab?.path ?? null),
-    onChange: () => undefined,
+    onChange: () => void counts.changes++,
     report: (message) => void reports.push(message),
   });
   return {
@@ -104,6 +108,10 @@ function harness() {
     unsaved,
     reports,
     shown,
+    /** How many times the bar was told to look again. */
+    get changes() {
+      return counts.changes;
+    },
     quits,
     pages,
     page: (path: string) => {
@@ -190,7 +198,7 @@ describe("opening", () => {
     await h.opened(...Array.from({ length: MAX_TABS }, (_, i) => `/${i}.opendesign`));
     expect(await h.tabs.open(A)).toBe(false);
     expect(h.reports.at(-1)).toContain("close one first to open a.opendesign");
-    await h.tabs.show({ id: "b", path: B });
+    await h.tabs.agentOpened({ id: "b", path: B });
     expect(h.reports.at(-1)).toContain("An agent opened b.opendesign");
     expect(h.tabs.list()).toHaveLength(MAX_TABS);
     await h.opened("/0.opendesign");
@@ -198,14 +206,46 @@ describe("opening", () => {
 });
 
 describe("what the server does by itself", () => {
-  test("a document an agent opens shows", async () => {
+  test("a document an agent opens gets the last tab, and what shows stays", async () => {
     const h = harness();
     await h.opened(A);
-    await h.tabs.show({ id: "b", path: B });
-    expect(h.tabs.active?.path).toBe(B);
-    await h.tabs.show({ id: `${A}#1`, path: A });
-    expect(h.tabs.active?.path).toBe(A);
+    const { changes } = h;
+    await h.tabs.agentOpened({ id: "b", path: B });
     expect(h.bar()).toEqual([A, B]);
+    expect(h.pages.map(({ behind }) => behind)).toEqual([false, true]);
+    // The bar is told of the new tab, though nothing else shows.
+    expect(h.changes).toBe(changes + 1);
+    await h.tabs.agentOpened({ id: "b", path: B });
+    await h.tabs.agentOpened({ id: `${A}#1`, path: A });
+    expect([h.tabs.active?.path, h.shown, h.reports]).toEqual([A, [A], []]);
+    h.tabs.activate(null);
+    await h.tabs.agentOpened({ id: "c", path: C });
+    await h.tabs.agentOpened({ id: "b", path: B });
+    expect(h.bar()).toEqual([A, B, C]);
+    expect([h.tabs.active, h.shown]).toEqual([null, [A, null]]);
+  });
+
+  test("one an agent opened shows once the person opens it, or goes to it", async () => {
+    const h = harness();
+    h.documents.set(B, { id: "b", path: B });
+    await h.tabs.agentOpened({ id: "b", path: B });
+    await h.tabs.agentOpened({ id: "c", path: C });
+    await h.opened(B);
+    expect([h.bar(), h.shown]).toEqual([[B, C], [B]]);
+    expect(h.tabs.activate(h.idOf(C))).toBe(true);
+    expect(h.shown).toEqual([B, C]);
+  });
+
+  test("a person and an agent who open the same file at once get one tab, which shows", async () => {
+    const h = harness();
+    const gate = Promise.withResolvers<void>();
+    h.server.gate = gate.promise;
+    const opening = h.tabs.open(A);
+    await h.tabs.agentOpened({ id: `${A}#1`, path: A });
+    expect(h.tabs.active).toBeNull();
+    gate.resolve();
+    expect(await opening).toBe(true);
+    expect([h.bar(), h.tabs.active?.path, h.loading.now]).toEqual([[A], A, 0]);
   });
 
   test("one it closes goes, and the person is told why", async () => {
@@ -447,7 +487,7 @@ describe("quitting", () => {
     expect(h.pages.map(({ held }) => held)).toEqual([true, true]);
     expect(h.quits).toEqual([[]]);
     expect(await h.tabs.open(C)).toBe(false);
-    await h.tabs.show({ id: "c", path: C });
+    await h.tabs.agentOpened({ id: "c", path: C });
     expect(h.bar()).toEqual([A, B]);
     // Asked again: the window closes, then the app quits.
     expect(await h.tabs.prepareToQuit()).toBe(true);
@@ -583,11 +623,11 @@ describe("leaving a server for another", () => {
     const leaving = h.tabs.leaveAll();
     // Asked meanwhile: the place is about to be another.
     expect(await h.tabs.open(B)).toBe(false);
-    const shown = h.tabs.show({ id: "c", path: C });
+    const opened = h.tabs.agentOpened({ id: "c", path: C });
     gate.resolve();
     expect(await leaving).toBe(true);
     expect(await opening).toBe(false);
-    await shown;
+    await opened;
     expect(h.bar()).toEqual([]);
   });
 

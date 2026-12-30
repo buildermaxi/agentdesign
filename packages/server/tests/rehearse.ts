@@ -216,7 +216,7 @@ const NO_WINDOW: NativeSide = {
   },
   shrink: async () => null,
   trash: async () => undefined,
-  show: async () => undefined,
+  agentOpened: async () => undefined,
   settle: async () => null,
   resume: () => undefined,
   closed: () => undefined,

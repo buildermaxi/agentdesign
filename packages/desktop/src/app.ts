@@ -477,7 +477,11 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /** A page of a document, which starts to load. */
   function loadDocumentPage(): LoadingPage {
-    const view = new WebContentsView({ webPreferences });
+    // It may load behind what the person is doing (an agent opened its file): it takes the keys once it
+    // shows (`focusShown`), never by loading.
+    const view = new WebContentsView({
+      webPreferences: { ...webPreferences, focusOnNavigation: false },
+    });
     const contents = view.webContents;
     view.setBackgroundColor(windowColor());
     view.setVisible(false);
@@ -558,10 +562,18 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function createDocumentPage(
     _id: number,
     path: string,
+    behind: boolean,
     onState: (state: TabState) => void,
   ): TabPage<DocumentPage> {
     const { page, shows, destroy } = nextPage ?? loadDocumentPage();
     nextPage = null;
+    if (behind) {
+      // Chromium takes a page for visible until it was shown once and hidden: it would paint for nobody,
+      // tell the server that the person looks at it, and place its camera on what the agent has not drawn
+      // yet. Nothing is painted between the two.
+      page.view.setVisible(true);
+      page.view.setVisible(false);
+    }
     shows(path, onState);
     const { settle, release, report, withdraw } = page.channel;
     return { page, settle, release, report, withdraw, destroy };
@@ -728,7 +740,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
         renderer,
         shrink: async (png) => shrinkThumbnail(png),
         trash: trashItem,
-        show: (document) => tabs.show(document),
+        agentOpened: (document) => tabs.agentOpened(document),
         settle: (document) => tabs.settle(document),
         resume: (document) => tabs.resume(document),
         closed: (document, message) => tabs.closed(document, message),
@@ -993,7 +1005,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   /**
    * Opens the field over a tab's name in the bar, the keys going to it: another tab shown meanwhile
-   * (an agent opens a file) does not take them away.
+   * (one the person opened just before) does not take them away.
    */
   function editTabName(id: number): void {
     if (!tabs.list().some((tab) => tab.id === id) || window.isDestroyed()) return;
