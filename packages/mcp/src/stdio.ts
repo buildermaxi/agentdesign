@@ -13,7 +13,7 @@ import {
   StdioServerTransport,
   serveStdio,
 } from "@modelcontextprotocol/server/stdio";
-import { BUILD_VERSION, isInFront } from "@opendesign/core";
+import { BUILD_VERSION, isInFront, readRefusal } from "@opendesign/core";
 import { DEFAULT_PORT, MCP_PATH, NOT_RUN } from "./endpoint.ts";
 import { redactedIn, redactor, shown } from "./redact.ts";
 import type { ToolError } from "./tools.ts";
@@ -93,13 +93,25 @@ const refusedInstructions = (url: URL, cause: unknown) =>
 const IN_FRONT =
   "Something in front of the server asks for a sign-in or a check of its own, which an agent cannot pass: the server's owner removes it, as agentdesign asks for the token itself.";
 
+const NOT_THE_SERVER =
+  "What answers there is not the agentdesign server: the address is another one's, or a page is in front of it. The server's owner finds which.";
+
 /** What an agent can tell of a refusal of its access. Never which project there is, or is not. */
 function whyRefused(cause: unknown): string | undefined {
-  const status = statusOf(cause) ?? 0;
-  return cause instanceof InFront || (status >= 300 && status < 400)
-    ? IN_FRONT
-    : WHY_REFUSED[status];
+  if (isFromInFront(cause)) return IN_FRONT;
+  return cause instanceof NotTheServer ? NOT_THE_SERVER : WHY_REFUSED[statusOf(cause) ?? 0];
 }
+
+/** Whether another sign-in page refused, before the headers were given or since. */
+function isFromInFront(cause: unknown): boolean {
+  if (cause instanceof NotTheServer) return isInFront(cause.status, cause.body);
+  if (!(cause instanceof SdkHttpError)) return false;
+  const { text } = cause.data;
+  // With no text kept, only a redirect says it.
+  return isInFront(cause.status, typeof text === "string" ? text : NO_WORDS);
+}
+/** A refusal in the server's form, for one whose own text is not known. */
+const NO_WORDS = JSON.stringify({ jsonrpc: "2.0", error: { message: "" } });
 
 const WHY_REFUSED: Readonly<Record<number, string>> = {
   401: "Its token is missing, wrong or ended: the server's owner gives another, and the session is restarted with it.",
@@ -351,25 +363,30 @@ function isImplementation(value: unknown): value is Implementation {
   return typeof name === "string" && name !== "" && typeof version === "string";
 }
 
-/** Something in front of the server answered in its place, before it was given the headers. */
-class InFront extends Error {
+/** Something else answered in place of the server, and was not given the headers. */
+class NotTheServer extends Error {
   readonly status: number;
-  constructor(status: number) {
+  readonly body: string;
+  constructor(status: number, body: string) {
     super("no header was sent to it.");
     this.status = status;
+    this.body = body;
   }
 }
 
 /**
- * Throws `InFront` when another sign-in page answers at `url`: asked without the headers, which hold the
- * agent's token, a server refuses in its own words.
+ * Throws `NotTheServer` when another program answers at `url`, such as a sign-in page in front of it:
+ * asked without the headers, which hold the agent's token, the server alone refuses in its own words.
  */
 async function lookAhead(url: URL): Promise<void> {
   const signal = AbortSignal.timeout(APP_OPEN_TIMEOUT_MS);
   // Without what the address may hold of a secret either.
   const bare = url.origin + url.pathname;
   const answer = await fetch(bare, { redirect: "manual", signal });
-  if (isInFront(answer.status, await answer.text())) throw new InFront(answer.status);
+  const body = await answer.text();
+  if (isInFront(answer.status, body) || readRefusal(body) === undefined) {
+    throw new NotTheServer(answer.status, body);
+  }
 }
 
 type AppConnection = {
@@ -448,7 +465,8 @@ type Relayed<T> = { ok: true; value: T } | { ok: false; failure: RelayFailure };
 /**
  * Runs `request` on the app's client. A JSON-RPC error from the app is the agent's, rethrown as it
  * is, but for the secrets of the address: it may be a proxy's. An HTTP refusal (a status, such as 413 for a request too large) comes from an app
- * that runs: the connection stays. Any other failure, an error of the server or of a proxy in its
+ * that runs: the connection stays, unless it is of a sign-in page in front of it, which the next request
+ * is not to be given to. Any other failure, an error of the server or of a proxy in its
  * place included, is as an app that cannot be reached, and the next request connects again.
  */
 async function relay<T>(
@@ -473,22 +491,23 @@ async function relay<T>(
     if (failure.reason === "app-not-running") {
       app.reset(client);
       if (!neverSent(error)) failure.replyLost = true;
-    }
+    } else if (isFromInFront(error)) app.reset(client);
     return { ok: false, failure };
   }
 }
 
 const statusOf = (cause: unknown) =>
-  cause instanceof SdkHttpError || cause instanceof InFront ? cause.status : undefined;
+  cause instanceof SdkHttpError || cause instanceof NotTheServer ? cause.status : undefined;
 
 /**
  * Whether the request was refused before anything was done. An error of the server, or of a proxy in
  * its place, does not say so: the call may have been made. Only a 503 with the mark of `agentdesign
  * serve --remote` does (`NOT_RUN`), which it answers as it stops, in place of the call.
  */
-function isRefusal(cause: unknown): cause is SdkHttpError | InFront {
+function isRefusal(cause: unknown): cause is SdkHttpError | NotTheServer {
   const status = statusOf(cause);
   if (status === undefined || status < 500) return status !== undefined;
+  if (cause instanceof NotTheServer) return false;
   // At the opening, there is no call to tell about: a server that stops is as one not up yet.
   if ((cause as SdkHttpError).code === SdkErrorCode.EraNegotiationFailed) return false;
   return status === 503 && isMarkedNotRun((cause as SdkHttpError).data.text);

@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { readCode } from "@opendesign/core";
 import { type Identity, openAccessStore } from "../src/access-store.ts";
 import { installedCommand } from "../src/installed-command.ts";
-import type { InstalledSystem, Ran } from "../src/installed-system.ts";
+import { createInstalledSystem, type InstalledSystem, type Ran } from "../src/installed-system.ts";
 
 const NAME = "box.tail1234.ts.net";
 const TOKEN = /od_(?:person|agent)_[\w-]{43}/;
@@ -644,6 +644,31 @@ test("`up` does not restart a server that is as it should be: its undo history s
   await fs.writeFile(join(system.release, "VERSION"), "0.2.0\n");
   await run("up");
   expect(changed).toContain("systemctl --user restart agentdesign.service");
+});
+
+test("what is in front of the address is told from the server, and from another site", async () => {
+  const refusal = { jsonrpc: "2.0", error: { code: -32000, message: "invalid Host header" } };
+  let page = new Response("<title>agentdesign</title>");
+  const site = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => page });
+  try {
+    const { reaches } = createInstalledSystem(system.release);
+    const look = () => reaches(`http://127.0.0.1:${site.port}`, 0);
+    expect(await look()).toBe("yes");
+    for (const [next, reached] of [
+      [new Response("<h1>Just a moment...</h1>", { status: 403 }), "guarded"],
+      [new Response("<h1>Sign in</h1>", { status: 401 }), "guarded"],
+      [new Response(null, { status: 302, headers: { location: "/login" } }), "guarded"],
+      // The server's own: the `Host` was changed on the way.
+      [Response.json(refusal, { status: 403 }), "no"],
+      [new Response("<h1>Welcome</h1>"), "no"],
+    ] as const) {
+      page = next;
+      // oxlint-disable-next-line no-await-in-loop -- one answer after the other
+      expect(await look()).toBe(reached);
+    }
+  } finally {
+    await site.stop(true);
+  }
 });
 
 test("another site at the address is not taken for the server, nor a sign-in before it", async () => {

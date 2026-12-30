@@ -1,5 +1,6 @@
 import {
   type Account,
+  HOST_PATH,
   projectPath,
   readAccount,
   readRefusal,
@@ -84,20 +85,35 @@ const WANTED = "an agentdesign server for other machines";
 /**
  * Why what answers at `origin` is not to be given a credential, or `null`: it is asked without one, and
  * only the server itself refuses that in its own words. Another sign-in page in front of it is told so
- * before it has a token or a code, and no redirect is followed.
+ * before it has a token or a code, and no redirect is followed. `target`: where the credential goes next,
+ * asked at once, as that page may be in front of some addresses alone.
  */
-export async function whyNotServer(origin: string, ask: Ask): Promise<NotThere | null> {
+export async function whyNotServer(
+  origin: string,
+  ask: Ask,
+  target?: string,
+): Promise<NotThere | null> {
+  const [session, there] = await Promise.all([
+    whyNotAt(origin, ask, SESSION_PATH),
+    target === undefined ? null : whyNotAt(origin, ask, target),
+  ]);
+  return session ?? there;
+}
+
+async function whyNotAt(origin: string, ask: Ask, path: string): Promise<NotThere | null> {
   let status: number;
   let body: string;
   try {
     const signal = AbortSignal.timeout(FAR_TIMEOUT_MS);
-    const res = await ask(SESSION_PATH, { anonymous: true, signal });
+    const res = await ask(path, { anonymous: true, signal });
     body = (await read(res, MAX_ACCOUNT_BYTES)).toString("utf8");
     status = res.statusCode ?? 500;
   } catch {
     return { ok: false, reason: "nothing", message: `${origin} does not answer.` };
   }
-  if (status === 401 && readRefusal(body) !== undefined) return null;
+  // A server says of its own address of the session that nobody is signed in. Another may take no `GET`.
+  const refuses = path === SESSION_PATH ? status === 401 : status >= 400;
+  if (refuses && readRefusal(body) !== undefined) return null;
   return whyRefused(origin, status, body, WANTED);
 }
 
@@ -134,10 +150,8 @@ async function tooOther(
 ): Promise<NotThere | null> {
   const [first] = projects;
   if (first === undefined) return null;
-  const there = await createHostClient(
-    remoteAddress(origin, first.id).base,
-    farAs(token),
-  ).identity();
+  const there = await createRemoteClient(remoteAddress(origin, first.id), token).identity();
+  if (!there.ok && there.reason === "elsewhere") return there;
   const why = there.ok ? incompatibility(there.identity) : undefined;
   return why === undefined
     ? null
@@ -154,7 +168,8 @@ export function createRemoteClient({ origin, base }: RemoteAddress, token: Token
     ...host,
     // What every look begins with: nothing is sent to what is not the server.
     identity: async (timeoutMs) =>
-      (await whyNotServer(origin, askSession)) ?? host.identity(timeoutMs),
+      (await whyNotServer(origin, askSession, base.slice(origin.length) + HOST_PATH)) ??
+      host.identity(timeoutMs),
     async account() {
       const res = await askSession(SESSION_PATH);
       const body = parsed((await read(res)).toString("utf8"));

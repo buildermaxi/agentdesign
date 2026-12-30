@@ -59,13 +59,21 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
   };
   const asks: string[] = [];
   const bodies: string[] = [];
+  /** What the page sent while another page was in front: what that one has. */
+  const atFront: string[] = [];
   /** The codes the page asked about, without using them. */
   const looks: string[] = [];
   const ask: Ask = async (method, body, at) => {
+    if (server.elsewhere && body !== undefined) atFront.push(body);
     if (at === INVITATION_PATH) {
+      if (method === "GET") {
+        if (!server.up) return null;
+        return server.elsewhere ? server.front : { ...refusal("Only POST."), status: 405 };
+      }
       const { code = "" } = JSON.parse(body ?? "") as Record<string, string>;
       looks.push(code);
-      if (!server.up || server.elsewhere) return null;
+      if (!server.up) return null;
+      if (server.elsewhere) return server.front;
       if (server.codes[code] === null) {
         const { name, writes, id } = server.invites;
         const project = { id, name, writes };
@@ -181,6 +189,7 @@ function visit(path: string, start: { signedIn?: Account; up?: boolean } = {}) {
     asks,
     looks,
     bodies,
+    atFront,
     reads,
     links,
     went,
@@ -282,8 +291,8 @@ test("a link that is good no more says so at once, and one not known is still th
   expect(used.problem()).toBe("This code was used already.");
 
   const away = visit(PAGE + LINK);
-  away.server.elsewhere = true;
   away.server.held = Promise.resolve();
+  Object.assign(away.server, { elsewhere: true, front: { status: 502, text: "Bad gateway" } });
   await settle();
   expect(away.text()).toBe("The code of your link is filled in. It signs in this browser, once.");
   expect(away.problem()).toBe("");
@@ -502,7 +511,7 @@ test.each([
     v.server.elsewhere = true;
     v.server.front = { status: front[0], text: front[1] };
     await v.signIn(TOKEN);
-    expect(v.bodies).toEqual([]);
+    expect(v.atFront).toEqual([]);
     expect(v.title()).toBe(IN_FRONT);
     v.server.elsewhere = false;
     v.clock.advance(AGAIN_MS);
@@ -510,6 +519,37 @@ test.each([
     expect(v.title()).toBe("Sign in to design.example.com");
   },
 );
+
+test.each([
+  ["with 200", 200],
+  ["with 503", 503],
+])("a page that answers %s in place of the server is given no token", async (_, status) => {
+  const v = visit(PAGE);
+  await settle();
+  Object.assign(v.server, { elsewhere: true, front: { status, text: "<h1>Sign in</h1>" } });
+  await v.signIn(TOKEN);
+  expect(v.atFront).toEqual([]);
+  expect(v.gate()?.textContent).toContain("does not answer");
+  v.server.elsewhere = false;
+  await v.signIn(TOKEN);
+  expect(v.gate()).toBeNull();
+});
+
+test("a link opened over the form, another sign-in page in front since, keeps its code", async () => {
+  const v = visit(PAGE);
+  await settle();
+  v.server.elsewhere = true;
+  v.window.location.hash = LINK;
+  await settle();
+  expect(v.atFront).toEqual([]);
+  expect(v.title()).toBe(IN_FRONT);
+  // Once it is gone, the code is asked about, and says who it is for.
+  v.server.elsewhere = false;
+  v.clock.advance(AGAIN_MS);
+  await settle();
+  expect(v.looks).toEqual([CODE]);
+  expect(v.gate()?.textContent).toContain("as Ann, to edit Shop");
+});
 
 test("a project taken back leaves what is on the page to be read", async () => {
   const v = visit(`${PAGE}#${encodeURIComponent(DESIGN)}`, { signedIn: ANN });

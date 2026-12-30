@@ -85,11 +85,13 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   it is on (`remote-link.ts`), a browser's page its session (`remote-page.ts`), Settings the servers it shows (`servers.ts`). A
   credential refused ends that until somebody signs in: nothing is asked with it again. A machine that wakes, or a network that is back,
   starts again at once on new connections, as the old ones may be dead and not say so.
-- **A server's token goes to its own origin only, and to agentdesign alone.** Each link, sign-in and look of Settings first asks
-  `/auth/session` with no credential (`whyNotServer`), and the bridge its own address (`lookAhead`): a redirect, or a 401 or 403 that is
-  not in our words (`packages/core/src/refusal.ts`), is another sign-in page in front, which is said and given nothing. No redirect is
-  followed. Known limit: this is asked at each start and link, not at each request, so a page put in front meanwhile may get those of a
-  link that is open; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
+- **A server's token goes to its own origin only, and to agentdesign alone.** Each link, sign-in, code and look of Settings first asks
+  with no credential, at the session's address and where the credential goes next (`whyNotServer`), and the bridge at its own address
+  (`lookAhead`). What does not refuse that in our words (`packages/core/src/refusal.ts`) is not the server: a redirect, or a 401 or 403,
+  is another sign-in page in front. It is said, and given nothing. No redirect is followed. The bridge looks again after such an answer,
+  and leaves out of its `--headers` file the two of Cloudflare Access. Known limits: this is asked at each start and link, not at each
+  request, so a page put in front meanwhile may get those of a link that is open, one call of the bridge; a page in front of some other
+  addresses alone is not looked for; and a browser sends our cookie to this host, whoever answers there. The page sends a secret once and never gets it
   back, and it is in no log or message. `--join`, then a file on the command line, come before the last place, and are not
   written as it.
 - **A server the window started ends with it**, its last writes done. One it joined is only left.

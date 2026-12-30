@@ -157,7 +157,7 @@ test("an answer that is lost costs no other code: the same client asks again", a
   const between = createServer((req, res) => {
     const { url, method, headers } = req;
     const onward = request(remote.service.local, { path: url, method, headers }, (answer) => {
-      if (lost || url !== DEVICE_PATH)
+      if (lost || url !== DEVICE_PATH || method === "GET")
         return void answer.pipe(res.writeHead(answer.statusCode ?? 500, answer.headers));
       lost = true;
       answer.resume().on("end", () => res.destroy());
@@ -405,8 +405,50 @@ test.each([
       one.closeAllConnections();
     }
   }
-  expect([seen.length, followed]).toEqual([4, 0]);
+  expect([seen.length, followed]).toEqual([7, 0]);
   expect(seen.join()).not.toMatch(/s3cret|4HN8|authorization|cookie/i);
+});
+
+const secret = () => "od_person_s3cret";
+test("a sign-in page in front of some addresses alone is told, and given no code nor token", async () => {
+  // What the server says to who shows nothing, but where the page is.
+  let guarded = /never/;
+  const seen: string[] = [];
+  const front = createServer((req, res) => {
+    const { url = "" } = req;
+    if (guarded.test(url)) {
+      seen.push(JSON.stringify(req.headers));
+      req.on("data", (chunk) => seen.push(String(chunk)));
+      return res.writeHead(302, { location: "/login" }).end();
+    }
+    req.resume();
+    if (req.headers.authorization !== undefined && url === SESSION_PATH) {
+      const projects = [{ id: "5a0b", name: "Shop", writes: true }];
+      return res.end(
+        JSON.stringify({ id: "a", name: "Ann", expiresAt: "2027-01-01T00:00:00.000Z", projects }),
+      );
+    }
+    const invites = url.startsWith("/auth/") && url !== SESSION_PATH;
+    res.writeHead(invites ? 405 : 401).end(words("No."));
+  });
+  const origin = await listen(front);
+  const at = readRemoteAddress(`${origin}/projects/5a0b`);
+  if (typeof at === "string") throw new Error(at);
+  const elsewhere = { ok: false, reason: "elsewhere" };
+  try {
+    guarded = /^\/projects\//;
+    expect(await lookAtServer(origin, secret)).toMatchObject(elsewhere);
+    expect(await createRemoteClient(at, secret).identity()).toMatchObject(elsewhere);
+    guarded = /^\/auth\/(?:invitation|device)/;
+    const client = app("4HN80VC5RJ2D", origin);
+    expect(await client.look()).toMatchObject(elsewhere);
+    expect(await client.accept()).toMatchObject(elsewhere);
+  } finally {
+    front.close();
+    front.closeAllConnections();
+  }
+  expect(seen).not.toEqual([]);
+  expect(seen.join()).not.toMatch(/s3cret|4HN8|authorization/i);
 });
 
 test("one told to wait still has the code", async () => {

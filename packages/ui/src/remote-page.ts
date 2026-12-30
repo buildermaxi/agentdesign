@@ -9,6 +9,7 @@ import {
   readCode,
   readInvitationRefusal,
   readInvitationView,
+  readRefusal,
   SESSION_PATH,
   takeInvitationCode,
   type Timers,
@@ -65,7 +66,8 @@ type Answer =
   | { is: "out" }
   /** Another sign-in page is in front of the server, which only a page load shows. */
   | { is: "elsewhere" }
-  | { is: "away" };
+  /** `status`: of an answer that is not to be understood. */
+  | { is: "away"; status?: number };
 
 export type RemotePage = {
   /** The designs of the project, once the person is in. */
@@ -128,7 +130,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     if (isInFront(answer.status, answer.text)) return { is: "elsewhere" };
     if (answer.status === 401) return { is: "out" };
     const account = answer.status === 200 ? readAccount(parsed(answer.text)) : undefined;
-    return account === undefined ? { is: "away" } : { is: "in", account };
+    return account === undefined ? { is: "away", status: answer.status } : { is: "in", account };
   }
 
   /** Asks who is signed in, and shows what goes with it. `lost`: the page was refused something. */
@@ -211,10 +213,19 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   /** Shows what `asked` is for, which does not use it. With no answer, it may be used all the same. */
   async function askAbout(asked: string, message: string | null): Promise<void> {
     askedAbout = asked;
+    // Used meanwhile, what that says is what counts.
+    const late = () => code !== asked || !askingToken || signingIn || attempts.has(asked);
+    // The server takes no `GET` there, and says so: what is in front of it answers otherwise.
+    const first = await ask("GET", undefined, INVITATION_PATH).catch(() => null);
+    if (late()) return;
+    if (first !== null && isInFront(first.status, first.text)) {
+      askedAbout = null;
+      return meet({ is: "elsewhere" });
+    }
+    if (readRefusal(first?.text ?? "") === undefined) return;
     const body = JSON.stringify({ code: asked });
     const answer = await ask("POST", body, INVITATION_PATH).catch(() => null);
-    // Used meanwhile, what that says is what counts.
-    if (code !== asked || !askingToken || signingIn || attempts.has(asked)) return;
+    if (late()) return;
     const said = parsed(answer?.text ?? "");
     invitation = (answer?.status === 200 ? readInvitationView(said) : undefined) ?? null;
     askToken(readInvitationRefusal(said)?.message ?? message);
@@ -234,9 +245,10 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
     signIns++;
     signingIn = true;
     // The form may have waited long: what is typed goes to the server alone, not to what is before it.
-    if ((await look()).is === "elsewhere") {
+    const there = await look();
+    if (there.is === "elsewhere" || there.is === "away") {
       signingIn = false;
-      return meet({ is: "elsewhere" });
+      return there.is === "elsewhere" ? meet(there) : askToken(whyNot(there.status));
     }
     const typed = readCode(token);
     const body = typed === undefined ? { token } : { code: typed, attempt: attemptOf(typed) };
@@ -248,9 +260,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
       return meet({ is: "elsewhere" });
     }
     const refused = readInvitationRefusal(parsed(answer?.text ?? ""));
-    askToken(
-      refused?.message ?? WHY_NOT[answer?.status ?? 0] ?? "The server does not answer. Try again.",
-    );
+    askToken(refused?.message ?? whyNot(answer?.status));
   }
 
   function enter(account: Account): void {
@@ -321,6 +331,7 @@ export function startRemotePage(options: RemotePageOptions): RemotePage {
   };
 }
 
+const whyNot = (status = 0) => WHY_NOT[status] ?? "The server does not answer. Try again.";
 const WHY_NOT: Readonly<Record<number, string>> = {
   401: "This is not valid: it was not copied whole, or it ended. The owner of the server can give you another.",
   403: "This token is an agent's. Sign in with the one you were given for yourself.",

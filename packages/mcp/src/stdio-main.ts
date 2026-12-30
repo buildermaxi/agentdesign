@@ -88,6 +88,9 @@ function endpoint(): { url: string; headers?: Record<string, string> } | undefin
   return undefined;
 }
 
+/** What the guide of 0.2.0 had one write there for Cloudflare Access: a secret nobody asks for now. */
+const SERVICE_TOKEN = /^cf-access-client-(?:id|secret)$/i;
+
 /** The headers in the file at `path`, or why there are none: never with a value. */
 function readHeadersFile(path: string): Record<string, string> | string {
   let text: string;
@@ -102,6 +105,10 @@ function readHeadersFile(path: string): Record<string, string> | string {
     const [, name, value] = /^([\w-]+):[ \t]*([\x20-\x7e]*[\x21-\x7e])[ \t]*$/.exec(line) ?? [];
     if (name === undefined || value === undefined) {
       return `${path}: line ${index + 1} is not "Name: value".`;
+    }
+    if (SERVICE_TOKEN.test(name)) {
+      log(`${path}: line ${index + 1} is of Cloudflare Access, which is not supported: not sent.`);
+      continue;
     }
     headers[name] = value;
   }

@@ -47,7 +47,7 @@ export function createInvitationClient({
     body: object,
     readAnswer: (answer: unknown) => T | undefined,
   ): Promise<T | NotInvited> {
-    const not = await whyNotServer(origin, ask);
+    const not = await whyNotServer(origin, ask, path);
     if (not !== null) return not;
     const bytes = Buffer.from(JSON.stringify(body));
     const type = { "content-type": "application/json", "content-length": bytes.byteLength };

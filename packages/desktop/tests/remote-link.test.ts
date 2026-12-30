@@ -371,12 +371,12 @@ test("a look from before the machine slept says nothing after, nor ends the ones
   state.down = "silent";
   const one = link("od_ann", { retryMs: 40 });
   void one.start();
-  await until(() => asked.length === 1);
+  await until(() => asked.length === 2);
   state.down = 503;
   one.wake();
   await until(() => one.told.away.length === 1);
-  asked[0]!.socket.destroy();
-  await until(() => asked.length > 3);
+  for (const { socket } of asked.slice(0, 2)) socket.destroy();
+  await until(() => asked.length > 5);
   expect(one.told.away.map((away) => away?.step)).toEqual(["server"]);
   state.down = null;
   await until(() => one.now !== null);
@@ -388,11 +388,11 @@ test("as the machine wakes while someone signs in, that goes on alone", async ()
   const one = link();
   await one.start();
   const signing = one.signIn("od_ann");
-  await until(() => asked.length === 1);
+  await until(() => asked.length === 2);
   state.down = null;
   one.wake();
   await new Promise((resolve) => setTimeout(resolve, 50));
-  asked[0]!.socket.destroy();
+  for (const { socket } of asked.slice(0, 2)) socket.destroy();
   await signing;
   // On a link of before, it is lost, and says so once.
   expect(one.now).toBeNull();

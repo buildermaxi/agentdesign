@@ -4,6 +4,7 @@ import { request } from "node:http";
 import { connect } from "node:net";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
+import { isInFront } from "@opendesign/core";
 import { checkChromium } from "./chromium.ts";
 import { errorMessage } from "./atomic-write.ts";
 
@@ -104,6 +105,7 @@ async function look(url: string): Promise<Reached> {
   // A sign-in on another host. A plain redirect is another site's.
   const guarded =
     response.status === 401 ||
+    (response.status === 403 && isInFront(403, text)) ||
     (elsewhere !== null && /access|auth|login|sign-?in|sso/i.test(new URL(elsewhere, url).href));
   return guarded ? "guarded" : "no";
 }
