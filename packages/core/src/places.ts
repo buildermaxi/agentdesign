@@ -20,8 +20,8 @@ export type ServerState =
   | { is: "unknown" }
   /** `until`: when the access ends, ISO 8601. */
   | { is: "in"; name: string; until: string }
-  /** The access ended, or there is none kept. */
-  | { is: "signed-out" }
+  /** There is no access kept. `ended`: the server refused the one there was. */
+  | { is: "signed-out"; ended?: true }
   /** It does not answer: it is looked at again. */
   | { is: "away" }
   /** Anything else, which `message` says. */
@@ -34,6 +34,19 @@ export type ServerEntry = {
   state: ServerState;
   /** It is being asked now, because the person wants it. */
   busy: boolean;
+  link: ServerLinkReport;
+};
+
+/** What the app does about the connection to a server (#109). Each time is ISO 8601. */
+export type ServerLinkReport = {
+  /** When it last let this app in; `null`: not known. */
+  lastSeen: string | null;
+  /** What keeps it away, from its open designs or the last look at it; `null` while nothing does. */
+  problem: PlaceAway | null;
+  /** When it is asked again by itself; `null`: it is being asked, or will not be. */
+  nextTry: string | null;
+  /** Since when the person has it asked no more; `null`: they do not. */
+  paused: string | null;
 };
 
 /**
@@ -44,8 +57,31 @@ export type ServerEntry = {
  * `server`: what answers cannot be used, or the address is no server's.
  */
 export type AwayStep = "network" | "edge" | "server";
-/** `since`: when it was found so, ISO 8601. */
-export type PlaceAway = { step: AwayStep; since: string; message: string };
+/**
+ * `since`: when it was found so, ISO 8601. `outage`: it does not answer, and may again by itself. Without
+ * it, somebody has to do what `message` says.
+ */
+export type PlaceAway = { step: AwayStep; since: string; message: string; outage?: true };
+
+/**
+ * Why a person who had an access is asked for one. `ended`: the server refused it. `removed`: it is good,
+ * and does not open this project, or no longer.
+ */
+export type AccessLost = "ended" | "removed";
+
+/**
+ * How the server of a page's design is, for the one notice about it (#109). `away`: it is not reached, and is
+ * asked again; `away` says why, once that is known. `paused`: the person has it asked no more. `asks`: it is
+ * reached, and the person has to sign in, which is asked elsewhere. `failed`: there will be none, for good.
+ */
+export type PlaceConnection = {
+  /** Its host, as a person knows it; `null`: the server of this machine. */
+  server: string | null;
+  is: "there" | "away" | "paused" | "asks" | "failed";
+  away: PlaceAway | null;
+  /** It is being asked now. */
+  trying: boolean;
+};
 
 export type PlacesReport = {
   /** The place whose designs Home lists; `null`: this machine. */
@@ -101,9 +137,13 @@ function readServerState(value: unknown): ServerState | undefined {
   const { is, name, until, message } = value;
   switch (is) {
     case "unknown":
-    case "signed-out":
     case "away":
       return exactKeys(value, ["is"]) === undefined ? { is } : undefined;
+    case "signed-out":
+      if (value.ended === undefined) return exactKeys(value, ["is"]) ? undefined : { is };
+      return exactKeys(value, ["is", "ended"]) === undefined && value.ended === true
+        ? { is, ended: true }
+        : undefined;
     case "in":
       return exactKeys(value, ["is", "name", "until"]) === undefined &&
         typeof name === "string" &&
@@ -120,13 +160,38 @@ function readServerState(value: unknown): ServerState | undefined {
 }
 
 function readServerEntry(value: unknown): ServerEntry | undefined {
-  const keys = ["origin", "projects", "state", "busy"];
+  const keys = ["origin", "projects", "state", "busy", "link"];
   if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
   const { origin, busy } = value;
   const projects = readServerProjects(value.projects);
   const state = readServerState(value.state);
+  const link = readServerLink(value.link);
   if (!isServerOrigin(origin) || typeof busy !== "boolean") return undefined;
-  return projects && state && { origin, projects, state, busy };
+  return projects && state && link && { origin, projects, state, busy, link };
+}
+
+const isTextOrNull = (value: unknown): value is string | null =>
+  value === null || typeof value === "string";
+
+function readServerLink(value: unknown): ServerLinkReport | undefined {
+  const keys = ["lastSeen", "problem", "nextTry", "paused"];
+  if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
+  const { lastSeen, nextTry, paused } = value;
+  const problem = value.problem === null ? null : readAway(value.problem);
+  if (problem === undefined || !isTextOrNull(lastSeen)) return undefined;
+  if (!isTextOrNull(nextTry) || !isTextOrNull(paused)) return undefined;
+  return { lastSeen, problem, nextTry, paused };
+}
+
+export function readPlaceConnection(value: unknown): PlaceConnection | undefined {
+  const keys = ["server", "is", "away", "trying"];
+  if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
+  const { server, is, trying } = value;
+  const away = value.away === null ? null : readAway(value.away);
+  if (away === undefined || !isTextOrNull(server) || typeof trying !== "boolean") return undefined;
+  return is === "there" || is === "away" || is === "paused" || is === "asks" || is === "failed"
+    ? { server, is, away, trying }
+    : undefined;
 }
 
 export function readPlacesReport(value: unknown): PlacesReport | undefined {
@@ -150,15 +215,16 @@ function readHere(value: unknown): PlacesReport["here"] | undefined {
     : undefined;
 }
 
-function readAway(value: unknown): PlacesReport["away"] | undefined {
-  if (!isFields(value) || exactKeys(value, ["step", "since", "message"]) !== undefined) {
-    return undefined;
-  }
-  const { step, since, message } = value;
+function readAway(value: unknown): PlaceAway | undefined {
+  if (!isFields(value)) return undefined;
+  const { outage, ...rest } = value;
+  if (exactKeys(rest, ["step", "since", "message"]) !== undefined) return undefined;
+  if (outage !== undefined && outage !== true) return undefined;
+  const { step, since, message } = rest;
   return (step === "network" || step === "edge" || step === "server") &&
     typeof since === "string" &&
     typeof message === "string"
-    ? { step, since, message }
+    ? { step, since, message, ...(outage === true ? { outage } : {}) }
     : undefined;
 }
 

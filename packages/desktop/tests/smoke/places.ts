@@ -207,7 +207,7 @@ export async function placesTogether(
     "a second project of the server opens beside them, its design of the same ID",
     async () => {
       await openServers(page);
-      await press(page, `Try ${host} now`).catch(() => undefined);
+      await press(page, `Retry ${host} now`).catch(() => undefined);
       await press(page, `Open Bank, on ${host}`);
       await homeOn(running, true);
       await says(page, ".od-home", "Bank");
@@ -296,13 +296,13 @@ export async function placesTogether(
     await showTab(page, tabNamed("Shop"));
     await running.page.executeJavaScript(`document.querySelector(".od-viewport").id = "before"`);
     await shop.stop();
-    await waitFor("the design in front to say so", async () => {
-      const said = (await running.page.executeJavaScript(STATUS)) as string | null;
-      return said?.includes(host) === true ? said : undefined;
-    });
+    await says(running.page, ".od-connection", `Reconnecting to ${host}`);
+    // One notice says it, and no bar takes room from the canvas.
+    assertEqual(await running.page.executeJavaScript(STATUS), null, "what else is said of it");
     await showTab(page, mine);
     const said = await running.page.executeJavaScript(STATUS);
     assertEqual(said, null, "what the local design says of it");
+    assertEqual(await textOf(running.page, ".od-connection"), "", "the notice of the local one");
     await shop.rename(running.page, "While it is away");
     await pageNamed(file, "While it is away");
     const tree = await agent.call("get_tree", { file });
@@ -324,18 +324,70 @@ export async function placesTogether(
     await shop.saved("Back from an outage");
   });
 
+  await check(
+    "a server paused from the details of its outage is asked nothing, and keeps what was not sent",
+    async () => {
+      await showTab(page, tabNamed("Shop"));
+      await shop.stop();
+      await says(running.page, ".od-connection", `Reconnecting to ${host}`);
+      await press(running.page, "Details");
+      const facts = await says(page, ".od-settings-content", "Next try in");
+      assert(facts.includes("Last connected"), "what is said of the server", facts);
+      await press(page, `Actions on ${host}`);
+      await press(page, "Pause reconnecting");
+      await says(page, ".od-settings-content", "Reconnecting is paused");
+      menuAction("settings");
+      await says(running.page, ".od-connection", `Reconnecting to ${host} is paused`);
+      await shop.rename(running.page, "While it was paused");
+      await showTab(page, tabNamed("Bank"));
+      await says(running.page, ".od-connection", "is paused");
+      await showTab(page, mine);
+      assertEqual(await textOf(running.page, ".od-connection"), "", "the local design");
+      await shop.rename(running.page, "Not paused");
+      await pageNamed(file, "Not paused");
+
+      // Longer than any try it would have made: a pause ends with the person.
+      await shop.start();
+      await new Promise((resolve) => setTimeout(resolve, 3_000));
+      await showTab(page, tabNamed("Shop"));
+      await says(running.page, ".od-connection", "is paused");
+      assert(!(await shop.pages()).includes("While it was paused"), "what was sent in a pause");
+
+      // Leaving the server would lose it: said twice before it is, and nothing is closed the first time.
+      await openServers(page);
+      await press(page, `Actions on ${host}`);
+      await press(page, "Sign out…");
+      const asked = await says(page, ".od-dialog", `Sign out of ${host}?`);
+      assert(asked.includes("has changes the server may not have"), "what may be lost", asked);
+      await press(page, "Sign out");
+      // On the design it is about, in the place of the Settings.
+      await waitFor("what would be lost", async () =>
+        running.tabs.active?.path === path &&
+        ((await running.page.executeJavaScript(STATUS)) as string | null)?.includes("card") === true
+          ? true
+          : undefined,
+      );
+      assertEqual(await textOf(page, ".od-settings"), "", "the Settings, over the warning");
+      assertEqual((await barOf(page)).length, 3, "the tabs still open");
+      await press(running.page, "Resume");
+      // The server read the file again since: the person says whether the change still stands.
+      await press(running.page, "Keep mine");
+      await shop.saved("While it was paused");
+      await waitFor("the notice to go", async () =>
+        (await textOf(running.page, ".od-connection")) === "" ? true : undefined,
+      );
+      await running.agree();
+    },
+  );
+
   await check("an access that ended covers the designs of its server alone", async () => {
     // What was typed while it was away is in its page alone.
     await shop.stop();
-    await waitFor("the design in front to say so", async () =>
-      ((await running.page.executeJavaScript(STATUS)) as string | null)?.includes(host) === true
-        ? true
-        : undefined,
-    );
+    await says(running.page, ".od-connection", host);
     await shop.rename(running.page, "Never sent");
     shop.endAccess();
     await shop.start();
-    await says(page, ".od-gate", `Sign in to ${host}`);
+    await says(page, ".od-gate", `Sign in again to ${host}`);
     assertEqual((await barOf(page)).length, 3, "the tabs, in use beside the question");
     const makes = `document.querySelector(".od-tab-new") !== null`;
     assertEqual(await page.executeJavaScript(makes), false, "whether a file can be made there");
@@ -345,7 +397,7 @@ export async function placesTogether(
     );
     // Back goes to a design behind the question as to any other, and Forward leaves it (#111).
     menuAction("back");
-    await says(page, ".od-gate", `Sign in to ${host}`);
+    await says(page, ".od-gate", `Sign in again to ${host}`);
     menuAction("forward");
     await waitFor("the local design, gone forward to", async () =>
       running.tabs.active?.path === file && (await textOf(page, ".od-gate")) === ""
@@ -356,7 +408,7 @@ export async function placesTogether(
     await pageNamed(file, "Never asked");
     // It would be lost with the app: said where the person is, over the question.
     assertEqual(await running.tabs.prepareToQuit(), false, "the quit");
-    await says(page, ".od-gate", `Sign in to ${host}`);
+    await says(page, ".od-gate", `Sign in again to ${host}`);
     assertEqual(running.tabs.active?.path, path, "the design it is about");
     const warned = (await page.executeJavaScript(STATUS)) as string | null;
     assert(warned?.includes("card") === true, "what the quit would lose", warned);
@@ -367,7 +419,7 @@ export async function placesTogether(
     })()`;
     assertEqual(await page.executeJavaScript(onTop), true, "whether nothing covers the warning");
     await showTab(page, tabNamed("Bank"));
-    await says(page, ".od-gate", `Sign in to ${host}`);
+    await says(page, ".od-gate", `Sign in again to ${host}`);
     await shop.signIn(page);
     // Of one server: the other project asks no more either.
     await showTab(page, tabNamed("Shop"));
@@ -395,18 +447,14 @@ export async function placesTogether(
       await shop.stop();
       const change = async (project: string) => {
         await showTab(page, tabNamed(project));
-        await waitFor("the design in front to say so", async () =>
-          ((await running.page.executeJavaScript(STATUS)) as string | null)?.includes(host) === true
-            ? true
-            : undefined,
-        );
+        await says(running.page, ".od-connection", host);
         await nameLayer(running.page, board, `Mine in the ${project}`);
       };
       await change("Shop");
       await change("Bank");
       shop.endAccess();
       await shop.start();
-      await says(page, ".od-gate", `Sign in to ${host}`);
+      await says(page, ".od-gate", `Sign in again to ${host}`);
       const work = async (name: string, project: string, at: string) => {
         const there = await shop.agent(name, project);
         // The server started anew, and nobody it lets in has the design open.
@@ -666,16 +714,16 @@ export async function startOnLast(running: RunningApp, shop: Shop, own: string):
   });
 
   await check(
-    "removing the server closes its designs alone, and leaves nothing of it",
+    "forgetting the server closes its designs alone, and leaves nothing of it",
     async () => {
       const mine = join(own, "projects", "card.opendesign");
       assert(await running.openPath(mine), "the design of this machine did not open");
       await openServers(page);
       await press(page, `Actions on ${hostOf(shop)}`);
-      await press(page, "Remove server…");
-      const asked = await says(page, ".od-dialog", `Remove ${hostOf(shop)}?`);
+      await press(page, "Forget on this device…");
+      const asked = await says(page, ".od-dialog", `Forget ${hostOf(shop)} on `);
       assert(asked.includes("card closes in this window"), "what closes", asked);
-      await press(page, "Remove server");
+      await press(page, "Forget server");
       await homeOn(running, false);
       await says(page, ".od-settings-content", "No server yet");
       assertEqual(await kept("servers.json"), "", "what lets it in");

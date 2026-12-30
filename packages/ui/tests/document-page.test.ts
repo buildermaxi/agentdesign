@@ -11,11 +11,12 @@ import {
   type MainMessage,
   type NodeId,
   parseRendererMessage,
+  type PlaceConnection,
   type RendererMessage,
 } from "@opendesign/core";
 import { describe, expect, test } from "bun:test";
 import { startDocumentPage, SETTLE_MS } from "../src/document-page.ts";
-import { QUIET_LINK_MS } from "../src/following.ts";
+import { BRIEF_OUTAGE_MS, QUIET_LINK_MS } from "../src/following.ts";
 import { editor, manualTimers, page, settle } from "./helpers.ts";
 import { createHost } from "./latency/host.ts";
 import { createLink } from "./latency/link.ts";
@@ -84,9 +85,9 @@ async function opened({ open = true, state = true } = {}) {
     return { following: () => started.following!, renderer: started.renderer };
   })();
   /** Lets `ms` pass, with what the page and the host do of each message on its way. */
-  async function pass(ms = 10 * DELAY_MS): Promise<void> {
-    for (let gone = 0; gone < ms; gone += DELAY_MS) {
-      clock.advance(DELAY_MS);
+  async function pass(ms = 10 * DELAY_MS, step = DELAY_MS): Promise<void> {
+    for (let gone = 0; gone < ms; gone += step) {
+      clock.advance(step);
       // oxlint-disable-next-line no-await-in-loop -- what an answer starts comes before the next
       await settle();
     }
@@ -252,19 +253,6 @@ describe("the page of a document in the app", () => {
     expect(p.of("link-open")).toHaveLength(tries + 1);
     expect(p.following().shared.client.status.state).toBe("live");
   });
-
-  test("a link that is down for long is said before the app's own notice, which comes back", async () => {
-    const p = await opened();
-    p.deliver({ type: "notice", message: "Agents cannot connect." });
-    await settle();
-    expect(p.notice()).toBe("Agents cannot connect.");
-    p.link.drop();
-    await p.pass(QUIET_LINK_MS + 10 * DELAY_MS);
-    expect(p.notice()).toContain("The link to the server is down");
-    p.link.restore();
-    await p.pass(5_000);
-    expect(p.notice()).toBe("Agents cannot connect.");
-  });
 });
 
 /** Types in the field labelled `label`, as a person does. */
@@ -274,6 +262,216 @@ function typeIn(p: Awaited<ReturnType<typeof opened>>, label: string, text: stri
   field.dispatchEvent(new p.window.Event("input", { bubbles: true }) as unknown as Event);
   return field;
 }
+
+const HOST = "design.example.com";
+const AWAY: PlaceConnection = {
+  server: HOST,
+  is: "away",
+  away: {
+    step: "network",
+    since: "2026-12-29T14:32:00.000Z",
+    message: `${HOST} does not answer (ECONNREFUSED).`,
+    outage: true,
+  },
+  trying: false,
+};
+const THERE: PlaceConnection = { server: HOST, is: "there", away: null, trying: false };
+
+/** A page of a design of a server elsewhere. */
+async function elsewhere() {
+  const p = await opened();
+  const connection = async (told: PlaceConnection) => {
+    p.deliver({ type: "connection", connection: told });
+    await settle();
+  };
+  await connection(THERE);
+  const text = () => p.container.querySelector(".od-connection-text")?.textContent ?? null;
+  /** What is read aloud, each time it changes. */
+  const heard: string[] = [];
+  const region = p.container.querySelector('.od-connection-area [role="status"]')!;
+  const listen = () => {
+    const now = region.textContent ?? "";
+    if (now !== (heard.at(-1) ?? "")) heard.push(now);
+  };
+  return {
+    ...p,
+    connection,
+    text,
+    heard,
+    /** Seconds go by in larger steps: what is waited for there takes no exact time. */
+    async pass(ms?: number) {
+      await p.pass(ms, ms !== undefined && ms >= 1_000 ? 100 : undefined);
+      listen();
+    },
+    buttons: () =>
+      [...p.container.querySelectorAll(".od-connection button")].map((one) => one.textContent),
+  };
+}
+
+describe("the connection of the design, on its canvas", () => {
+  test("a brief interruption is not said, a longer one is, once, until the design is current", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS / 2);
+    p.link.restore();
+    await p.connection(THERE);
+    await p.pass(BRIEF_OUTAGE_MS);
+    expect([p.text(), p.heard]).toEqual([null, []]);
+
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    expect(p.text()).toBe(
+      `Reconnecting to ${HOST}…Go on: what you change here is sent once it is back.`,
+    );
+    expect(p.buttons()).toEqual(["Retry now", "Details"]);
+    // It is tried again and again: nothing of that is read aloud.
+    for (const trying of [true, false, true, false]) {
+      // oxlint-disable-next-line no-await-in-loop -- one try after the other
+      await p.connection({ ...AWAY, trying });
+      // oxlint-disable-next-line no-await-in-loop -- the same
+      await p.pass(1_000);
+    }
+    expect(p.heard).toHaveLength(1);
+    p.link.restore();
+    await p.connection(THERE);
+    await p.pass(12_000);
+    expect(p.text()).toBeNull();
+    expect(p.heard).toEqual([
+      `Reconnecting to ${HOST}…. Go on: what you change here is sent once it is back.`,
+      "Connected again: the design is up to date.",
+    ]);
+  });
+
+  test("the app's own notice stays where it is meanwhile", async () => {
+    const p = await elsewhere();
+    p.deliver({ type: "notice", message: "Agents cannot connect." });
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    expect(p.notice()).toBe("Agents cannot connect.");
+    expect(p.status()).toBeNull();
+    expect(p.text()).toContain("Reconnecting");
+  });
+
+  test("the server answers again: it is catching up until it has all, what the person did included", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    expect(p.rename("Hero")).toMatchObject({ ok: true });
+    p.link.restore();
+    await p.connection(THERE);
+    const kinds = new Set<string | null>();
+    const look = () =>
+      kinds.add(p.container.querySelector(".od-connection")?.getAttribute("data-kind") ?? null);
+    p.following().shared.client.retry();
+    for (let i = 0; i < 20; i++) {
+      // oxlint-disable-next-line no-await-in-loop -- one step after the other
+      await p.pass(DELAY_MS);
+      look();
+      if (kinds.has(null)) break;
+    }
+    expect([...kinds]).toEqual(["reconnecting", "catching-up", null]);
+    // Gone, the server has the change.
+    expect(p.name()).toBe("Hero");
+  });
+
+  test("what is typed, the focus and the selection stay as it comes, is pressed and goes", async () => {
+    const p = await elsewhere();
+    const field = typeIn(p, "Project notes", "Half a sen");
+    field.focus();
+    const view = JSON.stringify(p.renderer.viewState());
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    const isTyping = () => [
+      field.isConnected,
+      p.window.document.activeElement === (field as never),
+    ];
+    expect([field.value, ...isTyping()]).toEqual(["Half a sen", true, true]);
+    // Nothing of the notice takes the focus by a press.
+    const press = new p.window.MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    p.container.querySelector(".od-connection button")!.dispatchEvent(press as unknown as Event);
+    expect(press.defaultPrevented).toBe(true);
+    await p.press("Retry now", ".od-connection");
+    p.link.restore();
+    await p.connection(THERE);
+    await p.pass(12_000);
+    expect(p.text()).toBeNull();
+    expect([field.value, ...isTyping()]).toEqual(["Half a sen", true, true]);
+    expect(JSON.stringify(p.renderer.viewState())).toBe(view);
+  });
+
+  test("retry asks the main process and the design; the details are the main process's", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    const tries = p.of("link-open").length;
+    await p.press("Retry now", ".od-connection");
+    expect(p.of("reconnect")).toHaveLength(1);
+    expect(p.of("link-open")).toHaveLength(tries + 1);
+    await p.press("Details", ".od-connection");
+    expect(p.of("connection-details")).toHaveLength(1);
+  });
+
+  test("a pause is said at once, as a pause; only the person ends it", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.connection({ ...AWAY, is: "paused" });
+    await p.pass(100);
+    expect(p.text()).toBe(
+      `Reconnecting to ${HOST} is pausedGo on: what you change here is sent once you resume.`,
+    );
+    expect(p.buttons()).toEqual(["Resume", "Details"]);
+    await p.press("Resume", ".od-connection");
+    expect(p.of("reconnect")).toHaveLength(1);
+  });
+
+  test("what somebody has to repair is said at once, and never as a mere outage", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    const { outage: _, ...away } = AWAY.away!;
+    await p.connection({
+      ...AWAY,
+      away: { ...away, step: "server", message: "Update agentdesign to use this server." },
+    });
+    await p.pass(100);
+    expect(p.text()).toBe(`${HOST} cannot be used nowUpdate agentdesign to use this server.`);
+  });
+
+  test("an access that ended is no outage: only the sign-in speaks", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.connection(AWAY);
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    await p.connection({ server: HOST, is: "asks", away: null, trying: false });
+    await p.pass(BRIEF_OUTAGE_MS);
+    expect(p.text()).toBeNull();
+    // Nor is it said to be back.
+    expect(p.heard.at(-1)).toBe("");
+  });
+
+  test("with its server there for all the rest, the design alone is waited for, with no details", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    // Settings would say that the server is connected, and have nothing to do about it.
+    expect(p.text()).toContain("Reconnecting this design…");
+    expect(p.buttons()).toEqual(["Retry now"]);
+  });
+
+  test("the server of this machine has no details: Settings list those elsewhere", async () => {
+    const p = await elsewhere();
+    p.link.drop();
+    await p.connection({ ...AWAY, server: null });
+    await p.pass(BRIEF_OUTAGE_MS + 100);
+    expect(p.text()).toContain("Reconnecting…");
+    expect(p.buttons()).toEqual(["Retry now"]);
+  });
+});
 
 describe("before a page closes", () => {
   test("what was just done is on the server when it answers, and nothing more is changed", async () => {

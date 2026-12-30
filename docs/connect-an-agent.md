@@ -4,6 +4,7 @@ An agent is connected once it has **read the design you meant**. A server that i
 something answered. So: connect it, start a new session, have it read, then have it make one change and take it back.
 
 - [On this computer](#on-this-computer)
+- [Agents that only speak stdio](#agents-that-only-speak-stdio)
 - [The first read](#the-first-read)
 - [Then a change, and back](#then-a-change-and-back)
 - [A project on a server](#a-project-on-a-server)
@@ -31,9 +32,36 @@ codex mcp add agentdesign --url http://127.0.0.1:7431/mcp                 # Code
 ```
 
 There is no token here: what runs on this computer is trusted. A client that takes no address launches the "stdio bridge" instead, which
-Agents gives too ([README](../README.md#agents-that-only-speak-stdio)).
+Agents gives too: [Agents that only speak stdio](#agents-that-only-speak-stdio).
 
-With no window, [`agentdesign serve <folder>`](../README.md#without-the-app) prints its address as it starts, and an agent connects the same way.
+With no window, [`agentdesign serve <folder>`](on-your-computer.md#without-the-app) prints its address as it starts, and an agent connects the same way.
+
+## Agents that only speak stdio
+
+Some clients take no address: they start a program and talk to it (stdio). `bun run mcp` is that program, the bridge. It relays to the app that
+is open, or to an `agentdesign serve`: one of them must run, as for HTTP. From a clone, after `bun install`, the agent launches it with the
+clone's path:
+
+```sh
+claude mcp add agentdesign -- bun run --cwd /path/to/agentdesign mcp
+```
+
+```json
+{
+  "mcpServers": {
+    "agentdesign": { "command": "bun", "args": ["run", "--cwd", "/path/to/agentdesign", "mcp"] }
+  }
+}
+```
+
+Add `--url http://127.0.0.1:<port>/mcp` after `mcp` for another port. For a server elsewhere, `--headers <file>` gives
+[the agent's token](#the-token-of-a-remote-project).
+
+The bridge can start before the app, and never starts it: until the app is open, it lists no tools and every call answers that agentdesign is
+not running. Once it is, the agent is told that the tools changed, and reads how to work with `get_guide`. If its list stays empty, restart
+its session.
+
+`bun run build` also bundles it into `dist/mcp.mjs`, which runs on Node (`node dist/mcp.mjs`).
 
 ## The first read
 

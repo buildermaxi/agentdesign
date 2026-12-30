@@ -4,6 +4,8 @@ import {
   type MainMessage,
   MAX_TAB_AGENTS,
   parseMainMessage,
+  type PlaceConnection,
+  projectName,
   type SharedClientOptions,
   type SyncClient,
   type SyncTransport,
@@ -14,15 +16,16 @@ import { signal } from "@preact/signals";
 import { h, render } from "preact";
 import { type Renderer, type RendererOptions, startRenderer } from "./app.ts";
 import { readWork } from "./away-work.ts";
+import { ConnectionNotice } from "./connection-notice.tsx";
 import {
   copyText,
   type Following,
   followDocument,
-  lateness,
   NOT_SHARED,
   randomSuffix,
   trouble,
 } from "./following.ts";
+import { createShownLinkNotice, linkNotice } from "./link-notice.ts";
 import { SERVER_RESOURCES } from "./resources.ts";
 import { type Sharing, SharingBar } from "./sharing.tsx";
 
@@ -114,8 +117,8 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
         lookAt(false);
         tell(message);
         return;
-      case "notice":
-        appNotice = message.message;
+      case "connection":
+        ({ connection } = message);
         tellTrouble();
         return;
       default:
@@ -162,7 +165,9 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
   // --- What the page says -------------------------------------------------------------------------
 
   const sharing = signal<Sharing>(NOT_SHARED);
-  let appNotice: string | null = null;
+  /** The server of the design, as the main process has it. */
+  let connection: PlaceConnection | null = null;
+  const shownNotice = createShownLinkNotice();
   let troubleTold: string | null = null;
   let stateTold = "";
   /** Settles the page if what it waits for came. */
@@ -177,8 +182,10 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
   }
 
   function tellTrouble(): void {
-    const late = following === null ? null : lateness(following, fileName(path));
-    tell({ type: "notice", message: late ?? appNotice });
+    if (following !== null) {
+      const next = linkNotice(following, projectName(path), connection);
+      shownNotice.show(pageName, next, following.link.is === "there");
+    }
     const said = following === null ? null : trouble(following, fileName(path));
     if (said === troubleTold) return;
     if (said !== null) tell({ type: "status", message: said });
@@ -298,6 +305,23 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
     }),
     bar,
   );
+  const connectionArea = container.querySelector(".od-connection-area");
+  if (connectionArea !== null) {
+    render(
+      h(ConnectionNotice, {
+        shown: shownNotice,
+        timers,
+        retry() {
+          // The main process reaches the server again, then the design its document.
+          bridge.send({ type: "reconnect" });
+          if (following?.over === false) following.shared.client.retry();
+        },
+        // Settings have the servers elsewhere, and no other.
+        details: () => bridge.send({ type: "connection-details" }),
+      }),
+      connectionArea,
+    );
+  }
   return {
     renderer,
     get following() {
@@ -315,7 +339,7 @@ const OWN: ReadonlySet<string> = new Set<MainMessage["type"]>([
   "settle",
   "release",
   "background",
-  "notice",
+  "connection",
 ]);
 
 const lostAccess = ({ shared }: Following) => {

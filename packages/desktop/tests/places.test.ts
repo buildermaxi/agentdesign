@@ -43,6 +43,8 @@ type Link = {
   now: Reached | null;
   started: boolean;
   tried: number;
+  paused: number;
+  nextTry: number | null;
   woken: number;
   dropped: boolean;
 };
@@ -50,6 +52,7 @@ type Link = {
 /** What a server answers once it is reached, enough for its place. */
 const reached = (serves: string) => ({ owned: false, serves }) as unknown as Reached;
 
+const hostOf = (origin: string) => new URL(origin).host;
 const nameOf = (place: Place) => place.at?.project ?? "local";
 
 function harness(first: RemoteAddress | string | null = null) {
@@ -81,6 +84,8 @@ function harness(first: RemoteAddress | string | null = null) {
       now: null,
       started: false,
       tried: 0,
+      paused: 0,
+      nextTry: null,
       woken: 0,
       dropped: false,
     };
@@ -99,6 +104,11 @@ function harness(first: RemoteAddress | string | null = null) {
       drop: () => void (made.dropped = true),
       signIn: async (token) => void said.push(`sign in ${what.at} ${token}`),
       tryNow: () => void made.tried++,
+      pause: () => void made.paused++,
+      get nextTry() {
+        return made.nextTry;
+      },
+      trying: false,
       wake: () => void made.woken++,
     };
     return link;
@@ -113,6 +123,7 @@ function harness(first: RemoteAddress | string | null = null) {
     leaves: true,
     look: 0,
     left: [] as string[][],
+    accept: async () => ({ ok: true as const, token: "od_2", account: ann }),
   });
   const places = createPlaces({
     store,
@@ -123,7 +134,7 @@ function harness(first: RemoteAddress | string | null = null) {
     },
     invitation: () => ({
       look: async () => ({ ok: true, invitation: INVITATION }),
-      accept: async () => ({ ok: true, token: "od_2", account: ann }),
+      accept: () => h.accept(),
     }),
     first,
     local: (_, events) => make({ at: null, events, remote: null }),
@@ -261,9 +272,9 @@ test("another sign-in page in front of one place is said there alone", () => {
   // Of one server, and each asked for itself.
   expect(h.places.all().map(({ state }) => state.is)).toEqual(["connecting", "away", "there"]);
   expect(h.places.report()).toMatchObject({ here: BANK, away: null });
-  expect(h.said.filter((one) => one.includes(edge.message))).toEqual([
-    `${SHOP.project} report ${edge.message}`,
-  ]);
+  const [, shop, bank] = h.places.all().map(({ connection }) => connection);
+  expect(shop).toEqual({ server: hostOf(HOME), is: "away", away: edge, trying: false });
+  expect(bank).toEqual({ server: hostOf(HOME), is: "there", away: null, trying: false });
 });
 
 test("how one place is says nothing of the others", () => {
@@ -296,7 +307,7 @@ test("how one place is says nothing of the others", () => {
   expect(h.places.local.state).toEqual({ is: "failed", message: "It cannot start." });
 });
 
-test("a server that is away is told on the pages of its place, until it is back", () => {
+test("a server that is away is told once, by the notice of its place, until it is back", () => {
   const h = harness(readRemoteAddress(SHOP_AT));
   const { onAway } = h.links[1]!.remote!;
   onAway(AWAY);
@@ -304,12 +315,9 @@ test("a server that is away is told on the pages of its place, until it is back"
   onAway({ step: "server", since: SINCE, message: "Something else does." });
   onAway(null);
   expect(h.places.report().away).toBeNull();
-  expect(h.said).toEqual([
-    "5a0b report It does not answer.",
-    "5a0b withdraw It does not answer.",
-    "5a0b report Something else does.",
-    "5a0b withdraw Something else does.",
-  ]);
+  expect(h.places.home.connection).toMatchObject({ is: "away", away: null });
+  // No message of the page beside it.
+  expect(h.said).toEqual([]);
 });
 
 test("the start waits for this machine's server, not for one elsewhere", async () => {
@@ -462,4 +470,123 @@ test("a server whose secrets stay on the disk is told of, and stays", async () =
   await h.places.signOut(HOME);
   expect(h.said.filter((said) => said.includes("still on"))).toHaveLength(1);
   expect(h.places.report().here).toBeNull();
+});
+
+for (const act of ["signOut", "remove"] as const) {
+  test(`a code the server takes only after ${act} signs nobody in`, async () => {
+    const h = harness();
+    const slow = Promise.withResolvers<void>();
+    h.accept = async () => {
+      await slow.promise;
+      return { ok: true, token: "od_late", account: ann };
+    };
+    const late = h.places.code(given(HOME), true);
+    await h.places[act](HOME);
+    // Added again meanwhile, it is not for that code either.
+    if (act === "remove") {
+      h.accept = async () => ({ ok: true, token: "od_new", account: ann });
+      await h.places.code({ ...given(HOME), code: "000000000000" }, true);
+    }
+    slow.resolve();
+    const answer = await late;
+    expect(answer).toMatchObject({ is: "refused", of: "code" });
+    expect(JSON.stringify(answer)).not.toMatch(/4HN8|od_/);
+    expect(h.tokens[HOME]).toBe(act === "remove" ? "od_new" : undefined);
+    expect(h.tokens[OTHER]).toBe("od_o");
+  });
+}
+
+test("signing out of one server leaves a code of another to be used", async () => {
+  const h = harness();
+  const slow = Promise.withResolvers<void>();
+  h.accept = async () => {
+    await slow.promise;
+    return { ok: true, token: "od_late", account: ann };
+  };
+  const late = h.places.code(given(OTHER), true);
+  await h.places.signOut(HOME);
+  slow.resolve();
+  expect(await late).toEqual({ is: "in" });
+  expect(h.tokens).toEqual({ [OTHER]: "od_late" });
+});
+
+/** Two projects of one server, one of another, and this machine; the first server does not answer. */
+function away() {
+  const h = harness();
+  for (const [index, place] of [SHOP, BANK, DEPOT].entries()) {
+    h.places.goTo(place);
+    h.inUse.add(index + 1);
+  }
+  const reach = (index: number, name: string) => {
+    h.links[index]!.now = reached(name);
+    h.links[index]!.events.onReached(reached(name), false);
+  };
+  reach(0, "local");
+  reach(3, "Depot");
+  h.links[1]!.remote!.onAway({ ...AWAY, outage: true });
+  h.links[2]!.remote!.onAway({ ...AWAY, outage: true });
+  const states = () => h.places.all().map(({ state }) => state.is);
+  const server = (origin: string) =>
+    h.places.report().servers.find((one) => one.origin === origin)!;
+  return Object.assign(h, { reach, states, server });
+}
+
+test("a paused server is no outage, and nothing changes for the others", async () => {
+  const h = away();
+  expect(h.states()).toEqual(["there", "away", "away", "there"]);
+  h.places.pause(HOME);
+  expect(h.states()).toEqual(["there", "paused", "paused", "there"]);
+  expect(h.links.map(({ paused }) => paused)).toEqual([0, 1, 1, 0]);
+  expect(h.places.all()).toHaveLength(4);
+  expect(h.left).toEqual([]);
+  expect(h.places.all()[1]!.connection).toMatchObject({ server: hostOf(HOME), is: "paused" });
+  expect(h.server(HOME).link).toMatchObject({ paused: expect.any(String), nextTry: null });
+  expect(h.server(OTHER).link).toMatchObject({ paused: null, problem: null });
+  // Nor is it looked at from Settings.
+  h.places.servers.watch(true);
+  await Promise.resolve();
+  expect(h.look).toBe(1);
+  h.places.servers.watch(false);
+  await h.places.tryNow(HOME);
+  expect(h.links.map(({ tried }) => tried)).toEqual([0, 1, 1, 0]);
+  expect(h.states()).toEqual(["there", "away", "away", "there"]);
+});
+
+test("a server with no problem is not paused, and one that is reached or opened is no more", async () => {
+  const h = away();
+  h.places.pause(OTHER);
+  expect(h.server(OTHER).link.paused).toBeNull();
+  h.places.pause(HOME);
+  expect(await h.places.code(given(HOME), true)).toEqual({ is: "in" });
+  expect(h.server(HOME).link.paused).toBeNull();
+  h.links[1]!.remote!.onAway(AWAY);
+  h.places.pause(HOME);
+  h.places.goTo(SHOP);
+  expect(h.server(HOME).link.paused).toBeNull();
+});
+
+test("Settings have what the open designs know, and when the server is asked next", () => {
+  const h = away();
+  h.links[1]!.nextTry = Date.parse("2026-12-30T12:00:30.000Z");
+  h.links[2]!.nextTry = Date.parse("2026-12-30T12:00:08.000Z");
+  expect(h.server(HOME).link).toMatchObject({
+    problem: { step: "network", outage: true },
+    nextTry: "2026-12-30T12:00:08.000Z",
+  });
+  h.links[1]!.remote!.onLost!();
+  expect(h.server(HOME).link.lastSeen).toEqual(expect.any(String));
+  // Asked for its access, it does answer.
+  for (const { remote } of h.links.slice(1, 3)) {
+    remote!.onAway(null);
+    remote!.ask({ message: null, busy: false, why: "ended" });
+  }
+  expect(h.places.all()[1]!.connection).toMatchObject({ is: "asks", away: null });
+  expect(h.server(HOME).link.problem).toBeNull();
+});
+
+test("the machine that sleeps leaves when each server was last there", () => {
+  const h = away();
+  h.places.sleep();
+  expect(h.server(OTHER).link.lastSeen).toEqual(expect.any(String));
+  expect(h.server(HOME).link.lastSeen).toBeNull();
 });
