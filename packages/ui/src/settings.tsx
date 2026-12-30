@@ -51,7 +51,10 @@ const LOOKS: readonly { value: Appearance; label: string }[] = [
 
 export function SettingsView(props: SettingsViewProps) {
   const root = useRef<HTMLDivElement>(null);
-  useEffect(() => root.current?.focus(), []);
+  useEffect(() => {
+    const asked = root.current?.querySelector<HTMLElement>("[data-asked]");
+    (asked ?? root.current)?.focus();
+  }, []);
   const section = props.section.value;
   return (
     <div class="od-settings" ref={root} tabIndex={-1} aria-label="Settings">

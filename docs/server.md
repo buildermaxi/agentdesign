@@ -82,8 +82,9 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
 - **An agent of this machine is told nothing of a design elsewhere**: while one shows, no local document is the active one, as
   when Home shows.
 - **What one place lacks stops that place alone.** An outage is said on its own tabs. When its access is asked again, its designs are
-  hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them. Signing out or removing a server closes its tabs alone; one that cannot be
-  saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
+  hidden behind the question, below the tabs, which still work, until the server lets the same person in: an outage does not show them,
+  and an access that ended or was taken back never becomes one again. Signing out or forgetting a server closes its tabs alone, voids the
+  codes still on their way there, and touches nothing on the server; one tab that cannot be saved keeps them all. Quitting saves every tab, then ends this machine's server, the only one whose files can refuse it.
 - **What is said of a server that cannot be used is the first step that fails**, in the order they are looked at: the
   network, what is in front of the server, the server itself (`AwayStep`), the access of the person, their project
   (`SignInAsked`), then the text of each design, which its view says (`SyncStatus`). With it, since when, and one thing to
@@ -114,6 +115,18 @@ a browser and in tests. Host: `sync-hub.ts`, its network `sync-http.ts`. Both si
   offers those it has: a remote project has only `open` and `new`.
 - In `packages/desktop/src`, only `app.ts`, `main.ts`, `menu.ts`, `preload.ts` and `render-window.ts` import Electron, so
   the rest is tested without it.
+
+### What is said of a connection
+- **The canvas says it once** (`link-notice.ts`, `connection-notice.tsx`), over the design, taking no room and no focus: Reconnecting,
+  then Catching up until the design is as on the server and the server has what the person did. An interruption under
+  `BRIEF_OUTAGE_MS` is not said. A pause, and what somebody has to repair, are said at once. A sign-in asked, or a design that is over, has
+  its own words and no such notice. A screen reader hears each kind once and the return, never a try.
+- **The page knows its design, the main process its server**: `PlaceConnection` gives the page the second, with no address but the host.
+  Where there is a screen of the servers, the notice opens it (`details`), unless the server is there and only the design's own link is not.
+- **Settings say when the server was last there** (`seen` in `places.json`), when it is asked next, why in plain words, and one thing to do.
+- **A pause is of one server**, offered while it has a problem. Nothing of it is asked by itself then, not when the machine wakes nor when
+  the network is back; its tabs and what was not sent stay. Retry, Resume, a sign-in, or opening a project of it from Home ends it. It is in
+  memory alone, so the app asks every server when it starts. Other servers, this machine and every agent go on.
 
 ## Reviewing what agents did
 The Agents panel shows, for the design in front, each agent's changes by board and by request (`agent-review.tsx`). The

@@ -1,11 +1,14 @@
 import {
+  type AccessLost,
   type CachedFontFace,
   type CodeAnswer,
   type GivenCode,
   MAX_SERVERS,
   type PlaceAway,
+  type PlaceConnection,
   type PlacesReport,
   type RemotePlace,
+  type ServerEntry,
   type SignedInAs,
 } from "@opendesign/core";
 import {
@@ -32,13 +35,16 @@ export type LinkEvents = Pick<
 
 /**
  * How a place is: the one thing to say of it, whatever shows (#108). `connecting`: its server has not
- * answered yet, or its connection ended just now. `failed`: there will be no server, for good.
+ * answered yet, or its connection ended just now. `paused` is no outage: nothing is asked of its server.
+ * `failed`: there will be no server, for good.
  */
 export type PlaceState =
   | { is: "connecting" }
   | { is: "there" }
   | ({ is: "away" } & PlaceAway)
-  | { is: "asks"; message: string | null; busy: boolean }
+  /** The person has its server asked no more by itself, since `since` (ISO 8601). */
+  | { is: "paused"; since: string }
+  | { is: "asks"; message: string | null; busy: boolean; why?: AccessLost }
   | { is: "failed"; message: string };
 
 /**
@@ -56,6 +62,8 @@ export type Place = TabPlace & {
   readonly name: string | null;
   readonly link: ServerLink;
   readonly state: PlaceState;
+  /** The same, for the notice of its designs. */
+  readonly connection: PlaceConnection;
   /** Who is signed in there. */
   readonly account: SignedInAs | null;
   /** The window left it for good. */
@@ -125,10 +133,18 @@ export type Places = {
   goTo(at: RemotePlace | null): boolean;
   /** Lets go of the places with no tab that Home does not list: each costs its connections. */
   sweep(): void;
-  /** Looks at a server now, for its places too. */
+  /** Looks at a server now, for its places too. Ends a `pause`. */
   tryNow(origin: string): Promise<void>;
-  /** The machine slept: each server elsewhere is looked at again. */
+  /**
+   * Has a server that has a problem asked no more, until `tryNow`, a sign-in there, or a project of it is
+   * opened. Its tabs stay, and so do the other servers, this machine and all that agents do. It is of this
+   * run of the app: a start asks each server again.
+   */
+  pause(origin: string): void;
+  /** The machine slept, or has another network: each server elsewhere is looked at again, but those paused. */
   wake(): void;
+  /** The machine is about to sleep. */
+  sleep(): void;
   /** Signs in for the place `id`, if it asks, with a code or a token. */
   signIn(id: number, typed: string): void;
   /** Says what a one-time code is for, or with `use`, signs in with it and keeps its server. */
@@ -163,7 +179,10 @@ export function createPlaces(options: PlacesOptions): Places {
     credentials,
     look: options.look,
     onChange,
+    onBack: tryPlaces,
   });
+  const pausedSince = (origin: string | undefined) =>
+    servers.list().find((server) => server.origin === origin)?.link.paused ?? null;
   const invitations = createInvitations({
     credentials,
     client: options.invitation,
@@ -223,8 +242,19 @@ export function createPlaces(options: PlacesOptions): Places {
         return link;
       },
       get state() {
-        const isLost = state.is === "there" && link.now === null;
-        return isLost ? { is: "connecting" as const } : state;
+        if (link.now !== null || state.is === "asks") return state;
+        const paused = pausedSince(at?.origin);
+        if (paused !== null) return { is: "paused" as const, since: paused };
+        return state.is === "there" ? { is: "connecting" as const } : state;
+      },
+      get connection() {
+        const { is } = place.state;
+        return {
+          server: at === null ? null : hostOf(at.origin),
+          is: is === "connecting" ? "away" : is,
+          away: awayFrom(state),
+          trying: remote?.trying ?? is === "connecting",
+        };
       },
       get account() {
         return account;
@@ -274,6 +304,9 @@ export function createPlaces(options: PlacesOptions): Places {
         ask: heard((asked) => {
           if (asked !== null) state = { is: "asks", ...asked };
           else if (state.is === "asks") state = { is: "connecting" };
+          // Settings have it as the server said it, unless another access was given there since.
+          if (asked?.why === "ended" && credentials.of(origin).read() === null)
+            servers.ended(origin);
           onChange();
         }),
         onAccount: heard(({ account: { name, ...who }, project, writes }) => {
@@ -286,13 +319,13 @@ export function createPlaces(options: PlacesOptions): Places {
           onChange();
         }),
         onAway: heard((away) => {
-          const before = state.is === "away" ? state.message : null;
+          // Its pages say it themselves, once it lasts (`connection`).
           if (away !== null) state = { is: "away", ...away };
           else if (state.is === "away") state = { is: "connecting" };
-          if (before !== null) events.withdraw(place, before);
-          if (away !== null) events.report(place, away.message);
           onChange();
         }),
+        onLost: heard(() => servers.seen(origin)),
+        onTry: heard(onChange),
         onReached: told.onReached,
         onChanged: told.onChanged,
       });
@@ -318,9 +351,31 @@ export function createPlaces(options: PlacesOptions): Places {
     for (const kept of gone) kept.letGo();
   }
 
+  /** The one there is, or why it is none, said by the places on a server first: they are in use. */
+  function problemOf(origin: string): PlaceAway | null {
+    for (const { place } of keptOn(origin)) {
+      const { is, away } = place.connection;
+      if (away !== null && (is === "away" || is === "paused")) return away;
+    }
+    return servers.list().find((server) => server.origin === origin)?.link.problem ?? null;
+  }
+
+  function listed(): ServerEntry[] {
+    return servers.list().map(({ link, ...server }) => {
+      const tries = keptOn(server.origin).flatMap(({ remote }) => remote?.nextTry ?? []);
+      if (link.nextTry !== null) tries.push(Date.parse(link.nextTry));
+      const problem = problemOf(server.origin);
+      const waits = problem !== null && link.paused === null && tries.length > 0;
+      const nextTry = waits ? new Date(Math.min(...tries)).toISOString() : null;
+      return Object.assign(server, { link: Object.assign(link, { problem, nextTry }) });
+    });
+  }
+
   function goTo(at: RemotePlace | null): boolean {
     if (isHome(at)) return false;
     if (at !== null && (!URL.canParse(at.origin) || leaving.has(at.origin))) return false;
+    // Whoever opens a project of it wants it.
+    if (at !== null && pausedSince(at.origin) !== null) void tryServer(at.origin);
     const there =
       at === null ? local : keptOn(at.origin).find(({ place }) => place.at?.project === at.project);
     home = there ?? make(remoteAddress(at!.origin, at!.project));
@@ -350,6 +405,13 @@ export function createPlaces(options: PlacesOptions): Places {
     return true;
   }
 
+  async function tryServer(origin: string): Promise<void> {
+    // First: what is asked of the places is of a server no longer paused.
+    const looked = servers.tryNow(origin);
+    tryPlaces(origin);
+    await looked;
+  }
+
   return {
     local: local.place,
     get home() {
@@ -360,13 +422,17 @@ export function createPlaces(options: PlacesOptions): Places {
     servers,
     report() {
       const { at, name, state } = home.place;
-      const list = servers.list();
+      const list = listed();
       return {
         here: at && { ...at, name },
         away:
-          state.is === "away"
-            ? { step: state.step, since: state.since, message: state.message }
-            : null,
+          state.is === "paused"
+            ? {
+                step: "network",
+                since: state.since,
+                message: "It is asked no more: you paused it.",
+              }
+            : awayFrom(state),
         // Asking the system may ask the person: not before there is something to keep.
         keeps: list.length === 0 && !keeping ? null : credentials.kept,
         servers: list,
@@ -379,12 +445,20 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     goTo,
     sweep,
-    async tryNow(origin) {
-      tryPlaces(origin);
-      await servers.tryNow(origin);
+    tryNow: tryServer,
+    pause(origin) {
+      if (problemOf(origin) === null) return;
+      for (const { remote } of keptOn(origin)) remote?.pause();
+      servers.pause(origin);
+    },
+    sleep() {
+      for (const { place } of all) {
+        if (place.at !== null && place.link.now !== null) servers.seen(place.at.origin);
+      }
     },
     wake() {
       for (const { remote } of all) remote?.wake();
+      servers.wake();
     },
     signIn(id, typed) {
       const asks = all.find(({ place }) => place.id === id);
@@ -399,6 +473,7 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     async signOut(origin) {
       if (!(await leaveServer(origin))) return;
+      invitations.leave(origin);
       if (!credentials.of(origin).forget()) {
         options.say(`Your access to ${hostOf(origin)} is still on the disk. ${CANNOT_WRITE}`);
       }
@@ -406,6 +481,7 @@ export function createPlaces(options: PlacesOptions): Places {
     },
     async remove(origin) {
       if (!(await leaveServer(origin))) return;
+      invitations.leave(origin);
       if (servers.remove(origin)) return;
       options.say(
         `${hostOf(origin)} was not removed: what this app keeps to enter it is still on the disk. ` +
@@ -416,3 +492,9 @@ export function createPlaces(options: PlacesOptions): Places {
 }
 
 const hostOf = (origin: string) => new URL(origin).host;
+
+const awayFrom = (state: PlaceState): PlaceAway | null => {
+  if (state.is !== "away") return null;
+  const { is: _, ...away } = state;
+  return away;
+};

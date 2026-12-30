@@ -9,7 +9,12 @@ import {
   type ServerProject,
 } from "@opendesign/core";
 
-export type KeptServer = { origin: string; projects: ServerProject[] };
+export type KeptServer = {
+  origin: string;
+  projects: ServerProject[];
+  /** When it last let this app in, ISO 8601. */
+  seen?: string;
+};
 type Kept = { servers: KeptServer[]; last: RemotePlace | null };
 
 /** The servers of the person, and where the window last was: no secret among them. */
@@ -72,15 +77,16 @@ function read(path: string): Kept {
     string,
     unknown
   >;
-  const seen = new Set<string>();
+  const known = new Set<string>();
   const place = readRemotePlace(last);
   return {
     // One that makes no sense takes no other with it.
     servers: (Array.isArray(servers) ? servers : []).slice(0, MAX_SERVERS).flatMap((one) => {
-      const { origin, projects } = (one ?? {}) as Record<string, unknown>;
-      if (!isServerOrigin(origin) || !URL.canParse(origin) || seen.has(origin)) return [];
-      seen.add(origin);
-      return [{ origin, projects: readServerProjects(projects) ?? [] }];
+      const { origin, projects, seen } = (one ?? {}) as Record<string, unknown>;
+      if (!isServerOrigin(origin) || !URL.canParse(origin) || known.has(origin)) return [];
+      known.add(origin);
+      const when = typeof seen === "string" && !Number.isNaN(Date.parse(seen)) ? { seen } : {};
+      return [{ origin, projects: readServerProjects(projects) ?? [], ...when }];
     }),
     last: place !== undefined && URL.canParse(place.origin) ? place : null,
   };

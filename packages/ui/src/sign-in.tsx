@@ -1,5 +1,5 @@
 /** @jsxImportSource preact */
-import type { Account, InvitationView } from "@opendesign/core";
+import type { AccessLost, Account, InvitationView } from "@opendesign/core";
 import { type ComponentChildren, render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { Button, TextInput } from "./controls.tsx";
@@ -13,6 +13,9 @@ export function SignIn(props: {
   place: string;
   /** Why it is asked: the last one was refused, or the access ended. */
   message: string | null;
+  /** What became of the access the person had, if they had one, and to which project. */
+  why?: AccessLost | undefined;
+  project?: string | undefined;
   /** The server is being asked. */
   busy: boolean;
   signIn(token: string): void;
@@ -42,7 +45,22 @@ export function SignIn(props: {
     if (ready) props.signIn(token.trim());
   };
   return (
-    <GateCard title={`Sign in to ${place}`}>
+    <GateCard
+      title={
+        props.why === "removed"
+          ? `You have no access to ${props.project ?? "this project"} now`
+          : props.why === "ended"
+            ? `Sign in again to ${place}`
+            : `Sign in to ${place}`
+      }
+    >
+      {props.why === undefined ? null : (
+        <p class="od-gate-text">
+          {props.why === "removed"
+            ? `The owner of ${place} can give it back. What you have open then comes back by itself, with what you changed.`
+            : "What you have open is kept as you left it, until you are in again."}
+        </p>
+      )}
       <p class="od-gate-text">
         {invitation
           ? whatFor(
@@ -52,7 +70,9 @@ export function SignIn(props: {
           : code
             ? "The code of your link is filled in. It signs in this browser, once."
             : app
-              ? "Paste the link or type the code the owner of this server gave you. It works once."
+              ? props.why === "removed"
+                ? "If they gave you a new code, or a link with one, sign in with it here. It works once."
+                : "Paste the link or type the code the owner of this server gave you. It works once."
               : "Type the code or paste the token the owner of this server gave you."}
       </p>
       <form
