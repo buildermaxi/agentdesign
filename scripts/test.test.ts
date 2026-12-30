@@ -52,7 +52,11 @@ describe("a run", () => {
   });
 
   test("passes when every file ran", async () => {
-    expect(await runTests({ root, quiet: true })).toEqual({ exitCode: 0, notRun: [] });
+    expect(await runTests({ root, quiet: true })).toEqual({
+      exitCode: 0,
+      notRun: [],
+      ended: [],
+    });
   }, 60_000);
 
   test("fails, and names the file, when bun left one out and still passed", async () => {
@@ -60,6 +64,7 @@ describe("a run", () => {
     expect(await runTests({ root, quiet: true, only: ["one.test.ts"] })).toEqual({
       exitCode: 1,
       notRun: [".hidden.test.ts", "in/two.test.ts"],
+      ended: [],
     });
   }, 60_000);
 
@@ -69,5 +74,23 @@ describe("a run", () => {
     const { exitCode } = await runTests({ root, quiet: true });
     await rm(failing);
     expect(exitCode).not.toBe(0);
+  }, 60_000);
+
+  // Bun fails the next test for what the one it ended left undone: the cause has to be named (#92).
+  test("names the test Bun ended at its limit, and not the one that failed for it", async () => {
+    const ending = join(root, "ends.test.ts");
+    await Bun.write(
+      ending,
+      `import { describe, test } from "bun:test";
+const { promise, reject } = Promise.withResolvers();
+describe("a <group>", () => {
+  test("waits & is ended", () => promise, 50);
+  test("comes after", async () => { reject(new Error("late")); await Bun.sleep(50); });
+});`,
+    );
+    const { exitCode, ended } = await runTests({ root, quiet: true });
+    await rm(ending);
+    expect(exitCode).not.toBe(0);
+    expect(ended).toEqual(["ends.test.ts › a <group> › waits & is ended"]);
   }, 60_000);
 });
