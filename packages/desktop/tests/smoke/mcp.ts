@@ -37,8 +37,8 @@ import {
   type Snapshot,
   snapshot,
   waitFor,
-  killRenderer,
 } from "./harness.ts";
+import { killRenderer } from "./kill-renderer.ts";
 
 type TreeEntry = { id: string; name: string; children?: TreeEntry[] };
 

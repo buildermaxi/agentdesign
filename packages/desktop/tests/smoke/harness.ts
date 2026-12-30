@@ -286,14 +286,6 @@ export async function closeOthers({ tabs }: RunningApp): Promise<boolean> {
 }
 
 /**
- * Kills the process of a page from outside. Not `forcefullyCrashRenderer`: that asks the page to crash
- * itself, and one that hung, or was hidden, on a CI runner stayed alive long after.
- */
-export function killRenderer(page: WebContents): void {
-  process.kill(page.getOSProcessId(), "SIGKILL");
-}
-
-/**
  * Closes every tab, and waits until Home shows. The tabs are gone before the window's page is told,
  * and until then Home takes no focus: keys would go nowhere (#221).
  */

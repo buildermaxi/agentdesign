@@ -17,7 +17,6 @@ import {
   closeAll,
   drawn,
   execute,
-  killRenderer,
   menuAction,
   openedDocument,
   waitFor,
@@ -27,6 +26,7 @@ import {
   restoringSize,
 } from "./harness.ts";
 import { click, key, type Modifier, pressMacMenu, sendEvents } from "./input.ts";
+import { killRenderer } from "./kill-renderer.ts";
 import { connect, failure, output } from "./mcp.ts";
 import { NODE_RECTS, STATUS, TAB_BAR } from "./scripts.ts";
 
@@ -344,7 +344,9 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
       .filter((page) => page.getURL() === DOCUMENT_URL && !shown.has(page));
   };
   const ready = () =>
-    waitFor("a page that waits", async () => waiting().find((page) => !page.isLoading()));
+    waitFor("a page that waits", async () =>
+      waiting().find((page) => !page.isLoading() && !page.isCrashed()),
+    );
 
   await check("clicks on the bar: another tab, Home, a drag, the middle button, ×", async () => {
     const start = await barShows("beta active", isActive("beta"));
