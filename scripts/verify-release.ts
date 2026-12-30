@@ -18,6 +18,8 @@ const MACHINES = { x64: 0x3e, arm64: 0xb7 } as const;
 type Arch = keyof typeof MACHINES;
 const ARCHS = Object.keys(MACHINES) as Arch[];
 const archiveOf = (arch: Arch) => `agentdesign-linux-${arch}.tar.gz`;
+/** Every file of a release: `publish-release.ts` makes none public with one missing. */
+export const FILES: readonly string[] = [INSTALLER, SUMS, ...ARCHS.map(archiveOf)];
 /** How long one download may take. */
 const DOWNLOAD_MS = 3 * 60_000;
 
@@ -44,7 +46,7 @@ export async function verifyRelease(options: VerifyOptions): Promise<Check[]> {
 
   const files = new Map<string, Uint8Array>();
   await Promise.all(
-    [INSTALLER, SUMS, ...ARCHS.map(archiveOf)].map(async (name) => {
+    FILES.map(async (name) => {
       const got = await download(`${from}/${name}`, options);
       if (typeof got === "string") {
         say(
@@ -165,9 +167,10 @@ async function download(
   return `${why}, asked ${attempts} time${attempts === 1 ? "" : "s"} at most.`;
 }
 
-const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+export const sha256 = (bytes: Uint8Array) =>
+  new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
-function readSums(bytes: Uint8Array | undefined): Map<string, string> {
+export function readSums(bytes: Uint8Array | undefined): Map<string, string> {
   const lines = new TextDecoder().decode(bytes ?? new Uint8Array()).split("\n");
   return new Map(
     lines.flatMap((line): [string, string][] => {

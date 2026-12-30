@@ -1,0 +1,25 @@
+# The title of a pull request, looked at again when it is edited: `ci.yml` looks at it with each push, and running
+# all of that for a title, or a description, would be long. It shows in red, but `main` does not require it.
+name: Title
+on:
+  pull_request:
+    types: [edited]
+
+permissions: {}
+
+concurrency:
+  group: title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  edited:
+    name: edited title
+    if: github.event.changes.title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - run: jq .pull_request "$GITHUB_EVENT_PATH" | bun scripts/pr-title.ts

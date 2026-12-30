@@ -3,16 +3,38 @@ on:
   push:
     branches: [main]
   pull_request:
+  # `release-pr.yml` asks for it on its branch, where its push starts nothing by itself.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+# Each commit of `main` has its own: one that waits is not dropped for a newer, as it may be a release.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha || github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 # One runner each, so that they run side by side: a PR waits for the slowest, not for their sum.
 jobs:
+  # What the squash commit of a pull request is called, which the notes of a release are made from. It asks for
+  # the title of now: once corrected, the failed jobs run again, with no commit.
+  title:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+      - if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pull.json"
+          bun scripts/pr-title.ts < "$RUNNER_TEMP/pull.json"
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -68,6 +90,8 @@ jobs:
   # are not set for how macOS draws text.
   macos:
     name: macos ${{ matrix.run }}
+    # The release pull request changes a version and a text.
+    if: github.event_name != 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -95,7 +119,7 @@ jobs:
   # `always()`: a job that is skipped counts as passed for `main`, so this one never is.
   check:
     if: always()
-    needs: [test, browser, install]
+    needs: [title, test, browser, install]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -105,3 +129,19 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e 'length > 0 and all(.[]; .result == "success")' > /dev/null
+
+  # GitHub does not count the jobs of a run that was asked for among the checks of a pull request, but does a commit's
+  # status. This says there what `check` said, for the release pull request. Not a required check itself.
+  report:
+    if: always() && github.event_name == 'workflow_dispatch'
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      statuses: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          STATE: ${{ needs.check.result == 'success' && 'success' || 'failure' }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: gh api "repos/$GITHUB_REPOSITORY/statuses/$GITHUB_SHA" -f context=check -f "state=$STATE" -f "target_url=$RUN"

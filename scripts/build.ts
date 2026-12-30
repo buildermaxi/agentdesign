@@ -202,7 +202,7 @@ function git(...args: string[]): string {
 }
 
 /**
- * What a build of this clone is called: `0.1.0+source.<commit>`, and `.changed` when files that git
+ * What a build of this clone is called: `0.2.0+source.<commit>`, and `.changed` when files that git
  * follows differ from it. With no git, no commit.
  */
 async function sourceBuild(): Promise<string> {
