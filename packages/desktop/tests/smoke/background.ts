@@ -49,6 +49,13 @@ const SHOWN = `(() => {
   return { settings: shown(".od-settings"), home: shown(".od-home") };
 })()`;
 const HOME_CARDS = `Array.from(document.querySelectorAll(".od-home-card"), (card) => card.title)`;
+/** Whether the card of `path` has its two pages and its thumbnail. */
+const CARD_OF = (path: string) => `(() => {
+  const card = Array.from(document.querySelectorAll(".od-home-card")).find(
+    (one) => one.title === ${JSON.stringify(path)},
+  );
+  return card?.textContent.includes("2 pages") === true && card.querySelector("img") !== null;
+})()`;
 const CENTER = (selector: string) => `(() => {
   const { x, y, width, height } = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
   return [x + width / 2, y + height / 2];
@@ -273,6 +280,18 @@ export async function backgroundChecks(running: RunningApp, folder: string): Pro
           ((await bar.executeJavaScript(HOME_CARDS)) as string[]).includes(at("from-home"))
             ? true
             : undefined,
+        );
+        // What it does there shows on the card, which was made with the empty file.
+        const file = at("from-home");
+        const { document } = output<{ document: { pages: { id: string }[] } }>(
+          await agent.call("get_document_info", { file }),
+        );
+        const pageId = document.pages[0]?.id;
+        const size = { width: 400, height: 300 };
+        output(await agent.call("create_artboard", { file, pageId, name: "Seen", ...size }));
+        output(await agent.call("create_page", { file, name: "Second" }));
+        await waitFor("its work on the card", async () =>
+          (await bar.executeJavaScript(CARD_OF(file))) === true ? true : undefined,
         );
       });
       await key(bar, "Backspace", [], 7);

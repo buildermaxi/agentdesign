@@ -496,7 +496,7 @@ describe("what an agent does", () => {
     });
   });
 
-  test("a file it creates or opens is told to Home, which may be in front", async () => {
+  test("a file it creates, opens or works in is told to Home, which may be in front", async () => {
     const changed: HostList[] = [];
     const stop = client.listen(
       (list) => changed.push(list),
@@ -518,6 +518,14 @@ describe("what an agent does", () => {
     await fs.copyFile(path as string, elsewhere);
     await call(bot, "open_file", { path: elsewhere });
     await until(() => changed.includes("files"));
+    // Its work in one too, once saved: the card says the pages and shows the drawing.
+    changed.length = 0;
+    await call(bot, "create_page", { name: "Second", file: path });
+    await until(() => changed.includes("files"));
+    const { projects } = (await client.list("files")) as {
+      projects: { path: string; pages: number }[];
+    };
+    expect(projects.find((one) => one.path === path)?.pages).toBe(2);
     stop();
   });
 

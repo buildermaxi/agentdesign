@@ -135,6 +135,9 @@ export type AppHostTests = Partial<
   Pick<WorkspaceOptions, "readFile" | "writeFile" | "clock" | "timers" | "transactions">
 >;
 
+/** How long the documents are left alone before Home's list says what became of them. */
+const WORK_PAUSE_MS = 2000;
+
 const describe = ({ documentId: id, path }: ServedDocument): HostDocument => ({ id, path });
 
 /**
@@ -201,10 +204,23 @@ export async function startAppHost(
     keepsPaths: "told",
     ignoresCase: process.platform === "darwin" || process.platform === "win32",
     whenFull: "close one first",
-    onWork: () => routes.changed("work"),
+    onWork() {
+      routes.changed("work");
+      listAfterWork();
+    },
     ...tests,
   });
   const { service, transactions } = workspace;
+  /**
+   * An agent works in files that Home, in front, has cards of: they are listed again once the work
+   * pauses. Not at each save: a card is without its thumbnail while the next one renders.
+   */
+  let workTimer: ReturnType<typeof setTimeout> | undefined;
+  function listAfterWork(): void {
+    clearTimeout(workTimer);
+    workTimer = setTimeout(() => routes.changed("files"), WORK_PAUSE_MS);
+    workTimer.unref();
+  }
   let shown: string | null = null;
   /** Home was listed while a document was shown: its thumbnails were not asked for. */
   let listedUnseen = false;
