@@ -539,6 +539,14 @@ export async function placesTogether(
     // The server read the file again since: the person says whether the change still stands.
     await press(running.page, "Keep mine");
     await shop.saved("Never sent");
+    // Shown again with that change, the field would lose what is selected in it, and the keys add to it.
+    await waitFor("the field, with the change", async () =>
+      (await running.page.executeJavaScript(
+        `document.querySelector('[aria-label="Page name"]')?.value === "Never sent"`,
+      )) === true
+        ? true
+        : undefined,
+    );
     await shop.rename(running.page, "Signed in once");
     await shop.saved("Signed in once");
   });
