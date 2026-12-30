@@ -361,6 +361,23 @@ test("signing out closes what is open of that server alone, then forgets the tok
   expect([h.tokens, h.look]).toEqual([{ [OTHER]: "od_o" }, 0]);
 });
 
+test("a place signed out of is gone for good, though a design of it is still being opened", async () => {
+  const h = harness();
+  h.places.goTo(SHOP);
+  h.inUse.add(1);
+  const shop = h.places.home;
+  // Its tabs close, not what it was asked and has not answered.
+  const stays = h.places.signOut(HOME);
+  const { has } = h.inUse;
+  h.inUse.has = () => true;
+  await stays;
+  expect([shop.isLeft, h.links[1]!.dropped]).toEqual([true, true]);
+  h.inUse.has = has;
+  expect(h.places.goTo(SHOP)).toBe(true);
+  expect(h.places.home).not.toBe(shop);
+  expect(h.links).toHaveLength(3);
+});
+
 test("a server being left opens nothing in Home meanwhile, and the others do", async () => {
   const h = harness();
   h.places.goTo(SHOP);

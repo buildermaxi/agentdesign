@@ -194,11 +194,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
         // Always answered: a document opening may fail, and Home must not wait for a list.
         return sendProjects(null);
       case "projects-open":
-        if (!isOpenablePath(message.path)) {
-          return sendProjects(`${basename(message.path)} is not an agentdesign file or bundle.`);
-        }
-        // Not waited for: a bundle may ask where to extract, and the queue would wait for it.
-        return options.openPath(message.path);
+        return sendProjects(`${basename(message.path)} is not an agentdesign file or bundle.`);
       case "projects-reveal":
         if (listed?.projects.some(({ path }) => path === message.path) === true) {
           options.reveal(message.path);
@@ -319,8 +315,12 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     },
     receive(message, answer) {
       switch (message.type) {
-        case "projects-read":
         case "projects-open":
+          // Now, not after what the queue waits for: what the person looks at next comes after it.
+          if (isOpenablePath(message.path)) options.openPath(message.path);
+          else homeQueue = after(homeQueue, () => answerProjects(message));
+          return true;
+        case "projects-read":
         case "projects-rename":
         case "projects-duplicate":
         case "projects-reveal":

@@ -16,6 +16,8 @@ type FakePage = {
   last: string | null;
   held: boolean;
   messages: string[];
+  /** Whether its tab showed as each came. */
+  seen: boolean[];
   destroyed: boolean;
   says(state: Partial<TabState>): void;
 };
@@ -99,6 +101,7 @@ function harness() {
         last: null,
         held: false,
         messages: [],
+        seen: [],
         destroyed: false,
         says: (state) => onState({ path, unsaved: false, agents: [], ...state }),
       };
@@ -110,7 +113,10 @@ function harness() {
           return page.lost === null ? null : { message: page.lost, last: page.last };
         },
         release: () => void (page.held = false),
-        report: (message) => void page.messages.push(message),
+        report(message) {
+          page.messages.push(message);
+          page.seen.push(tabs.active?.page === page);
+        },
         withdraw: (message) =>
           void (page.messages = page.messages.filter((other) => other !== message)),
         destroy: () => void (page.destroyed = true),
@@ -371,6 +377,16 @@ describe("closing", () => {
     expect(await h.tabs.prepareToQuit()).toBe(false);
     expect(h.quits).toEqual([]);
     expect(await h.tabs.prepareToQuit()).toBe(true);
+  });
+
+  test("what a quit would lose is said once its tab shows: behind another, nobody reads it", async () => {
+    const h = harness();
+    await h.tabs.of(h.shop).open(A);
+    await h.opened(B);
+    h.page(A, "shop").lost = "the server does not let you in";
+    expect(await h.tabs.prepareToQuit()).toBe(false);
+    expect(h.tabs.active?.place).toBe(h.shop);
+    expect(h.page(A, "shop").seen).toEqual([true]);
   });
 
   test("a change made since the warning is told of, not discarded: at a close and at a quit", async () => {

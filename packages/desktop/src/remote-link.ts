@@ -27,11 +27,14 @@ export type RemoteLinkOptions = {
   tokens: TokenStore;
   /** Signs in with a one-time code: what it gives is then in `tokens`. */
   enter(code: string): Promise<CodeAnswer>;
-  /** Asks the person to sign in, `null` once it is no longer asked. */
+  /**
+   * Asks the person to sign in, `null` once the server let in the one whose designs are open: whatever it
+   * does meanwhile, or does not answer, is said in the question, which hides them.
+   */
   ask(asked: { message: string | null; busy: boolean } | null): void;
   /** Who is signed in, once known. */
   onAccount(signedIn: { account: Account; project: string; writes: boolean }): void;
-  /** The server cannot be used, and why, or it can again (`null`). */
+  /** The server cannot be used, and why, or it can again (`null`). Never while it asks. */
   onAway(away: PlaceAway | null): void;
   onReached(reached: Reached, again: boolean): void;
   onChanged(list: HostList): void;
@@ -117,6 +120,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
   let client = connect();
 
   function say(step: AwayStep, message: string): void {
+    if (asking) return ask(message);
     if (said?.message === message && said.step === step) return;
     // Another reason on the way back is still the same absence.
     said = { step, since: said?.since ?? new Date().toISOString(), message };
@@ -216,8 +220,7 @@ export function createRemoteLink(options: RemoteLinkOptions): RemoteLink {
     // Signed in from Settings meanwhile, or the window goes.
     if (now !== null || ending) return;
     if (answer.is === "in") {
-      asking = false;
-      options.ask(null);
+      // Asked until the look that says whose it is: it may be another person's.
       token = tokens.read();
       failures = 0;
       return again(0);

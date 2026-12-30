@@ -304,7 +304,16 @@ export async function placesTogether(
   });
 
   await check("an access that ended covers the designs of its server alone", async () => {
+    // What was typed while it was away is in its page alone.
+    await shop.stop();
+    await waitFor("the design in front to say so", async () =>
+      ((await running.page.executeJavaScript(STATUS)) as string | null)?.includes(host) === true
+        ? true
+        : undefined,
+    );
+    await shop.rename(running.page, "Never sent");
     shop.endAccess();
+    await shop.start();
     await says(page, ".od-gate", `Sign in to ${host}`);
     assertEqual((await barOf(page)).length, 3, "the tabs, in use beside the question");
     const makes = `document.querySelector(".od-tab-new") !== null`;
@@ -324,6 +333,18 @@ export async function placesTogether(
     );
     await shop.rename(running.page, "Never asked");
     await pageNamed(file, "Never asked");
+    // It would be lost with the app: said where the person is, over the question.
+    assertEqual(await running.tabs.prepareToQuit(), false, "the quit");
+    await says(page, ".od-gate", `Sign in to ${host}`);
+    assertEqual(running.tabs.active?.path, path, "the design it is about");
+    const warned = (await page.executeJavaScript(STATUS)) as string | null;
+    assert(warned?.includes("card") === true, "what the quit would lose", warned);
+    const onTop = `(() => {
+      const status = document.querySelector(".od-status");
+      const { left, top, width, height } = status.getBoundingClientRect();
+      return status.contains(document.elementFromPoint(left + width / 2, top + height / 2));
+    })()`;
+    assertEqual(await page.executeJavaScript(onTop), true, "whether nothing covers the warning");
     await showTab(page, tabNamed("Bank"));
     await says(page, ".od-gate", `Sign in to ${host}`);
     await shop.signIn(page);
@@ -332,6 +353,9 @@ export async function placesTogether(
     await waitFor("the Shop, without a question", async () =>
       running.link.now !== null && running.page !== page ? true : undefined,
     );
+    // The server read the file again since: the person says whether the change still stands.
+    await press(running.page, "Make it again");
+    await shop.saved("Never sent");
     await shop.rename(running.page, "Signed in once");
     await shop.saved("Signed in once");
   });

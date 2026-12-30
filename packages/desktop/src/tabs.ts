@@ -411,11 +411,12 @@ export function createTabs<P, H extends TabPlace>(deps: TabsDeps<P, H>): Tabs<P,
       message: string,
     ) => {
       for (const entry of all) letGo(entry);
+      const [first] = files;
+      if (first === undefined) return deps.report(message);
+      // Shown first: a warning that nobody could read would let the next quit discard.
+      if (!files.some(({ entry }) => entry === active)) choose(first.entry);
       for (const { entry, lost, change, why } of files)
         warn(entry, { way, lost, change, why }, message);
-      const [first] = files;
-      if (first === undefined) deps.report(message);
-      else if (!files.some(({ entry }) => entry === active)) choose(first.entry);
     };
     const open = losses.filter(({ entry }) => isOpen(entry));
     const news = open.filter(({ entry, lost }) => isNews(lost, seen.get(entry) ?? null));

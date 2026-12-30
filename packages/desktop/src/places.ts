@@ -306,9 +306,13 @@ export function createPlaces(options: PlacesOptions): Places {
 
   function sweep(): void {
     const unused = all.filter((kept) => kept !== local && kept !== home && !kept.place.tabs.inUse);
-    if (unused.length === 0) return;
-    all = all.filter((kept) => !unused.includes(kept));
-    for (const kept of unused) kept.letGo();
+    retire(unused);
+  }
+
+  function retire(places: readonly Kept[]): void {
+    const gone = all.filter((kept) => places.includes(kept));
+    all = all.filter((kept) => !gone.includes(kept));
+    for (const kept of gone) kept.letGo();
   }
 
   function goTo(at: RemotePlace | null): boolean {
@@ -338,8 +342,8 @@ export function createPlaces(options: PlacesOptions): Places {
       leaving.delete(origin);
     }
     if (places.includes(home)) goTo(null);
-    // Those with no tab went as Home left them.
-    sweep();
+    // Each one still has the token, be it only in what it was asked and has not answered.
+    retire(places);
     return true;
   }
 

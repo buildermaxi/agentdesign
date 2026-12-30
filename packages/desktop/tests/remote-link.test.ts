@@ -305,6 +305,44 @@ test("a project taken back is looked for again, with the same token", async () =
   expect(one.told.asks.at(-1)).toBeNull();
 });
 
+test("once it asks, only the person's own access ends the question, whatever the server does", async () => {
+  state.granted = false;
+  const one = link("od_ann");
+  void one.start();
+  await until(() => one.told.asks.length > 0);
+  const last = () => one.told.asks.at(-1);
+  // Away since: nobody was let in by that.
+  state.down = 502;
+  await until(() => last()?.message?.includes("asked again") === true);
+  state.down = null;
+  await until(() => last()?.message?.includes("No such project.") === true);
+  state.guarded = true;
+  await until(() => last()?.message?.includes("Ask the server's owner to remove it") === true);
+  expect(one.told.away).toEqual([]);
+  expect(one.told.asks).not.toContain(null);
+  state.guarded = false;
+  state.granted = true;
+  await until(() => one.now !== null);
+  expect(last()).toBeNull();
+});
+
+test("a code of another person leaves the question where it is", async () => {
+  const one = link("od_ann", {
+    async enter() {
+      one.told.kept = "od_eve";
+      return { is: "in" };
+    },
+  });
+  await one.start();
+  delete state.tokens["od_ann"];
+  for (const stream of streams) stream.end();
+  await until(() => one.told.asks.length > 0);
+  await one.signIn(CODE);
+  await until(() => one.told.asks.at(-1)?.message?.includes("another person's") === true);
+  expect(one.told.asks).not.toContain(null);
+  expect(one.told.away).toEqual([]);
+});
+
 test("another sign-in page in front of the server is said, has no token, and is waited for", async () => {
   state.guarded = true;
   const one = link("od_ann");

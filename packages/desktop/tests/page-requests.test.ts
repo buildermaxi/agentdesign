@@ -121,6 +121,14 @@ describe("Home", () => {
     expect(said(h.home).at(-1)).toBe("a.opendesign is not an agentdesign file or bundle.");
   });
 
+  test("opens a design at once, while its list is still read", () => {
+    const h = harness();
+    h.requests.listHome();
+    void h.ask({ type: "projects-open", path: "/d/a.opendesign" });
+    // What the person looks at next is after it, however slow the list.
+    expect(h.opened).toEqual(["/d/a.opendesign"]);
+  });
+
   test("a list that makes no sense keeps the last; with none, the person is told", async () => {
     const h = harness();
     h.server.files = { projects: "all" };
