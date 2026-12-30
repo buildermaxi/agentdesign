@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCredentials } from "../src/credentials.ts";
 import { createPlacesStore } from "../src/places-store.ts";
+import { NO_MARK } from "./fake-store.ts";
 
 const HOME = "https://design.example.com";
 const LAB = "https://lab.example.com";
@@ -64,7 +65,7 @@ test("the app of 0.2.0 updated keeps its server and access, and loses the servic
     expect((await fs.readdir(folder)).toSorted()).toEqual(["places.json", "servers.json"]);
     const places = createPlacesStore(join(folder, "places.json"));
     expect(places.servers).toEqual([
-      { origin, projects: [{ id: "5a0b", name: "Shop", writes: true }] },
+      { origin, projects: [{ id: "5a0b", name: "Shop", writes: true }], ...NO_MARK },
     ]);
     expect(of(origin).read()).toBe("od_person_1");
     expect(await lookAtServer(origin, of(origin).read)).toMatchObject({

@@ -51,6 +51,8 @@ export type PageRequests = {
   agents(): Promise<AgentsActivity | null>;
   work(): Promise<AgentWork | null>;
   fonts(): Promise<CachedFontFace[] | null>;
+  /** What Home lists of it. */
+  files(): Promise<ProjectsReport | null>;
   /** Handles a message of a page, `answer` reaching that page. False when it is not one of these. */
   receive(message: RendererMessage, answer: Answer): boolean;
   /** Sends Home its list, after what it asked before. */
@@ -75,6 +77,8 @@ export type PageRequestsOptions = {
   openPath(path: string): void;
   /** Reaches Home, while it lists the designs of this place. */
   home: Answer;
+  /** Its server said what it has. */
+  onListed(report: ProjectsReport): void;
   /** Shows a failure on what the window shows. */
   report(message: string): void;
 };
@@ -193,7 +197,10 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
   async function sendProjects(message: string | null): Promise<void> {
     const projects = await list("files", readProjectsReport);
     if (isLeft()) return;
-    if (projects !== null) listed = projects;
+    if (projects !== null) {
+      listed = projects;
+      options.onListed(projects);
+    }
     if (listed === null) return report(NO_ANSWER);
     home({ type: "projects", report: listed, message });
   }
@@ -330,6 +337,7 @@ export function createPageRequests(options: PageRequestsOptions): PageRequests {
     leave,
     agents: () => list("agents", readAgentsActivity),
     work: () => list("work", readAgentWork),
+    files: () => list("files", readProjectsReport),
     // Checked by the page, face by face.
     fonts: () => list("fonts", (value) => (Array.isArray(value) ? value : undefined)),
     listHome() {

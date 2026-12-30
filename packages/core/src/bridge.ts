@@ -63,6 +63,7 @@ import {
   type ProjectsReport,
   readProjectsReport,
 } from "./projects.ts";
+import { type PlaceList, readPlaceLists } from "./place-lists.ts";
 import {
   type AgentsReport,
   type AgentsStatus,
@@ -76,7 +77,9 @@ import {
   type CodeAnswer,
   type GivenCode,
   isServerOrigin,
+  type EnvironmentMark,
   type PlacesReport,
+  readLabel,
   type PlaceText,
   readCodeAnswer,
   readGivenCode,
@@ -218,6 +221,8 @@ export type MainMessage =
   | { type: "account"; account: SignedInAs | null }
   /** What Home lists, and the servers it may list the designs of: sent when any of it changes. */
   | { type: "places"; report: PlacesReport }
+  /** Of the other places, while Home searches, and of the one it lists while its server is away (#108). */
+  | { type: "place-lists"; lists: PlaceList[] }
   /** Answers the `server-code` of the same `ask`. */
   | { type: "server-code"; ask: number; answer: CodeAnswer }
   /** Answers a `place-copy`: whether the text is in the clipboard. */
@@ -369,6 +374,12 @@ export type RendererMessage =
   | { type: "sign-out"; origin: string }
   /** Home lists a project of a server elsewhere, or this machine with `null`: no tab closes. */
   | { type: "place-open"; place: RemotePlace | null }
+  /** Home searches in every place, or no longer: the main process asks them, and says what they have. */
+  | { type: "places-search"; on: boolean }
+  /** Opens a design of a place Home does not list, which it still does not. */
+  | { type: "place-design"; place: RemotePlace | null; path: string }
+  /** What the person calls an environment, and whether it is pinned; `null`: this machine. */
+  | ({ type: "environment-mark"; origin: string | null } & EnvironmentMark)
   /** Copy a text of the Servers section: the main process writes it. Answered by `place-copied`. */
   | { type: "place-copy"; what: PlaceText }
   /** Open the guide to a server of one's own in the system's browser. */
@@ -482,6 +493,13 @@ export function parseMainMessage(value: unknown): ParseResult<MainMessage> {
       const report = readPlacesReport(fields.report);
       if (report === undefined) return invalid("places: `report` is not a report of places.");
       return valid({ type: "places", report });
+    }
+    case "place-lists": {
+      const shape = exactKeys(fields, ["type", "lists"]);
+      if (shape !== undefined) return shape;
+      const lists = readPlaceLists(fields.lists);
+      if (lists === undefined) return invalid("place-lists: `lists` are not lists of places.");
+      return valid({ type: "place-lists", lists });
     }
     case "server-code": {
       const shape = exactKeys(fields, ["type", "ask", "answer"]);
@@ -915,6 +933,34 @@ export function parseRendererMessage(value: unknown): ParseResult<RendererMessag
       const place = fields.place === null ? null : readRemotePlace(fields.place);
       if (place === undefined) return invalid("place-open: `place` is not a place, nor null.");
       return valid({ type: "place-open", place });
+    }
+    case "places-search": {
+      const shape = exactKeys(fields, ["type", "on"]);
+      if (shape !== undefined) return shape;
+      if (typeof fields.on !== "boolean") return invalid("places-search: `on` must be a boolean.");
+      return valid({ type: "places-search", on: fields.on });
+    }
+    case "place-design": {
+      const shape = exactKeys(fields, ["type", "place", "path"]);
+      if (shape !== undefined) return shape;
+      const place = fields.place === null ? null : readRemotePlace(fields.place);
+      if (place === undefined) return invalid("place-design: `place` is not a place, nor null.");
+      if (!isProjectPath(fields.path)) return invalid("place-design: `path` is not a path.");
+      return valid({ type: "place-design", place, path: fields.path });
+    }
+    case "environment-mark": {
+      const shape = exactKeys(fields, ["type", "origin", "label", "pinned"]);
+      if (shape !== undefined) return shape;
+      const { origin, pinned } = fields;
+      const label = readLabel(fields.label);
+      if (origin !== null && !isServerOrigin(origin)) {
+        return invalid("environment-mark: `origin` is not a server, nor null.");
+      }
+      if (label === undefined) return invalid("environment-mark: `label` cannot be a name.");
+      if (typeof pinned !== "boolean") {
+        return invalid("environment-mark: `pinned` must be a boolean.");
+      }
+      return valid({ type: "environment-mark", origin, label, pinned });
     }
     case "place-copy": {
       const shape = exactKeys(fields, ["type", "what"]);

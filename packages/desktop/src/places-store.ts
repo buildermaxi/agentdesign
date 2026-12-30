@@ -1,24 +1,31 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import {
+  type EnvironmentMark,
   isServerOrigin,
   MAX_SERVERS,
+  readLabel,
   readRemotePlace,
   readServerProjects,
   type RemotePlace,
   type ServerProject,
 } from "@opendesign/core";
 
-export type KeptServer = { origin: string; projects: ServerProject[] };
-type Kept = { servers: KeptServer[]; last: RemotePlace | null };
+export type KeptServer = EnvironmentMark & { origin: string; projects: ServerProject[] };
+type Kept = { servers: KeptServer[]; last: RemotePlace | null; machine: EnvironmentMark };
+const NO_MARK: EnvironmentMark = { label: null, pinned: false };
 
 /** The servers of the person, and where the window last was: no secret among them. */
 export type PlacesStore = {
   readonly servers: readonly KeptServer[];
   /** The place the app starts on; `null`: this machine. */
   readonly last: RemotePlace | null;
+  /** What the person calls this machine, and where they want it. */
+  readonly machine: EnvironmentMark;
   /** Adds a server at the end, or changes the projects of one there. */
-  keep(server: KeptServer): void;
+  keep(server: Pick<KeptServer, "origin" | "projects">): void;
+  /** Names a server and pins it, or this machine with `null`. It goes with the server. */
+  mark(origin: string | null, mark: EnvironmentMark): void;
   remove(origin: string): void;
   open(place: RemotePlace | null): void;
 };
@@ -44,11 +51,24 @@ export function createPlacesStore(path: string): PlacesStore {
     get last() {
       return now.last;
     },
+    get machine() {
+      return now.machine;
+    },
     keep(server) {
       const at = now.servers.findIndex(({ origin }) => origin === server.origin);
       if (at < 0 && now.servers.length >= MAX_SERVERS) return;
       change({
-        servers: at < 0 ? [...now.servers, server] : now.servers.with(at, server),
+        servers:
+          at < 0
+            ? [...now.servers, { ...server, ...NO_MARK }]
+            : now.servers.with(at, { ...now.servers[at]!, ...server }),
+      });
+    },
+    mark(origin, { label, pinned }) {
+      const mark = { label, pinned };
+      if (origin === null) return change({ machine: mark });
+      change({
+        servers: now.servers.map((one) => (one.origin === origin ? { ...one, ...mark } : one)),
       });
     },
     remove(origin) {
@@ -61,17 +81,22 @@ export function createPlacesStore(path: string): PlacesStore {
   };
 }
 
+/** Neither was kept before 0.3.0. */
+function readMark(value: unknown): EnvironmentMark {
+  const { label, pinned } = (value ?? {}) as Record<string, unknown>;
+  return { label: readLabel(label) ?? null, pinned: pinned === true };
+}
+
 function read(path: string): Kept {
   let kept: unknown;
   try {
     kept = JSON.parse(readFileSync(path, "utf8"));
   } catch {
-    return { servers: [], last: null };
+    return { servers: [], last: null, machine: NO_MARK };
   }
-  const { servers, last } = (typeof kept === "object" && kept !== null ? kept : {}) as Record<
-    string,
-    unknown
-  >;
+  const { servers, last, machine } = (
+    typeof kept === "object" && kept !== null ? kept : {}
+  ) as Record<string, unknown>;
   const seen = new Set<string>();
   const place = readRemotePlace(last);
   return {
@@ -80,8 +105,10 @@ function read(path: string): Kept {
       const { origin, projects } = (one ?? {}) as Record<string, unknown>;
       if (!isServerOrigin(origin) || !URL.canParse(origin) || seen.has(origin)) return [];
       seen.add(origin);
-      return [{ origin, projects: readServerProjects(projects) ?? [] }];
+      const mark = readMark(one);
+      return [{ origin, projects: readServerProjects(projects) ?? [], ...mark }];
     }),
+    machine: readMark(machine),
     last: place !== undefined && URL.canParse(place.origin) ? place : null,
   };
 }

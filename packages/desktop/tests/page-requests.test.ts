@@ -67,6 +67,7 @@ function harness(
     reveal: (path) => void revealed.push(path),
     openPath: (path) => void opened.push(path),
     home: (message) => void home.push(message),
+    onListed: () => undefined,
     report: (message) => void reports.push(message),
   });
   return {
@@ -356,6 +357,7 @@ function places(first: Partial<HostClient>, reaches: Promise<unknown> | null = n
       reveal: () => undefined,
       openPath: () => undefined,
       home: (message) => void home.push(message),
+      onListed: () => undefined,
       report: (message) => void reports.push(message),
     });
     const ask = (message: RendererMessage) =>

@@ -1,5 +1,6 @@
 import { CODE_LENGTH, type InvitationView, readCode, readInvitationView } from "./invitation.ts";
 import { exactKeys, isFields, readList } from "./message-fields.ts";
+import { hasControl } from "./projects.ts";
 
 /**
  * Where designs are: this machine, or one project of a server elsewhere. A window has tabs of several at
@@ -27,7 +28,15 @@ export type ServerState =
   /** Anything else, which `message` says. */
   | { is: "refused"; message: string };
 
-export type ServerEntry = {
+/** What the person calls an environment, this machine or a server, and where they want it: on this device alone. */
+export type EnvironmentMark = {
+  /** Their own name for it; `null`: its address, or "This computer". */
+  label: string | null;
+  /** Before those that are not. */
+  pinned: boolean;
+};
+
+export type ServerEntry = EnvironmentMark & {
   origin: string;
   /** Those it had when it last answered. */
   projects: ServerProject[];
@@ -57,8 +66,52 @@ export type PlacesReport = {
    * it was not asked yet, as there is nothing to keep.
    */
   keeps: boolean | null;
+  /** This machine. `failed`: it has no server, for good. */
+  machine: EnvironmentMark & { state: "connecting" | "there" | "failed" };
   servers: ServerEntry[];
 };
+
+/**
+ * What a server is called: the name the person gave it, else its address, as `design.example.com`. With two
+ * of one name, each has its address after it.
+ */
+export function environmentName(
+  servers: readonly Pick<ServerEntry, "origin" | "label">[],
+  origin: string,
+): string {
+  const host = origin.replace(/^https?:\/\//, "");
+  const label = servers.find((server) => server.origin === origin)?.label ?? null;
+  if (label === null) return host;
+  const isShared = servers.some((server) => server.origin !== origin && server.label === label);
+  return isShared ? `${label} (${host})` : label;
+}
+
+/** The longest name a person may give an environment. */
+export const MAX_LABEL_LENGTH = 60;
+
+/** `value` as the name of an environment, `null` when it says nothing; `undefined`: it cannot be one. */
+export function readLabel(value: unknown): string | null | undefined {
+  if (value === null) return null;
+  if (typeof value !== "string" || hasControl(value)) return undefined;
+  const label = value.trim();
+  if (label.length > MAX_LABEL_LENGTH) return undefined;
+  return label === "" ? null : label;
+}
+
+function readMark({ label, pinned }: Record<string, unknown>): EnvironmentMark | undefined {
+  const read = readLabel(label);
+  return read !== undefined && typeof pinned === "boolean" ? { label: read, pinned } : undefined;
+}
+
+function readMachine(value: unknown): PlacesReport["machine"] | undefined {
+  if (!isFields(value) || exactKeys(value, ["label", "pinned", "state"]) !== undefined) {
+    return undefined;
+  }
+  const { state } = value;
+  const mark = readMark(value);
+  if (state !== "connecting" && state !== "there" && state !== "failed") return undefined;
+  return mark && { ...mark, state };
+}
 
 /** The most servers kept. */
 export const MAX_SERVERS = 100;
@@ -120,25 +173,28 @@ function readServerState(value: unknown): ServerState | undefined {
 }
 
 function readServerEntry(value: unknown): ServerEntry | undefined {
-  const keys = ["origin", "projects", "state", "busy"];
+  const keys = ["origin", "projects", "state", "busy", "label", "pinned"];
   if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
   const { origin, busy } = value;
   const projects = readServerProjects(value.projects);
   const state = readServerState(value.state);
   if (!isServerOrigin(origin) || typeof busy !== "boolean") return undefined;
-  return projects && state && { origin, projects, state, busy };
+  const mark = readMark(value);
+  return projects && state && mark && { origin, projects, state, busy, ...mark };
 }
 
 export function readPlacesReport(value: unknown): PlacesReport | undefined {
-  const keys = ["here", "away", "keeps", "servers"];
+  const keys = ["here", "away", "keeps", "machine", "servers"];
   if (!isFields(value) || exactKeys(value, keys) !== undefined) return undefined;
   const { keeps } = value;
   const here = value.here === null ? null : readHere(value.here);
   const away = value.away === null ? null : readAway(value.away);
   const servers = readList(value.servers, MAX_SERVERS, readServerEntry);
+  const machine = readMachine(value.machine);
   if (here === undefined || away === undefined || servers === undefined) return undefined;
+  if (machine === undefined) return undefined;
   if (keeps !== null && typeof keeps !== "boolean") return undefined;
-  return { here, away, keeps, servers };
+  return { here, away, keeps, machine, servers };
 }
 
 function readHere(value: unknown): PlacesReport["here"] | undefined {

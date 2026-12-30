@@ -1,9 +1,9 @@
 import type { Account } from "@opendesign/core";
 import type { NotThere } from "@opendesign/server";
 import { afterEach, expect, test } from "bun:test";
-import type { KeptServer, PlacesStore } from "../src/places-store.ts";
 import { createServers, type Servers } from "../src/servers.ts";
 import { fakeCredentials } from "./fake-credentials.ts";
+import { fakeStore, NO_MARK } from "./fake-store.ts";
 
 const HOME = "https://design.example.com";
 const LAB = "https://lab.example.com";
@@ -27,21 +27,11 @@ afterEach(() => {
 
 function harness(origins: readonly string[] = [HOME]) {
   const kept = fakeCredentials(Object.fromEntries(origins.map((origin) => [origin, "od_1"])));
-  let servers: KeptServer[] = origins.map((origin) => ({ origin, projects: [] }));
-  const store: PlacesStore = {
-    get servers() {
-      return servers;
-    },
-    last: null,
-    keep(server) {
-      servers = [...servers.filter(({ origin }) => origin !== server.origin), server];
-    },
-    remove: (origin) => void (servers = servers.filter((one) => one.origin !== origin)),
-    open: () => undefined,
-  };
+  const store = fakeStore(origins.map((origin) => ({ origin, projects: [] })));
   const h = Object.assign(kept, {
     store,
     asked: [] as { origin: string; token: string | null }[],
+    accounts: [] as (string | null)[],
     answer: async (_origin: string): Promise<{ ok: true; account: Account } | NotThere> => ({
       ok: true,
       account: ann(),
@@ -56,6 +46,7 @@ function harness(origins: readonly string[] = [HOME]) {
       h.asked.push({ origin, token: token() });
       return h.answer(origin);
     },
+    onAccount: (_, account) => void h.accounts.push(account?.id ?? null),
     onChange: () => undefined,
     retryMs: 5,
   });
@@ -83,6 +74,7 @@ test("nothing is asked until somebody looks, then each server shows what it answ
     projects: [shop],
     state: { is: "in", name: "Ann", until: "2027-03-28T12:00:00.000Z" },
     busy: false,
+    ...NO_MARK,
   });
   expect(at(LAB)?.state).toEqual({ is: "refused", message: "It said elsewhere." });
 });

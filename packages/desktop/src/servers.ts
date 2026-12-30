@@ -17,6 +17,8 @@ export type ServersOptions = {
   store: PlacesStore;
   credentials: Credentials;
   look: typeof lookAtServer;
+  /** Who is signed in on a server, and their projects there; `null`: nobody is let in. */
+  onAccount(origin: string, account: Account | null): void;
   onChange(): void;
   /** Tests give a shorter one. */
   retryMs?: number;
@@ -32,6 +34,8 @@ export type Servers = {
   watch(on: boolean): void;
   /** Looks at one now, because the person asks. */
   tryNow(origin: string): Promise<void>;
+  /** Looks at one now if somebody sees them: something of it stopped answering. */
+  lookSoon(origin: string): Promise<void>;
   /** The person signed in there: a new one is added to the list. */
   signedIn(origin: string, account: Account): void;
   /** Forgets a server and its token. False, the server still listed, when it stays on the disk. */
@@ -69,6 +73,7 @@ export function createServers(options: ServersOptions): Servers {
     const { name, expiresAt: until, projects } = account;
     of(origin).state = { is: "in", name, until };
     store.keep({ origin, projects });
+    options.onAccount(origin, account);
   }
 
   async function lookAt(origin: string): Promise<void> {
@@ -76,14 +81,19 @@ export function createServers(options: ServersOptions): Servers {
     clearTimeout(one.timer);
     const looks = ++one.looks;
     const token = credentials.of(origin);
-    if (token.read() === null) one.state = { is: "signed-out" };
-    else {
+    if (token.read() === null) {
+      one.state = { is: "signed-out" };
+      options.onAccount(origin, null);
+    } else {
       const there = await look(origin, token.read);
       if (one.looks !== looks || !isKept(origin)) return;
       if (there.ok) found(origin, there.account);
       else one.state = stateOf(there);
       // It lets nobody in any more: the person gives another.
-      if (!there.ok && there.reason === "signed-out") token.forget();
+      if (!there.ok && there.reason === "signed-out") {
+        token.forget();
+        options.onAccount(origin, null);
+      }
     }
     one.failures = one.state.is === "in" ? 0 : one.failures + 1;
     one.busy = false;
@@ -109,9 +119,9 @@ export function createServers(options: ServersOptions): Servers {
 
   return {
     list: () =>
-      store.servers.map(({ origin, projects }) => {
+      store.servers.map(({ origin, projects, label, pinned }) => {
         const { state, busy } = of(origin);
-        return { origin, projects, state, busy };
+        return { origin, projects, state, busy, label, pinned };
       }),
     watch(on) {
       if (watching === on) return;
@@ -123,6 +133,9 @@ export function createServers(options: ServersOptions): Servers {
     },
     async tryNow(origin) {
       if (isKept(origin)) await lookBusy(origin);
+    },
+    async lookSoon(origin) {
+      if (watching && isKept(origin) && !of(origin).busy) await lookAt(origin);
     },
     signedIn(origin, account) {
       const one = of(origin);

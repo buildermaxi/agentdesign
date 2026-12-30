@@ -3,6 +3,7 @@ import * as fs from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPlacesStore } from "../src/places-store.ts";
+import { NO_MARK } from "./fake-store.ts";
 
 let folder: string;
 let path: string;
@@ -25,8 +26,8 @@ test("the servers and the last place are there at the next start", () => {
   store.open({ origin: HOME, project: "5a0b" });
   const next = createPlacesStore(path);
   expect(next.servers).toEqual([
-    { origin: HOME, projects: [shop] },
-    { origin: LAB, projects: [] },
+    { origin: HOME, projects: [shop], ...NO_MARK },
+    { origin: LAB, projects: [], ...NO_MARK },
   ]);
   expect(next.last).toEqual({ origin: HOME, project: "5a0b" });
 });
@@ -59,7 +60,7 @@ test("a file that makes no sense is no server, and one bad entry takes no other 
     }),
   );
   const next = createPlacesStore(path);
-  expect([next.servers, next.last]).toEqual([[{ origin: LAB, projects: [] }], null]);
+  expect([next.servers, next.last]).toEqual([[{ origin: LAB, projects: [], ...NO_MARK }], null]);
   await fs.writeFile(path, "[");
   expect(createPlacesStore(path).servers).toEqual([]);
 });
@@ -77,4 +78,30 @@ test("an address nothing can be at is no server, nor the place to start on", asy
     const store = createPlacesStore(path);
     expect([store.servers, store.last]).toEqual([[], null]);
   }
+});
+
+test("a name and a pin stay with their environment, and go with its server", async () => {
+  const store = createPlacesStore(path);
+  store.keep({ origin: HOME, projects: [] });
+  store.mark(HOME, { label: "Studio", pinned: true });
+  store.mark(null, { label: "Laptop", pinned: false });
+  store.mark(LAB, { label: "Nobody", pinned: true });
+  // What the server says next is not about them.
+  store.keep({ origin: HOME, projects: [shop] });
+  const next = createPlacesStore(path);
+  expect(next.servers).toEqual([{ origin: HOME, projects: [shop], label: "Studio", pinned: true }]);
+  expect(next.machine).toEqual({ label: "Laptop", pinned: false });
+  next.remove(HOME);
+  expect(await fs.readFile(path, "utf8")).not.toContain("Studio");
+  next.keep({ origin: HOME, projects: [] });
+  expect(createPlacesStore(path).servers).toEqual([{ origin: HOME, projects: [], ...NO_MARK }]);
+});
+
+test("a name that cannot be one is none, and takes no server with it", async () => {
+  await fs.mkdir(join(folder, "sub"), { recursive: true });
+  const servers = [{ origin: HOME, projects: [], label: "x".repeat(61), pinned: "yes" }];
+  await fs.writeFile(path, JSON.stringify({ servers, last: null, machine: 3 }));
+  const store = createPlacesStore(path);
+  expect(store.servers).toEqual([{ origin: HOME, projects: [], ...NO_MARK }]);
+  expect(store.machine).toEqual(NO_MARK);
 });
