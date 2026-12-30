@@ -5,7 +5,8 @@
 import { type Document, getPages, serializeDocument, TAB_BAR_HEIGHT } from "@opendesign/core";
 import { mkdir, readFile, rename } from "node:fs/promises";
 import { join } from "node:path";
-import { Menu, type WebContents } from "electron";
+import { Menu, webContents, type WebContents } from "electron";
+import { DOCUMENT_URL } from "../../src/renderer-protocol.ts";
 import type { RunningApp } from "../driver.ts";
 import {
   assert,
@@ -466,6 +467,36 @@ export async function tabChecks(running: RunningApp, folder: string): Promise<vo
         "beta on disk",
       );
       await barShows("beta saved", (shown) => shown.tabs.every(({ unsaved }) => !unsaved));
+      assert(await closeAll(running), "close was refused");
+    },
+  );
+  await check(
+    "Home at rest has the page of the next tab ready: the design opened there shows in it, and it goes with Home (#9)",
+    async () => {
+      const waiting = () => {
+        const shown = new Set(tabs.list().map(({ page }) => page.contents));
+        return webContents
+          .getAllWebContents()
+          .filter((page) => page.getURL() === DOCUMENT_URL && !shown.has(page));
+      };
+      const ready = () =>
+        waitFor("a page that waits", async () => waiting().find((page) => !page.isLoading()));
+      const page = await ready();
+      await restoringSize(running, async () => {
+        // It began to load in a window of another size.
+        await resizeContent(running, 1000, 600);
+        assert(await tabs.open(paths[0] as string), "open failed");
+        assertEqual(tabs.active?.page.contents.id, page.id, "the page of the tab");
+        const size = { x: 0, y: TAB_BAR_HEIGHT, width: 1000, height: 600 - TAB_BAR_HEIGHT };
+        assertEqual(tabs.active?.page.view.getBounds(), size, "where the page is");
+        await waitForCamera(running, "at rest");
+      });
+      assertEqual(waiting().length, 0, "pages that wait behind a document");
+      tabs.activate(null);
+      await ready();
+      assertEqual(waiting().length, 1, "pages that wait on Home");
+      tabs.activate(tab(0).id);
+      await waitFor("the page to go", async () => (waiting().length === 0 ? true : undefined));
       assert(await closeAll(running), "close was refused");
     },
   );

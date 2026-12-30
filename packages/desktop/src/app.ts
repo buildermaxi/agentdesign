@@ -74,6 +74,7 @@ import { createCredentials } from "./credentials.ts";
 import { createFileActions, type FileActions } from "./file-actions.ts";
 import { createLatestReport } from "./latest-report.ts";
 import { menuActions, menuTemplate } from "./menu.ts";
+import { createNextPage } from "./next-page.ts";
 import { createPageChannel, type PageChannel } from "./page-channel.ts";
 import { createPageLinks, type PageLinks } from "./page-links.ts";
 import { createPageRequests, NO_ANSWER, type PageRequests } from "./page-requests.ts";
@@ -235,6 +236,7 @@ type LoadingPage = {
   page: DocumentPage;
   /** It has a tab: the document it shows, and who hears what it says of it. */
   shows(path: string, onState: (state: TabState) => void): void;
+  isCrashed(): boolean;
   destroy(): void;
 };
 
@@ -460,20 +462,15 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     });
   }
 
-  /** The page of the next tab, told no document yet. */
-  let nextPage: LoadingPage | null = null;
-  /** The openings under way that may need it. */
-  let opening = 0;
-
-  function preparePage(): () => void {
-    opening++;
-    nextPage ??= loadDocumentPage();
-    return () => {
-      if (--opening > 0) return;
-      nextPage?.destroy();
-      nextPage = null;
-    };
-  }
+  const nextPage = createNextPage<LoadingPage>({
+    load: loadDocumentPage,
+    timers: {
+      setTimeout: (run, ms) => setTimeout(run, ms),
+      clearTimeout: (timer) => clearTimeout(timer as ReturnType<typeof setTimeout>),
+    },
+  });
+  // A page outlives its window until it is closed.
+  window.once("closed", () => nextPage.close());
 
   /** A page of a document, which starts to load. */
   function loadDocumentPage(): LoadingPage {
@@ -528,10 +525,12 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
       shows(path, listener) {
         at = path;
         onState = listener;
-        // The window may have another size than when this page began to load.
+        // The window may have another size, or be dark, since this page began to load.
         layOut(view);
+        view.setBackgroundColor(windowColor());
         page.channel.tell({ type: "document", path });
       },
+      isCrashed: () => contents.isDestroyed() || contents.isCrashed(),
       destroy() {
         openPages.delete(contents);
         page.channel.gone();
@@ -560,8 +559,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
     path: string,
     onState: (state: TabState) => void,
   ): TabPage<DocumentPage> {
-    const { page, shows, destroy } = nextPage ?? loadDocumentPage();
-    nextPage = null;
+    const { page, shows, destroy } = nextPage.take();
     shows(path, onState);
     const { settle, release, report, withdraw } = page.channel;
     return { page, settle, release, report, withdraw, destroy };
@@ -959,7 +957,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   // --- Tabs ---------------------------------------------------------------------------------------
 
   const tabs: Tabs<DocumentPage> = createTabs<DocumentPage>({
-    prepare: preparePage,
+    prepare: nextPage.prepare,
     createPage: createDocumentPage,
     open: (path) => requests.act("open", { path }),
     create: () => requests.act("new", {}),
@@ -973,6 +971,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
   function showTab(shown: Tab<DocumentPage> | null, left: Tab<DocumentPage> | null): void {
     if (window.isDestroyed()) return;
     places.link.shown(shown?.document ?? null);
+    nextPage.homeShows(shown === null);
     if (shown !== null) leaveSettings();
     shown?.page.view.setVisible(true);
     if (left !== null) {
@@ -1331,6 +1330,7 @@ export async function startApp(options: AppOptions): Promise<RunningApp> {
 
   if (options.file !== null) void openPath(options.file);
   await Promise.all([places.start(), window.loadURL(RENDERER_URL)]);
+  if (!window.isDestroyed()) nextPage.homeShows(tabs.active === null);
   return {
     window,
     tabs,

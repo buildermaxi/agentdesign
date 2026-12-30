@@ -5,13 +5,68 @@
 /** Frame times during a scripted camera move, in milliseconds between two frames. */
 export type FrameStats = { frames: number; medianMs: number; p95Ms: number; worstMs: number };
 
+/**
+ * When each part of an opening was over, from asking to open the file: the page said that it has it; its
+ * first useful frame was painted (an artboard, where it stays); the run began to watch the canvas, once
+ * the page answered it; the canvas was quiet two frames in a row; fonts and images were there; two more
+ * frames went.
+ */
+export type OpeningMarks = {
+  loaded: number;
+  firstFrame: number;
+  watched: number;
+  settled: number;
+  resources: number;
+  painted: number;
+};
+
+/** Where `paintedMs` goes: one after the other, these add up to it. Only the first two are the app's own. */
+export type OpeningPhases = {
+  loadMs: number;
+  firstFrameMs: number;
+  watchMs: number;
+  settleMs: number;
+  resourcesMs: number;
+  finalWaitMs: number;
+};
+
+/** From asking to open the file to the window's acknowledgement, then to its first full paint. */
+export type Opening = { loadedMs: number; paintedMs: number; phases: OpeningPhases };
+
+const tenth = (value: number) => Math.round(value * 10) / 10;
+
+/**
+ * An opening from its marks. The first useful frame may come before the main process hears of the load, or
+ * after the canvas is watched: a phase starts where the latest one before it ended, and none is negative.
+ */
+export function openingOf(marks: OpeningMarks): Opening {
+  let from = 0;
+  const until = (mark: number): number => {
+    const end = Math.max(from, tenth(mark));
+    const took = tenth(end - from);
+    from = end;
+    return took;
+  };
+  return {
+    loadedMs: tenth(marks.loaded),
+    paintedMs: tenth(marks.painted),
+    phases: {
+      loadMs: until(marks.loaded),
+      firstFrameMs: until(marks.firstFrame),
+      watchMs: until(marks.watched),
+      settleMs: until(marks.settled),
+      resourcesMs: until(marks.resources),
+      finalWaitMs: until(marks.painted),
+    },
+  };
+}
+
 /** Everything measured on one test file, in a fresh app. Times in milliseconds. */
 export type FileMeasurements = {
   file: string;
   nodes: number;
   fileBytes: number;
-  /** From asking to open the file to the window's acknowledgement, then to its first full paint. */
-  open: { loadedMs: number; paintedMs: number };
+  open: Opening;
   /** After opening: the renderer's working set and JS heap, the main process's and the server's. */
   memory: {
     rendererMB: number;
@@ -47,6 +102,8 @@ export type PerfRun = {
   commit: string;
   machine: { platform: string; arch: string; cpu: string; cpus: number; memoryGB: number };
   files: FileMeasurements[];
+  /** With `--opens`, each opening in turn, and nothing in `files`. */
+  opens?: { file: string; open: Opening }[];
   /** Files whose run failed, with why. */
   failures: { file: string; message: string }[];
 };
@@ -54,7 +111,7 @@ export type PerfRun = {
 /** Per file, per measurement (as `flatten` names it): the highest value that passes. */
 export type Budgets = Record<string, Record<string, number>>;
 
-/** Not costs: sizes of the input, and counts. They have no budget. */
+/** Not costs: sizes of the input, counts, and the parts of a cost. They have no budget. */
 const NOT_COSTS = new Set([
   "nodes",
   "fileBytes",
@@ -63,14 +120,16 @@ const NOT_COSTS = new Set([
   "cross.frames",
   "drag.frames",
   "layoutChecked",
+  "open.phases",
 ]);
 
 /** The measurements of a file that have a budget, by dotted name (`open.paintedMs`). */
 export function flatten(measurements: FileMeasurements): Record<string, number> {
   const out: Record<string, number> = {};
   const walk = (value: unknown, path: string) => {
+    if (NOT_COSTS.has(path)) return;
     if (typeof value === "number") {
-      if (!NOT_COSTS.has(path)) out[path] = value;
+      out[path] = value;
       return;
     }
     if (typeof value !== "object" || value === null) return;
@@ -185,4 +244,61 @@ export function table(files: readonly FileMeasurements[], budgets: Budgets): str
     lines.push(`| ${name} | ${cells.join(" | ")} |`);
   }
   return lines.join("\n");
+}
+
+export type Spread = { median: number; min: number; max: number };
+/** The openings of one file: each phase, and each cost by its dotted name. */
+export type Openings = { file: string; runs: number; values: Record<string, Spread> };
+
+function spreadOf(values: readonly number[]): Spread {
+  const sorted = values.toSorted((a, b) => a - b);
+  const [low, high] = [sorted[(sorted.length - 1) >> 1]!, sorted[sorted.length >> 1]!];
+  return { median: tenth((low + high) / 2), min: sorted[0]!, max: sorted.at(-1)! };
+}
+
+/** The median and the spread of the openings of each file, in the order the files came. */
+export function medianOpenings(opens: readonly { file: string; open: Opening }[]): Openings[] {
+  return [...Map.groupBy(opens, ({ file }) => file)].map(([file, own]) => {
+    const rows = own.map(({ open: { phases, loadedMs, paintedMs } }) => ({
+      ...phases,
+      "open.loadedMs": loadedMs,
+      "open.paintedMs": paintedMs,
+    }));
+    const names = Object.keys(rows[0]!) as (keyof (typeof rows)[number])[];
+    const values = names.map((name) => [name, spreadOf(rows.map((row) => row[name]))] as const);
+    return { file, runs: own.length, values: Object.fromEntries(values) };
+  });
+}
+
+/** The rows of `openingTable`: what happens, in its order, then the two costs that have a budget. */
+const OPENING_ROWS: readonly (readonly [name: string, label: string])[] = [
+  ["loadMs", "file load"],
+  ["firstFrameMs", "first useful frame"],
+  ["watchMs", "until the run watches"],
+  ["settleMs", "scene settling"],
+  ["resourcesMs", "fonts and images"],
+  ["finalWaitMs", "final wait"],
+  ["open.loadedMs", "open.loadedMs"],
+  ["open.paintedMs", "open.paintedMs, all of it"],
+];
+
+/**
+ * Where the time of an opening goes, as `table`: a row per phase, a column per file. Of several openings,
+ * the median, then the fastest and the slowest: medians of phases only nearly add up to that of the whole.
+ */
+export function openingTable(openings: readonly Openings[], budgets: Budgets): string {
+  const cell = ({ file, runs, values }: Openings, name: string) => {
+    const { median, min, max } = values[name]!;
+    const budget = budgets[file]?.[name];
+    const spread = runs > 1 ? ` (${min}–${max})` : "";
+    const over = budget !== undefined && median > budget;
+    return over ? `✗ ${median}${spread} (> ${budget})` : `${median}${spread}`;
+  };
+  return [
+    `| opening | ${openings.map(({ file }) => file).join(" | ")} |`,
+    `|---|${openings.map(() => "---:").join("|")}|`,
+    ...OPENING_ROWS.map(
+      ([name, label]) => `| ${label} | ${openings.map((one) => cell(one, name)).join(" | ")} |`,
+    ),
+  ].join("\n");
 }
