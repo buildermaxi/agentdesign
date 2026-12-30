@@ -48,6 +48,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run lint:unused`, part of `lint`: Knip refuses a file, an export or a dependency nothing uses. Delete it; a new
   entry point (a script, a smoke test) goes in `knip.jsonc`.
 - `bun run lint:focused`, part of `lint`: refuses a test registered with `.only`, by its file and line.
+- `bun run lint:clock`, part of `lint`: refuses a test that compares a time of the wall clock with a limit. What only waits passes.
 - `bun run smoke`: builds the app and runs the smoke test in real Electron (under `xvfb-run` on Linux with no
   display). When `packages/desktop` or `packages/ui` change, it is a gate too, and CI runs it. Never with
   `--no-sandbox`: if the OS blocks Chromium's sandbox, change the OS setting (see `.github/workflows/ci.yml`).
@@ -169,7 +170,8 @@ in the PR who can start it, who sees it, and how each recovers.
 - `check` often runs beside other checks, which slows tests 3 to 10 times, so `bun run test` gives each test 60 s.
   A test over 5 s alone sets `}, 60_000)` for plain `bun test` (less only to catch a hang). A speed test
   compares two input sizes (`growthRatio`) unless its limit is 50 times its time alone, and a time budget
-  counts CPU time (`cpuMs`), never the wall clock.
+  counts CPU time (`cpuMs`), never the wall clock. `lint:clock` counts the 50 times from a comment right above
+  the limit: `// clock: 12 ms alone, <why>`.
 - When addressing review comments, verify each finding in code first: fix real issues, reject false positives with
   evidence, then re-run `check`.
 
