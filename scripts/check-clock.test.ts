@@ -93,6 +93,26 @@ describe("a limit in wall-clock time is refused", () => {
       "const run = () => ({ ms: Date.now() - start }); const { ms } = run(); expect(ms).toBeLessThan(9);",
     ],
     [
+      "a method",
+      "const watch = { ms: () => Date.now() - start }; expect(watch.ms()).toBeLessThan(9);",
+    ],
+    [
+      "a method of a class",
+      "class Watch { at = Date.now(); ms() { return Date.now() - this.at; } } expect(new Watch().ms()).toBeLessThan(9);",
+    ],
+    [
+      "once a promise ended",
+      "const ms = await work().then(() => Date.now() - start); expect(ms).toBeLessThan(9);",
+    ],
+    [
+      "all of a loop over some work",
+      "for (const one of all) { one(); if (performance.now() - start > 9) throw new Error('slow'); }",
+    ],
+    [
+      "all of a counted loop",
+      "for (let i = 0; i < 9; i++) { work(i); if (performance.now() - start > 9) throw new Error('slow'); }",
+    ],
+    [
       "a date",
       "const at = new Date(); work(); expect(new Date().getTime() - at.getTime()).toBeLessThan(9);",
     ],
@@ -104,11 +124,39 @@ describe("a limit in wall-clock time is refused", () => {
     expect(await lines(`${START}\n${code}`)).toEqual([2]);
   });
 
-  test("measured by a helper of another file", async () => {
-    const helper =
-      "export function timed(run) { const at = Date.now(); run(); return Date.now() - at; }";
-    const code = 'import { timed as ms } from "./helpers.ts";\nexpect(ms(work)).toBeLessThan(9);';
-    expect(await lines(code, { "helpers.ts": helper })).toEqual([2]);
+  test.each([
+    ["itself", 'import { timed as ms } from "./helpers.ts";\nexpect(ms(work)).toBeLessThan(9);'],
+    [
+      "a namespace",
+      'import * as kit from "./helpers.ts";\nexpect(kit.timed(work)).toBeLessThan(9);',
+    ],
+    ["a property", 'import { run } from "./helpers.ts";\nexpect(run(work).ms).toBeLessThan(9);'],
+    [
+      "a property of what it gave",
+      'import { run } from "./helpers.ts";\nconst one = await run(work); expect(one.ms).toBeLessThan(9);',
+    ],
+    [
+      "a property taken out",
+      'import { run } from "./helpers.ts";\nconst { ms: took } = run(work); expect(took).toBeLessThan(9);',
+    ],
+    ["the default", 'import spent from "./helpers.ts";\nexpect(spent(work)).toBeLessThan(9);'],
+    ["one given on", 'import { given } from "./index.ts";\nexpect(given(work)).toBeLessThan(9);'],
+    [
+      "a property of a class",
+      'import { Watch } from "./helpers.ts";\nconst one = new Watch(); expect(one.spent).toBeLessThan(9);',
+    ],
+  ])("measured by a helper of another file: %s", async (_name, code) => {
+    const helper = `export function timed(run) { const at = Date.now(); run(); return Date.now() - at; }
+export const run = (work) => { const at = Date.now(); work(); return { ms: Date.now() - at }; };
+export class Watch { at = Date.now(); get spent() { return Date.now() - this.at; } }
+export default timed;`;
+    const index = 'export { timed as given } from "./helpers.ts";';
+    expect(await lines(code, { "helpers.ts": helper, "index.ts": index })).toEqual([2]);
+  });
+
+  test("in any file that has tests, whatever its name", async () => {
+    const code = `import { expect } from "bun:test";\n${START}\nexpect(performance.now() - start).toBeLessThan(9);`;
+    expect((await checkClock({ "evals/smoke.ts": code })).map(({ line }) => line)).toEqual([3]);
   });
 
   test("with what to do instead", async () => {
@@ -136,6 +184,26 @@ describe("nothing is said of", () => {
       "const end = Date.now() + 9; while (!done()) { if (Date.now() > end) throw new Error('late'); await sleep(1); }",
     ],
     ["a loop for a time", "while (performance.now() - start < 9) work();"],
+    [
+      "a loop for a time that it sets",
+      "for (const at = Date.now(); Date.now() - at < 9; ) await sleep(1);",
+    ],
+    [
+      "a wait of so many looks",
+      "for (let i = 0; i < 9; i++) { if (done()) break; if (Date.now() - start > 9) throw new Error('late'); await sleep(1); }",
+    ],
+    [
+      "a look at an interval",
+      "await new Promise((resolve) => { const timer = setInterval(() => { if (Date.now() - start > 9) resolve(clearInterval(timer)); }, 1); });",
+    ],
+    [
+      "a wait whose end is a property",
+      "const one = { end: Date.now() + 9 }; while (!done()) if (Date.now() > one.end) throw new Error('late');",
+    ],
+    [
+      "a wait whose end is a property taken out",
+      "const { end } = { end: Date.now() + 9 }; while (!done()) if (Date.now() > end) throw new Error('late');",
+    ],
     [
       "a wait that asks itself again",
       "const look = () => { if (done() || Date.now() - start > 9) resolve(); else setTimeout(look, 1); }; look();",
@@ -182,10 +250,32 @@ describe("a limit with its reason right above it", () => {
     expect(await messages(above, limit)).toEqual([expect.stringContaining(said)]);
   });
 
-  test("is counted in milliseconds alone", async () => {
-    const code =
-      "const at = Bun.nanoseconds(); work();\n// clock: 10 ms alone, the disk is read.\nexpect(Bun.nanoseconds() - at).toBeLessThan(500);";
-    expect(await checkClock({ "a.test.ts": code })).toEqual([
+  test.each([
+    ["nanoseconds", "expect(Bun.nanoseconds() - at).toBeLessThan(500);"],
+    ["microseconds", "expect((Date.now() - start) * 1000).toBeLessThan(20_000);"],
+    ["seconds", "expect((Date.now() - start) / 1000).toBeLessThan(10);"],
+    [
+      "a unit changed later",
+      "let ms = Date.now() - start; ms *= 1000; X expect(ms).toBeLessThan(20_000);",
+    ],
+    ["a root of it", "expect(Math.sqrt(Date.now() - start)).toBeLessThan(500);"],
+    ["part of it", "expect(Date.now() - start + 490).toBeLessThan(500);"],
+    [
+      "a property",
+      "const run = { us: (Date.now() - start) * 1000 }; X expect(run.us).toBeLessThan(20_000);",
+    ],
+    [
+      "a limit changed later",
+      "let most = 1000; most = 15; X expect(Date.now() - start).toBeLessThan(most);",
+    ],
+  ])("cannot be counted in anything but milliseconds and constants: %s", async (_name, code) => {
+    // The reason is right above the comparison, at the `X`.
+    const reason = "\n// clock: 10 ms alone, the disk is read.\n";
+    const [before, after] = code.includes("X ") ? code.split("X ") : ["", code];
+    const problems = await checkClock({
+      "a.test.ts": `const at = Bun.nanoseconds(); ${START} ${before}${reason}${after}`,
+    });
+    expect(problems).toEqual([
       { file: "a.test.ts", line: 3, message: expect.stringContaining("cannot be counted") },
     ]);
   });
