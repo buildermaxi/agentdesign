@@ -3,7 +3,11 @@
 // The real ones are in `packages/desktop/smoke`.
 
 import {
+  type AgentRequest,
+  type AgentsReport,
+  type CommandName,
   createDocument,
+  hostListPath,
   type MainMessage,
   type NodeId,
   parseRendererMessage,
@@ -35,6 +39,15 @@ async function opened({ open = true, state = true } = {}) {
   });
   if (state) host.tells({ path: PATH });
   const link = createLink({ delayMs: DELAY_MS, timers: clock.timers, host });
+  /** What the server tells of the agents' work; none: it has no such list. */
+  const work: { requests: AgentRequest[] | null } = { requests: null };
+  const get: typeof link.transport.get = async (path) => {
+    if (path !== hostListPath("work")) return link.transport.get(path);
+    if (work.requests === null) return { status: 404, body: "" };
+    const told = { document: "document", generation: 1, revision: host.revision };
+    const rest = { requests: work.requests, checks: [], failures: [], reads: [] };
+    return { status: 200, body: JSON.stringify([{ ...told, ...rest }]) };
+  };
   const sent: RendererMessage[] = [];
   let hear: ((message: unknown) => void) | null = null;
   const deliver = (message: MainMessage) => hear?.(message);
@@ -62,7 +75,7 @@ async function opened({ open = true, state = true } = {}) {
         },
       },
       container,
-      get: link.transport.get,
+      get,
       timers: clock.timers,
       now: () => 0,
       newSuffix: () => "view01",
@@ -97,6 +110,36 @@ async function opened({ open = true, state = true } = {}) {
     following,
     renderer,
     artboard,
+    pageId: pageId as string,
+    /** An agent's change, told as one of its requests: on `board`, or on none. */
+    agentDoes(name: CommandName, input: unknown, board?: string | null) {
+      const { result } = host.write({ kind: "agent", id: "claude" }, name, input);
+      if (result?.ok !== true) throw new Error("The agent's change was refused.");
+      if (board === undefined) return result.output as Record<string, string>;
+      const { revision } = host;
+      const request: AgentRequest = {
+        agent: "claude",
+        board,
+        key: { kind: "change", revision },
+        time: new Date(0).toISOString(),
+        revision,
+        changes: 1,
+        undone: 0,
+        nodeIds: board === null ? [] : [board],
+        saved: "saved",
+        calls: [],
+      };
+      work.requests = [request, ...(work.requests ?? [])];
+      return result.output as Record<string, string>;
+    },
+    button: (words: string, within = ".od-away") =>
+      [...container.querySelectorAll<HTMLButtonElement>(`${within} button`)].find(
+        (one) => (one.getAttribute("aria-label") ?? one.textContent) === words,
+      ),
+    async press(words: string, within?: string) {
+      this.button(words, within)!.click();
+      await settle();
+    },
     status: () => shownIn(".od-status"),
     notice: () => shownIn(".od-notice"),
     of: <T extends RendererMessage["type"]>(type: T) =>
@@ -401,4 +444,137 @@ test("the page looks at its document while its window is in front of it", async 
   expect(focused()).toMatchObject({ type: "focus", focused: false });
   p.window.dispatchEvent(new p.window.Event("focus"));
   expect(focused()).toMatchObject({ type: "focus", focused: true });
+});
+
+/** The link is cut, the agent changes two boards of another page and resolves a comment, and it is back. */
+async function backFromAway() {
+  const p = await opened();
+  p.agentDoes("createArtboard", {
+    pageId: p.pageId,
+    name: "Pay",
+    width: 100,
+    height: 100,
+  });
+  const { commentId } = p.agentDoes("addComment", { nodeId: p.artboard, text: "Wider?" });
+  await p.pass();
+  const notes = typeIn(p, "Project notes", "Half a sen");
+  notes.focus();
+  p.link.drop();
+  await p.pass(QUIET_LINK_MS + 10 * DELAY_MS);
+  const { pageId: far } = p.agentDoes("createPage", { name: "Far" }, null);
+  const { nodeId: done } = p.agentDoes(
+    "createArtboard",
+    { pageId: far, name: "Done", width: 100, height: 100 },
+    undefined,
+  );
+  p.agentDoes("setNodeProps", { nodeIds: [done], name: "Done 2" }, done);
+  p.agentDoes("setNodeProps", { nodeIds: [p.artboard], name: "Cart" }, p.artboard);
+  p.agentDoes("resolveComment", { commentId });
+  const view = () =>
+    JSON.stringify([p.renderer.viewState()?.page, p.renderer.viewState()?.selection]);
+  return {
+    ...p,
+    notes,
+    view,
+    done: done!,
+    far: far!,
+    /** The link is back, without the wait for the next try. */
+    async returns() {
+      p.link.restore();
+      p.deliver({ type: "document", path: PATH });
+      await p.pass(200);
+    },
+  };
+}
+const card = (p: { container: HTMLElement }) =>
+  p.container.querySelector(".od-away-card")?.textContent ?? null;
+const said = (p: { container: HTMLElement }) =>
+  p.container.querySelector('.od-canvas-message-area > [role="status"]')?.textContent;
+
+describe("what agents did while the person was away", () => {
+  const HTTP = { state: "on", url: "http://127.0.0.1:7431/mcp" } as const;
+  const report: AgentsReport = {
+    server: HTTP,
+    bridge: "/b.mjs",
+    client: "codex",
+    agents: [],
+    calls: [],
+    work: [],
+    setup: null,
+  };
+
+  test("is said once the design is as on the server, and moves nothing until it is asked for", async () => {
+    const p = await backFromAway();
+    const before = p.view();
+    expect(card(p)).toBeNull();
+    await p.returns();
+    const text = "claude changed 2 boards and the pages, tokens or notes and resolved 1 comment.";
+    expect(card(p)).toContain(text);
+    expect(said(p)).toBe(text);
+    expect(p.view()).toBe(before);
+    expect(p.notes.isConnected).toBe(true);
+    expect(p.container.ownerDocument.activeElement).toBe(p.notes);
+    expect(p.notes.value).toBe("Half a sen");
+    expect(p.of("run-action")).toEqual([]);
+    // Dismissed, the text goes on being typed, and the summary does not come back.
+    await p.press("Dismiss");
+    expect(card(p)).toBeNull();
+    expect(p.container.ownerDocument.activeElement).toBe(p.notes);
+    p.link.drop();
+    await p.pass(QUIET_LINK_MS);
+    await p.returns();
+    expect(card(p)).toBeNull();
+  }, 60_000);
+
+  test("is gone through in the Agents panel, one thing after the other, and back", async () => {
+    const p = await backFromAway();
+    await p.returns();
+    p.renderer.settle();
+    p.window.dispatchEvent(
+      new p.window.KeyboardEvent("keydown", { key: "a", ctrlKey: true, bubbles: true }),
+    );
+    p.container.querySelector<HTMLElement>(".od-canvas")?.focus();
+    const before = p.view();
+    await p.press("Review changes");
+    expect(p.of("run-action")).toEqual([{ type: "run-action", action: "agents" }]);
+    expect(card(p)).toBeNull();
+    p.deliver({ type: "agents", report, focus: true });
+    await settle();
+    const section = () => p.container.querySelector(".od-away-section")?.textContent;
+    expect(section()).toContain("1 of 4");
+    expect(section()).toContain("Cart");
+    expect(said(p)).toBe("1 of 4. Cart. Changed by claude");
+    expect(p.container.ownerDocument.activeElement).toBe(p.button("Next")!);
+    expect(p.renderer.viewState()).toMatchObject({ page: p.pageId, selection: [p.artboard] });
+    await p.press("Next");
+    expect(p.renderer.viewState()).toMatchObject({ page: p.far, selection: [p.done] });
+    // They look around it, and the way back is still the view they had before the first.
+    p.window.dispatchEvent(new p.window.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(p.renderer.viewState()?.selection).toEqual([]);
+    await p.press("Next");
+    expect(section()).toContain("Pages, tokens and notes");
+    expect(section()).toContain("Not on the canvas");
+    await p.press("Next");
+    expect(section()).toContain("“Wider?”");
+    expect(section()).toContain("Resolved by claude");
+    await p.press("Previous");
+    await p.press("Previous");
+    expect(section()).toContain("2 of 4");
+    await p.press("Back to my view");
+    expect(p.view()).toBe(before);
+    expect(section()).toContain("claude changed 2 boards");
+    expect(said(p)).toBe("");
+    await p.press("Dismiss");
+    expect(section()).toBeUndefined();
+  }, 60_000);
+
+  test("leaves what the server did not take", async () => {
+    const p = await backFromAway();
+    p.rename("Mine");
+    await p.returns();
+    expect(p.following().shared.client.drafts).toHaveLength(1);
+    await p.press("Dismiss");
+    expect(p.following().shared.client.drafts).toHaveLength(1);
+    expect(p.container.querySelector(".od-sharing")?.textContent).toContain("was not made");
+  }, 60_000);
 });

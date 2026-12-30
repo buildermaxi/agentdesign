@@ -8,6 +8,7 @@ import {
   type Timers,
 } from "@opendesign/core";
 import type { HumanSession, Renderer } from "./app.ts";
+import { type Away, createAway, type WorkAnswer } from "./away-work.ts";
 import type { CommentWork } from "./comments.ts";
 import type { ViewState } from "./editor.ts";
 import type { FieldDraft, Sharing, SharingActions } from "./sharing.tsx";
@@ -30,6 +31,10 @@ export type Following = {
   readonly unsent: boolean;
   /** Who edits it, and what of the person's it did not take. */
   readonly sharing: Sharing;
+  /** What agents did in it since the person last saw it. */
+  readonly away: Away;
+  /** The page is in front with it, or no longer: what the person sees of it, and may have missed. */
+  looked(front: boolean): void;
   readonly actions: Pick<SharingActions, "edit" | "again" | "discard" | "discardField">;
   /** Its text came: `show` it. */
   readonly ready: boolean;
@@ -55,6 +60,8 @@ export type FollowingOptions = {
   shown(): boolean;
   /** Its text came, or the person may change it, or no longer: `show` it, if the page is about it. */
   onShow(): void;
+  /** Reads what agents did in the documents of its server (`readWork`). */
+  readWork(): Promise<WorkAnswer>;
   /** What the page says of it changed: the link, who edits it, a draft. */
   onTold(): void;
   /** Its link is back: what failed while it was down may load now. */
@@ -84,6 +91,14 @@ export function followDocument(options: FollowingOptions): Following {
   let late = false;
   let lateTimer: unknown = null;
   let downSince: number | null = null;
+
+  let front = false;
+  const away = createAway({
+    client: () => shared.client,
+    inFront: () => front,
+    read: options.readWork,
+    timers,
+  });
 
   /** Says that the link is down, unless it is back at once. */
   function waitForLink(): void {
@@ -129,9 +144,18 @@ export function followDocument(options: FollowingOptions): Following {
           known = true;
         }
         roleChanged();
+        away.look();
         if (state !== "live") options.onAnswered?.();
       },
-      onReset: () => options.onShow(),
+      onChange(change) {
+        if (!current()) return;
+        away.changed(change);
+        away.look();
+      },
+      onReset() {
+        if (current()) away.reset();
+        options.onShow();
+      },
       onShown(patches) {
         if (!shown()) return;
         renderer().followed(patches);
@@ -223,12 +247,17 @@ export function followDocument(options: FollowingOptions): Following {
         onTold();
       },
     },
+    away,
+    looked(isInFront) {
+      front = isInFront;
+      away.look();
+    },
     get ready() {
       return shared.document !== null && shared.client.scope !== null;
     },
     show() {
       writable = shared.editable;
-      renderer().follow({ generation: id, session: sessionOf(shared), view });
+      renderer().follow({ generation: id, session: sessionOf(shared), view, away });
       shared.client.select(renderer().viewState()?.selection ?? []);
     },
     leave() {

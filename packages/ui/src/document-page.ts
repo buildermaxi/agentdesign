@@ -13,6 +13,7 @@ import {
 import { signal } from "@preact/signals";
 import { h, render } from "preact";
 import { type Renderer, type RendererOptions, startRenderer } from "./app.ts";
+import { readWork } from "./away-work.ts";
 import {
   copyText,
   type Following,
@@ -110,7 +111,7 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
         renderer.release();
         return;
       case "background":
-        following?.shared.client.focus(false);
+        lookAt(false);
         tell(message);
         return;
       case "notice":
@@ -133,6 +134,7 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
       newSuffix,
       renderer: () => renderer,
       shown: () => shown,
+      readWork: () => readWork(transport.get),
       onShow() {
         if (following?.ready !== true) return;
         if (shown) following.leave();
@@ -150,7 +152,10 @@ export function startDocumentPage(options: DocumentPageOptions): DocumentPage {
     changed();
   }
 
-  const lookAt = (front: boolean) => following?.shared.client.focus(front);
+  function lookAt(front: boolean): void {
+    following?.shared.client.focus(front);
+    following?.looked(front);
+  }
   view.addEventListener("focus", () => lookAt(true));
   dom.addEventListener("visibilitychange", () => lookAt(dom.visibilityState !== "hidden"));
 

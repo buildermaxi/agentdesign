@@ -16,10 +16,22 @@ import {
   WORKING_MARK_TTL_MS,
 } from "@opendesign/core";
 import type { HumanSession, Renderer } from "../src/app.ts";
+import { createAway } from "../src/away-work.ts";
 import { HUMAN } from "./helpers.ts";
 
 /** The ID of the document shown, as its server would have it. */
 export const LOCAL_DOCUMENT = "local";
+
+/** The person never leaves the design: `away-work.test.ts` has what they missed. */
+const nobodyAway = () =>
+  createAway({
+    client: () => {
+      throw new Error("Nobody left.");
+    },
+    inFront: () => false,
+    read: async () => null,
+    timers: { setTimeout: () => 0, clearTimeout: () => {} },
+  });
 
 /** What is asked of the document: the person's Undo goes through the page, the rest beside it. */
 export type Asked =
@@ -212,7 +224,7 @@ export function localHost(
         onChange: () => renderer().stateChanged(),
       });
       queue.length = 0;
-      renderer().follow({ generation: ++generation, session: handOf(session) });
+      renderer().follow({ generation: ++generation, session: handOf(session), away: nobodyAway() });
     },
     /** Asks, and gives what names the answer: an agent's change waits for the gesture going on. */
     request(asked: Asked): number {

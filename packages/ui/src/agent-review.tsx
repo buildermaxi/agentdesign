@@ -21,6 +21,7 @@ import {
 } from "lucide-preact";
 import { useLayoutEffect, useRef, useState } from "preact/hooks";
 import { toolWords } from "./agent-words.ts";
+import type { Away, AwayStep } from "./away-work.ts";
 import { Button } from "./controls.tsx";
 import { Icon } from "./icon.tsx";
 import { timeAgo } from "./time-ago.ts";
@@ -53,6 +54,10 @@ export type ReviewedDesign = {
   /** Shows and selects `nodeIds`, keeping what the person looked at for `back`. */
   show(key: string, nodeIds: readonly NodeId[]): void;
   back(): void;
+  /** What agents did since the person last saw it, and the one of its steps they are at. */
+  away: Away;
+  /** Goes to `step`, saying `words` aloud: the view to go back to is the one before the first. */
+  showStep(step: AwayStep, words: string): void;
 };
 
 /** What one agent did on one board; `null`: on none. */
@@ -92,6 +97,8 @@ export function AgentReview({ design, work, calls, now, call }: AgentReviewProps
   const said = useAnnouncement(doc, which, own, calls, work !== null);
   const groups = own === undefined ? [] : groupsOf(own, calls);
   const shown = design.shown.value;
+  /** The person goes through all that was done since they last looked. */
+  const going = (design.away.reviewing.value?.step ?? null) !== null;
   const section = useRef<HTMLElement>(null);
   const back = useRef<HTMLButtonElement>(null);
   const active = section.current?.ownerDocument.activeElement as HTMLElement | null | undefined;
@@ -103,15 +110,17 @@ export function AgentReview({ design, work, calls, now, call }: AgentReviewProps
     (focused.isConnected ? focused : back.current)?.focus({ preventScroll: true });
   });
   // Not told yet, or by a server that does not know: the calls alone show.
-  if (work === null && shown === null) return null;
-  const listed = groups.some((group) => group.requests.some((one) => keyOf(one) === shown));
+  if (work === null && (shown === null || going)) return null;
+  const listed =
+    // The summary above has the way back from its own steps.
+    going || groups.some((group) => group.requests.some((one) => keyOf(one) === shown));
   return (
     <section ref={section} class="od-review" aria-label="Changes in this design">
       <h3>Changes in this design</h3>
       {/* The request whose change shows is no longer listed: the way back stays. */}
       {shown === null || listed ? null : (
         <Button ref={back} icon={Undo2} onClick={design.back}>
-          Back to your view
+          Back to my view
         </Button>
       )}
       {groups.length === 0 ? (
@@ -230,10 +239,10 @@ function RequestRow(
         {there.length === 0 && !isShown ? null : (
           <Button
             icon={isShown ? Undo2 : Eye}
-            aria-label={isShown ? "Back to your view" : `Show change: ${title}, ${name}`}
+            aria-label={isShown ? "Back to my view" : `Show change: ${title}, ${name}`}
             onClick={() => (isShown ? design.back() : design.show(key, there))}
           >
-            {isShown ? "Back to your view" : "Show change"}
+            {isShown ? "Back to my view" : "Show change"}
           </Button>
         )}
         {made.length === 0 ? null : (

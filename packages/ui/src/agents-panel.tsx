@@ -20,6 +20,7 @@ import { AgentAvatar, AgentMark } from "./agent-mark.tsx";
 import { AgentReview, type ReviewedDesign } from "./agent-review.tsx";
 import { CLIENTS, type CopiedText, SetupCard, type SetupActions } from "./agent-setup.tsx";
 import { toolWords } from "./agent-words.ts";
+import { AwaySection } from "./away-card.tsx";
 import { Button } from "./controls.tsx";
 import { Dialog } from "./dialog.tsx";
 import { Dropdown } from "./dropdown.tsx";
@@ -129,6 +130,7 @@ export function AgentsPanel(props: AgentsPanelProps) {
         <Button quiet icon={X} aria-label="Close Agents" title="Close" onClick={props.close} />
       </div>
       <div class="od-agents-content">
+        {design === null ? null : <AwaySection design={design} />}
         {setup === null ? null : (
           <SetupCard setup={setup} copied={props.copied.value} actions={props.setup} />
         )}
@@ -399,7 +401,8 @@ export function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} s`;
 }
 
-/** Gives the panel in `area` the keys, for the human who opened it. */
+/** Gives the panel in `area` the keys, for the human who opened it: maybe to go through what was done. */
 export function focusAgents(area: HTMLElement): void {
-  area.querySelector<HTMLElement>(".od-agents")?.focus();
+  const steps = area.querySelector<HTMLElement>(".od-away-section [data-goes-on]");
+  (steps ?? area.querySelector<HTMLElement>(".od-agents"))?.focus();
 }

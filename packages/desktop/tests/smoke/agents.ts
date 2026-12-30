@@ -340,7 +340,7 @@ export async function agentsChecks(running: RunningApp, folder: string): Promise
           .find((group) => group.getAttribute("aria-label") === "smoke-http, Reviewed")
           .querySelector(".od-review-actions button").focus()`);
         for (const [asked, shown, next] of [
-          ["the change", true, "Back to your view"],
+          ["the change", true, "Back to my view"],
           ["the view before", false, "Show change"],
         ] as const) {
           // oxlint-disable-next-line no-await-in-loop -- one after the other

@@ -81,6 +81,7 @@ import type { ToolbarHost } from "./toolbar.tsx";
 import { AgentsItem, AgentsPanel, ConnectDialog, focusAgents } from "./agents-panel.tsx";
 import type { CopiedText, SetupActions } from "./agent-setup.tsx";
 import type { ReviewedDesign } from "./agent-review.tsx";
+import { type Away, stepNodes } from "./away-work.ts";
 import { createDialogs } from "./dialog.tsx";
 import { folderLabel, hostOf, thisMachine } from "./place-names.ts";
 import { type LibraryCleanupActions, LibraryView, type LibraryStep } from "./library.tsx";
@@ -199,6 +200,8 @@ export type Followed = {
   /** Its document is changed in place before each `followed`. */
   session: HumanSession;
   view?: ViewState | undefined;
+  /** What agents did in it since the person last saw it, for as long as it is followed. */
+  away: Away;
 };
 
 /** A document as the person's hand changes it, and what its host tells of it. */
@@ -270,6 +273,7 @@ type Open = {
   working: Signal<ReadonlyMap<NodeId, readonly string[]>>;
   /** The part of a text selected in the text editor. */
   selectedText: Signal<SelectedText | null>;
+  away: Away;
 };
 
 const HUMAN: Author = { kind: "human" };
@@ -429,6 +433,17 @@ export function startRenderer(options: RendererOptions): Renderer {
     arrangeable: () => open?.editor.arrangeable("align-left") ?? "few",
     run: (id) => actions.run(id),
     dismiss: () => (canvasMessage.value = null),
+    // Read once a document shows.
+    get design() {
+      return reviewed;
+    },
+    openAgents: native
+      ? () => {
+          if (agentsArea.hidden) toggleAgents();
+          // Once it has what it was opened for.
+          else timers.setTimeout(() => focusAgents(agentsArea), 0);
+        }
+      : null,
   };
   render(
     h(Shell, {
@@ -940,33 +955,51 @@ export function startRenderer(options: RendererOptions): Renderer {
     );
   }
 
-  /** Where the person was before they looked at an agent's change, and which one shows. */
-  const reviewing = signal<{ key: string; of: number; was: ViewState } | null>(null);
-  const reviewKey = computed(() => reviewing.value?.key ?? null);
-  /** The design the panel tells the agents' work of: none under Home. */
+  /** The design the agents' work is told of, with where the person was before they looked at it: none under Home. */
   const reviewed = computed<ReviewedDesign | null>(() => {
     const shown = panels.value;
     const target = open;
     if (shown === null || target === null) return null;
+    const { away } = target;
+    const { reviewing } = away;
+    /** Shows `nodeIds`. `step`: the person goes through all that was done, and this is one of them. */
+    function lookAt(key: string, nodeIds: readonly NodeId[], step: string | null): void {
+      // What they were typing or dragging is done: the canvas goes elsewhere.
+      settleHuman(target!);
+      const { editor } = target!;
+      const before = reviewing.peek();
+      // From one change to the next, their own view is the one before the first; unless they went
+      // elsewhere by themselves meanwhile. Going through all of them, they may look around each.
+      const going = before !== null && before.step !== null;
+      const was = going || editor.stillRevealed() ? before?.was : undefined;
+      const from = was ?? editor.viewState();
+      const shows = nodeIds.length > 0 && editor.reveal(nodeIds);
+      if (nodeIds.length > 0 && !shows) {
+        showStatus("What changed is hidden or locked: it cannot be shown.");
+      }
+      if (shows || step !== null) {
+        reviewing.value = { key, was: from, step: step ?? (going ? before!.step : null) };
+      }
+    }
     return {
       doc: shown.doc,
       opening: () => target.session.opening(),
       changedSince: target.boards.changedSince,
-      shown: reviewKey,
+      shown: computed(() => reviewing.value?.key ?? null),
+      away,
       show(key, nodeIds) {
+        if (open === target) lookAt(key, nodeIds, null);
+      },
+      showStep(step, words) {
         if (open !== target) return;
-        // What they were typing or dragging is done: the canvas goes elsewhere.
-        settleHuman(target);
-        // From one change to the next, their own view is the one before the first; unless they went
-        // elsewhere by themselves meanwhile.
-        const before = target.editor.stillRevealed() ? reviewing.peek() : null;
-        const was = before?.was ?? target.editor.viewState();
-        if (target.editor.reveal(nodeIds)) reviewing.value = { key, of: target.generation, was };
-        else showStatus("What changed is hidden or locked: it cannot be shown.");
+        lookAt(step.key, stepNodes(shown.doc, step), step.key);
+        away.said.value = words;
       },
       back() {
         const from = reviewing.peek();
         reviewing.value = null;
+        // Said once: the summary that shows again is not news.
+        away.said.value = "";
         if (open !== target || from === null) return;
         settleHuman(target);
         target.editor.showView(from.was);
@@ -1357,7 +1390,7 @@ export function startRenderer(options: RendererOptions): Renderer {
   }
 
   /** Shows the document of `session`, once no other is. */
-  function present({ generation, session, view: seen }: Followed, held: boolean): void {
+  function present({ generation, session, view: seen, away }: Followed, held: boolean): void {
     const { writable } = session;
     // Its faces first, so the scene lays its text out with them as soon as they load.
     fontRegistry.setDocument(session.document);
@@ -1384,12 +1417,11 @@ export function startRenderer(options: RendererOptions): Renderer {
       shownMode: signal(editor.shownMode()),
       working: signal(editor.working()),
       selectedText: signal(null),
+      away,
     };
     keepHeld(created, held);
     open = created;
     const target = created;
-    // Another design: there is no way back from this one to that.
-    if (reviewing.peek()?.of !== generation) reviewing.value = null;
     canvasTool.value = editor.tool();
     canvasZoom.value = editor.zoom();
     panels.value = {

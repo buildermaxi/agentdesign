@@ -96,7 +96,7 @@ export type SharedDocument = {
 /** What a `SyncClient` needs of who has the document, all but its network. */
 export type SharedClientOptions = Omit<SyncClientOptions, "transport" | "timers">;
 
-export type SharedDocumentOptions = Omit<SharedClientOptions, "onChange" | "onAnswer"> & {
+export type SharedDocumentOptions = Omit<SharedClientOptions, "onAnswer"> & {
   connect(options: SharedClientOptions): SyncClient;
   /** Tells the IDs created here from any other view's: `EDIT_VIEW_LENGTH` characters in base 36. */
   idSuffix: string;
@@ -148,7 +148,10 @@ export function createSharedDocument(options: SharedDocumentOptions): SharedDocu
       rest.onStatus?.(status);
     },
     onReset: reset,
-    onChange: changed,
+    onChange(change) {
+      changed(change);
+      rest.onChange?.(change);
+    },
     onAnswer: answered,
     onEditor(who) {
       if (who !== "self") {
