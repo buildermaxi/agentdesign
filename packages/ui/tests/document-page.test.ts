@@ -124,9 +124,9 @@ async function opened({ open = true, state = true } = {}) {
       following().shared.execute("setNodeProps", { nodeIds: [artboard], name }, { time: 0 }),
     name: () => host.session.document.nodes[artboard]?.name,
     /** What the page answers to the main process, once `ms` has passed. */
-    async settled(ms?: number) {
+    async settled(ms?: number, step?: number) {
       deliver({ type: "settle", id: 7 });
-      await pass(ms);
+      await pass(ms, step);
       return sent.findLast((one) => one.type === "settled");
     },
   };
@@ -205,7 +205,7 @@ describe("the page of a document in the app", () => {
     expect(p.of("link-open")).toHaveLength(1);
     const text = JSON.stringify({ type: "refused", reason: "access-ended", message: "It ended." });
     p.deliver({ type: "link-text", link: 1, text });
-    await p.pass(5000);
+    await p.pass(5000, 100);
     expect(p.following().shared.client.status).toMatchObject({ reason: "access-ended" });
     expect(p.of("link-open")).toHaveLength(1);
     p.deliver({ type: "document", path: PATH });
@@ -469,7 +469,7 @@ describe("before a page closes", () => {
     p.link.drop();
     p.rename("Hero");
     expect(await p.settled()).toBeUndefined();
-    await p.pass(SETTLE_MS);
+    await p.pass(SETTLE_MS, 100);
     expect(p.of("settled")).toEqual([
       {
         type: "settled",
@@ -479,11 +479,11 @@ describe("before a page closes", () => {
       },
     ]);
     // Told again, the same; one more change, and it is about another.
-    await p.settled(SETTLE_MS);
+    await p.settled(SETTLE_MS, 100);
     expect(p.of("settled").at(-1)?.last).toBe("view01 1");
     p.deliver({ type: "release" });
     p.rename("Hero 2");
-    await p.settled(SETTLE_MS);
+    await p.settled(SETTLE_MS, 100);
     expect(p.of("settled").at(-1)).toEqual({
       type: "settled",
       id: 7,

@@ -5,7 +5,7 @@ type Step = { if?: string; uses?: string; run?: string; env?: object; with?: obj
 type Job = {
   if?: string;
   needs?: string[];
-  strategy?: { matrix: { run: string[] } };
+  strategy?: { matrix: { run?: string[]; include?: { name: string; run: string }[] } };
   steps: Step[];
 };
 
@@ -23,6 +23,15 @@ test("`check`, the one job `main` requires, needs every other but those left out
   );
   // Skipped, it would count as passed.
   expect(jobs.check?.if).toBe("always()");
+});
+
+test("what `bun run check` does is done by the jobs of `test`, one beside the other", async () => {
+  const { scripts } = (await Bun.file(join(import.meta.dir, "../package.json")).json()) as {
+    scripts: Record<string, string>;
+  };
+  const runs = jobs.test?.strategy?.matrix.include?.map(({ run }) => run);
+  expect(runs?.toSorted()).toEqual(scripts.check?.split(" && ").toSorted());
+  expect(jobs.test?.steps.at(-1)?.run).toBe("${{ matrix.run }}");
 });
 
 type Workflow = {
@@ -117,7 +126,7 @@ function stepsOf(job: Job, run: string): string[] {
 
 test("what runs Electron has it downloaded by a step of its own before", () => {
   const runs = [jobs.browser!, jobs.macos!].flatMap((job) =>
-    job.strategy!.matrix.run.map((run) => ({ run, steps: stepsOf(job, run) })),
+    job.strategy!.matrix.run!.map((run) => ({ run, steps: stepsOf(job, run) })),
   );
   const downloading = runs.filter(({ run, steps }) => {
     const download = steps.indexOf("./.github/actions/electron");
@@ -125,8 +134,11 @@ test("what runs Electron has it downloaded by a step of its own before", () => {
   });
   expect(downloading.map(({ run }) => run)).toEqual([
     "smoke --shard=editing",
+    "smoke --shard=servers",
     "smoke --shard=rest",
-    "smoke:serve",
+    "smoke:serve --shard=server",
+    "smoke:serve --shard=page",
+    "smoke:serve --shard=agents",
     "parity",
     "smoke",
   ]);

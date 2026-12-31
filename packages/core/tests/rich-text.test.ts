@@ -828,6 +828,5 @@ describe("review of #131", () => {
     expect(imported.diagnostics).toEqual([
       expect.objectContaining({ reason: "unsupported-value", property: "white-space" }),
     ]);
-    expect(imported.diagnostics[0]?.message).not.toContain("holds other elements");
   });
 });

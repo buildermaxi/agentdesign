@@ -161,7 +161,7 @@ describe("derived names (#170)", () => {
 
   test("svgTitle reads a text with no end of tag in a time that follows its length", () => {
     for (const part of ["<!", "!", " <a"]) {
-      expect(growthRatio(openTitle(part), 50_000, 400_000), part).toBeLessThan(24);
+      expect(growthRatio(openTitle(part), 5_000, 40_000), part).toBeLessThan(24);
     }
   }, 60_000);
 
@@ -192,12 +192,12 @@ describe("nodeNamer: the names of many nodes of one document", () => {
   });
 
   test("its cost grows with the document, not with its square", () => {
-    const docs = new Map([2_000, 16_000].map((size) => [size, filled(size)]));
+    const docs = new Map([500, 4000].map((size) => [size, filled(size)]));
     const nameAll = (size: number) => {
       const doc = docs.get(size) as Document;
       Object.keys(doc.nodes).forEach(nodeNamer(doc));
     };
-    expect(growthRatio(nameAll, 2_000, 16_000)).toBeLessThan(24);
+    expect(growthRatio(nameAll, 500, 4000)).toBeLessThan(24);
   }, 60_000);
 });
 

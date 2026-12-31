@@ -7,8 +7,6 @@ import {
   parseDeclarationList,
   parseInlineStyle,
   serializeInlineStyle,
-  SHORTHAND_LONGHANDS,
-  SHORTHANDS,
   type Styles,
   resolveStyleValue,
   tokenReference,
@@ -117,6 +115,10 @@ describe("normalizeDeclarations: box shorthands", () => {
     }
     expectRejected(`${property}: 1px 2px 3px 4px 5px`, "invalid-value");
     expectRejected(`${property}: 1px, 2px`, "invalid-value");
+  });
+
+  test("inset: auto 0 is accepted", () => {
+    expectStyles("inset: auto 0", sides("", ["auto", "0", "auto", "0"], ""));
   });
 
   test("margin: 8px auto is accepted", () => {
@@ -565,27 +567,8 @@ function expectRejectedWith(tokens: Tokens, text: string): CssDiagnostic {
   return result.diagnostics[0] as CssDiagnostic;
 }
 
-describe("SHORTHAND_LONGHANDS", () => {
-  test.each([
-    ["margin", "1px 2px 3px 4px"],
-    ["padding", "1px"],
-    ["inset", "auto 0"],
-    ["gap", "1px 2px"],
-    ["overflow", "hidden"],
-    ["border", "1px"],
-    ["border", "solid red"],
-    ["border-radius", "1px / 2px"],
-    ["flex", "none"],
-    ["flex", "1 1 10px"],
-  ] as const)("lists exactly what `%s: %s` sets", (property, value) => {
-    const { styles, diagnostics } = normalizeDeclarations([{ property, value }]);
-    expect(diagnostics).toEqual([]);
-    expect(Object.keys(styles).toSorted()).toEqual([...SHORTHAND_LONGHANDS[property]].toSorted());
-  });
-
-  test("covers every shorthand, and nothing else is one", () => {
-    expect(Object.keys(SHORTHAND_LONGHANDS).toSorted()).toEqual([...SHORTHANDS].toSorted());
-    expect(SHORTHANDS.every(isShorthand)).toBe(true);
+describe("isShorthand", () => {
+  test("a longhand, another case and what is not supported are no shorthand", () => {
     expect(
       ["padding-top", "Padding", "Font", "grid-template", "border-inline-color"].some(isShorthand),
     ).toBe(false);

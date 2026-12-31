@@ -741,9 +741,8 @@ describe("an agent writes before the reservation", () => {
     expect(late.result).toMatchObject({ ok: false, reason: "busy" });
     p.key("Escape");
     p.settled();
-    expect(p.host.session.document.nodes[p.ids.Card!]!.styles["background-color"]).not.toContain(
-      "0000ff",
-    );
+    // The first agent's stands: the late one never landed.
+    expect(p.host.session.document.nodes[p.ids.Card!]!.styles["background-color"]).toBe("red");
   });
 
   test("on the same text: the agent's stays, what was typed is kept as a draft", async () => {

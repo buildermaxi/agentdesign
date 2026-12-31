@@ -181,7 +181,14 @@ try {
     equal(hasKey("AgentDesign Safe Storage"), false, `a key beside "${KEY}"`);
   });
 } finally {
-  must("hdiutil", "detach", at, "-force");
+  await until("The closing of the image", () => {
+    const { ok, text } = output("hdiutil", "detach", at, "-force");
+    // As for its opening: something of macOS may still read it. Nothing of the app is judged here.
+    if (!ok && !/resource busy/i.test(text)) {
+      throw new Error(`The image does not close: ${text}`);
+    }
+    return ok || undefined;
+  });
   await rm(DATA, { recursive: true, force: true });
   await rm(DESIGNS, { recursive: true, force: true });
   await rm(APP, { recursive: true, force: true });

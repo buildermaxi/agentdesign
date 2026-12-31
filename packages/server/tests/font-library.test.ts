@@ -231,15 +231,6 @@ describe("openFontLibrary", () => {
     expect(JSON.parse(await readFile(join(dir, FONT_INDEX_FILE), "utf8")).families).toHaveLength(1);
   });
 
-  test("a damaged file is never served", async () => {
-    const dir = tempFolder();
-    const library = await openFontLibrary(dir, fontServer().options);
-    await library.add("Redacted");
-    await writeFile(join(dir, TTF_HASH), "damaged");
-    expect(await library.read(TTF_HASH)).toBeNull();
-    expect(await library.read("nope")).toBeNull();
-  });
-
   test("a damaged file found when read forgets its family, downloaded again when asked", async () => {
     const dir = tempFolder();
     const server = fontServer();
@@ -250,6 +241,7 @@ describe("openFontLibrary", () => {
     const reopened = await openFontLibrary(dir, server.options);
     let changes = 0;
     reopened.onChange(() => changes++);
+    expect(await reopened.read("nope")).toBeNull();
     expect(await reopened.read(TTF_HASH)).toBeNull();
     expect(reopened.find("Redacted")).toBeUndefined();
     expect(changes).toBe(1);

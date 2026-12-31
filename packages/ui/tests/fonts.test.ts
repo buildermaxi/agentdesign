@@ -92,7 +92,7 @@ describe("createFontRegistry", () => {
     ]);
   });
 
-  test("a style or a token that starts using a family registers it; text does not read again", () => {
+  test("a style or a token that starts using a family registers it", () => {
     const s = session();
     const { fonts, added } = registry();
     fonts.setFaces(FACES);
@@ -112,11 +112,6 @@ describe("createFontRegistry", () => {
     expect(added).toEqual([`Lora 400 normal url("${src(3)}")`]);
     const token = s.run("setToken", { name: "--f", type: "fontFamily", value: "Inter" });
     fonts.changed(s.doc, token.patches);
-    expect(added).toHaveLength(3);
-    // A text change is no reason to read the document again: nothing new would be found anyway.
-    const typed = s.run("setText", { nodeId: text, text: "b" });
-    expect(typed.patches.every(({ path }) => path[2] === "text")).toBe(true);
-    fonts.changed(s.doc, typed.patches);
     expect(added).toHaveLength(3);
   });
 

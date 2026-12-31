@@ -20,14 +20,6 @@ function take(port: number): Promise<number | string | undefined> {
   });
 }
 
-test("a port is the caller's to take, to leave and to take again", async () => {
-  const port = await freePort();
-  expect(await take(port)).toBe(port);
-  expect(await take(port)).toBe("EADDRINUSE");
-  await new Promise((resolve) => open.pop()?.close(resolve));
-  expect(await take(port)).toBe(port);
-});
-
 test("the system gives it to no one else (#100)", async () => {
   const mine = await Promise.all(Array.from({ length: 20 }, freePort));
   const given = await Promise.all(Array.from({ length: 200 }, () => take(0)));

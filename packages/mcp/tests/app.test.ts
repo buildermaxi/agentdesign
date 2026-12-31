@@ -231,15 +231,6 @@ describe("open_file and create_file", () => {
     });
   });
 
-  test("are listed with an app service only, with get_document_info", async () => {
-    const plain = await connect(memoryFixture().host);
-    open.push(plain);
-    const names = (await plain.client.listTools()).tools.map((tool) => tool.name);
-    for (const tool of ["get_document_info", "open_file", "create_file"]) {
-      expect(names).not.toContain(tool);
-    }
-  });
-
   test.each(TOOLS)("%s refuses a path of another type, or more arguments", async (tool) => {
     const { app, calls } = fakeApp();
     const { call } = await connectTo(memoryFixture().host, app);

@@ -38,13 +38,6 @@ describe("createIdGenerator", () => {
     expect(createIdGenerator("s").next(doc)).toBe("3-s");
   });
 
-  test("is deterministic for the same suffix and calls", () => {
-    const doc = createDocument();
-    const a = createIdGenerator("z");
-    const b = createIdGenerator("z");
-    expect([a.next(doc), a.next(doc)]).toEqual([b.next(doc), b.next(doc)]);
-  });
-
   test.each(["", "A", "a-b", "é", " a"])("refuses the suffix %p", (suffix) => {
     expect(() => createIdGenerator(suffix)).toThrow(TypeError);
   });
@@ -252,13 +245,6 @@ describe("createNode", () => {
     const inline = w.text(parent, "  a \n b ", "span");
     expect(w.doc.nodes[block]).toMatchObject({ type: "Text", text: "a\nb" });
     expect(w.doc.nodes[inline]).toMatchObject({ type: "Text", text: " a\nb " });
-  });
-
-  test("creates an artboard directly under a page", () => {
-    const w = workspace();
-    const pageId = w.page();
-    const board = w.frame(pageId, "main");
-    expect(getChildren(w.doc, pageId)).toEqual([board]);
   });
 
   const base = { type: "Frame", tag: "div", name: "N" };

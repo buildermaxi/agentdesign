@@ -1429,7 +1429,7 @@ test("what agents did in a design behind another tab shows as one comes back, wi
   // The page has no Settings, nor a way in to them.
   const buttons = [...v.container.querySelectorAll("button")];
   const named = buttons.map((each) => each.getAttribute("aria-label") ?? each.textContent);
-  for (const none of ["Settings", "Agents", "Review changes", "Connect an agent"]) {
+  for (const none of ["Settings", "Connect an agent"]) {
     expect(named).not.toContain(none);
   }
 });

@@ -406,7 +406,7 @@ describe("renderer", () => {
       width: 10,
       height: 10,
     }).nodeId!;
-    const second = execute("createPage", { name: "Two" }).pageId!;
+    execute("createPage", { name: "Two" });
     await settle();
     const row = () => r.container.querySelector<HTMLElement>(`[data-layer-id="${board}"]`);
     expect(row()?.getAttribute("aria-selected")).toBe("false");
@@ -445,7 +445,6 @@ describe("renderer", () => {
     expect(r.container.querySelector(".od-panel-empty")?.textContent).toBe(
       "No layers on this page.",
     );
-    expect(second).not.toBe(first);
   });
   test("the canvas mode is chosen in the window, never saved, and follows the document's modes", async () => {
     const r = renderer();

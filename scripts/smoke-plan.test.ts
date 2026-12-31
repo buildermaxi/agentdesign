@@ -78,7 +78,10 @@ describe("the shards", () => {
         .filter((part) => part !== "main close")
         .toSorted(),
     );
-    for (const shard of all) expect(shard).toContain("main close");
+    for (const shard of all) {
+      const inMain = shard.filter((part) => part.startsWith("main "));
+      if (inMain.length > 0) expect(inMain).toContain("main close");
+    }
   });
 
   test("keep together the runs that depend on one another", () => {

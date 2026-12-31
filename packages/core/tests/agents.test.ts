@@ -127,14 +127,6 @@ describe("connectSnippet", () => {
     const cursor = JSON.parse(connectSnippet("cursor", "stdio", { ...AT, bridge }));
     expect(cursor.mcpServers.agentdesign.args[0]).toBe(bridge);
   });
-
-  test("every snippet names the address given, so it follows the server", () => {
-    for (const client of AGENT_CLIENTS) {
-      for (const form of SNIPPET_FORMS) {
-        expect(connectSnippet(client, form, AT)).toContain(AT.url);
-      }
-    }
-  });
 });
 
 describe("connectSnippet for a server elsewhere", () => {

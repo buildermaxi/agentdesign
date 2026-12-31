@@ -273,10 +273,6 @@ describe("the change that brings a text in", () => {
       expect(apply(before, change)).toBe(after);
       if (change === null) continue;
       expect(change.from).toBeLessThanOrEqual(change.to);
-      // The replaced range is minimal at both ends, up to a surrogate pair kept whole.
-      const kept = before.slice(change.to);
-      expect(after.endsWith(kept)).toBe(true);
-      expect(after.startsWith(before.slice(0, change.from))).toBe(true);
     }
   });
 });

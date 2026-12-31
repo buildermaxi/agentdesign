@@ -978,12 +978,7 @@ describe("properties panel", () => {
 
   test("the node's name, tag and flags; a tag the nesting rule refuses says why", async () => {
     const p = setup();
-    const inner = p.execute("createNode", {
-      parent: p.f,
-      type: "Frame",
-      tag: "div",
-      name: "Inner",
-    }).nodeId!;
+    p.execute("createNode", { parent: p.f, type: "Frame", tag: "div", name: "Inner" });
     p.host.select([p.f]);
     const m = mount(p);
     await settle();
@@ -995,7 +990,6 @@ describe("properties panel", () => {
     await m.choose("Tag", "p");
     expect(serializeDocument(p.doc)).toBe(before);
     expect(m.messages()[0]).toContain("cannot become a `p`");
-    expect(inner).toBeDefined();
     await m.pick("Layer options", "locked");
     expect(p.doc.nodes[p.f]?.locked).toBe(true);
     p.host.select([p.g]);

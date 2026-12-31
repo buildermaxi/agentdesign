@@ -13,7 +13,6 @@ import {
   createTransactions,
   type DocumentHost,
   FALLBACK_AGENT_ID,
-  NOT_RUN,
   notRunningInstructions,
   type RunningMcpServer,
   SERVER_INSTRUCTIONS,
@@ -707,7 +706,8 @@ describe("a bridge to a server behind a proxy (#20)", () => {
     expect(guide).toContain(SERVER_INSTRUCTIONS);
   });
 
-  test.each([500, 502, 503, 504, 524])(
+  // 500 is the first that may have been done; a 503 may carry the server's mark, and this one has none.
+  test.each([500, 502, 503])(
     "a write whose answer it replaced with %d is unknown, and not sent again",
     async (cut) => {
       const { host, session } = memoryFixture();
@@ -733,20 +733,6 @@ test("a call to an app that is gone, its connection too, was not made: not unkno
   await stop();
   const down = toolError(await agent.call("create_page", { name: "Q" }));
   expect(down).toMatchObject({ kind: "host", reason: "app-not-running" });
-});
-
-test("a call the server itself says it did not make, as it stops, is refused and not unknown", async () => {
-  const { url, state } = gateway(null);
-  state.app = (await serve({ documents: singleDocument(memoryFixture().host) })).url;
-  const agent = await bridged(url, "stdio-agent", "modern");
-  state.status = 503;
-  state.said = JSON.stringify({
-    jsonrpc: "2.0",
-    error: { code: -32000, message: "The server is stopping.", data: { reason: NOT_RUN } },
-    id: null,
-  });
-  const refused = toolError(await agent.call("create_page", { name: "P" }));
-  expect(refused).toMatchObject({ kind: "host", reason: "request-refused" });
 });
 
 const withSecrets = (url: string) => `${url.replace("://", "://ann:s3cret@")}?key=t0ken#fr4gment`;

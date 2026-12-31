@@ -6,7 +6,6 @@ import {
   TAGS,
   validateDocument,
 } from "../src/index.ts";
-import { growthRatio } from "./helpers.ts";
 
 type Dict = Record<string, unknown>;
 type Path = (string | number)[];
@@ -450,6 +449,26 @@ function chain(end: string, length = 3000): Dict {
   return edit(...changes);
 }
 
+/** How many times checking `doc` reads the values of its tokens: each step along an alias does. */
+function readsOf(doc: Dict): number {
+  let reads = 0;
+  const tokens = doc.tokens as { items: Record<string, Dict> };
+  // On the values, not on the list of tokens: the check copies the list, and walks its copy.
+  const items = Object.fromEntries(
+    Object.entries(tokens.items).map(([name, each]) => {
+      const values = new Proxy(each.values as Dict, {
+        get(target, mode, self) {
+          reads += 1;
+          return Reflect.get(target, mode, self) as unknown;
+        },
+      });
+      return [name, { ...each, values }];
+    }),
+  );
+  validateDocument({ ...doc, tokens: { ...tokens, items } });
+  return reads;
+}
+
 const both = (light: string, dark: string) => ({ light, dark });
 
 describe("validateDocument: tokens and meta", () => {
@@ -568,14 +587,10 @@ describe("validateDocument: tokens and meta", () => {
     expect(broken.ok ? [] : broken.errors.map(({ path }) => path.join("/"))).toEqual([
       "tokens/items/--t0/values/default",
     ]);
-    // Eight times longer: about eight times as long when linear, sixty-four when quadratic.
-    const built = new Map(
-      [375, 3000].map((length) => [length, [chain("#fff", length), chain("var(--nope)", length)]]),
-    );
-    const check = (length: number) => {
-      for (const doc of built.get(length) ?? []) validateDocument(doc);
-    };
-    expect(growthRatio(check, 375, 3000)).toBeLessThan(24);
+    // Counted, not timed: past the processor's cache each token costs more, which a busy machine took for growth.
+    for (const end of ["#fff", "var(--nope)"]) {
+      expect(readsOf(chain(end, 800)) / readsOf(chain(end, 100))).toBeCloseTo(8, 0);
+    }
   });
 
   test("a style through a broken alias is not reported again: the alias is", () => {

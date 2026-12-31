@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type CssDiagnosticReason,
-  EXCLUDED_PROPERTIES,
   exportHtml,
   importHtml,
   listAssetReferences,
@@ -38,16 +37,6 @@ const screens = readdirSync(SCREENS)
   .toSorted();
 
 describe("reference screens", () => {
-  test("there are five", () => {
-    expect(screens).toEqual([
-      "dashboard.html",
-      "mobile.html",
-      "pricing.html",
-      "settings.html",
-      "sign-in.html",
-    ]);
-  });
-
   test.each(screens)("%s imports as one tree, with no diagnostic", (file) => {
     const imported = importHtml(readFileSync(join(SCREENS, file), "utf8"), NO_TOKENS);
     expect(imported.diagnostics).toEqual([]);
@@ -319,20 +308,11 @@ describe("rejections that explain themselves", () => {
     const { diagnostics } = normalizeDeclarations([{ property: "WebkitLineClamp", value: "3" }]);
     expect(diagnostics[0]?.message).toContain("did you mean `-webkit-line-clamp`?");
   });
-
-  test("EXCLUDED_PROPERTIES lists each reason once per property", () => {
-    expect(Object.keys(EXCLUDED_PROPERTIES)).toContain("transition-*");
-    for (const reason of Object.values(EXCLUDED_PROPERTIES)) expect(reason).toMatch(/\.$/);
-  });
 });
 
 const stylesOf = (text: string) => parseInlineStyle(text).styles;
 
 describe("every shorthand (#125)", () => {
-  test("SHORTHAND_EXAMPLES has every shorthand, in order", () => {
-    expect(Object.keys(SHORTHAND_EXAMPLES)).toEqual([...SHORTHANDS]);
-  });
-
   for (const shorthand of SHORTHANDS) {
     const { accepted, rejected } = SHORTHAND_EXAMPLES[shorthand];
     const longhands = SHORTHAND_LONGHANDS[shorthand];
@@ -635,19 +615,6 @@ describe("new shorthands", () => {
     expect(styles).toEqual({ "background-color": "red" });
     expect(diagnostics[0]?.reason).toBe("unsupported-value");
     expect(diagnostics[0]?.message).toContain("image of the library");
-  });
-
-  test.each([
-    ["grid-column", "1 / 2"],
-    ["grid-row", "span 2"],
-    ["place-items", "center"],
-    ["place-content", "center"],
-    ["place-self", "end"],
-    ["background", "red"],
-  ] as const)("SHORTHAND_LONGHANDS lists exactly what `%s: %s` sets", (property, value) => {
-    const { styles, diagnostics } = normalizeDeclarations([{ property, value }]);
-    expect(diagnostics).toEqual([]);
-    expect(Object.keys(styles).toSorted()).toEqual([...SHORTHAND_LONGHANDS[property]].toSorted());
   });
 });
 

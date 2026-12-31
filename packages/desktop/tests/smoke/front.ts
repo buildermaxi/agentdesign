@@ -105,7 +105,13 @@ export async function broughtToFront(showMs = SHOW_MS): Promise<void> {
     app.focus({ steal: true });
     window.focus();
     if (focusGiven !== false) {
-      await holds(() => window.isDestroyed() || window.isFocused(), Date.now() + FOCUS_MS);
+      // Asked for again each time: X11 drops what is asked for a window it has not put on the screen yet.
+      const isFocused = () => {
+        if (window.isDestroyed() || window.isFocused()) return true;
+        window.focus();
+        return false;
+      };
+      await holds(isFocused, Date.now() + FOCUS_MS);
     }
     if (window.isDestroyed()) return;
   }

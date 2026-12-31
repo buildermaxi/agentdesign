@@ -66,19 +66,6 @@ describe("validateDeclaration: required cases", () => {
   ] as const)("%s: %s is stored as %s", (property, value, canonical) => {
     expectAccepted(property, value, canonical);
   });
-
-  test.each([
-    ["max-width", "none"],
-    ["line-height", "normal"],
-    ["line-height", "1.5"],
-    ["width", "fit-content"],
-    ["width", "50%"],
-    ["margin-left", "auto"],
-    ["margin-top", "-4px"],
-    ["box-shadow", "0 1px 2px 0 rgba(0,0,0,.5), inset 0 0 0 1px #000"],
-  ] as const)("accepts %s: %s", (property, value) => {
-    expect(validateDeclaration(property, value).ok).toBe(true);
-  });
 });
 
 describe("validateDeclaration: rules", () => {

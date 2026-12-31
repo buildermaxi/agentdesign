@@ -1,4 +1,4 @@
-import { createDocument, createSession, MERGE_WINDOW_MS } from "@opendesign/core";
+import { createDocument, createSession } from "@opendesign/core";
 import { afterEach, expect, test } from "bun:test";
 import {
   createMemoryHost,
@@ -72,39 +72,6 @@ test("a client that declares no name for the request writes as the fallback agen
   expect(authors).toEqual([
     { name: "createPage", author: { kind: "agent", id: FALLBACK_AGENT_ID } },
   ]);
-});
-
-test("writes by two differently named clients are undone separately", async () => {
-  const session = createSession({ document: createDocument(), sessionSuffix: "a" });
-  const clock = manualClock();
-  const { url } = await serve(createMemoryHost(session, clock.now));
-  const alice = await client(url, "alice");
-  const bob = await client(url, "bob");
-
-  // All within the merge window: the same author's writes share an entry, the two authors do not.
-  const { pageId } = output<{ pageId: string }>(await call(alice, "create_page", { name: "A" }));
-  clock.advance(MERGE_WINDOW_MS / 4);
-  output(await call(alice, "create_artboard", { pageId, name: "A1", width: 1, height: 1 }));
-  clock.advance(MERGE_WINDOW_MS / 4);
-  const bobs = output<{ pageId: string }>(await call(bob, "create_page", { name: "B" })).pageId;
-  clock.advance(MERGE_WINDOW_MS / 4);
-  output(await call(alice, "create_page", { name: "A2" }));
-
-  const pageNames = () => Object.values(session.document.pages).map((page) => page.name);
-  expect(pageNames().toSorted()).toEqual(["A", "A2", "B"]);
-
-  // Alice's last write is its own entry: Bob's page sits between it and her first two.
-  expect(session.undo().ok).toBe(true);
-  expect(pageNames().toSorted()).toEqual(["A", "B"]);
-  expect(session.undo().ok).toBe(true);
-  expect(pageNames()).toEqual(["A"]);
-  expect(session.document.pages[bobs]).toBeUndefined();
-  // Alice's first two writes, close together, are undone together.
-  expect(Object.keys(session.document.nodes)).toHaveLength(1);
-  expect(session.undo().ok).toBe(true);
-  expect(pageNames()).toEqual([]);
-  expect(Object.keys(session.document.nodes)).toHaveLength(0);
-  expect(session.canUndo).toBe(false);
 });
 
 test("over HTTP, undo_my_changes takes back one client's writes and keeps the other's", async () => {

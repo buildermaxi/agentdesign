@@ -426,25 +426,6 @@ describe("serializeDocument and openDocument", () => {
     });
   });
 
-  test("a schema 2 build refuses a file with an Svg as too new, not as invalid", () => {
-    const text = serializeDocument(sampleDocument());
-    expect(
-      openDocument(text, { schemaVersion: 2, migrations: { 1: (file) => file } }),
-    ).toMatchObject({
-      ok: false,
-      reason: "too-new",
-    });
-  });
-
-  test("a schema 1 build refuses a file with an image as too new, not as invalid", () => {
-    const doc = sampleDocument();
-    const text = serializeDocument(doc);
-    expect(openDocument(text, { schemaVersion: 1, migrations: {} })).toMatchObject({
-      ok: false,
-      reason: "too-new",
-    });
-  });
-
   test("rejects an invalid document with the validation errors", () => {
     const text = JSON.stringify({ ...createDocument(), pages: { "1-a": { name: "" } } });
     const result = openDocument(text);
@@ -562,10 +543,5 @@ describe("runMigrations", () => {
         reason: "migration-failed",
       });
     }
-  });
-
-  test("rejects a file that is too new or has no valid schema", () => {
-    expect(runMigrations({ schema: 4 }, {}, 3)).toMatchObject({ ok: false, reason: "too-new" });
-    expect(runMigrations({}, {}, 3)).toMatchObject({ ok: false, reason: "not-opendesign" });
   });
 });

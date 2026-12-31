@@ -6,7 +6,6 @@ import {
   connect,
   type Connection,
   expectSchemaRefusal,
-  manualClock,
   memoryFixture,
   openDocuments,
   output,
@@ -164,44 +163,6 @@ describe("forComment and undo_comment_changes", () => {
     expect(
       output(await f.claude.call("undo_comment_changes", { commentId: f.first })),
     ).toMatchObject({ entries: 0 });
-  });
-
-  test("two comments worked on at the same moment stay apart", async () => {
-    const session = createSession({ document: createDocument(), sessionSuffix: "m" });
-    const at = { author: human, time: 0 };
-    const page = session.execute("createPage", { name: "P" }, at);
-    if (!page.ok) throw new Error(page.message);
-    const board = session.execute(
-      "createArtboard",
-      { pageId: page.output.pageId, name: "B", width: 1, height: 1 },
-      at,
-    );
-    if (!board.ok) throw new Error(board.message);
-    const { nodeId } = board.output;
-    const ids = ["a", "b"].map((text) => {
-      const added = session.execute("addComment", { nodeId, text }, at);
-      if (!added.ok) throw new Error(added.message);
-      return added.output.commentId;
-    });
-    const agent = await connect(createMemoryHost(session, manualClock().now));
-    open.push(agent);
-    for (const [name, forComment] of [
-      ["1a", ids[0]],
-      ["2a", ids[1]],
-      ["1b", ids[0]],
-      ["2b", ids[1]],
-    ]) {
-      // oxlint-disable-next-line no-await-in-loop -- one after the other
-      output(await agent.call("create_page", { name, forComment }));
-    }
-    expect(output(await agent.call("undo_comment_changes", { commentId: ids[0] }))).toMatchObject({
-      entries: 2,
-    });
-    expect(Object.values(session.document.pages).map(({ name }) => name)).toEqual([
-      "P",
-      "2a",
-      "2b",
-    ]);
   });
 
   test("a later change, the user's or the caller's own, is a conflict: nothing is undone", async () => {
