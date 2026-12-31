@@ -125,8 +125,11 @@ test("what runs Electron has it downloaded by a step of its own before", () => {
   });
   expect(downloading.map(({ run }) => run)).toEqual([
     "smoke --shard=editing",
+    "smoke --shard=servers",
     "smoke --shard=rest",
-    "smoke:serve",
+    "smoke:serve --shard=server",
+    "smoke:serve --shard=page",
+    "smoke:serve --shard=agents",
     "parity",
     "smoke",
   ]);

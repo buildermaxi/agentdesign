@@ -67,9 +67,10 @@ const OFFLINE_NEEDS = ["properties", "fonts"];
 /** The runs of Electron asked for: the groups of the main one, none if it does not run, and the others. */
 export type Plan = { main: string[]; others: OtherRun[] };
 
-/** Each shard's groups but those of the last one, which has all that is left, the other runs included. */
-const FIRST_SHARDS: Readonly<Record<string, readonly string[]>> = {
-  editing: ["start", "front", "editor", "gestures", "text"],
+/** What each shard has but the last one, which has all that is left: `offline`, with the groups it needs. */
+const FIRST_SHARDS: Readonly<Record<string, Plan>> = {
+  editing: { main: ["start", "front", "editor", "gestures", "text", ALWAYS], others: [] },
+  servers: { main: [], others: ["port-taken", "other-version", "joined", "remote"] },
 };
 const LAST_SHARD = "rest";
 /** `--shard=<name>`: CI runs each on a machine of its own, so with its own display, home and ports. */
@@ -77,12 +78,17 @@ export const SHARDS = [...Object.keys(FIRST_SHARDS), LAST_SHARD];
 
 function planOfShard(shard: string): Plan {
   if (shard !== LAST_SHARD) {
-    const groups = FIRST_SHARDS[shard];
-    if (groups === undefined) throw new Error(`No shard is named ${shard}: ${SHARDS.join(", ")}.`);
-    return { main: [...groups, ALWAYS], others: [] };
+    const plan = FIRST_SHARDS[shard];
+    if (plan === undefined) throw new Error(`No shard is named ${shard}: ${SHARDS.join(", ")}.`);
+    return plan;
   }
-  const taken = new Set(Object.values(FIRST_SHARDS).flat());
-  return { main: MAIN_GROUPS.filter((group) => !taken.has(group)), others: OTHERS };
+  const first = Object.values(FIRST_SHARDS);
+  const main = new Set(first.flatMap((plan) => plan.main));
+  const others = new Set(first.flatMap((plan) => plan.others));
+  return {
+    main: MAIN_GROUPS.filter((group) => group === ALWAYS || !main.has(group)),
+    others: OTHERS.filter((name) => !others.has(name)),
+  };
 }
 
 /** The switches of `bun run smoke`, and those of `--only=remote` for a server that is there already. */

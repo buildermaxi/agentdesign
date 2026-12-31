@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { chosenBy, runServe } from "./smoke-serve.ts";
+import { chosenBy, runServe, SERVE_SHARDS } from "./smoke-serve.ts";
 import { conclude } from "./smoke-report.ts";
 
 const PASSES = 'import { test } from "bun:test";\ntest("passes", () => {});\n';
@@ -47,6 +47,25 @@ describe("the command line", () => {
   test("is refused when it names no file there is", () => {
     expect(() => chosenBy(["serv.ts"], entries)).toThrow("serv.ts is no file");
     expect(() => chosenBy(["-t"], entries)).toThrow("-t takes the name of a test");
+  });
+});
+
+describe("the shards", () => {
+  test("are each a job of CI that `check` needs, and refused with anything beside them", async () => {
+    type Job = { strategy?: { matrix: { run: string[] } }; needs?: string[] };
+    const file = Bun.file(join(import.meta.dir, "../.github/workflows/ci.yml"));
+    const { jobs } = Bun.YAML.parse(await file.text()) as { jobs: Record<string, Job> };
+    expect(
+      jobs.browser!.strategy!.matrix.run.filter((run) => run.startsWith("smoke:serve")),
+    ).toEqual(SERVE_SHARDS.map((shard) => `smoke:serve --shard=${shard}`));
+    expect(jobs.check!.needs).toContain("browser");
+    for (const args of [
+      ["--shard=pages"],
+      ["--shard=page", "-t", "a"],
+      ["serve.ts", "--shard=page"],
+    ]) {
+      expect(() => chosenBy(args)).toThrow("Give one shard");
+    }
   });
 });
 

@@ -1,6 +1,6 @@
-// `bun run smoke:serve [<file>…] [-t <name>]`: `agentdesign serve` end to end, with a real MCP client and a
+// `bun run smoke:serve [<file>…] [-t <name>]`, or `--shard=<name>`: `agentdesign serve` end to end, with a real MCP client and a
 // real Chromium. Bun does not discover these files, whose names are not those of tests, so that
-// `bun run test` leaves them out: each is written in `ENTRIES`, and one that is not fails (#21).
+// `bun run test` leaves them out: each is written in `SHARDS`, and one that is not fails (#21).
 
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,17 +11,21 @@ import { isTestFile, type TestCase, testCases } from "./test.ts";
 
 const ROOT = join(import.meta.dir, "..");
 
-const ENTRIES = [
-  "packages/server/tests/smoke/serve.ts",
-  "packages/server/tests/smoke/render.ts",
-  "packages/server/tests/smoke/sync.ts",
-  "packages/server/tests/smoke/browser.ts",
-  "packages/server/tests/smoke/remote.ts",
-  "packages/server/tests/smoke/code.ts",
-  "packages/server/tests/smoke/svg-text.ts",
-  "packages/mcp/evals/smoke.ts",
-  "packages/desktop/tests/fixture/smoke.ts",
-];
+/** `--shard=<name>`: CI runs each on a machine of its own, in about the same time. */
+const SHARDS: Readonly<Record<string, readonly string[]>> = {
+  server: [
+    "packages/server/tests/smoke/serve.ts",
+    "packages/server/tests/smoke/sync.ts",
+    "packages/server/tests/smoke/remote.ts",
+    "packages/server/tests/smoke/code.ts",
+    "packages/server/tests/smoke/svg-text.ts",
+  ],
+  page: ["packages/server/tests/smoke/render.ts", "packages/server/tests/smoke/browser.ts"],
+  agents: ["packages/mcp/evals/smoke.ts", "packages/desktop/tests/fixture/smoke.ts"],
+};
+export const SERVE_SHARDS = Object.keys(SHARDS);
+
+const ENTRIES = Object.values(SHARDS).flat();
 
 /** The files of `root` with tests that neither `bun run test` finds nor `entries` has, and the reverse. */
 export async function unregistered(
@@ -120,9 +124,9 @@ export async function runServe({
   const failures = [
     ...missing.map((file) => [
       file,
-      "Its tests run nowhere: name it `*.test.ts`, or add it to `ENTRIES`.",
+      "Its tests run nowhere: name it `*.test.ts`, or add it to `SHARDS`.",
     ]),
-    ...gone.map((file) => [file, "`ENTRIES` has it, and it is no file with tests."]),
+    ...gone.map((file) => [file, "`SHARDS` has it, and it is no file with tests."]),
   ].map(([file, problem]): Failure => ({
     scenario: file!,
     phase: "completeness",
@@ -164,6 +168,13 @@ export function chosenBy(
       name = args[++i];
       if (name === undefined) throw new Error(`${arg} takes the name of a test.`);
       continue;
+    }
+    if (arg.startsWith("--shard=")) {
+      const shard = SHARDS[arg.slice("--shard=".length)];
+      if (shard === undefined || args.length > 1) {
+        throw new Error(`Give one shard, and nothing else: ${SERVE_SHARDS.join(", ")}.`);
+      }
+      return { files: [...shard], name: undefined };
     }
     const wanted = arg.replace(/^\.\//, "");
     const found = entries.filter((file) => file === wanted || file.endsWith(`/${wanted}`));

@@ -35,14 +35,22 @@ jobs:
           gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" > "$RUNNER_TEMP/pull.json"
           bun scripts/pr-title.ts < "$RUNNER_TEMP/pull.json"
 
+  # `bun run check`, its tests apart from what is read without running it.
   test:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: test, run: bun run test }
+          - { name: static, run: bun run static }
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
       - run: bun install --frozen-lockfile
-      - run: bun run check
+      - run: ${{ matrix.run }}
 
   browser:
     name: ${{ matrix.run }}
@@ -51,8 +59,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # `smoke` in two (`scripts/smoke-plan.ts`): whole, it ended last, 39 s after the others (#21).
-        run: ["smoke --shard=editing", "smoke --shard=rest", "smoke:serve", parity]
+        # In shards of about the same time (`scripts/smoke-plan.ts`, `scripts/smoke-serve.ts`): whole, `smoke:serve`
+        # ended last in 9 runs of 10, a minute and a half after the others.
+        run:
+          - smoke --shard=editing
+          - smoke --shard=servers
+          - smoke --shard=rest
+          - smoke:serve --shard=server
+          - smoke:serve --shard=page
+          - smoke:serve --shard=agents
+          - parity
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2

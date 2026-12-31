@@ -42,7 +42,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 
 ## Commands
 - `bun install`, then once per clone: `git config core.hooksPath .githooks`
-- `bun run check`: format check + lint + typecheck + tests. CI runs it and the gates below side by side on Linux; `main`
+- `bun run check`: format check + lint + typecheck (`static`) + tests. CI runs both and the gates below side by side on Linux; `main`
   requires the job named `check`, which passes when all of them did, so a new job goes in its `needs`. `check` and
   `smoke` also run on macOS, which `main` does not require: read a failure there all the same.
 - `bun run lint:unused`, part of `lint`: Knip refuses a file, an export or a dependency nothing uses. Delete it; a new
@@ -56,7 +56,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
   was hidden or lost the focus may be only that: run it again before you look further. One also lists what the app's
   processes did in its last seconds: no CPU used, with long waits for one or many faults from disk, is the machine's.
   `-- --only=<group>,<group>` runs some of its groups while you work; the gate is the whole of it, which CI runs in
-  two (`--shard`). A new group goes in `scripts/smoke-plan.ts` and in `smoke/main.ts`: they are compared, and one that
+  three (`--shard`). A new group goes in `scripts/smoke-plan.ts` and in `smoke/main.ts`: they are compared, and one that
   did not run fails. A group needs no other to have run before it. A failure ends with what to type to see it again,
   and leaves `out/smoke/*.json`, without paths or secrets, which CI keeps. It needs `install-browser` once.
 - `bun run serve <folder> [--port <port>] [--assets <folder>] [--fonts <folder>]`: the MCP server with no Electron, on Node,
@@ -76,7 +76,7 @@ Decisions about a feature live in its issue and in the code's comments, not in t
 - `bun run smoke:serve [<file>] [-t <test>]`: that server end to end, with a real MCP client and that Chromium, the page
   included, and `dev:fixture`, in Electron. A gate when `packages/server`, `packages/ui`, `packages/mcp/evals` or that
   fixture changes, and CI runs it. A new file goes in
-  `ENTRIES` of `scripts/smoke-serve.ts`: `bun run test` fails on one with tests that nothing runs.
+  `SHARDS` of `scripts/smoke-serve.ts`, which CI runs side by side: `bun run test` fails on one with tests that nothing runs.
 - `bun run evals [--case <id>]`: real agents at work through our MCP, their designs checked. By hand, before and after a
   change to a tool's description, the instructions or the guide: it calls a model and costs. `packages/mcp/evals/README.md`.
 - `bun run parity [--only=<fixture>]`: the six rendering tools on that Chromium and on the app's render window, within
