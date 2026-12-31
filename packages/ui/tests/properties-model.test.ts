@@ -4,6 +4,7 @@ import {
   GRADIENT_TYPES,
   type GradientType,
   layoutContext,
+  MVP_PROPERTIES,
   type NodeTag,
   parseGradient,
   parseColor,
@@ -81,6 +82,13 @@ function node(
     context: layoutContext({ tag, styles }, parent, TOKENS),
   };
 }
+
+/** Every property the panel shows for `one`: in a section's control or as a raw declaration. */
+const shownProperties = (one: SelectedNode) =>
+  new Set([
+    ...rawProperties([one]),
+    ...shownSections([one]).flatMap((section) => SECTION_PROPERTIES[section]),
+  ]);
 
 const gradientOf = (value: string) => parseGradient(value)!;
 const angleOf = (value: string) => gradientAngle(gradientOf(value));
@@ -328,6 +336,26 @@ describe("sections", () => {
     };
     expect(rawProperties([node(styles, "Svg")])).toEqual(["margin-top", "object-fit"]);
     expect(rawProperties([node(styles, "Image")])).toEqual(["margin-top"]);
+  });
+
+  test("every supported property a node sets shows somewhere, on every type of node (acceptance)", () => {
+    const types = [
+      ["Frame", "div"],
+      ["Text", "p"],
+      ["Image", "img"],
+      ["Svg", "svg"],
+    ] as const;
+    const missing: string[] = [];
+    for (const property of MVP_PROPERTIES) {
+      const [value] = examples(property);
+      expect(value).toBeDefined();
+      expect(validateDeclaration(property, value!).ok).toBe(true);
+      for (const [type, tag] of types) {
+        const shown = shownProperties(node({ [property]: value! }, type, tag));
+        if (!shown.has(property)) missing.push(`${type} ${property}`);
+      }
+    }
+    expect(missing).toEqual([]);
   });
 });
 

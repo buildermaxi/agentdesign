@@ -78,22 +78,25 @@ function bench({ historyLimit }: { historyLimit?: number } = {}) {
 }
 
 describe("the tag of an entry", () => {
-  test("two comments worked on alternately within the merge window: undoing one leaves the other's", () => {
-    const b = bench();
-    b.style(A, b.n, "color", "red", b.c1);
-    b.style(A, b.m, "width", "10px", b.c2, 50);
-    b.style(A, b.n, "height", "20px", b.c1, 50);
-    b.style(A, b.m, "height", "30px", b.c2, 50);
-    expect(b.undo(b.c1)).toMatchObject({
-      ok: true,
-      entries: 2,
-      changes: [{ kind: "node", id: b.n, change: "changed" }],
-      olderDropped: false,
-    });
-    expect(b.styles(b.n)).toEqual({});
-    expect(b.styles(b.m)).toEqual({ width: "10px", height: "30px" });
-    expect(b.session.commentChanges(b.c2)).toEqual({ entries: 2, olderDropped: false });
-  });
+  test.each([50, 0])(
+    "two comments worked on alternately, %d ms apart: undoing one leaves the other's",
+    (step) => {
+      const b = bench();
+      b.style(A, b.n, "color", "red", b.c1);
+      b.style(A, b.m, "width", "10px", b.c2, step);
+      b.style(A, b.n, "height", "20px", b.c1, step);
+      b.style(A, b.m, "height", "30px", b.c2, step);
+      expect(b.undo(b.c1)).toMatchObject({
+        ok: true,
+        entries: 2,
+        changes: [{ kind: "node", id: b.n, change: "changed" }],
+        olderDropped: false,
+      });
+      expect(b.styles(b.n)).toEqual({});
+      expect(b.styles(b.m)).toEqual({ width: "10px", height: "30px" });
+      expect(b.session.commentChanges(b.c2)).toEqual({ entries: 2, olderDropped: false });
+    },
+  );
 
   test("entries merge within one comment only: not with another's, nor with work for none", () => {
     const b = bench();

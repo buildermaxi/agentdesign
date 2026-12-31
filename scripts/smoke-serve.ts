@@ -25,7 +25,7 @@ const SHARDS: Readonly<Record<string, readonly string[]>> = {
 };
 export const SERVE_SHARDS = Object.keys(SHARDS);
 
-const ENTRIES = Object.values(SHARDS).flat();
+export const ENTRIES = Object.values(SHARDS).flat();
 
 /** The files of `root` with tests that neither `bun run test` finds nor `entries` has, and the reverse. */
 export async function unregistered(

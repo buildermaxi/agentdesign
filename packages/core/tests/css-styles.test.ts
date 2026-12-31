@@ -117,6 +117,10 @@ describe("normalizeDeclarations: box shorthands", () => {
     expectRejected(`${property}: 1px, 2px`, "invalid-value");
   });
 
+  test("inset: auto 0 is accepted", () => {
+    expectStyles("inset: auto 0", sides("", ["auto", "0", "auto", "0"], ""));
+  });
+
   test("margin: 8px auto is accepted", () => {
     expectStyles("margin: 8px auto", sides("margin-", ["8px", "auto", "8px", "auto"]));
   });

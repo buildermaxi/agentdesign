@@ -71,11 +71,11 @@ describe("undoAuthor to a checkpoint", () => {
     expect(pages()).toBe("");
   });
 
-  test("a write within the merge window lands after it (acceptance)", () => {
+  test.each([1, 0])("a write %d ms after it, within the merge window, lands after it", (after) => {
     const { page, point, undo, pages } = bench();
     page(A, "1");
-    const to = point(A, "point", 1);
-    page(A, "2", 1);
+    const to = point(A, "point", after);
+    page(A, "2", after);
     page(A, "3", MERGE_WINDOW_MS);
     // Those two still merge with each other.
     expect(undo(A, to)).toMatchObject({ ok: true, entries: 1 });

@@ -449,16 +449,22 @@ function chain(end: string, length = 3000): Dict {
   return edit(...changes);
 }
 
-/** How many times checking `doc` reads one of its tokens. */
+/** How many times checking `doc` reads the values of its tokens: each step along an alias does. */
 function readsOf(doc: Dict): number {
   let reads = 0;
-  const tokens = doc.tokens as Dict;
-  const items = new Proxy(tokens.items as Dict, {
-    get(target, name, self) {
-      reads += 1;
-      return Reflect.get(target, name, self) as unknown;
-    },
-  });
+  const tokens = doc.tokens as { items: Record<string, Dict> };
+  // On the values, not on the list of tokens: the check copies the list, and walks its copy.
+  const items = Object.fromEntries(
+    Object.entries(tokens.items).map(([name, each]) => {
+      const values = new Proxy(each.values as Dict, {
+        get(target, mode, self) {
+          reads += 1;
+          return Reflect.get(target, mode, self) as unknown;
+        },
+      });
+      return [name, { ...each, values }];
+    }),
+  );
   validateDocument({ ...doc, tokens: { ...tokens, items } });
   return reads;
 }

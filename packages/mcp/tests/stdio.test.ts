@@ -706,8 +706,8 @@ describe("a bridge to a server behind a proxy (#20)", () => {
     expect(guide).toContain(SERVER_INSTRUCTIONS);
   });
 
-  // A 503 may carry the server's mark: one with none is as the others.
-  test.each([502, 503])(
+  // 500 is the first that may have been done; a 503 may carry the server's mark, and this one has none.
+  test.each([500, 502, 503])(
     "a write whose answer it replaced with %d is unknown, and not sent again",
     async (cut) => {
       const { host, session } = memoryFixture();

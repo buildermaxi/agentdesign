@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { chosenBy, runServe, SERVE_SHARDS } from "./smoke-serve.ts";
+import { chosenBy, ENTRIES, runServe, SERVE_SHARDS } from "./smoke-serve.ts";
 import { conclude } from "./smoke-report.ts";
 
 const PASSES = 'import { test } from "bun:test";\ntest("passes", () => {});\n';
@@ -51,6 +51,12 @@ describe("the command line", () => {
 });
 
 describe("the shards", () => {
+  test("run every file between them, each once", () => {
+    const run = SERVE_SHARDS.flatMap((shard) => chosenBy([`--shard=${shard}`]).files);
+    expect(run.toSorted()).toEqual(ENTRIES.toSorted());
+    expect(new Set(run).size).toBe(run.length);
+  });
+
   test("are each a job of CI that `check` needs, and refused with anything beside them", async () => {
     type Job = { strategy?: { matrix: { run: string[] } }; needs?: string[] };
     const file = Bun.file(join(import.meta.dir, "../.github/workflows/ci.yml"));

@@ -647,6 +647,8 @@ describe("images", () => {
   test("a missing image is marked `unsized` while it lacks a width or a height, kept in step", () => {
     const { s, image } = withImage();
     const found = element(s.container, image);
+    // Still on its way: not missing.
+    expect(found.hasAttribute(MISSING_IMAGE_ATTRIBUTE)).toBe(false);
     found.dispatchEvent(new s.window.Event("error") as unknown as Event);
     // Sized in both dimensions: Chrome keeps its box, the placeholder only paints.
     expect(found.getAttribute(MISSING_IMAGE_ATTRIBUTE)).toBe("");
