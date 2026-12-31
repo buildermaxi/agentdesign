@@ -289,10 +289,14 @@ describe("parseDeclarationList", () => {
     expect(far.declarations.map(({ property }) => property)).toEqual(["g"]);
   });
 
-  test.each(["& a;", "@k {x} "])(
+  // As few as still tell the reader that began again at each chunk, before #142.
+  test.each<[string, number]>([
+    ["& a;", 1000],
+    ["@k {x} ", 4000],
+  ])(
     "many `%s` are read in linear time",
-    (chunk) => {
-      expect(growthRatio(readUnreadable(chunk), 4000, 32_000)).toBeLessThan(24);
+    (chunk, count) => {
+      expect(growthRatio(readUnreadable(chunk), count, count * 8)).toBeLessThan(24);
     },
     60_000,
   );

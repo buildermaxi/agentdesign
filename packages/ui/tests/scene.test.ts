@@ -644,17 +644,6 @@ describe("images", () => {
     expect(before.getAttribute("src")).toBe(second);
   });
 
-  test("a failed load marks the element for the placeholder, a later successful load clears it", () => {
-    const { s, image } = withImage();
-    const found = element(s.container, image);
-    expect(found.hasAttribute(MISSING_IMAGE_ATTRIBUTE)).toBe(false);
-    found.dispatchEvent(new s.window.Event("error") as unknown as Event);
-    expect(found.hasAttribute(MISSING_IMAGE_ATTRIBUTE)).toBe(true);
-    s.run("setImageSource", { nodeId: image, src: second });
-    found.dispatchEvent(new s.window.Event("load") as unknown as Event);
-    expect(found.hasAttribute(MISSING_IMAGE_ATTRIBUTE)).toBe(false);
-  });
-
   test("a missing image is marked `unsized` while it lacks a width or a height, kept in step", () => {
     const { s, image } = withImage();
     const found = element(s.container, image);

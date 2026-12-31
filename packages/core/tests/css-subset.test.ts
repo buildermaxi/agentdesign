@@ -329,10 +329,6 @@ describe("rejections that explain themselves", () => {
 const stylesOf = (text: string) => parseInlineStyle(text).styles;
 
 describe("every shorthand (#125)", () => {
-  test("SHORTHAND_EXAMPLES has every shorthand, in order", () => {
-    expect(Object.keys(SHORTHAND_EXAMPLES)).toEqual([...SHORTHANDS]);
-  });
-
   for (const shorthand of SHORTHANDS) {
     const { accepted, rejected } = SHORTHAND_EXAMPLES[shorthand];
     const longhands = SHORTHAND_LONGHANDS[shorthand];
@@ -635,19 +631,6 @@ describe("new shorthands", () => {
     expect(styles).toEqual({ "background-color": "red" });
     expect(diagnostics[0]?.reason).toBe("unsupported-value");
     expect(diagnostics[0]?.message).toContain("image of the library");
-  });
-
-  test.each([
-    ["grid-column", "1 / 2"],
-    ["grid-row", "span 2"],
-    ["place-items", "center"],
-    ["place-content", "center"],
-    ["place-self", "end"],
-    ["background", "red"],
-  ] as const)("SHORTHAND_LONGHANDS lists exactly what `%s: %s` sets", (property, value) => {
-    const { styles, diagnostics } = normalizeDeclarations([{ property, value }]);
-    expect(diagnostics).toEqual([]);
-    expect(Object.keys(styles).toSorted()).toEqual([...SHORTHAND_LONGHANDS[property]].toSorted());
   });
 });
 

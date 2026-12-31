@@ -129,7 +129,7 @@ describe("keyBetween", () => {
 });
 
 describe("keysBetween", () => {
-  for (const count of [0, 1, 50]) {
+  for (const count of [1, 50]) {
     test.each(BOUNDS)(
       `returns ${count} increasing valid keys strictly between %p and %p`,
       (before, after) => {

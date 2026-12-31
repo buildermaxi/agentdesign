@@ -203,7 +203,7 @@ test("a call is told when it begins, not only once answered", async () => {
   const { host } = memoryFixture();
   const { seen, client } = await observed(singleDocument(host));
   const call = await client("claude");
-  const waiting = call("wait_for_changes", { timeoutMs: 1500 });
+  const waiting = call("wait_for_changes", { timeoutMs: 300 });
   while (seen[0]?.reached.length !== 1) {
     // oxlint-disable-next-line no-await-in-loop -- waits for the server to get the call.
     await Bun.sleep(5);

@@ -182,17 +182,7 @@ describe("the first read of a client being connected", () => {
     expect(s.all.report()).toMatchObject({ read: { call, agent: "one" } });
   });
 
-  test("past the most that show, the last to come are offered", () => {
-    const s = begun("other");
-    const names = Array.from({ length: MAX_SETUP_CANDIDATES + 1 }, (_, at) => `agent ${at}`);
-    for (const name of names) {
-      s.call(name, { read: "d-card" });
-      s.tell();
-    }
-    expect(s.all.report()?.candidates.map(({ agent }) => agent)).toEqual(names.slice(1));
-  });
-
-  test("one that no longer shows comes back as it reads again, and the others keep their order", () => {
+  test("past the most that show, the last to come are offered; one that left comes back as it reads again", () => {
     const s = begun("other");
     const names = Array.from({ length: MAX_SETUP_CANDIDATES + 1 }, (_, at) => `agent ${at}`);
     for (const name of [...names, "agent 3", "agent 0"]) {

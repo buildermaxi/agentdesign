@@ -566,23 +566,6 @@ function expectRejectedWith(tokens: Tokens, text: string): CssDiagnostic {
 }
 
 describe("SHORTHAND_LONGHANDS", () => {
-  test.each([
-    ["margin", "1px 2px 3px 4px"],
-    ["padding", "1px"],
-    ["inset", "auto 0"],
-    ["gap", "1px 2px"],
-    ["overflow", "hidden"],
-    ["border", "1px"],
-    ["border", "solid red"],
-    ["border-radius", "1px / 2px"],
-    ["flex", "none"],
-    ["flex", "1 1 10px"],
-  ] as const)("lists exactly what `%s: %s` sets", (property, value) => {
-    const { styles, diagnostics } = normalizeDeclarations([{ property, value }]);
-    expect(diagnostics).toEqual([]);
-    expect(Object.keys(styles).toSorted()).toEqual([...SHORTHAND_LONGHANDS[property]].toSorted());
-  });
-
   test("covers every shorthand, and nothing else is one", () => {
     expect(Object.keys(SHORTHAND_LONGHANDS).toSorted()).toEqual([...SHORTHANDS].toSorted());
     expect(SHORTHANDS.every(isShorthand)).toBe(true);

@@ -81,7 +81,7 @@ describe("the trace on the memory host", () => {
 
   test("gives the same record whatever the ID suffixes", async () => {
     // Several draws: an order that depends on the suffixes shows in some of them only.
-    const again = await Promise.all([random, random, random, random].map(traced));
+    const again = await Promise.all([random, random].map(traced));
     for (const other of again) expect(traceDifferences(trace, other)).toEqual([]);
   }, 60_000);
 

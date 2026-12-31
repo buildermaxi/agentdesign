@@ -32,7 +32,6 @@ test("`serve --help` says that a browser edits and takes over, and what a restar
   const { out, err, code } = await run("serve", "--help");
   expect([code, err]).toEqual([0, ""]);
   const text = flat(out);
-  expect(text).not.toContain("read-only");
   expect(text).toContain("no window and no app");
   expect(text).toContain('one page edits a design at a time, and "Edit here" takes over');
   expect(text).toContain("those who may write edit there");

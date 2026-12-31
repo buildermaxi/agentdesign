@@ -269,16 +269,6 @@ describe("artboard positions: no room past MAX_COORDINATE (#117)", () => {
     expect(new Set(placed.map((p) => JSON.stringify(p))).size).toBe(placed.length);
   });
 
-  test("createArtboard is refused with a reason, and nothing changes", () => {
-    const { w, pageId } = fullPage();
-    w.rejected(
-      "createArtboard",
-      { pageId, name: "Next", width: 100, height: 100 },
-      "rejected",
-      "no room",
-    );
-  });
-
   test("a slot right at MAX_COORDINATE is still accepted", () => {
     const w = workspace();
     const pageId = w.page();

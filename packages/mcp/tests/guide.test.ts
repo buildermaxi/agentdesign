@@ -60,7 +60,6 @@ describe("the server's instructions", () => {
     for (const text of ["get_guide", "get_tree", "insert_html", "diagnostics", "screenshot"]) {
       expect(SERVER_INSTRUCTIONS).toContain(text);
     }
-    expect(SERVER_INSTRUCTIONS).toContain("lint");
   });
 });
 

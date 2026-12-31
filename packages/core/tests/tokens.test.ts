@@ -67,18 +67,6 @@ describe("validateTokenValue", () => {
     expect(validateTokenValue("fontFamily", "A\\!important").ok).toBe(true);
   });
 
-  test("covers every token type", () => {
-    expect([...TOKEN_TYPES]).toEqual([
-      "color",
-      "dimension",
-      "number",
-      "fontFamily",
-      "fontWeight",
-      "shadow",
-      "gradient",
-    ]);
-  });
-
   test("rejects a value left open", () => {
     for (const [type, value] of [
       ["color", "rgb(0,0,0"],

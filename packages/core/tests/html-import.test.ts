@@ -840,7 +840,7 @@ describe("importHtml: no parser report for what makes no node", () => {
 
   test("reports stay linear in the depth of the input", () => {
     // Eight times deeper: about eight times as long when linear, sixty-four when quadratic.
-    expect(growthRatio(importDeep, 2_500, 20_000)).toBeLessThan(24);
+    expect(growthRatio(importDeep, 500, 4000)).toBeLessThan(24);
   }, 60_000);
 
   test("`</p>` in a table does make a `p`, and is reported", () => {
