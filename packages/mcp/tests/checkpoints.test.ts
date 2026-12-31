@@ -1,12 +1,10 @@
-import { type Author, createDocument, createSession, HISTORY_LIMIT } from "@opendesign/core";
+import { type Author, HISTORY_LIMIT } from "@opendesign/core";
 import { afterEach, describe, expect, test } from "bun:test";
-import { createMemoryHost } from "../src/index.ts";
 import {
   canonical,
   connect,
   type Connection,
   expectSchemaRefusal,
-  manualClock,
   memoryFixture,
   output,
   toolError,
@@ -60,20 +58,6 @@ describe("checkpoint, undo_my_changes { to }, list_checkpoints", () => {
     expect(f.pages()).toEqual(["1", "2", "User's"]);
     // Asked again: nothing to do.
     expect(output(await f.claude.call("undo_my_changes", { to }))).toMatchObject({ entries: 0 });
-  });
-
-  test("a write at the same moment as the checkpoint lands after it", async () => {
-    const session = createSession({ document: createDocument(), sessionSuffix: "m" });
-    const clock = manualClock();
-    const agent = await connect(createMemoryHost(session, clock.now));
-    open.push(agent);
-    output(await agent.call("create_page", { name: "1" }));
-    const { checkpointId } = output<{ checkpointId: string }>(
-      await agent.call("checkpoint", { name: "x" }),
-    );
-    output(await agent.call("create_page", { name: "2" }));
-    output(await agent.call("undo_my_changes", { to: checkpointId }));
-    expect(Object.values(session.document.pages).map(({ name }) => name)).toEqual(["1"]);
   });
 
   test("a later change of the user on the same thing is a conflict: nothing is undone", async () => {

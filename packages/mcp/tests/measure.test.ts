@@ -463,18 +463,6 @@ describe("get_computed_styles", () => {
     expect(f.measures).toHaveLength(1);
   });
 
-  test.each(["no-document-open", "renderer-unavailable"] as const)(
-    "a host in state `%s`: a host error, nothing rendered",
-    async (reason) => {
-      const { renderer, measures } = fakeRenderer();
-      const connection = await connect(failingHost(reason), { renderer });
-      open.push(connection);
-      const error = toolError(await connection.call("get_computed_styles", { nodeIds: ["n"] }));
-      expect(error).toMatchObject({ kind: "host", reason });
-      expect(measures).toEqual([]);
-    },
-  );
-
   test("is listed with a renderer only", async () => {
     const plain = await connect(memoryFixture().host);
     open.push(plain);

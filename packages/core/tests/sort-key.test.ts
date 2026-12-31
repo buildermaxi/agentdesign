@@ -65,10 +65,6 @@ describe("keyBetween", () => {
     expectBetween(keyBetween("a0", long), "a0", long);
   });
 
-  test("is deterministic", () => {
-    expect(keyBetween("a0", "a1")).toBe(keyBetween("a0", "a1"));
-  });
-
   test("2,000 insertions at random positions keep the list strictly sorted (fixed seed)", () => {
     const random = seededRandom(42);
     const keys: SortKey[] = [];

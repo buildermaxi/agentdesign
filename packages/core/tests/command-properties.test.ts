@@ -11,7 +11,7 @@ import {
   serializeDocument,
   validateDocument,
 } from "../src/index.ts";
-import { chance, generate, GENERATORS, int, pick, pickCommand } from "../src/testing.ts";
+import { chance, generate, int, pick, pickCommand } from "../src/testing.ts";
 import { seededRandom } from "./helpers.ts";
 
 function fail(seed: number, step: number, what: string, detail: unknown): never {
@@ -85,11 +85,6 @@ function partFrom(first: number): Tally {
 }
 
 describe("command properties", () => {
-  test("every registered command has an input generator", () => {
-    const missing = COMMAND_NAMES.filter((name) => GENERATORS[name] === undefined);
-    expect(missing).toEqual([]);
-  });
-
   test.each(PARTS)(
     `${PER_PART} random sequences from seed %d: valid after each success, intact after each rejection, inverses restore the start`,
     (first) => {

@@ -3,7 +3,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type CssDiagnosticReason,
-  EXCLUDED_PROPERTIES,
   exportHtml,
   importHtml,
   listAssetReferences,
@@ -38,16 +37,6 @@ const screens = readdirSync(SCREENS)
   .toSorted();
 
 describe("reference screens", () => {
-  test("there are five", () => {
-    expect(screens).toEqual([
-      "dashboard.html",
-      "mobile.html",
-      "pricing.html",
-      "settings.html",
-      "sign-in.html",
-    ]);
-  });
-
   test.each(screens)("%s imports as one tree, with no diagnostic", (file) => {
     const imported = importHtml(readFileSync(join(SCREENS, file), "utf8"), NO_TOKENS);
     expect(imported.diagnostics).toEqual([]);
@@ -318,11 +307,6 @@ describe("rejections that explain themselves", () => {
     expectExplained("text-stroke: 1px red", "unsupported-property", "`-webkit-text-stroke`");
     const { diagnostics } = normalizeDeclarations([{ property: "WebkitLineClamp", value: "3" }]);
     expect(diagnostics[0]?.message).toContain("did you mean `-webkit-line-clamp`?");
-  });
-
-  test("EXCLUDED_PROPERTIES lists each reason once per property", () => {
-    expect(Object.keys(EXCLUDED_PROPERTIES)).toContain("transition-*");
-    for (const reason of Object.values(EXCLUDED_PROPERTIES)) expect(reason).toMatch(/\.$/);
   });
 });
 

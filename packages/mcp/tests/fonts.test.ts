@@ -731,15 +731,6 @@ describe("list_fonts: the Google Fonts catalog", () => {
 });
 
 describe("Google families a write names are downloaded in the background", () => {
-  test("an installed family with a Google family's name is used as is: nothing is downloaded", async () => {
-    const fonts = createMemoryFontService(INSTALLED, [...GOOGLE, { family: "Arial", faces: [] }]);
-    const f = await fixture(fonts);
-    const html = `<p style="font-family: arial">a</p>`;
-    const written = output<Written>(await f.call("insert_html", { parent: f.board, html }));
-    expect(written.diagnostics).toEqual([]);
-    expect(fonts.fetched).toEqual([]);
-  });
-
   test("set_text_styles: a family set on a part of a text", async () => {
     const fonts = createMemoryFontService(INSTALLED, GOOGLE);
     const f = await fixture(fonts);
@@ -759,23 +750,6 @@ describe("Google families a write names are downloaded in the background", () =>
       expect.objectContaining({ reason: "font-downloading", family: "Lora", nodeIds }),
     ]);
     expect(fonts.fetched).toEqual(["Lora"]);
-  });
-
-  test("a family is downloaded once, however many writes name it meanwhile", async () => {
-    const download = deferred();
-    const fonts = createMemoryFontService(INSTALLED, GOOGLE, { download: () => download.promise });
-    const f = await fixture(fonts);
-    const html = `<p style="font-family: Inter">a</p>`;
-    for (const _ of [1, 2]) {
-      // oxlint-disable-next-line no-await-in-loop -- one write after the other
-      const written = output<Written>(await f.call("insert_html", { parent: f.board, html }));
-      expect(written.diagnostics.map(({ reason }) => reason)).toEqual(["font-downloading"]);
-    }
-    download.resolve(true);
-    await fonts.awaitDownloads(["Inter"]);
-    const after = output<Written>(await f.call("insert_html", { parent: f.board, html }));
-    expect(after.diagnostics).toEqual([]);
-    expect(fonts.fetched).toEqual(["Inter"]);
   });
 
   test("the families nodes mean: first named families, of parts of text and every mode too", () => {

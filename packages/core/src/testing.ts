@@ -585,7 +585,7 @@ function someToken(doc: Document, rng: Rng): Record<string, unknown> {
 
 /**
  * One generator per registered command. A command added to the registry must add its own here:
- * the coverage test fails otherwise.
+ * the tests of random commands fail otherwise.
  */
 export const GENERATORS: Partial<Record<CommandName, InputGenerator>> = {
   createPage: (_, rng) => ({ name: chance(rng, 0.05) ? "" : pick(rng, NAMES) }),

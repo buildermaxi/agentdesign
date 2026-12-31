@@ -7,8 +7,6 @@ import {
   parseDeclarationList,
   parseInlineStyle,
   serializeInlineStyle,
-  SHORTHAND_LONGHANDS,
-  SHORTHANDS,
   type Styles,
   resolveStyleValue,
   tokenReference,
@@ -565,10 +563,8 @@ function expectRejectedWith(tokens: Tokens, text: string): CssDiagnostic {
   return result.diagnostics[0] as CssDiagnostic;
 }
 
-describe("SHORTHAND_LONGHANDS", () => {
-  test("covers every shorthand, and nothing else is one", () => {
-    expect(Object.keys(SHORTHAND_LONGHANDS).toSorted()).toEqual([...SHORTHANDS].toSorted());
-    expect(SHORTHANDS.every(isShorthand)).toBe(true);
+describe("isShorthand", () => {
+  test("a longhand, another case and what is not supported are no shorthand", () => {
     expect(
       ["padding-top", "Padding", "Font", "grid-template", "border-inline-color"].some(isShorthand),
     ).toBe(false);

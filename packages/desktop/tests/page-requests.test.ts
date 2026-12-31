@@ -132,6 +132,7 @@ describe("Home", () => {
     h.requests.listHome();
     void h.ask({ type: "projects-rename", path: "/d/a.opendesign", name: "b" });
     void h.ask({ type: "projects-open", path: "/d/a.opendesign" });
+    // At once: what the person looks at next is after it, however slow the list.
     expect(h.opened).toEqual(["/d/a.opendesign"]);
     const opening = h.requests.act("open", { path: h.opened[0]! });
     // Any other file waits for nothing.
@@ -151,14 +152,6 @@ describe("Home", () => {
     await h.requests.act("open", { path: "/d/a.opendesign" });
     expect(h.asked.map(([action]) => action)).toEqual(["rename-file", "open"]);
     expect(h.asked[1]).toEqual(["open", { path: "/d/a.opendesign" }]);
-  });
-
-  test("opens a design at once, while its list is still read", () => {
-    const h = harness();
-    h.requests.listHome();
-    void h.ask({ type: "projects-open", path: "/d/a.opendesign" });
-    // What the person looks at next is after it, however slow the list.
-    expect(h.opened).toEqual(["/d/a.opendesign"]);
   });
 
   test("a list that makes no sense keeps the last; with none, the person is told", async () => {

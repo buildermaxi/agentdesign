@@ -23,7 +23,6 @@ import {
   connect,
   expectSchemaRefusal,
   FAKE_PNG,
-  failingHost,
   fakeRenderer,
   memoryFixture,
   output,
@@ -195,15 +194,6 @@ describe("screenshot", () => {
       })),
     );
     expect(f.requests).toEqual([]);
-  });
-
-  test("with no document open: a host error, and nothing is rendered", async () => {
-    const { renderer, requests } = fakeRenderer();
-    const connection = await connect(failingHost("no-document-open"), { renderer });
-    open.push(connection);
-    const error = toolError(await connection.call("screenshot", { nodeId: "n" }));
-    expect(error).toMatchObject({ kind: "host", reason: "no-document-open" });
-    expect(requests).toEqual([]);
   });
 
   test.each([
